@@ -36,6 +36,10 @@ function validChat(input: unknown): input is ChatRequest {
     if (typeof input[flag] !== 'boolean' || (input[flag] && !model[flag])) return false
   }
   const { maxTokens, temperature, messages } = input
+  if (input.memory !== undefined && (model.provider !== 'openai' ||
+    !['1g','4g','16g','64g'].some(v => input.memory === v))) return false
+  if (input.toolLimit !== undefined && (model.provider !== 'openai' || typeof input.toolLimit !== 'number' ||
+    !Number.isInteger(input.toolLimit) || input.toolLimit < 1 || input.toolLimit > 100)) return false
   if (maxTokens !== undefined && (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) ||
     maxTokens < 16 || maxTokens > model.maxOutput)) return false
   if (temperature !== undefined && (!model.temperature || input.effort !== 'none' ||

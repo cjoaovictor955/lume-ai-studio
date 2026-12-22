@@ -43,7 +43,7 @@ function requestBody(request: ChatRequest) {
     include.push('web_search_call.action.sources')
   }
   if (code) {
-    tools.push({ type: 'code_interpreter', container: { type: 'auto' } })
+    tools.push({ type: 'code_interpreter', container: { type: 'auto', memory_limit: request.memory } })
     include.push('code_interpreter_call.outputs')
   }
   if (image) tools.push({ type: 'image_generation', output_format: 'png' })
@@ -51,6 +51,7 @@ function requestBody(request: ChatRequest) {
   return {
     model, input: input(messages), instructions: system || undefined, stream: true, store: false,
     tools, include, max_output_tokens: maxTokens,
+    max_tool_calls: tools.length ? request.toolLimit : undefined,
     temperature: effort === 'none' ? temperature : undefined,
     reasoning: effort === 'auto' ? undefined : { effort, summary: effort === 'none' ? undefined : 'auto' },
   }
