@@ -105,7 +105,9 @@ export function ModelList({ current, defaultId, select, setDefault, access }: {
     return () => abort.abort()
   },[brand,connected,refresh])
   const clean = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '')
-  const list = remote ?? models.filter(m => !brand || m.provider === brand)
+  const favorite = getModel(defaultId)
+  const local = favorite.apiId ? [favorite,...models] : models
+  const list = remote ?? local.filter(m => !brand || m.provider === brand)
   const matches = list.filter(m => clean(providers[m.provider] + m.label + (m.apiId ?? m.id)).includes(clean(query)))
   const searching = !!query.trim()
   return <div className="model-list">
@@ -119,6 +121,10 @@ export function ModelList({ current, defaultId, select, setDefault, access }: {
       <label className="searchbox"><Search size={16}/><input type="search" aria-label="Buscar modelo"
         placeholder={brand ? 'Buscar em ' + brands[brand] : 'Buscar modelo ou empresa'} value={query} onChange={e => setQuery(e.target.value)}/></label>
     </div>
+    {!brand && !searching && <button className="brand-option default-model" disabled={favorite.unavailable}
+      onClick={() => select(favorite)} title={favorite.label}>
+      <Star size={16} fill="currentColor"/><span>{favorite.label}</span><small>Padrão</small>
+    </button>}
     {!brand && (Object.keys(brands) as Provider[]).filter(p => !searching || clean(providers[p]).includes(clean(query))).map(p =>
       <button className="brand-option" key={p} onClick={() => { choose(p); setQuery('') }}>
         <Logo provider={p}/>{brands[p]}<small>{current.provider === p ? 'Atual' : access[p] ? 'Conectado' : ''}</small><ChevronRight size={15}/>
@@ -152,12 +158,12 @@ function EffortSlider({ model, value, change }: { model: Model, value: Effort, c
     <div className="row"><Brain size={17}/>Raciocínio<output>{label}</output></div>
     <div className="slider-line">
       <div className="track">
-        <div className="fill" style={{width: current / max * 100 + '%'}}/>
+        <div className="fill" style={{transform: 'scaleX(' + current / max + ')'}}/>
         {model.efforts.map((v,i) => <i key={v} className={i <= current ? 'lit' : ''}/>)}
-        <span style={{left: current / max * 100 + '%'}}/>
+        <span style={{transform:'translateX(' + current / max * 100 + '%)'}}/>
       </div>
       <input type="range" min={0} max={max} step={1} value={current} aria-label="Raciocínio" aria-valuetext={label}
-        onPointerDown={() => setDrag(current)} onPointerCancel={() => setDrag(undefined)}
+        onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); setDrag(current) }} onPointerCancel={() => setDrag(undefined)}
         onPointerUp={e => { change(model.efforts[e.currentTarget.valueAsNumber]); setDrag(undefined) }}
         onChange={e => drag === undefined ? change(model.efforts[e.target.valueAsNumber]) : setDrag(e.target.valueAsNumber)}/>
     </div>

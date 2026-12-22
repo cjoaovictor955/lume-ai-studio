@@ -1,10 +1,10 @@
 import type { Message } from '../shared/types.ts'
-import { conversation, newAnswer, title, type Conversation, type Turn } from './chat.ts'
+import { conversation, newAnswer, title, type Conversation, type HistoryEntry, type ListedMessage, type Turn } from './chat.ts'
 
 export type Side = 'prompt' | 'answer'
 export type Location = { index: number, side: Side }
 export type Folder = { id: string, parent?: string, name: string }
-export type Match = Location & { chat: Conversation, snippet: string }
+export type Match = Location & { chat: HistoryEntry, snippet: string }
 
 export function fork(chat: Conversation, at: number, kind: string, keep = at + 1): Conversation {
   if (!chat.turns[at] || keep < 0 || keep > at + 1) throw new Error('Ponto de ramificação inválido.')
@@ -41,18 +41,18 @@ export function spliceText(text: string, start: number, end: number, replacement
   return text.slice(0, start) + replacement + text.slice(end)
 }
 
-export function lineage(active: Conversation, list: Conversation[]) {
+export function lineage(active: Conversation, list: HistoryEntry[]) {
   const root = active.branch?.root ?? active.id
   const nodes = new Map(list.filter(c => (c.branch?.root ?? c.id) === root).map(c => [c.id, c]))
   nodes.set(active.id, active)
-  const children = new Map<string, Conversation[]>()
+  const children = new Map<string, HistoryEntry[]>()
   for (const c of nodes.values()) {
     const key = c.branch && nodes.has(c.branch.parent) ? c.branch.parent : ''
     const group = children.get(key) ?? []
     group.push(c)
     children.set(key, group)
   }
-  const rows: { chat: Conversation, level: number, rails: boolean[] }[] = []
+  const rows: { chat: HistoryEntry, level: number, rails: boolean[] }[] = []
   const stack = (children.get('') ?? []).map(chat => ({ chat, level: 0, rails: [] as boolean[] }))
   while (stack.length) {
     const row = stack.pop()!
@@ -77,8 +77,8 @@ export function folderPath(folders: Folder[], id?: string) {
 }
 
 export const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
-const texts = new WeakMap<Message, string>()
-function normalized(message: Message) {
+const texts = new WeakMap<ListedMessage, string>()
+function normalized(message: ListedMessage) {
   let text = texts.get(message)
   if (text === undefined) {
     text = fold(message.text)
@@ -87,12 +87,56 @@ function normalized(message: Message) {
   return text
 }
 
-export function searchMessages(list: Conversation[], query: string, favorites: boolean, limit: number) {
+export interface IndexedDocument extends Location {
+  chat: HistoryEntry
+  text: string
+  favorite: boolean
+}
+export function searchDocuments(list: HistoryEntry[]) {
+  const docs: IndexedDocument[] = []
+  for (const chat of list) {
+    const index = chat.turns.length ? 0 : -1
+    docs.push({ chat,index,side:'prompt',text:title(chat),favorite:!!chat.turns[0]?.favoritePrompt })
+    for (let i=chat.turns.length-1;i>=0;i--) {
+      const t = chat.turns[i]
+      for (const side of ['prompt','answer'] as const) {
+        const text = t[side].text
+        if (text) docs.push({chat,index:i,side,text,favorite:!!(side === 'prompt' ? t.favoritePrompt : t.favoriteAnswer)})
+      }
+    }
+  }
+  return docs
+}
+
+export function rankedHits(docs: IndexedDocument[], ids: Uint32Array, scope: Set<string>, term: string,
+  favorites: boolean, limit: number) {
+  const hits: Match[] = []
+  const seen = new Set<string>()
+  const first = fold(term).match(/[\p{L}\p{N}]+/u)?.[0] ?? ''
+  for (const id of ids) {
+    const doc = docs[id]
+    if (!doc || !scope.has(doc.chat.id) || (favorites && !doc.favorite)) continue
+    const { chat, index, side, text } = doc
+    const key = chat.id + ':' + index + side
+    if (seen.has(key)) continue
+    seen.add(key)
+    const pos = Math.max(0,fold(text).indexOf(first)-42)
+    hits.push({ chat,index,side,snippet:(pos ? '…' : '') + text.slice(pos,pos+155) })
+    if (hits.length === limit) break
+  }
+  return hits
+}
+
+export function searchMessages(list: HistoryEntry[], query: string, favorites: boolean, limit: number) {
   const hits: Match[] = []
   const words = fold(query.trim()).split(/\s+/).filter(Boolean)
   for (const chat of list) {
     const name = fold(title(chat))
     const titleMatch = words.length && words.every(word => name.includes(word))
+    if (!chat.turns.length && titleMatch && !favorites) {
+      hits.push({chat,index:-1,side:'prompt',snippet:title(chat)})
+      if (hits.length >= limit) return hits
+    }
     for (let index = chat.turns.length - 1; index >= 0; index--) {
       const t = chat.turns[index]
       for (const side of ['prompt', 'answer'] as const) {

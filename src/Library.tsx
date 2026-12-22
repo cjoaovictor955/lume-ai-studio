@@ -1,14 +1,15 @@
 import { useDeferredValue, useMemo, useState } from 'react'
 import { ChevronRight, Columns2, Ellipsis, Folder as FolderIcon, FolderPlus, GitBranch, MessageSquare, Pencil, Search, Star, Trash2 } from 'lucide-react'
 import { Dialog, IconButton } from './common.tsx'
-import { title, type Conversation } from './chat.ts'
-import { fold, folderPath, lineage, searchMessages, type Folder, type Location } from './versions.ts'
+import { title, type Conversation, type HistoryEntry } from './chat.ts'
+import { useSearch } from './useSearch.ts'
+import { fold, folderPath, lineage, type Folder, type Location } from './versions.ts'
 
 interface Navigation {
-  select: (chat: Conversation, target?: Location) => void
-  compare: (chat: Conversation) => void
+  select: (chat: HistoryEntry, target?: Location) => void
+  compare: (chat: HistoryEntry) => void
   active: Conversation
-  list: Conversation[]
+  list: HistoryEntry[]
   close: () => void
 }
 
@@ -32,15 +33,15 @@ export function Tree({ active, list, select, compare, close, branch }: Navigatio
   </Dialog>
 }
 
-export function Library({ active, list, select, compare, close, remove, update, folders, changeFolders }: Navigation & {
-  remove: (chat: Conversation) => void, update: (chat: Conversation) => void
+export function Library({ initialFavorites, active, list, select, compare, close, remove, update, folders, changeFolders }: Navigation & {
+  initialFavorites: boolean, remove: (chat: HistoryEntry) => void, update: (chat: HistoryEntry) => void
   folders: Folder[], changeFolders: (folders: Folder[]) => boolean
 }) {
   const [query, setQuery] = useState('')
-  const [fav, setFav] = useState(false)
+  const [fav, setFav] = useState(initialFavorites)
   const [folder, enter] = useState<string>()
   const [count, setCount] = useState(40)
-  const [edit, setEdit] = useState<Conversation>()
+  const [edit, setEdit] = useState<HistoryEntry>()
   const [name, setName] = useState('')
   const [dest, setDest] = useState('')
   const [action, setAction] = useState<'new' | 'rename'>()
@@ -56,8 +57,7 @@ export function Library({ active, list, select, compare, close, remove, update, 
     const ids = new Set(folders.filter(f => folderPath(folders, f.id).some(p => p.id === folder)).map(f => f.id))
     return list.filter(c => c.folder && ids.has(c.folder))
   }, [list, folders, folder])
-  const hits = useMemo(() => searching ? searchMessages(scope, term, fav, count + 1) : [],
-    [searching, term, fav, scope, count])
+  const { hits,engine,pendingQuery,indexable } = useSearch(list,scope,term,fav,count + 1)
   const chats = folder ? scope.filter(c => c.folder === folder) : list
   const reset = () => { setAction(undefined); setEdit(undefined); setConfirm(false); setName(''); setError('') }
   function navigate(id?: string) {
@@ -101,6 +101,9 @@ export function Library({ active, list, select, compare, close, remove, update, 
       }}><Trash2 size={15}/></IconButton>}
       <IconButton label="Nova pasta" onClick={() => { reset(); setQuery(''); setFav(false); setAction('new') }}><FolderPlus size={17}/></IconButton>
     </div>
+    {term && !!list.length && !action && !edit && <small className="engine" role="status">
+      {pendingQuery ? 'Buscando…' : engine === 'ready' ? (indexable ? 'Busca local · Tantivy' : 'Busca local · literal') : engine === 'loading' ? 'Preparando o índice local…' : 'Busca local básica · índice indisponível'}
+    </small>}
     {(action || edit) && <form className="organize" onSubmit={e => { e.preventDefault(); submit() }}>
       <label className="field">{edit ? 'Nome da conversa' : action === 'new' ? 'Nova pasta' : 'Nome da pasta'}
         <input autoFocus required value={name} onChange={e => setName(e.target.value)}/></label>
@@ -122,18 +125,18 @@ export function Library({ active, list, select, compare, close, remove, update, 
       {!searching && sub.map(f => <button className="folder" key={f.id} onClick={() => navigate(f.id)}>
         <FolderIcon size={17}/><span>{f.name}</span><ChevronRight size={14}/></button>)}
       {searching ? hits.slice(0,count).map(h =>
-        <button className="hit" key={h.chat.id + h.index + h.side} onClick={() => select(h.chat,h)}>
-          <small>{h.side === 'answer' ? 'IA' : 'Você'} · {title(h.chat)} · {h.index + 1}</small>{h.snippet}
+        <button className="hit" key={h.chat.id + h.index + h.side} onClick={() => select(h.chat,h.index < 0 ? undefined : h)}>
+          <small>{h.index < 0 ? 'Rascunho' : (h.side === 'answer' ? 'IA' : 'Você') + ' · ' + title(h.chat) + ' · ' + (h.index + 1)}</small>{h.snippet}
         </button>) :
         chats.slice(0,count).map(c => <div className="row history-item" key={c.id}>
           <button className="go" onClick={() => select(c)}>
             {c.branch ? <GitBranch size={16}/> : <MessageSquare size={16}/>}
             <span>{title(c)}<small>{[...folderPath(folders,c.folder).map(f => f.name), new Date(c.updated).toLocaleDateString('pt-BR')].join(' / ')}</small></span>
           </button>
-          {!!active.turns.length && active.id !== c.id && <IconButton label={'Comparar com ' + title(c)} onClick={() => compare(c)}><Columns2 size={16}/></IconButton>}
+          {!!active.turns.length && !!c.turns.length && active.id !== c.id && <IconButton label={'Comparar com ' + title(c)} onClick={() => compare(c)}><Columns2 size={16}/></IconButton>}
           <IconButton label={'Organizar ' + title(c)} onClick={() => { reset(); setEdit(c); setName(title(c)); setDest(c.folder ?? '') }}><Ellipsis size={17}/></IconButton>
         </div>)}
-      {!(searching ? hits.length : chats.length || sub.length) && <p>{fav ? 'Nenhuma mensagem favorita aqui.' : 'Nenhuma conversa encontrada.'}</p>}
+      {!pendingQuery && !(searching ? hits.length : chats.length || sub.length) && <p>{fav ? 'Nenhuma mensagem favorita aqui.' : 'Nenhuma conversa encontrada.'}</p>}
       {(searching ? hits.length : chats.length) > count && <button onClick={() => setCount(count + 40)}>Mostrar mais</button>}
     </div>}
   </Dialog>

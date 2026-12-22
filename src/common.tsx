@@ -45,8 +45,14 @@ export function Switch({ title, text, on, change, disabled }: {
   </button>
 }
 
+const dataUrls = new WeakMap<Attachment,string>()
 export function data(file: Attachment) {
-  return 'data:' + file.mime + ';base64,' + file.data
+  let uri = dataUrls.get(file)
+  if (!uri) {
+    uri = 'data:' + file.mime + ';base64,' + file.data
+    dataUrls.set(file,uri)
+  }
+  return uri
 }
 
 export function Files({ files, remove }: { files?: Attachment[], remove?: (i: number) => void }) {

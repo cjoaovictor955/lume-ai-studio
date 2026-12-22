@@ -1,0 +1,208 @@
+import type { Attachment, Settings } from '../shared/types.ts'
+import { conversation, restoreSettings, storedSettings, title, type Conversation, type HistoryEntry, type ListedMessage } from './chat.ts'
+
+export type Snapshot = { chat: Conversation, text: string, files: Attachment[], partial?: string, pending: boolean }
+export type Recent = { id: string, updated: number, label: string, branch: boolean, draft: boolean, pending: boolean }
+export const empty = (chat: Conversation): Snapshot => ({ chat, text:'', files:[], pending:false })
+export function summarize({chat,text,files,pending,partial}: Snapshot): Recent | undefined {
+  if (chat.temporary || !(chat.turns.length || text || files.length || chat.branch || partial)) return
+  return { id:chat.id, updated:chat.updated, label:chat.turns.length || chat.name ? title(chat) :
+    text.slice(0,80).trim() || files[0]?.name || 'Rascunho', branch:!!chat.branch, draft:!!(text || files.length || partial), pending }
+}
+const pointer = 'lume.active.1'
+export function activeId() {
+  try { return sessionStorage.getItem(pointer) ?? localStorage.getItem(pointer) }
+  catch { return null }
+}
+export function pointTo(chat: Conversation) {
+  // Each tab remembers its own chat. A new tab uses the last selection.
+  const id = chat.temporary ? '' : chat.id
+  sessionStorage.setItem(pointer,id)
+  localStorage.setItem(pointer,id)
+}
+
+const stores = ['chats','recent','drafts']
+export function openWorkspace(blocked: () => void) {
+  return new Promise<Workspace>((resolve,reject) => {
+    const request = indexedDB.open('lume-local',2)
+    request.onblocked = blocked
+    request.onupgradeneeded = event => {
+      const db = request.result
+      const recent = db.createObjectStore('recent',{keyPath:'id'})
+      db.createObjectStore('drafts')
+      if (!event.oldVersion) db.createObjectStore('chats',{keyPath:'id'})
+      else {
+        // Build the small sidebar index once without loading all old attachments together.
+        const scan = request.transaction!.objectStore('chats').openCursor()
+        scan.onsuccess = () => {
+          const cursor = scan.result
+          if (!cursor) return
+          const row = summarize(empty(cursor.value))
+          if (row) recent.put(row)
+          cursor.continue()
+        }
+      }
+    }
+    request.onsuccess = () => {
+      const db = request.result
+      db.onversionchange = () => db.close()
+      resolve(new Workspace(db))
+    }
+    request.onerror = () => reject(request.error)
+  })
+}
+
+function transaction<T>(db: IDBDatabase, names: string[], mode: IDBTransactionMode,
+  run: (tx: IDBTransaction) => () => T) {
+  return new Promise<T>((resolve,reject) => {
+    const tx = db.transaction(names,mode)
+    tx.onabort = () => reject(tx.error ?? new Error('Gravação interrompida.'))
+    try {
+      const result = run(tx)
+      tx.oncomplete = () => {
+        try { resolve(result()) } catch (error) { reject(error) }
+      }
+    } catch (error) { tx.abort(); reject(error) }
+  })
+}
+
+export class WorkspaceConflict extends Error {}
+
+export class Workspace {
+  private versions = new Map<string,string>()
+  private db: IDBDatabase
+  constructor(db: IDBDatabase) { this.db = db }
+  recent() {
+    return transaction(this.db,['recent'],'readonly', tx => {
+      const request = tx.objectStore('recent').getAll()
+      return () => (request.result as Recent[]).sort((a,b) => b.updated-a.updated)
+    })
+  }
+  list() {
+    // Retain text and filenames only. Keep attachment bodies, tool output and system prompts
+    // out of the library, and load the full conversation on selection or comparison.
+    const message = ({text,files}: ListedMessage) => ({text,files:files?.map(({name}) => ({name}))})
+    return transaction(this.db,['chats','recent'],'readonly',tx => {
+      const entries: HistoryEntry[] = []
+      const index = tx.objectStore('recent').getAll()
+      const scan = tx.objectStore('chats').openCursor()
+      scan.onsuccess = () => {
+        const cursor = scan.result
+        if (!cursor) return
+        const {id,name,folder,updated,temporary,branch,turns}: Conversation = cursor.value
+        entries.push({id,name,folder,updated,temporary,branch,
+          turns:turns.map(t => ({ prompt:message(t.prompt),answer:message(t.answer),
+            favoritePrompt:t.favoritePrompt, favoriteAnswer:t.favoriteAnswer })) })
+        cursor.continue()
+      }
+      return () => {
+        const rows = new Map((index.result as Recent[]).map(row => [row.id,row]))
+        for (const entry of entries) {
+          const row = rows.get(entry.id)
+          if (!row) continue
+          if (!entry.turns.length) entry.draftTitle = row.label
+          entry.updated = row.updated
+        }
+        return entries.sort((a,b) => b.updated-a.updated)
+      }
+    })
+  }
+  read(id: string) {
+    return transaction(this.db,stores,'readonly',tx => {
+      const row = tx.objectStore('recent').get(id)
+      const chat = tx.objectStore('chats').get(id)
+      const draft = tx.objectStore('drafts').get(id)
+      const files = tx.objectStore('drafts').get([id,'files'])
+      return (): Snapshot | undefined => {
+        const value: Conversation | undefined = chat.result ?? draft.result?.blank
+        if (!value || value.temporary || id !== value.id) return
+        if (row.result) this.versions.set(id,row.result.version ?? 'legacy')
+        else this.versions.delete(id)
+        const settings = restoreSettings(value.settings)
+        if (settings.provider !== value.settings.provider) throw new Error('Modelo indisponível.')
+        return { chat:{ ...value, settings }, text:draft.result?.text ?? '', pending:!!draft.result?.pending,
+          partial:draft.result?.partial, files:files.result ?? [] }
+      }
+    })
+  }
+  async start(defaults: Settings) {
+    const recent = await this.recent()
+    const id = activeId() ?? recent[0]?.id
+    const state = id ? await this.read(id) : undefined
+    return { state:state ?? empty(conversation(defaults)), recent, db:this }
+  }
+  save(state: Snapshot, previous?: Snapshot) {
+    const { chat, text, files, pending, partial } = state
+    if (chat.temporary) throw new Error('Conversa temporária.')
+    const row = summarize(state)
+    const id = chat.id
+    const version = crypto.randomUUID()
+    let conflict = false
+    return transaction(this.db,stores,'readwrite',tx => {
+      const drafts = tx.objectStore('drafts')
+      const chats = tx.objectStore('chats')
+      const recent = tx.objectStore('recent')
+      // Check and write within one transaction. Abort all queued changes on a stale tab.
+      const guard = recent.get(id)
+      guard.onsuccess = () => {
+        const found = guard.result ? guard.result.version ?? 'legacy' : undefined
+        if (found !== this.versions.get(id)) {
+          conflict = true
+          tx.abort()
+        }
+      }
+      // Only the small draft and sidebar entry change during typing.
+      if (!row) {
+        chats.delete(id)
+        recent.delete(id)
+        drafts.put({ blank:{...chat,settings:storedSettings(chat.settings)} },id)
+      } else {
+        if (chat !== previous?.chat || !summarize(previous)) {
+          chats.put({ ...chat, settings:storedSettings(chat.settings) })
+        }
+        recent.put({ ...row, updated:Date.now(), version })
+        if (row.draft) drafts.put({text,pending,partial},id)
+        else drafts.delete(id)
+      }
+      if (files !== previous?.files) {
+        if (files.length) drafts.put(files,[id,'files'])
+        else drafts.delete([id,'files'])
+      }
+      return () => {
+        if (row) this.versions.set(id,version)
+        else this.versions.delete(id)
+      }
+    }).catch(error => {
+      if (conflict) throw new WorkspaceConflict('Alteração em outra aba.')
+      throw error
+    })
+  }
+  organize(chat: HistoryEntry) {
+    return transaction(this.db,['chats','recent'],'readwrite',tx => {
+      const recent = tx.objectStore('recent')
+      const request = recent.get(chat.id)
+      const get = tx.objectStore('chats').get(chat.id)
+      get.onsuccess = () => {
+        if (!request.result || !get.result) { tx.abort(); return }
+        recent.put({ ...request.result,label:title(chat),version:crypto.randomUUID() })
+        tx.objectStore('chats').put({...get.result,folder:chat.folder,name:chat.name})
+      }
+      return () => undefined
+    })
+  }
+  discardEmpty(id: string) {
+    return transaction(this.db,['drafts'],'readwrite',tx => {
+      const drafts = tx.objectStore('drafts')
+      const request = drafts.get(id)
+      request.onsuccess = () => { if (request.result?.blank) drafts.delete(id) }
+      return () => undefined
+    })
+  }
+  remove(id: string) {
+    return transaction(this.db,stores,'readwrite',tx => {
+      for (const name of stores) tx.objectStore(name).delete(id)
+      tx.objectStore('drafts').delete([id,'files'])
+      return () => { this.versions.delete(id) }
+    })
+  }
+}

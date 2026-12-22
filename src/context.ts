@@ -1,3 +1,4 @@
+import { rankByScore } from './native.ts'
 import type { Message, Settings } from '../shared/types.ts'
 import { getModel } from '../shared/models.ts'
 import { estimate, forApi, type Turn } from './chat.ts'
@@ -24,19 +25,18 @@ const maxBytes = 26 * 1024 * 1024
 
 function rank(turns: Turn[], text: string, recall: boolean) {
   const terms = [...new Set(text.slice(0, 2000).toLowerCase().match(/[\p{L}\d_.-]{4,}/gu))].slice(0, 20)
-  // A bucket per possible score keeps ties in reverse chronological order.
-  const groups = Array.from({ length: terms.length + 1 }, () => [] as number[])
+  const scores = new Uint8Array(turns.length)
   for (let i = turns.length - 1; i >= 0; i--) {
     const t = turns[i]
     const words = recall ? stats(t).keywords : (t.prompt.text.slice(0,600) + ' ' + t.answer.text.slice(0,900)).toLowerCase()
     let score = 0
     for (const term of terms) if (words.includes(term)) score++
-    groups[score].push(i)
+    scores[i] = score
   }
-  return groups.reverse().flat()
+  return rankByScore(scores)
 }
 
-function excerpts(turns: Turn[], order: number[], selected: Set<number>, limit: number) {
+function excerpts(turns: Turn[], order: Iterable<number>, selected: Set<number>, limit: number) {
   const parts: string[] = []
   for (const i of order) {
     if (selected.has(i)) continue
@@ -166,7 +166,7 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
     }
   }
   return { messages, prompt: current, system, omitted, tokens, budget, needsChoice, webNotes,
-    tooLarge: bytes > maxBytes || tokens > hard }
+    tooLarge: bytes > maxBytes || tokens > Math.min(hard, ceiling) }
 }
 
 export function prepare(turns: Turn[], s: Settings, prompt: Message, ceiling?: number) {

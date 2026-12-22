@@ -6,8 +6,9 @@ body { overflow: hidden }
   --base: #0b0b0d; --rail: #101012; --panel: #1b1b1f; --sheet: #18181c; --field: #111114;
   --ink: #f4f4f7; --body: #dfdfe5; --soft: #bdbec8; --muted: #9899a5;
   --border: #2c2d32; --outline: #393a42; --hover: #ffffff0c; --touch: #ffffff14;
-  --accent: #aac1ff; --tint: #86a4ff1c; --button: #adc6ff; --shadow: 0 15px 60px #0006;
+  --accent: #aac1ff; --tint: #86a4ff1c; --button: #adc6ff; --warning: #d99a52; --shadow: 0 15px 60px #0006;
   --width: 690px; --bar: 62px;
+  --ease-out: cubic-bezier(.2,.75,.24,1);
   height: 100dvh; display: flex; background: var(--base); color: var(--ink);
   letter-spacing: -.018em; -webkit-font-smoothing: antialiased;
 }
@@ -16,11 +17,11 @@ body { overflow: hidden }
   --base: #fcfcfe; --rail: #f2f3f8; --panel: #fff; --sheet: #fff; --field: #f6f7fa;
   --ink: #1c1f2c; --body: #343744; --soft: #484e61; --muted: #666a79;
   --border: #e1e2ea; --outline: #d5d6e0; --hover: #28326a0b; --touch: #28326a18;
-  --accent: #305bc5; --tint: #e4ecff; --button: #3669da; --shadow: 0 12px 40px #14234918;
+  --accent: #305bc5; --tint: #e4ecff; --button: #3669da; --warning: #895017; --shadow: 0 12px 40px #14234918;
 }
 button, input, textarea, select { font: inherit; letter-spacing: inherit; color: inherit; border: 0; background: none }
 button, .row, .actions, .buttons, .attachment, .inline-link, .provider-tabs, .files, header, .brand, .searchbox, .alert, .temporary { display: flex; align-items: center }
-button { gap: 9px; justify-content: center; cursor: pointer; min-height: 36px; padding: 0 12px; border-radius: 10px; transition: background .15s, color .15s, border-color .15s; font-weight: 470 }
+button { gap: 9px; justify-content: center; cursor: pointer; min-height: 36px; padding: 0 12px; border-radius: 10px; transition: background-color .15s, color .15s, border-color .15s, opacity .14s; font-weight: 470 }
 button:hover:not(:disabled) { background: var(--hover); color: var(--ink) }
 button:active:not(:disabled) { background: var(--touch) }
 button:disabled { cursor: default; opacity: .5 }
@@ -62,9 +63,11 @@ header { padding: 0 clamp(18px, 2.25vw, 40px); height: 62px; flex-shrink: 0; gap
 .brand::after { content: ''; height: 21px; border-right: 1px solid var(--border); margin-left: 13px }
 .provider { width: 21px; height: 21px; flex: none }
 .app:not(.light) :is(.openai,.groq) { filter: invert(1) }
-.model { font-size: 14px; font-weight: 500; padding: 0 10px; gap: 10px; height: 40px; letter-spacing: -.022em }
+.choose { min-width: 0 }
+.model { max-width: 100%; font-size: 14px; font-weight: 500; padding: 0 10px; gap: 10px; height: 40px; letter-spacing: -.022em }
 .model > span { max-width: min(26vw, 260px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .model svg { color: var(--muted) }
+.model[aria-expanded=true] svg { transform: rotate(180deg) }
 .meter > button { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 425; gap: 4px; padding: 0 10px }
 .meter svg { margin-right: 5px }
 .system-btn { border: 1px solid var(--border); color: var(--body); padding: 0 15px; min-height: 38px; font-size: 13px; border-radius: 20px; gap: 9px; font-weight: 450 }
@@ -76,7 +79,7 @@ header { padding: 0 clamp(18px, 2.25vw, 40px); height: 62px; flex-shrink: 0; gap
 .welcome::before, .welcome::after { flex: 1; content: '' }
 .welcome > * { flex: none }
 .limit { width: min(var(--width), calc(100% - 64px)); margin-inline: auto }
-.intro { text-align: center; width: 100%; margin: 0 auto clamp(26px, 4.3vh, 44px); position: relative }
+.intro { text-align: center; width: 100%; margin: 0 auto clamp(26px, 4.3vh, 44px); position: relative; transition: opacity .18s }
 .wave { height: clamp(96px, 14vh, 139px); position: relative; margin: 0 auto 10px; display: grid; place-items: center }
 .wave::before { content: ''; position: absolute; width: min(95%, 700px); height: 180%; top: -40%; pointer-events: none;
   background: radial-gradient(ellipse at 44% 50%, #193d9628, transparent 55%), radial-gradient(ellipse at 62% 50%, #60269f22, transparent 50%) }
@@ -89,17 +92,22 @@ h1 { font-size: clamp(30px, 2.7vw, 38px); letter-spacing: -.055em; font-weight: 
   background: linear-gradient(140deg, var(--hover), transparent 44%), var(--panel);
   border: 1px solid var(--outline);
   box-shadow: 0 10px 38px #0002, 0 2px 4px #0001;
-  transition: border-color .2s, box-shadow .2s;
+  transition: border-color .18s;
 }
 .light .composer { box-shadow: 0 8px 34px #1f31640c, 0 1px 4px #131e4108 }
-.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 6px 42px #677aff0d }
+.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, var(--border)) }
+.composer:has(textarea:focus-visible) { border-color: var(--accent) }
 .composer .files { grid-column: 1 / -1; margin: 4px 4px 8px }
-.composer textarea { width: 100%; resize: none; font-size: 15px; line-height: 22px; padding: 8px; min-height: 38px; max-height: min(28dvh, 265px); outline: none!important }
+.composer textarea { width: 100%; resize: none; font-size: 15px; line-height: 22px; padding: 8px; min-height: 38px; max-height: min(28dvh, 265px) }
+@media (forced-colors: none) {
+  .composer textarea:focus-visible { outline: none }
+}
 .composer textarea::placeholder { color: var(--muted) }
 .send { width: 38px; height: 38px; background: var(--button); color: #102042 }
 .send svg[width="24"] { stroke-width: 2.3; width: 23px; height: 23px }
 .light .send, .light .primary { color: #fff }
 .send:hover:not(:disabled), .primary:hover:not(:disabled) { background: color-mix(in srgb, var(--button) 80%, #fff); color: #102042 }
+.light :is(.send,.primary):hover:enabled { background: color-mix(in srgb, var(--button) 88%, #000); color: #fff }
 footer { height: 56px; display: grid; place-items: center; flex: none; color: var(--muted); font-size: 12px }
 footer button { gap: 8px; color: var(--muted); font-weight: 420; font-size: 12.5px }
 footer button:hover:not(:disabled) { color: var(--accent); background: none }
@@ -121,13 +129,14 @@ footer button:hover:not(:disabled) { color: var(--accent); background: none }
 .effort-slider { padding: 10px 11px 6px; color: var(--body); font-size: 13px; font-weight: 475 }
 .effort-slider .row { gap: 11px }
 .effort-slider output { color: var(--accent); margin-left: auto; font-size: 12px }
-.slider-line { position: relative; height: 29px; margin-top: 5px }
+.slider-line { position: relative; overflow: clip; overflow-clip-margin: 5px; height: 29px; margin-top: 5px }
 .track { position: absolute; inset: 13px 8px auto; border-radius: 4px; height: 3px; background: var(--outline); display: flex; justify-content: space-between; align-items: center }
-.track .fill { position: absolute; height: 100%; border-radius: inherit; background: var(--button); transition: width .18s ease-out }
+.track .fill, .track span { position: absolute; left: 0; width: 100%; transform-origin: left; transition: transform .18s var(--ease-out) }
+.track .fill { height: 100%; border-radius: inherit; background: var(--button) }
 .track i { width: 5px; height: 5px; background: var(--muted); border-radius: 50%; position: relative }
 .track .lit { background: var(--button) }
-.track span { width: 14px; height: 14px; border-radius: 50%; background: var(--button); position: absolute; transform: translateX(-50%); box-shadow: 0 0 0 4px var(--tint); transition: left .18s ease-out, box-shadow .16s }
-.slider-line:focus-within .track span { box-shadow: 0 0 0 3px var(--sheet),0 0 0 5px var(--accent) }
+.track span::before { content: ''; display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--button); transform: translateX(-50%); box-shadow: 0 0 0 4px var(--tint) }
+.slider-line:focus-within .track span::before { box-shadow: 0 0 0 3px var(--sheet),0 0 0 5px var(--accent) }
 .slider-line input[type=range] { cursor: pointer; opacity: 0; position: absolute; inset: 0; width: 100%; margin: 0; padding: 0; border: 0 }
 .ends { display: flex; justify-content: space-between }
 .ends small { font-size: 11px }
@@ -198,8 +207,8 @@ dialog input, dialog select, dialog textarea { background: var(--field); border:
 .switch-row { justify-content: space-between; width: 100%; text-align: left; padding: 9px 0; min-height: 48px; gap: 18px }
 .switch-row small { margin-top: 4px }
 .switch-row:hover:not(:disabled) { background: transparent; color: var(--accent) }
-.switch { flex-shrink: 0; width: 34px; border-radius: 15px; height: 20px; background: var(--outline); padding: 3px }
-.switch::before { content: ''; display: block; width: 14px; height: 14px; background: var(--body); border-radius: 50%; transition: transform .18s }
+.switch { flex-shrink: 0; width: 34px; border-radius: 15px; height: 20px; background: var(--outline); padding: 3px; transition: background-color .16s }
+.switch::before { content: ''; display: block; width: 14px; height: 14px; background: var(--body); border-radius: 50%; transition: transform .18s var(--ease-out), background-color .16s }
 [aria-checked=true] .switch { background: var(--button) }
 [aria-checked=true] .switch::before { transform: translateX(14px); background: var(--field) }
 .searchbox { gap: 12px; color: var(--soft); margin-bottom: 16px }
@@ -216,14 +225,14 @@ dialog input, dialog select, dialog textarea { background: var(--field); border:
 .compose-area > small { text-align: center; padding-bottom: 6px }
 .exchange { content-visibility: auto; contain-intrinsic-size: auto 350px }
 .settings .sandbox { padding: 12px; margin-block: 8px; border: 1px solid var(--outline); border-radius: 14px }
-.exchange { padding-bottom: 12px; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; color: var(--body) }
+.exchange { padding: 0 5px 12px; margin-inline: -5px; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; color: var(--body) }
 .exchange .prompt-actions { justify-content: flex-end; margin: -14px 0 2px }
 .actions .icon { min-height: 30px }
 .actions .icon[aria-pressed=true] { color: var(--accent) }
 .exchange :is(.question,.answer):focus { outline: 1px solid var(--accent); border-radius: 12px; outline-offset: 3px }
 .question { display: flex; align-items: flex-end; flex-direction: column; margin: 6px 0 16px }
 .question > :not(.files) { padding: 9px 16px; border-radius: 23px 23px 5px 23px; background: var(--panel); white-space: pre-wrap; max-width: 86% }
-.activity { color: var(--muted); margin: 4px 0 6px; font-size: 12px }
+.activity { color: var(--muted); margin: 4px 0 6px; font-size: 12px; font-variant-numeric: tabular-nums }
 .activity summary { display: flex; align-items: center; gap: 5px; width: fit-content; list-style: none; cursor: pointer }
 .activity[open] summary svg { transform: rotate(90deg) }
 .activity > div { border-left: 2px solid var(--outline); padding: 3px 15px; margin: 10px 6px; color: var(--soft) }
@@ -244,8 +253,9 @@ dialog input, dialog select, dialog textarea { background: var(--field); border:
 .actions { margin-top: 4px }
 @media (hover: hover) {
   .exchange:not(:hover):not(:focus-within) .actions button:not([aria-pressed=true]) { opacity: 0 }
+  .actions button:focus-visible { transition: none }
 }
-.warning { color: #d99a52!important }
+.warning { color: var(--warning)!important }
 .files { gap: 8px; max-width: 100%; overflow-x: auto; margin-bottom: 8px }
 .attachment { gap: 8px; border: 1px solid var(--outline); border-radius: 12px; padding: 6px 10px; font-size: 12px; white-space: nowrap; min-height: 42px; color: var(--soft) }
 .attachment span { max-width: 144px; overflow: hidden; text-overflow: ellipsis }
@@ -354,8 +364,8 @@ dialog.revision { width: min(650px, calc(100% - 22px)) }
   .composer textarea { font-size: 16px }
   footer { height: 46px }
   .dialog-body { padding: 16px 18px 20px }
-  .dialog-body input, .dialog-body select, .dialog-body textarea { font-size: 16px }
-  .buttons { gap: 5px }
+  .dialog-body input, .dialog-body select, .dialog-body textarea, .model-list input { font-size: 16px }
+  .buttons { gap: 5px; flex-wrap: wrap }
   .buttons button { padding-inline: 12px }
   .provider-tabs { display: grid; grid-template-columns: 1fr 1fr }
   .provider-tabs button { gap: 3px }
@@ -379,6 +389,40 @@ dialog.revision { width: min(650px, calc(100% - 22px)) }
   .rail { overflow-y: auto; gap: 3px }
   .rail .new { margin-top: 5px }
 }
+@keyframes fade-in { from { opacity: 0 } }
+@keyframes enter {
+  from { opacity: 0; translate: var(--entry-offset, 0 5px) }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wave { --entry-offset: 0 9px; animation: enter .46s var(--ease-out) }
+  .intro h1 { animation: enter .32s var(--ease-out) .04s backwards }
+  .welcome .compose-area { animation: fade-in .24s ease-out }
+  .shade, dialog[open]::backdrop, .drag, .log { animation: fade-in .16s ease-out }
+  dialog[open], .reference { animation: enter .22s var(--ease-out) }
+  .reference { --entry-offset: 10px 0 }
+  .choose .popup, .meter .popup { --entry-offset: 0 -5px }
+  .popup, .toast, .alert, .temporary, .branch-title, .organize, .proposal,
+  .activity[open] > div, .composer .attachment { animation: enter .17s var(--ease-out) }
+
+  /* Only the new turn enters. Streaming text and restored history stay still. */
+  .exchange:has(> .answer > .markdown > .stream) { animation: enter .2s var(--ease-out) }
+  .model svg, .activity summary svg, .icon > svg, .system-btn svg,
+  .brand-option > svg:last-child, .folder > svg:last-child, footer svg:last-child {
+    transition: transform .18s var(--ease-out);
+  }
+  .icon:active:enabled > svg, .system-btn:active:enabled svg { transform: scale(.9) }
+}
+@media (prefers-reduced-motion: no-preference) and (hover:hover) {
+  .send:hover:enabled:not(:active) > .lucide-arrow-up { transform: translateY(-2px) }
+  :is(.brand-option,.folder):hover:enabled > svg:last-child { transform: translateX(2px) }
+  footer button:hover:enabled svg:last-child { transform: translate(1px,-1px) }
+}
+@media (prefers-reduced-motion: no-preference) and (min-width:1101px) {
+  .expanded .rail .icon span, .expanded .recents { animation: fade-in .16s ease-out }
+}
+@media (prefers-reduced-motion: no-preference) and (max-width:1100px) {
+  .expanded .rail { --entry-offset: -14px 0; animation: enter .2s var(--ease-out) }
+}
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition: none!important; scroll-behavior: auto!important }
+  *, *::before, *::after, dialog::backdrop { animation: none!important; transition: none!important; scroll-behavior: auto!important }
 }

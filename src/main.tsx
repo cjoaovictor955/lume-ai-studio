@@ -1,16 +1,16 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { prepare, previewContext } from './context.ts'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, History, KeyRound, Menu, MessageCircleDashed, Moon,
+  ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
   PanelLeft, Paperclip, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X,
 } from 'lucide-react'
 import { getModel, providers, withModel } from '../shared/models.ts'
 import type { Message, Settings, Attachment } from '../shared/types.ts'
 import {
-  acceptFiles, applyEvent, conversation, estimate, visibleTurns, pageSize, historyDB,
+  acceptFiles, applyEvent, conversation, estimate, visibleTurns, pageSize, storedSettings,
   keys, newAnswer, textMeter, number, readDefaults, readFile, reply, short, title,
-  type Conversation, type Keys, type Turn,
+  type Conversation, type HistoryEntry, type Keys, type Turn,
 } from './chat.ts'
 import { Files, IconButton } from './common.tsx'
 import { ContextPanel, ExportPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './Panels.tsx'
@@ -20,7 +20,9 @@ import { editAnswer, fork, type Folder, type Location } from './versions.ts'
 import type { Action } from './Transcript.tsx'
 import { Wave } from './Wave.tsx'
 import '@fontsource-variable/inter'
+import { WorkspaceConflict, empty, openWorkspace, pointTo, summarize, type Recent, type Snapshot, type Workspace } from './workspace.ts'
 import './style.css'
+import './resume.css'
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
 type Panel = 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
@@ -31,12 +33,24 @@ function preference(key: string) {
   try { return localStorage.getItem('lume.' + key) }
   catch { return null }
 }
-function App() {
+const narrow = matchMedia('(max-width: 539px)')
+type Initial = { state: Snapshot, db?: Workspace, recent: Recent[], defaults: Settings }
+
+function App({ initial }: { initial: Initial }) {
   const [light, setLight] = useState(() => preference('theme') === 'light')
   const [enter, setEnter] = useState(() => preference('enter') !== 'false')
-  const [defaults, setDefaults] = useState(readDefaults)
-  const [chat, setChat] = useState(() => conversation(defaults))
-  const [list, setList] = useState<Conversation[]>([])
+  const [defaults, setDefaults] = useState(initial.defaults)
+  const [chat, setChat] = useState(initial.state.chat)
+  const db = initial.db
+  const [recent, setRecent] = useState(initial.recent)
+  const [onlyStars, setOnlyStars] = useState(false)
+  const [moving, setMoving] = useState(false)
+  const [failed, setFailed] = useState(!db)
+  const [conflict, setConflict] = useState(false)
+  const [writing, setWriting] = useState(false)
+  const last = useRef({...initial.state,pending:false})
+  const revision = useRef(0)
+  const [list, setList] = useState<HistoryEntry[]>([])
   const [temporary, setTemporary] = useState<Conversation[]>([])
   const [reference, compare] = useState<Conversation>()
   const [target, setTarget] = useState<Location>()
@@ -48,13 +62,30 @@ function App() {
     } catch { /* The browser may block saved preferences. */ }
     return []
   })
-  const loadingHistory = useRef(false)
   const [access, setAccess] = useState<Keys>({ openai: false, anthropic: false, gemini: false, groq: false })
-  const [draft, setDraft] = useState('')
-  const [files, setFiles] = useState<Attachment[]>([])
+  const [partial, setPartial] = useState(initial.state.partial)
+  const [draft, setDraft] = useState(initial.state.text)
+  const [files, setFiles] = useState<Attachment[]>(initial.state.files)
   const [reading, setReading] = useState(false)
   const [drag, setDrag] = useState(false)
-  const [side, setSide] = useState(false)
+  const [mobile, setMobile] = useState(narrow.matches)
+  const [pinnedSide, pinSide] = useState(() => preference('sidebar.1') !== 'false')
+  const [drawer, setDrawer] = useState(false)
+  const side = mobile ? drawer : pinnedSide
+  useEffect(() => {
+    if (!drawer) return
+    document.querySelector<HTMLButtonElement>('.rail-toggle')?.focus()
+    return () => { document.querySelector<HTMLButtonElement>('.menu-btn')?.focus() }
+  }, [drawer])
+  function toggleSide() {
+    if (mobile) setDrawer(!drawer)
+    else { remember('sidebar.1',String(!pinnedSide)); pinSide(!pinnedSide) }
+  }
+  useEffect(() => {
+    const resize = () => { setMobile(narrow.matches); setDrawer(false) }
+    narrow.addEventListener('change',resize)
+    return () => narrow.removeEventListener('change',resize)
+  },[])
   const [popup, setPopup] = useState<Popup>()
   const [panel, setPanel] = useState<Panel>()
   const [live, setLive] = useState<Live>()
@@ -62,7 +93,7 @@ function App() {
   const [error, setError] = useState('')
   const [rejected, setRejected] = useState<{ chat: string, model: string, ceiling: number }>()
   const [reason, setReason] = useState('')
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState(initial.state.pending ? 'Envio interrompido. Pergunta recuperada sem reenviar.' : '')
   const textarea = useRef<HTMLTextAreaElement>(null)
   const upload = useRef<HTMLInputElement>(null)
   const log = useRef<HTMLDivElement>(null)
@@ -74,12 +105,13 @@ function App() {
   const usage = chat.usageValid && chat.turns.at(-1)?.answer.usage
   const history = chat.turns
   const ceiling = rejected?.chat === chat.id && rejected.model === s.model ? rejected.ceiling : undefined
-  const preview = useMemo(() => previewContext(history, s, { role: 'user', text: '', files }, ceiling), [history, s, files, ceiling])
-  const needsChoice = preview.needsChoice || (!s.compact && !s.rolling && history.length > 0 &&
-    preview.tokens + estimate(draft) > preview.budget)
+  const previewText = useDeferredValue(draft)
+  const preview = useMemo(() => previewContext(history, s, { role: 'user', text: previewText, files }, ceiling),
+    [history, s, files, ceiling, previewText])
+  const needsChoice = preview.needsChoice
   const measured = usage && !draft && !files.length && !live ? usage.input + usage.output : null
   const tokens = measured ?? (live ? live.tokens + estimate(live.turn.answer.text, live.turn.answer.files)
-    : preview.tokens + estimate(draft))
+    : preview.tokens)
   const omitted = live?.omitted ?? preview.omitted
   const fraction = Math.min(tokens / model.context, 1)
 
@@ -88,28 +120,58 @@ function App() {
     catch { setNotice('Não foi possível salvar a preferência neste navegador.'); return false }
   }
   function saveDefaults(value: Settings) {
-    if (!remember('defaults.1', JSON.stringify(value))) return false
+    if (!remember('defaults.1', JSON.stringify(storedSettings(value)))) return false
     setDefaults(value)
+    if (!chat.turns.length && !draft && !files.length && !chat.temporary && !live) {
+      setChat({ ...chat,settings:withModel(getModel(value.model),s) })
+    }
     setNotice(getModel(value.model).label + ' definido para novas conversas.')
     return true
   }
-  function storeChat(value: Conversation) {
-    if (!value.turns.length) return
-    if (value.temporary) {
-      setTemporary(old => [value, ...old.filter(c => c.id !== value.id)])
-    } else {
-      setList(old => [value, ...old.filter(c => c.id !== value.id)])
-      void historyDB.save(value).catch(() => setError('Falha ao salvar o histórico. Exporte a conversa antes de sair.'))
-    }
-  }
+  // A live prompt remains recoverable until its answer commits in the same transaction.
+  const sending = live?.turn.prompt
+  useLayoutEffect(() => {
+    if (db) try { pointTo(chat) } catch { setNotice('Não foi possível lembrar a conversa ativa.') }
+  },[chat.id])
+  useLayoutEffect(() => {
+    const previous = last.current
+    const current = { chat, text:sending?.text ?? draft, files:sending?.files ?? files, partial, pending:!!sending }
+    last.current = current
+    if (!db || chat.temporary || (previous.chat === chat && previous.text === current.text &&
+        previous.files === current.files && previous.pending === current.pending && previous.partial === partial)) return
+    const row = summarize(current)
+    const id = ++revision.current
+    const related = previous.chat.id === chat.id ? previous : undefined
+    setRecent(old => {
+      const first = old[0]
+      if (row && first?.id === row.id && first.draft === row.draft && first.pending === row.pending &&
+          first.label === row.label && first.updated === row.updated) return old
+      const others = old.filter(c => c.id !== chat.id)
+      return row ? [row, ...others] : others
+    })
+    setWriting(true)
+    void db.save(current,failed ? undefined : related).then(() => {
+      if (revision.current === id) { setWriting(false); setFailed(false); setConflict(false) }
+    }).catch(error => {
+      if (revision.current === id) {
+        setFailed(true); setWriting(false); setConflict(error instanceof WorkspaceConflict)
+      }
+    })
+  },[db,chat,draft,files,sending,partial])
   function save(value: Conversation) {
     setChat(value)
-    storeChat(value)
+    if (value.temporary && value.turns.length) setTemporary(old => [value, ...old.filter(c => c.id !== value.id)])
   }
-  function organize(value: Conversation) {
-    storeChat(value)
-    if (value.id === chat.id) setChat(value)
-    if (value.id === reference?.id) compare(value)
+  function organize(value: HistoryEntry) {
+    const patch = {name:value.name,folder:value.folder}
+    setList(old => old.map(c => c.id === value.id ? value : c))
+    if (value.id === chat.id) setChat({...chat,...patch})
+    else if (db) {
+      void db.organize(value).then(() => {
+        setRecent(old => old.map(c => c.id === value.id ? {...c,label:title(value)} : c))
+      }).catch(() => { setError('Não foi possível organizar a conversa.'); close() })
+    }
+    if (value.id === reference?.id) compare({...reference,...patch})
   }
   function configure(value: Settings, keepOpen = false) {
     save({ ...chat, settings: value, usageValid: false })
@@ -119,49 +181,79 @@ function App() {
     save({ ...chat, usageValid: false, turns: chat.turns.map(t => t === turn ? { ...t, pinned: !t.pinned } : t) })
   }, [chat])
   function open(value: Panel) {
-    setPopup(undefined); setSide(false); setPanel(value)
+    setPopup(undefined); setDrawer(false); setPanel(value)
   }
   function manageContext(message = '') {
     setReason(message)
     open('limit')
   }
   function toggle(value: Popup) { setPopup(p => p === value ? undefined : value) }
-  function close() { setPanel(undefined) }
-  function switchChat(value: Conversation, location?: Location) {
-    if (live || reading) return false
-    const leavingTemp = chat.temporary && !value.temporary && (chat.turns.length || temporary.length)
-    const changing = value.id !== chat.id
-    if (changing && (draft || files.length || leavingTemp) &&
-      !window.confirm('Descartar o rascunho ou as conversas temporárias e continuar?')) return false
-    if (leavingTemp) setTemporary([])
-    if (changing) { setDraft(''); setFiles([]); compare(undefined) }
-    setPopup(undefined); setChat(value); setError(''); setSide(false); close()
+  function close() { setPanel(undefined); setOnlyStars(false); setList([]) }
+  function switchChat(state: Snapshot, location?: Location, swapping = false) {
+    const value = state.chat
+    const changing = value.id !== chat.id || conflict
+    if (changing) {
+      if (!chat.temporary && !summarize(last.current)) {
+        void db?.discardEmpty(chat.id).catch(() => setFailed(true))
+      }
+      if (!value.temporary) setTemporary([])
+      revision.current++
+      setWriting(false); setFailed(!db); setConflict(false)
+      last.current = {...state,pending:false}
+      setDraft(state.text); setFiles(state.files); setPartial(state.partial); setChat(value)
+      compare(swapping && chat.temporary === value.temporary ? chat : undefined)
+      if (state.pending) setNotice('Envio interrompido. Pergunta recuperada sem reenviar.')
+    }
+    setPopup(undefined); setError(''); setDrawer(false); close()
     setJump(location ? {index: location.index, side: location.side} : undefined)
     setPage(location ? Math.floor((value.turns.length - 1 - location.index) / pageSize) : 0)
     follow.current = !location
     if (!location) requestAnimationFrame(() => textarea.current?.focus())
     return true
   }
-  function showReference(value: Conversation) {
-    if (value.id === chat.id) return
-    compare(value); close(); setSide(false)
+  async function visit(value: HistoryEntry | Conversation | Recent, location?: Location, swapping = false, fresh = false) {
+    if (live || reading || moving) return
+    if (value.id === chat.id && !conflict) { switchChat(last.current,location); return }
+    const direct = 'settings' in value && (fresh || value.temporary)
+    const leavingTemp = chat.temporary && !('temporary' in value && value.temporary)
+    if (leavingTemp && (temporary.length || draft || files.length || partial) &&
+        !window.confirm('Sair e descartar os dados temporários?')) return
+    if (failed && !chat.temporary && (draft || files.length || partial || chat.turns.length) &&
+        !window.confirm('A gravação falhou. Sair pode perder alterações. Continuar?')) return
+    if (direct) { switchChat(empty(value),location,swapping); return }
+    setMoving(true)
+    try {
+      const state = await db?.read(value.id)
+      if (state) switchChat(state,location,swapping)
+      else { close(); setError('Conversa indisponível. Atualize o histórico.') }
+    } catch { close(); setError('Não foi possível abrir esta conversa.') }
+    finally { setMoving(false) }
+  }
+  async function showReference(value: HistoryEntry) {
+    if (value.id === chat.id || moving) return
+    setMoving(true)
+    try {
+      const full = value.temporary ? temporary.find(c => c.id === value.id) : (await db?.read(value.id))?.chat
+      if (!full) throw new Error('Conversa indisponível.')
+      compare(full)
+    } catch { setError('Não foi possível abrir a comparação.') }
+    finally { close(); setDrawer(false); setMoving(false) }
   }
   function activate(version: Conversation) {
     setJump(undefined); setPage(0); close(); follow.current = true
-    setError(''); setSide(false); setPopup(undefined)
+    setError(''); setDrawer(false); setPopup(undefined)
     compare(undefined)
+    setPartial(undefined)
     save(version)
     setNotice('Nova versão criada. Veja a original em Ramificações.')
     requestAnimationFrame(() => textarea.current?.focus())
   }
   function resend(index: number, prompt: Message, fresh = false, retry = false) {
-    if (draft || files.length) {
-      if (!window.confirm('Substituir o rascunho pela mensagem desta versão?')) return
-    }
+    if (chat.temporary && (draft || files.length || partial) && !window.confirm('Substituir o rascunho temporário?')) return
     const version = fork(chat,index,retry ? 'Nova resposta' : 'Pergunta editada',fresh ? 0 : index)
     if (!retry) version.name = 'Edição · ' + (prompt.text.trim().slice(0,60) || 'Anexo')
     close(); compare(undefined); setJump(undefined); setPage(0)
-    setDraft(prompt.text); setFiles(prompt.files ?? []); setError('')
+    setPartial(undefined); setDraft(prompt.text); setFiles(prompt.files ?? []); setError('')
     follow.current = true
     setChat(version)
     void send({ version, prompt })
@@ -185,17 +277,19 @@ function App() {
   useLayoutEffect(() => { latestAction.current = action })
   const act = useCallback((turn: Turn, kind: Action) => latestAction.current(turn,kind), [])
   function toggleTemporary() {
-    if (chat.turns.length || temporary.length || chat.branch) switchChat(conversation(defaults, !chat.temporary))
-    else setChat({ ...chat, temporary: !chat.temporary })
-    setSide(false)
+    void visit(conversation(defaults, !chat.temporary),undefined,false,true)
   }
-  async function remove(c: Conversation) {
+  async function remove(c: HistoryEntry) {
+    if (!db || moving) return
+    setMoving(true)
     try {
-      await historyDB.remove(c.id)
+      await db.remove(c.id)
       setList(old => old.filter(v => v.id !== c.id))
+      setRecent(old => old.filter(v => v.id !== c.id))
       if (c.id === reference?.id) compare(undefined)
-      if (c.id === chat.id) { setPage(0); setJump(undefined); compare(undefined); setChat(conversation(defaults)) }
+      if (c.id === chat.id) switchChat(empty(conversation(defaults)))
     } catch { setError('Não foi possível excluir a conversa.'); close() }
+    finally { setMoving(false) }
   }
   async function attach(input: File[]) {
     if (reading || live || !input.length) return
@@ -236,18 +330,25 @@ function App() {
     let answer = newAnswer(s.model)
     const show = () => setLive({ start, turn: { prompt, answer }, tokens: plan.tokens, omitted: plan.omitted })
     setError(''); setPopup(undefined); show()
-    setDraft(''); setFiles([])
+    setPartial(undefined); setDraft(''); setFiles([])
+    let savedAt = -Infinity
     let frame = 0
     try {
       for await (const event of reply({ ...s, system: plan.system, messages: [...plan.messages, plan.prompt] }, abort.signal)) {
         const ms = performance.now() - clock
         if (event.type === 'text') meter.add(event.delta,ms)
         answer = applyEvent(answer, event, ms)
+        if (!base.temporary && event.type === 'text' && ms - savedAt >= 1500) {
+          setPartial(answer.text)
+          savedAt = ms
+        }
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; show() })
       }
       answer = { ...answer, ...meter.finish() }
+      setPartial(undefined)
       save({ ...base, updated: Date.now(), turns: [...turns, { prompt, answer }], usageValid: true })
     } catch (e) {
+      setPartial(answer.text || undefined)
       setDraft(prompt.text); setFiles(prompt.files ?? [])
       const msg = e instanceof TypeError ? 'Conexão interrompida. Verifique sua rede.' : (e as Error).message
       if (abort.signal.aborted) setNotice('Resposta cancelada.')
@@ -272,17 +373,15 @@ function App() {
     void keys().then(setAccess).catch(() => setError('Não foi possível verificar as chaves. Recarregue a página.'))
   }, [])
   useEffect(() => {
-    if ((!side && panel !== 'history' && panel !== 'tree') || loadingHistory.current) return
-    loadingHistory.current = true
-    void historyDB.list().then(chats => setList(current => {
-      const byId = new Map(chats.map(c => [c.id, c]))
-      for (const chat of current) byId.set(chat.id, chat)
-      return [...byId.values()].sort((a,b) => b.updated - a.updated)
-    })).catch(() => {
-      loadingHistory.current = false
-      setError('Histórico indisponível neste navegador.')
+    if (!db || (panel !== 'history' && panel !== 'tree') || (panel === 'tree' && chat.temporary)) return
+    let cancelled = false
+    void db.list().then(chats => {
+      if (!cancelled) setList(chats)
+    }).catch(() => {
+      if (!cancelled) { setError('Histórico indisponível neste navegador.'); close() }
     })
-  }, [side, panel])
+    return () => { cancelled = true }
+  }, [db,panel,chat.temporary])
   useEffect(() => {
     if (!notice) return
     const timer = setTimeout(() => setNotice(''), 3200)
@@ -293,10 +392,10 @@ function App() {
       if (!(e.target instanceof Element && e.target.closest('[data-popup]'))) setPopup(undefined)
     }
     const keyboard = (e: KeyboardEvent) => {
-      if (panel) return
+      if (panel || moving) return
       if (e.key === 'Escape') {
         if (popup === 'tools') document.querySelector<HTMLButtonElement>('[aria-controls="tools"]')?.focus()
-        setPopup(undefined); setSide(false)
+        setPopup(undefined); setDrawer(false)
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !live && !reading) {
         e.preventDefault(); open('history')
@@ -310,7 +409,7 @@ function App() {
       document.removeEventListener('focusin', outside)
       document.removeEventListener('keydown', keyboard)
     }
-  }, [panel, popup, live !== undefined, reading])
+  }, [panel, popup, live !== undefined, reading, moving])
   useEffect(() => {
     const box = textarea.current
     if (box) { box.style.height = '0px'; box.style.height = box.scrollHeight + 'px' }
@@ -325,38 +424,51 @@ function App() {
     return () => observer.disconnect()
   }, [blank, chat.id, page])
 
-  const blocked = !!live || reading
-  const newChat = () => switchChat(conversation(defaults))
+  const blocked = !!live || reading || moving
+  const newChat = () => void visit(conversation(defaults),undefined,false,true)
   const activeTools = s.web || s.code || s.image || !['auto', 'none'].includes(s.effort)
-  const closeSide = () => setSide(false)
+  const closeSide = () => setDrawer(false)
   const theme = () => { setLight(!light); remember('theme', light ? 'dark' : 'light') }
 
-  return <div className={'app' + (light ? ' light' : '') + (side ? ' expanded' : '') + (reference ? ' split' : '')}
+  return <div inert={moving} className={'app' + (light ? ' light' : '') + (side ? ' expanded' : '') + (reference ? ' split' : '')}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!panel && !blocked) setDrag(true) } }}
     onDrop={e => { e.preventDefault(); setDrag(false); if (!panel) void attach([...e.dataTransfer.files]) }}>
-    {side && <button className="shade" aria-label="Recolher menu" onClick={closeSide}/>}
+    {drawer && <button className="shade" aria-label="Recolher menu" onClick={closeSide}/>}
     <aside className="rail" aria-label="Barra lateral">
-      <IconButton className="rail-toggle" label={side ? 'Recolher barra lateral' : 'Expandir barra lateral'} aria-expanded={side} onClick={() => setSide(!side)}>
+      <IconButton className="rail-toggle" label={side ? 'Recolher barra lateral' : 'Expandir barra lateral'} aria-expanded={side} onClick={toggleSide}>
         {side ? <PanelLeft/> : <Menu/>}<span>Menu</span>
       </IconButton>
       <IconButton className="new" disabled={blocked} label="Nova conversa" onClick={newChat}><Plus/><span>Nova conversa</span></IconButton>
-      <IconButton label="Histórico (Ctrl + K)" disabled={blocked} onClick={() => open('history')}><History/><span>Histórico</span></IconButton>
+      <IconButton label="Histórico (Ctrl + K)" disabled={blocked} onClick={() => open('history')}><Search/><span>Buscar conversas</span></IconButton>
       <IconButton label="Conversa temporária" disabled={blocked} aria-pressed={chat.temporary} onClick={toggleTemporary}>
         <MessageCircleDashed/><span>Temporária</span>
       </IconButton>
       {(!!chat.turns.length || chat.branch) && <IconButton label="Ramificações" disabled={blocked} onClick={() => open('tree')}><GitBranch/><span>Ramificações</span></IconButton>}
       {!!chat.turns.length && <IconButton label="Exportar conversa" onClick={() => open('export')}><Download/><span>Exportar</span></IconButton>}
       <div className="recents">
-        {side && !!list.length && <><h3>Recentes</h3>{list.slice(0, 40).map(c =>
-          <button key={c.id} disabled={blocked} aria-current={c.id === chat.id} onClick={() => switchChat(c)}>{title(c)}</button>)}</>}
+        {side && <>
+          <div className="recent-head">
+            <h3>Conversas</h3>
+            <IconButton label="Mensagens favoritas" disabled={blocked} onClick={() => {
+              setOnlyStars(true); open('history')
+            }}><Star size={15}/></IconButton>
+          </div>
+          {!recent.length && <small>Seus chats aparecerão aqui.</small>}
+          {recent.slice(0,40).map(c =>
+            <button key={c.id} disabled={blocked} aria-current={c.id === chat.id} title={c.label} onClick={() => void visit(c)}>
+              {c.draft ? <FilePenLine size={14} aria-label="Rascunho"/> : c.branch && <GitBranch size={14} aria-label="Ramo"/>}
+              <span>{c.label}</span>
+            </button>)}
+          {recent.length > 40 && <button onClick={() => open('history')} disabled={blocked}>Ver todas</button>}
+        </>}
       </div>
       <IconButton label="Chaves de API" className={access[s.provider] ? 'connected' : ''} disabled={!!live} onClick={() => open('keys')}><KeyRound/><span>Chaves de API</span></IconButton>
       <IconButton label={light ? 'Tema escuro' : 'Tema claro'} onClick={theme}>{light ? <Moon/> : <Sun/>}<span>{light ? 'Tema escuro' : 'Tema claro'}</span></IconButton>
       <IconButton label="Configurações" disabled={!!live} onClick={() => open('settings')}><Settings2/><span>Configurações</span></IconButton>
     </aside>
-    <main>
+    <main inert={drawer}>
       <header>
-        <IconButton label="Abrir menu" className="mobile menu-btn" onClick={() => setSide(true)}><Menu/></IconButton>
+        <IconButton label="Abrir menu" className="mobile menu-btn" onClick={() => setDrawer(true)}><Menu/></IconButton>
         <div className="brand">Lume</div>
         <div data-popup className="anchor choose">
           <button className="model" aria-label={model.label} disabled={!!live} onClick={() => toggle('models')} aria-expanded={popup === 'models'}>
@@ -426,6 +538,24 @@ function App() {
               <ChevronDown size={13}/>
             </button>}
           {error && <div role="alert" className="alert">{error}<IconButton label="Fechar aviso" onClick={() => setError('')}><X size={16}/></IconButton></div>}
+          {!live && partial && <details className="partial">
+            <summary>Resposta parcial · fora do contexto</summary>
+            <pre>{partial}</pre>
+            <div className="buttons">
+              <button onClick={() => setPartial(undefined)}>Descartar</button>
+              <button onClick={() => {
+                setDraft(text => text ? text + '\n\n' + partial : partial)
+                setPartial(undefined); textarea.current?.focus()
+              }}>Trazer para o rascunho</button>
+            </div>
+          </details>}
+          {!chat.temporary && failed && <div className="alert" role="alert">{conflict ? <>
+            Outra aba alterou esta conversa.
+            <button disabled={blocked} onClick={() => {
+              const name = "Cópia · " + (summarize(last.current)?.label ?? title(chat))
+              save({...chat,id:crypto.randomUUID(),updated:Date.now(),name})
+            }}>Salvar cópia</button>
+          </> : "Salvamento local indisponível. Exporte antes de sair."}</div>}
           <div className="composer">
             <Files files={files} remove={i => setFiles(files.filter((_, idx) => i !== idx))}/>
             <input ref={upload} type="file" accept={acceptFiles} multiple hidden onChange={e => {
@@ -450,6 +580,8 @@ function App() {
             {live ? <IconButton label="Parar resposta" className="send" onClick={() => controller.current?.abort()}><Square size={16} fill="currentColor"/></IconButton> :
               <IconButton className="send" label="Enviar mensagem" disabled={reading} onClick={() => void send()}><ArrowUp/></IconButton>}
           </div>
+          {!chat.temporary && !failed && !live && (!!draft || !!files.length) &&
+            <small className="saved-draft">{writing ? 'Salvando…' : 'Rascunho salvo neste navegador'}</small>}
         </div>
       </div>
       {!access[s.provider] && <footer>
@@ -457,23 +589,23 @@ function App() {
       </footer>}
     </main>
     {reference && <Reference key={reference.id} chat={reference} close={() => compare(undefined)} disabled={blocked}
-      swap={() => { if (switchChat(reference) && chat.temporary === reference.temporary) compare(chat) }}
+      swap={() => void visit(reference,undefined,true)}
       take={text => { setDraft(old => old ? old + '\n\n' + text : text); textarea.current?.focus() }}/>}
     {notice && <div className="toast" role="status">{notice}</div>}
     {drag && <div className="drag" onDragLeave={() => setDrag(false)}>Solte os arquivos aqui</div>}
-    {panel === 'limit' && <ContextPanel chat={chat} reason={reason} tokens={preview.tokens + estimate(draft)}
+    {panel === 'limit' && <ContextPanel chat={chat} reason={reason} tokens={preview.tokens}
       budget={preview.budget} apply={value => { configure(value); setError('') }} onExport={() => open('export')} close={close}/>}
     {panel === 'export' && <ExportPanel chat={chat} close={close}/>}
     {panel === 'keys' && <KeyPanel selected={s.provider} state={access} update={a => { setAccess(a); setError('') }} close={close}/>}
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
     {panel === 'settings' && <SettingsPanel access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
       enter={enter} setEnter={v => { setEnter(v); remember('enter', String(v)) }} apply={configure} close={close}/>}
-    {panel === 'history' && <Library active={chat} list={list} select={switchChat} remove={remove} update={organize}
+    {panel === 'history' && <Library initialFavorites={onlyStars} active={chat} list={list} select={visit} remove={remove} update={organize}
       compare={showReference} close={close} folders={folders} changeFolders={value => {
         if (!remember('folders.1', JSON.stringify(value))) return false
         setFolders(value); return true
       }}/>}
-    {panel === 'tree' && <Tree active={chat} list={chat.temporary ? temporary : list} select={switchChat}
+    {panel === 'tree' && <Tree active={chat} list={chat.temporary ? temporary : list} select={visit}
       compare={showReference} close={close} branch={() => activate(fork(chat,chat.turns.length-1,'Ramo'))}/>}
     {panel === 'revision' && target && <Revision chat={chat} target={target} close={close} connected={access[s.provider]}
       submit={(prompt,fresh) => resend(target.index,prompt,fresh)}
@@ -482,4 +614,9 @@ function App() {
   </div>
 }
 
-createRoot(document.getElementById('root')!).render(<App/>)
+const root = createRoot(document.getElementById('root')!)
+const defaults = readDefaults()
+openWorkspace(() => {
+  root.render(<div className="restore-warning" role="alert">O histórico está aberto numa versão antiga. Feche as outras abas do Lume para continuar.</div>)
+}).then(db => db.start(defaults)).then(initial => root.render(<App initial={{ ...initial,defaults }}/>))
+  .catch(() => root.render(<App initial={{ state:empty(conversation(defaults)),recent:[],defaults }}/>))

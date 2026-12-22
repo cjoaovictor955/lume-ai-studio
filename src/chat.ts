@@ -1,5 +1,6 @@
+import { speedStats } from './native.ts'
 import type { Attachment, ChatEvent, ChatRequest, Message, Provider, Settings } from '../shared/types.ts'
-import { getModel, withModel } from '../shared/models.ts'
+import { catalogModel, getModel, rememberModels, resolveModel, withModel } from '../shared/models.ts'
 
 export type Keys = Record<Provider, boolean>
 export type Source = Extract<ChatEvent, { type: 'source' }>
@@ -38,6 +39,7 @@ export interface Conversation {
   settings: Settings
   turns: Turn[]
   usageValid?: boolean
+  draftTitle?: string
   name?: string
   folder?: string
   branch?: { parent: string, root: string, at: number, kind: string }
@@ -46,15 +48,37 @@ export interface Conversation {
 export function conversation(settings: Settings, temporary = false): Conversation {
   return { id: crypto.randomUUID(), updated: Date.now(), settings, turns: [], temporary }
 }
-export function title(chat: Conversation) {
+export type ListedMessage = { text: string, files?: Pick<Attachment,'name'>[] }
+export type HistoryEntry = Omit<Conversation,'settings' | 'turns'> & {
+  turns: (Pick<Turn,'favoritePrompt' | 'favoriteAnswer'> & { prompt: ListedMessage, answer: ListedMessage })[]
+}
+
+export function title(chat: HistoryEntry) {
   if (chat.name) return chat.name
   const first = chat.turns[0]?.prompt
-  return first?.text.trim().slice(0, 80) || first?.files?.[0]?.name || 'Nova conversa'
+  return first?.text.trim().slice(0, 80) || first?.files?.[0]?.name || chat.draftTitle || 'Nova conversa'
+}
+interface StoredSettings extends Settings {
+  limits?: { context?: number, maxOutput: number }
+}
+export function storedSettings(settings: Settings): StoredSettings {
+  const m = getModel(settings.model)
+  return m.apiId ? { ...settings, limits:{ context:m.estimated ? undefined : m.context, maxOutput:m.maxOutput } } : settings
+}
+export function restoreSettings(value: StoredSettings) {
+  const m = resolveModel(value.model)
+  const limits = value.limits
+  const valid = (n: number) => Number.isSafeInteger(n) && n > 0 && n <= 100_000_000
+  if (m?.apiId && m.estimated && !m.unavailable && limits && valid(limits.maxOutput) &&
+    (limits.context === undefined || valid(limits.context))) {
+    rememberModels([catalogModel(m.provider,m.apiId,limits.context,limits.maxOutput)])
+  }
+  return withModel(getModel(value.model), value)
 }
 export function readDefaults(): Settings {
   try {
     const value: Settings | null = JSON.parse(localStorage.getItem('lume.defaults.1') ?? 'null')
-    if (value && typeof value.system === 'string') return withModel(getModel(value.model), value)
+    if (value && typeof value.system === 'string') return restoreSettings(value)
   } catch { /* Storage may be disabled. Use the built-in defaults. */ }
   return withModel(getModel())
 }
@@ -99,10 +123,7 @@ export function textMeter() {
     finish() {
       const finishedAt = Date.now()
       if (firstTextMs === undefined || lastMs === firstTextMs) return { finishedAt, firstTextMs }
-      const rates = bins.map(chars => chars/3.5).sort((a,b) => a-b)
-      const middle = Math.floor(rates.length/2)
-      const median = (rates[middle] + rates[Math.floor((rates.length-1)/2)])/2
-      return { finishedAt, firstTextMs, speed: { median, peak: rates[rates.length-1] } }
+      return { finishedAt, firstTextMs, speed:speedStats(bins) }
     },
   }
 }
@@ -170,29 +191,6 @@ export async function* reply(request: ChatRequest, signal: AbortSignal): AsyncGe
   } finally {
     await reader.cancel()
   }
-}
-
-let database: Promise<IDBDatabase> | undefined
-async function transaction<T>(access: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>) {
-  database ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open('lume-local', 1)
-    request.onupgradeneeded = () => request.result.createObjectStore('chats', { keyPath: 'id' })
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
-  })
-  const db = await database
-  return new Promise<T>((resolve, reject) => {
-    const tx = db.transaction('chats', access)
-    const op = operation(tx.objectStore('chats'))
-    tx.oncomplete = () => resolve(op.result)
-    tx.onabort = () => reject(tx.error)
-  })
-}
-
-export const historyDB = {
-  list: () => transaction<Conversation[]>('readonly', store => store.getAll()),
-  save: (chat: Conversation) => transaction('readwrite', store => store.put(chat)),
-  remove: (id: string) => transaction('readwrite', store => store.delete(id)),
 }
 
 export const acceptFiles = 'image/png,image/jpeg,image/webp,application/pdf,text/plain,.txt,.md,.csv,.tsv,.json,.js,.ts,.jsx,.tsx,.html,.css,.sql,.py,.xml,.yaml,.yml,.log,.toml,.java,.cpp,.c,.rs,.go,.lua,.luau'
