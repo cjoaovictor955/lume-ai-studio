@@ -5,6 +5,7 @@ import type { Adapter, ChatRequest, Message, Provider } from '../shared/types.ts
 import { catalog } from '../shared/catalog.ts'
 import { resolveModel, providers, type Model } from '../shared/models.ts'
 import { isRecord, PublicError } from './transport.ts'
+import { images, validPicture } from './images.ts'
 import { openai } from './openai.ts'
 import { gemini } from './gemini.ts'
 import { deepseek, openrouter } from './compatible.ts'
@@ -26,6 +27,7 @@ function message(value: unknown, i: number): value is Message {
     if (!isRecord(file) || typeof file.name !== 'string' || !file.name || file.name.length > 512 ||
       typeof file.data !== 'string' || !file.data) return false
     if (value.role === 'assistant' && (file.mime === 'text/plain' || file.mime === 'application/pdf')) return false
+    if (file.mask!==undefined && (file.mime!=='image/png' || typeof file.mask!=='string' || file.mask.length%4!==0 || !/^iVBORw0KGgo[a-zA-Z0-9+/]+={0,2}$/.test(file.mask))) return false
     if (file.mime === 'text/plain') return true
     return typeof file.mime === 'string' && ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'].includes(file.mime)
       && file.data.length % 4 === 0 && /^[a-zA-Z0-9+/]+={0,2}$/.test(file.data)
@@ -39,6 +41,7 @@ function validChat(input: unknown, list: Map<string,Model>): input is ChatReques
   for (const flag of ['code', 'web', 'image'] as const) {
     if (typeof input[flag] !== 'boolean' || (input[flag] && !model[flag])) return false
   }
+  if (input.provider==='studio' || (input.picture!==undefined && (!model.picture || !validPicture(input.picture)))) return false
   const { maxTokens, temperature, messages } = input
   if (input.memory !== undefined && (model.provider !== 'openai' ||
     !['1g','4g','16g','64g'].some(v => input.memory === v))) return false
@@ -142,7 +145,7 @@ export function createApi(
           } catch { return send(res,502,'Falha ao consultar o catálogo.') }
         }
         const input = await jsonBody(req, 32 * 1024 * 1024)
-        if (!validChat(input, session.catalog)) return send(res, 400, 'Confira a conversa, os anexos e as opções do modelo.')
+        if (!validChat(input, session.catalog) || input.provider==='studio') return send(res, 400, 'Confira a conversa, os anexos e as opções do modelo.')
         const key = session.keys[input.provider]
         if (!key) return send(res, 401, 'Adicione a chave do provedor escolhido.')
         const controller = new AbortController()
@@ -152,7 +155,8 @@ export function createApi(
         res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'X-Accel-Buffering': 'no' })
         res.flushHeaders()
         try {
-          for await (const event of adapters[input.provider](input, key, signal)) {
+          const adapter=resolveModel(input.model)?.picture ? images : adapters[input.provider]
+          for await (const event of adapter(input, key, signal)) {
             signal.throwIfAborted()
             const line = JSON.stringify(event) + '\n'
             if (event.type === 'done') { res.end(line); return }

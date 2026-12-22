@@ -23,10 +23,10 @@ function tokens(value: unknown): value is number {
   return typeof value === 'number' && value >= 0 && Number.isSafeInteger(value)
 }
 
-async function* completion(
-  stream: AsyncIterable<unknown>, provider: Provider, model: string, key: string,
+export async function* completion(
+  stream: AsyncIterable<unknown>, provider: Provider | 'studio', model: string, key: string,
 ): AsyncGenerator<ChatEvent> {
-  const service = (provider === 'groq' ? 'A ' : 'O ') + providers[provider]
+  const service = provider==='studio' ? 'O modelo' : (provider === 'groq' ? 'A ' : 'O ') + providers[provider]
   let text = false
   let finish: string | undefined
   let reportedUsage = false

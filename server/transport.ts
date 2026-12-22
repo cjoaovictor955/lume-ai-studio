@@ -4,7 +4,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function upstreamError(status: number, retry: string | null) {
+export function upstreamError(status: number, retry: string | null) {
   switch (status) {
     case 401: return 'O provedor recusou a chave. Confira a chave de API selecionada.'
     case 403:
@@ -26,7 +26,7 @@ export async function* streamJSON(
 ): AsyncGenerator<unknown> {
   const response = await fetch(url, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
-    body: JSON.stringify(body), signal, redirect: 'error',
+    body: JSON.stringify(body), signal, redirect: 'error', credentials:'omit', referrerPolicy:'no-referrer',
   })
   if (!response.ok || !response.body) {
     if (response.body && (response.status === 400 || response.status === 422)) {
