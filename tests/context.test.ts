@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { getModel, withModel } from '../shared/models.ts'
-import { newAnswer, visibleTurns, type Turn } from '../src/chat.ts'
-import { prepare } from '../src/context.ts'
+import { conversation, exportParts, newAnswer, visibleTurns, type Turn } from '../src/chat.ts'
+import { prepare, previewContext } from '../src/context.ts'
 
 const config = withModel(getModel('gpt-5.6-sol'))
 const prompt = { role: 'user' as const, text: 'Onde definimos o banco SQLite?' }
@@ -51,5 +51,99 @@ test('Reuso de logs é opcional, limitado e isolado por provedor', () => {
   assert.ok(text.endsWith('42') && text.includes('print(42)') && text.length < 14000)
   for (const settings of [config, {...s, code:false}, withModel(getModel('gemini-helium'), s)]) {
     assert.equal(prepare(turns, settings, prompt).messages[1].text, 'x'.repeat(10000))
+  }
+})
+
+test('Pergunta antes de cortar e mantém rascunho, anexos e histórico intactos', () => {
+  const turns = sample(45)
+  const settings = withModel(getModel('openai/gpt-oss-20b'))
+  const plan = prepare(turns, settings, prompt)
+  assert.equal(plan.needsChoice, true)
+  assert.equal(plan.omitted, 0)
+  assert.equal(plan.prompt, prompt)
+  assert.equal(prepare(turns.slice(0, 2), settings, prompt).needsChoice, false)
+  assert.equal(prepare(turns.slice(0, 24), { ...settings, maxTokens: 65536 }, prompt).needsChoice, true)
+  assert.equal(previewContext(turns, settings, prompt).tokens, plan.tokens)
+})
+
+test('Rolagem infinita só transmite a cauda e os fixados, sem recuperar fontes esquecidas', () => {
+  const turns = sample(75)
+  turns[6].pinned = true
+  turns[0].answer.queries.push('antiga')
+  const s = { ...withModel(getModel('openai/gpt-oss-20b')), rolling: true }
+  const plan = prepare(turns, s, prompt)
+  assert.ok(plan.omitted > 0 && !plan.needsChoice && plan.tokens <= plan.budget)
+  const kept = plan.messages.filter(m => m.role === 'user').map(m => m.text)
+  assert.equal(kept[0], '6')
+  assert.deepEqual(kept.slice(1), turns.slice(1-kept.length).map(t => t.prompt.text))
+  assert.equal(plan.prompt, prompt)
+  assert.ok(!JSON.stringify(plan.messages).includes('antiga'))
+  assert.equal(turns.length, 75)
+  assert.equal(withModel(getModel(), s).rolling, true)
+})
+
+test('Compactação adiciona trechos locais sem resumos privados nem alteração da pergunta salva', () => {
+  const turns = sample(75)
+  for (const turn of turns) turn.answer.summary = 'não incluir'
+  const settings = { ...config, compact: true }
+  const plan = prepare(turns, settings, prompt)
+  assert.match(plan.prompt.text, /Trechos parciais/)
+  assert.ok(plan.prompt.text.endsWith(prompt.text))
+  assert.ok(!plan.prompt.text.includes('não incluir'))
+  assert.equal(prompt.text, 'Onde definimos o banco SQLite?')
+  assert.ok(plan.tokens <= 32000)
+  assert.equal(plan.tokens, previewContext(turns, settings, prompt).tokens)
+})
+
+test('Referências web recentes são limitadas, deduplicadas, opcionais e isoladas por provedor', () => {
+  const turns = sample(10)
+  for (const [i,t] of turns.entries()) {
+    t.answer.queries.push('consulta ' + i)
+    t.answer.sources.push({type:'source',url:'https://exemplo.org/doc',title:'Referência',cited:true},
+      {type:'source',url:'javascript:alert(1)',title:'inválido'})
+    t.answer.summary = 'privado'
+  }
+  const plan = prepare(turns,config,prompt)
+  const text = plan.messages.map(m => m.text).join('')
+  assert.ok(text.includes('consulta 9') && text.includes('Referência'))
+  assert.equal(text.split('https://exemplo.org/doc').length, 2)
+  assert.ok(!text.includes('javascript:') && !text.includes('privado'))
+  assert.ok(plan.webNotes > 0)
+  const off = prepare(turns,{...config,recallWeb:false},prompt)
+  assert.ok(plan.tokens > off.tokens && plan.tokens - off.tokens < 1400)
+  assert.equal(off.webNotes,0)
+  assert.equal(prepare(turns,withModel(getModel('gemini-helium')),prompt).webNotes,0)
+  assert.equal(turns.at(-1)?.answer.text,'x'.repeat(10000))
+})
+
+test('Exportação padrão inclui só mensagens e cada campo extra pode ser exportado isoladamente', () => {
+  const chat = conversation({...config,system:'instrução única'})
+  const [turn] = sample(1)
+  chat.turns.push(turn)
+  turn.prompt.text = 'pergunta única'
+  turn.prompt.files = [{ name: 'anexo.txt', mime: 'text/plain', data: 'não vazar' }]
+  Object.assign(turn.answer, { text:'resposta única', summary:'pensamento único', queries:['busca única'],
+    sources:[{url:'https://exemplo.org',title:'fonte única'}], scripts:[{code:'script único',output:'resultado único'}] })
+  assert.equal(exportParts(chat).join(''), 'Você: pergunta única\n\nAssistente: resposta única')
+  const fields = { prompts:'pergunta única',replies:'resposta única',queries:'busca única',thinking:'pensamento único',
+    sources:'fonte única',scripts:'script único',outputs:'resultado único',system:'instrução única',attachments:'anexo.txt' }
+  for (const [name,phrase] of Object.entries(fields)) {
+    for (const md of [false,true]) {
+      const text = exportParts(chat,{[name]:true},md).join('')
+      assert.deepEqual(Object.values(fields).filter(x => text.includes(x)), [phrase])
+      assert.ok(!text.includes('não vazar'))
+    }
+  }
+  assert.deepEqual(exportParts(chat,{}),[])
+})
+
+test('Após recusa do provedor, a meta menor força nova seleção mesmo abaixo da estimativa local', () => {
+  const turns = sample(8)
+  const plan = prepare(turns, config, prompt, 12000)
+  assert.equal(plan.needsChoice,true)
+  assert.deepEqual(plan.messages,[])
+  for (const mode of [{compact:true}, {rolling:true}]) {
+    const reduced = prepare(turns,{...config,...mode},prompt,12000)
+    assert.ok(reduced.omitted > 0 && reduced.tokens <= 12000)
   }
 })

@@ -64,3 +64,11 @@ test('SSE cancela a leitura no provedor quando o consumidor encerra o fluxo', { 
   await stream.return(undefined)
   assert.ok(cancelled)
 })
+
+test('Classifica limite real do provedor sem expor mensagens ou repetir a chamada', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(
+    JSON.stringify({ error: { code: 'context_length_exceeded', message: marker } }), { status: 400 }))
+  await assert.rejects(request().next(), e => e instanceof PublicError &&
+    e.message.includes('Limite de contexto') && !e.message.includes(marker))
+  assert.equal(fetch.mock.callCount(), 1)
+})
