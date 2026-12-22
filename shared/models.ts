@@ -32,11 +32,22 @@ const gemini: Model = {
   ...base, provider: 'gemini', id: 'gemini-4-neon', label: 'Gemini Neon',
   context: 1_048_576, maxOutput: 65_536, web: false,
 }
+const sol: Model = {
+  ...gpt54, id: 'gpt-5.6-sol', label: 'GPT-5.6 Sol',
+  efforts: [...gpt54.efforts, 'max'], temperature: false,
+}
 export const models: Model[] = [
   { ...gpt54, id: 'gpt-5.4-mini', label: 'GPT-5.4 mini', context: 400_000 },
+  sol,
+  { ...sol, id: 'gpt-5.6-terra', label: 'GPT-5.6 Terra' },
+  { ...sol, id: 'gpt-5.6-luna', label: 'GPT-5.6 Luna' },
+  { ...sol, id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', efforts: [...levels, 'max'] },
+  { ...sol, id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', efforts: levels },
+  { ...sol, id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra' },
+  { ...sol, id: 'gpt-6-luna', label: 'GPT-6 Luna' },
+  { ...gpt54, id: 'gpt-5.4-nano', label: 'GPT-5.4 nano', context: 400_000, temperature: false },
   gpt54,
   { ...gpt54, id: 'gpt-5.5', label: 'GPT-5.5', temperature: false },
-  { ...base, provider: 'openai', id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', image: true },
   gemini,
   { ...gemini, id: 'gemini-helium', label: 'Gemini Helium' },
   { ...base, provider: 'anthropic', id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', context: 1_000_000 },
@@ -45,7 +56,7 @@ export const models: Model[] = [
 
 export const effortLabels: Record<Effort, string> = {
   auto: 'Automático', none: 'Desativado', low: 'Baixo',
-  medium: 'Médio', high: 'Alto', xhigh: 'Muito alto',
+  medium: 'Médio', high: 'Alto', xhigh: 'Muito alto', max: 'Máximo',
 }
 
 export function getModel(id?: string) {
