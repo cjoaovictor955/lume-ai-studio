@@ -2,26 +2,25 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { prepare } from './context.ts'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowUp, ArrowUpRight, Brain, Check, ChevronDown, CodeXml, Download, FileText, Globe,
-  History, ImagePlus, KeyRound, Lightbulb, Menu, MessageCircleDashed, Moon,
+  ArrowUp, ArrowUpRight, ChevronDown, Download, History, KeyRound, Menu, MessageCircleDashed, Moon,
   PanelLeft, Paperclip, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X,
 } from 'lucide-react'
-import { effortLabels, getModel, providers, withModel } from '../shared/models.ts'
+import { getModel, providers, withModel } from '../shared/models.ts'
 import type { Message, Settings, Attachment } from '../shared/types.ts'
 import {
   acceptFiles, applyEvent, conversation, download, estimate, visibleTurns, pageSize, historyDB,
-  keys, newAnswer, number, pages, readDefaults, readFile, reply, short, title,
+  keys, newAnswer, number, readDefaults, readFile, reply, short, title,
   type Conversation, type Keys, type Turn,
 } from './chat.ts'
-import { Files, IconButton, Logo } from './common.tsx'
-import { HistoryPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel } from './Panels.tsx'
+import { Files, IconButton } from './common.tsx'
+import { HistoryPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './Panels.tsx'
 import { Wave } from './Wave.tsx'
 import '@fontsource-variable/inter'
 import './style.css'
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
-type Panel = 'keys' | 'system' | 'settings' | 'history'
-type Popup = 'models' | 'effort' | 'context'
+type Panel = 'tools' | 'keys' | 'system' | 'settings' | 'history'
+type Popup = 'models' | 'context'
 type Live = { turn: Turn, start: number, retry: boolean, tokens: number, omitted: number }
 
 function preference(key: string) {
@@ -35,7 +34,7 @@ function App() {
   const [chat, setChat] = useState(() => conversation(defaults))
   const [list, setList] = useState<Conversation[]>([])
   const loadingHistory = useRef(false)
-  const [access, setAccess] = useState<Keys>({ openai: false, anthropic: false, gemini: false })
+  const [access, setAccess] = useState<Keys>({ openai: false, anthropic: false, gemini: false, groq: false })
   const [draft, setDraft] = useState('')
   const [files, setFiles] = useState<Attachment[]>([])
   const [reading, setReading] = useState(false)
@@ -235,10 +234,7 @@ function App() {
 
   const blocked = !!live || reading
   const newChat = () => switchChat(conversation(defaults))
-  const opening = (text: string, image = false) => {
-    if (image) configure({ ...s, image: true })
-    setDraft(v => v || text); textarea.current?.focus()
-  }
+  const activeTools = s.web || s.code || s.image || !['auto', 'none'].includes(s.effort)
   const closeSide = () => setSide(false)
   const theme = () => { setLight(!light); remember('theme', light ? 'dark' : 'light') }
 
@@ -267,10 +263,10 @@ function App() {
     <main>
       <header>
         <IconButton label="Abrir menu" className="mobile menu-btn" onClick={() => setSide(true)}><Menu/></IconButton>
-        <div className="brand"><img src={pages ? './lume.svg' : '/lume.svg'} alt=""/>Lume</div>
+        <div className="brand">Lume</div>
         <div data-popup className="anchor choose">
-          <button className="model" disabled={!!live} onClick={() => toggle('models')} aria-expanded={popup === 'models'}>
-            <Logo provider={s.provider}/><span>{model.label}</span><ChevronDown size={16}/>
+          <button className="model" aria-label={model.label} disabled={!!live} onClick={() => toggle('models')} aria-expanded={popup === 'models'}>
+            <span>{s.provider === 'groq' && <span className="model-provider">Groq · </span>}{model.label.replace(/^Groq · /, '')}</span><ChevronDown size={16}/>
           </button>
           {popup === 'models' && <div className="popup"><ModelList current={model} defaultId={defaults.model}
             select={m => {
@@ -301,7 +297,6 @@ function App() {
         <button className={'system-btn' + (s.system ? ' on' : '')} disabled={!!live} title="Prompt do sistema" aria-label="Prompt do sistema" onClick={() => open('system')}>
           <TextQuote size={18}/><span>Prompt do sistema</span>
         </button>
-        <IconButton label="Ajustes do modelo" className="adjust" disabled={!!live} onClick={() => open('settings')}><SlidersHorizontal/></IconButton>
         <IconButton label="Nova conversa" className="mobile fresh" disabled={blocked} onClick={newChat}><SquarePen/></IconButton>
       </header>
       {chat.temporary && <div className="temporary"><MessageCircleDashed size={15}/> Temporária · sem histórico</div>}
@@ -330,8 +325,14 @@ function App() {
           {error && <div role="alert" className="alert">{error}<IconButton label="Fechar aviso" onClick={() => setError('')}><X size={16}/></IconButton></div>}
           <div className="composer">
             <Files files={files} remove={i => setFiles(files.filter((_, idx) => i !== idx))}/>
+            <input ref={upload} type="file" accept={acceptFiles} multiple hidden onChange={e => {
+              void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''
+            }}/>
+            <IconButton label="Anexar imagens e arquivos" disabled={blocked} onClick={() => upload.current?.click()}><Paperclip size={18}/></IconButton>
+            <IconButton className={activeTools ? 'on' : ''} label="Ferramentas" aria-haspopup="dialog"
+              disabled={!!live} onClick={() => open('tools')}><SlidersHorizontal size={18}/></IconButton>
             <textarea ref={textarea} rows={1} value={draft} aria-label="Mensagem" readOnly={!!live}
-              placeholder={reading ? 'Lendo arquivos…' : s.image ? 'Descreva a imagem que deseja criar…' : 'Digite sua mensagem...'}
+              placeholder={reading ? 'Lendo arquivos…' : 'Mensagem…'}
               onChange={e => setDraft(e.target.value)}
               onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); void attach([...e.clipboardData.files]) } }}
               onKeyDown={e => {
@@ -339,54 +340,18 @@ function App() {
                   e.preventDefault(); void send()
                 }
               }}/>
-            <div className="tools">
-              <input ref={upload} type="file" accept={acceptFiles} multiple hidden onChange={e => {
-                void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''
-              }}/>
-              <IconButton className="attach" label="Anexar imagens e arquivos" disabled={blocked} onClick={() => upload.current?.click()}><Paperclip/></IconButton>
-              <div className="separator"/>
-              <div data-popup className="anchor effort">
-                <button className="tool" disabled={!!live} title="Nível de raciocínio" aria-label="Raciocínio" aria-expanded={popup === 'effort'}
-                  aria-pressed={!['auto', 'none'].includes(s.effort)} onClick={() => toggle('effort')}>
-                  <Brain/><span>{s.effort === 'auto' ? 'Raciocínio' : effortLabels[s.effort]}</span><ChevronDown size={14}/>
-                </button>
-                {popup === 'effort' && <div className="popup levels">
-                  <h3>Raciocínio</h3>
-                  {model.efforts.map(level => <button key={level} aria-pressed={level === s.effort}
-                    onClick={() => configure(withModel(model, { ...s, effort: level }))}>
-                    {effortLabels[level]}{s.effort === level && <Check size={16}/>}</button>)}
-                </div>}
-              </div>
-              {model.web && <button className="tool" disabled={!!live} title="Pesquisar na web" aria-label="Pesquisar na web"
-                aria-pressed={s.web} onClick={() => configure({ ...s, web: !s.web })}><Globe/><span>Buscar</span></button>}
-              {model.code && <button className="tool" disabled={!!live} title="Permitir execução de código pelo provedor"
-                aria-label="Executar código" aria-pressed={s.code} onClick={() => configure({ ...s, code: !s.code })}><CodeXml/><span>Código</span></button>}
-              {model.image && (s.image || !blank) && <button className="tool" disabled={!!live} title="Gerar imagem"
-                aria-label="Gerar imagem" aria-pressed={s.image} onClick={() => configure({ ...s, image: !s.image })}><ImagePlus/><span>Imagem</span></button>}
-              <div className="space"/>
-              {live ? <IconButton label="Parar resposta" className="send" onClick={() => controller.current?.abort()}><Square size={16} fill="currentColor"/></IconButton> :
-                <IconButton className="send" label="Enviar mensagem" disabled={reading} onClick={() => void send()}><ArrowUp/></IconButton>}
-            </div>
+            {live ? <IconButton label="Parar resposta" className="send" onClick={() => controller.current?.abort()}><Square size={16} fill="currentColor"/></IconButton> :
+              <IconButton className="send" label="Enviar mensagem" disabled={reading} onClick={() => void send()}><ArrowUp/></IconButton>}
           </div>
-          {blank && <div className="suggestions">
-            {model.image && <button onClick={() => {
-              if (s.image) configure({ ...s, image: false })
-              else opening('', true)
-            }} aria-pressed={s.image}><ImagePlus className="purple"/>Criar imagem</button>}
-            <button disabled={blocked} onClick={() => upload.current?.click()}><FileText className="blue"/>Analisar arquivo</button>
-            <button onClick={() => opening('Escreva um código para ')}><CodeXml className="green"/>Escrever código</button>
-            <button onClick={() => opening('Me dê ideias para ')}><Lightbulb className="yellow"/>Gerar ideias</button>
-          </div>}
         </div>
       </div>
-      <footer>
-        {!access[s.provider] ?
-          <button disabled={!!live} onClick={() => open('keys')}><KeyRound size={15}/>Configurar chave de API<ArrowUpRight size={14}/></button>
-          : <span>{providers[s.provider]} · Chave configurada</span>}
-      </footer>
+      {!access[s.provider] && <footer>
+        <button disabled={!!live} onClick={() => open('keys')}><KeyRound size={15}/>Configurar chave de API<ArrowUpRight size={14}/></button>
+      </footer>}
     </main>
     {notice && <div className="toast" role="status">{notice}</div>}
     {drag && <div className="drag" onDragLeave={() => setDrag(false)}>Solte os arquivos aqui</div>}
+    {panel === 'tools' && <ToolsPanel value={s} apply={configure} more={() => open('settings')} close={close}/>}
     {panel === 'keys' && <KeyPanel selected={s.provider} state={access} update={a => { setAccess(a); setError('') }} close={close}/>}
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
     {panel === 'settings' && <SettingsPanel value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}

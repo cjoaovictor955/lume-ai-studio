@@ -5,7 +5,7 @@ import { Check, ChevronRight, Copy, Download, Globe, Pin, RotateCcw } from 'luci
 import { getModel } from '../shared/models.ts'
 import { Files, data } from './common.tsx'
 import { number, type Answer, type Source, type Turn } from './chat.ts'
-import { IconButton, Logo } from './common.tsx'
+import { IconButton } from './common.tsx'
 
 const plugins = [gfm]
 export function Text({ text }: { text: string }) {
@@ -35,12 +35,10 @@ function Activity({ a, start }: { a: Answer, start?: number }) {
   if (start) info.push((a.stage ? stages[a.stage] : 'Aguardando') + ' · ' + duration(Math.max(0, now - start)))
   else if (a.reasoningMs > 0) info.push('Raciocínio · ≈' + duration(a.reasoningMs))
   else info.push('Resposta em ' + duration(a.elapsed))
-  if (a.usage?.reasoning) info.push(number(a.usage.reasoning) + ' tokens de raciocínio')
-  if (a.queries.length) info.push(a.queries.length === 1 ? '1 pesquisa' : a.queries.length + ' pesquisas')
-  if (a.scripts.length) info.push('Código')
   return <details className="activity" onToggle={e => setExpanded(e.currentTarget.open)}>
     <summary><ChevronRight size={15}/><span>{info.join(' · ')}</span></summary>
     {expanded && <div>
+      <small>{getModel(a.model).label}</small>
       {a.summary && <><h4>Resumo do raciocínio</h4>{start ? <div className="stream">{a.summary}</div> : <Text text={a.summary}/>}</>}
       {!!a.queries.length && <><h4>Pesquisas</h4><ol>{a.queries.map((q, i) => <li key={i}>{q}</li>)}</ol></>}
       {!!a.sources.length && <><h4>Fontes consultadas</h4><Sources list={a.sources}/></>}
@@ -67,11 +65,9 @@ export default memo(function Exchange({ turn, start, retry, pin }: {
   turn: Turn, start?: number, retry?: () => void, pin?: (turn: Turn) => void
 }) {
   const { prompt, answer: a } = turn
-  const model = getModel(a.model)
   return <section className="exchange">
     <div className="question"><Files files={prompt.files}/>{prompt.text && <div>{prompt.text}</div>}</div>
     <div className="answer">
-      <div className="byline"><Logo provider={model.provider}/>{model.label}</div>
       <Activity a={a} start={start}/>
       <div className="markdown">
         {start ? <div className="stream">{a.text}</div> : <Formatted text={a.text}/>}

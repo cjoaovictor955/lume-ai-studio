@@ -7,6 +7,7 @@ import { Dialog, IconButton, Logo, Switch } from './common.tsx'
 
 interface Modal { close: () => void }
 const links = {
+  groq: 'https://console.groq.com/keys',
   openai: 'https://platform.openai.com/api-keys',
   anthropic: 'https://platform.claude.com/settings/keys',
   gemini: 'https://aistudio.google.com/apikey',
@@ -16,6 +17,7 @@ export function KeyPanel({ selected, state, update, close }: Modal & {
   selected: Provider, state: Keys, update: (state: Keys) => void
 }) {
   const [provider, select] = useState(selected)
+  const [remember, setRemember] = useState(pages)
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -23,7 +25,7 @@ export function KeyPanel({ selected, state, update, close }: Modal & {
     if (busy) return
     setBusy(true)
     try {
-      update(await keys(provider, remove ? undefined : value.trim()))
+      update(await keys(provider, remove ? undefined : value.trim(), remember))
       setValue('')
       setError('')
       if (!remove) close()
@@ -36,20 +38,23 @@ export function KeyPanel({ selected, state, update, close }: Modal & {
       {models.filter((m, i) => models.findIndex(x => x.provider === m.provider) === i).map(({ provider: p }) =>
         <button key={p} aria-pressed={p === provider} disabled={busy} onClick={() => {
           setValue(''); setError(''); select(p)
-        }}><Logo provider={p}/>{p === 'gemini' ? 'Gemini' : providers[p]}{state[p] && <Check size={14}/>}</button>)}
+        }}>{p === 'gemini' ? 'Gemini' : providers[p]}{state[p] && <Check size={14}/>}</button>)}
     </div>
     <form onSubmit={e => { e.preventDefault(); void change() }}>
       <label className="field">{state[provider] ? 'Substituir chave' : 'Chave da API'} · {providers[provider]}
         <input data-focus autoComplete="off" spellCheck={false} type="password" required
-          placeholder={state[provider] ? 'Chave salva nesta sessão' : 'Cole sua chave aqui'}
+          placeholder={state[provider] ? 'Chave configurada' : 'Cole sua chave aqui'}
           value={value} onChange={e => setValue(e.target.value)}/>
       </label>
-      <p>{pages ? 'A chave fica na memória desta aba até recarregar. O navegador envia a chave diretamente ao provedor. Extensões e scripts com acesso à página podem lê-la. Prefira uma chave restrita e de baixo limite.' : 'A chave fica na memória do servidor local por até 4 horas sem uso.'} A validação acontece no primeiro envio. O provedor pode cobrar pelo uso.</p>
+      {pages && <Switch title="Lembrar neste navegador" on={remember} change={setRemember} disabled={busy}
+        text={remember ? 'Salva a chave criptografada neste perfil. Use só em dispositivos pessoais.' :
+          'A nova chave vale até recarregar a aba e substitui a cópia salva.'}/>}
+      <p>{pages ? 'O navegador envia a chave ao provedor. Scripts e extensões com acesso ao site podem usá-la.' : 'A chave fica na memória do servidor local por até 4 horas sem uso.'} A validação acontece no primeiro envio. O uso pode gerar cobranças.</p>
       <a className="inline-link" target="_blank" rel="noreferrer" href={links[provider]}>Obter chave em {providers[provider]} <ExternalLink size={14}/></a>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="buttons">
         {state[provider] && <button type="button" className="danger" disabled={busy} onClick={() => void change(true)}>Remover chave</button>}
-        <button className="primary" disabled={!value.trim() || busy}><KeyRound size={16}/> {pages ? 'Usar nesta aba' : 'Salvar chave'}</button>
+        <button className="primary" disabled={!value.trim() || busy}><KeyRound size={16}/> {pages && !remember ? 'Usar nesta aba' : 'Salvar chave'}</button>
       </div>
     </form>
   </Dialog>
@@ -95,6 +100,28 @@ export function ModelList({ current, defaultId, select, setDefault }: {
   </div>
 }
 
+export function ToolsPanel({ value, apply, more, close }: Modal & {
+  value: Settings, apply: (s: Settings) => void, more: () => void
+}) {
+  const model = getModel(value.model)
+  const change = (patch: Partial<Settings>) => apply(withModel(model, { ...value, ...patch }))
+  return <Dialog heading="Ferramentas" close={close} className="toolbox">
+    <label className="field">Raciocínio
+      <select data-focus value={value.effort} onChange={e => change({ effort: e.target.value as Effort })}>
+        {model.efforts.map(v => <option key={v} value={v}>{effortLabels[v]}</option>)}
+      </select>
+    </label>
+    {model.provider === 'groq' && <p>Estes modelos aceitam texto e arquivos de texto. Busca, código e imagens estão indisponíveis.</p>}
+    {model.web && <Switch title="Pesquisar na web" on={value.web} change={web => change({ web })}/>}
+    {model.code && <Switch title="Executar código" on={value.code} change={code => change({ code })}/>}
+    {model.image && <Switch title="Gerar imagens" on={value.image} change={image => change({ image })}/>}
+    <div className="buttons">
+      <button className="plain" onClick={more}>Avançado</button>
+      <button className="primary" onClick={close}>Concluir</button>
+    </div>
+  </Dialog>
+}
+
 export function SettingsPanel({ value, apply, save, close, defaults, openKeys, enter, setEnter }: Modal & {
   value: Settings, defaults: Settings, apply: (v: Settings) => void, save: (value: Settings) => boolean,
   openKeys: () => void, enter: boolean, setEnter: (v: boolean) => void
@@ -135,7 +162,7 @@ export function SettingsPanel({ value, apply, save, close, defaults, openKeys, e
       <h3>Ferramentas</h3>
       <Switch title="Pesquisar na web" text={model.web ? 'O modelo pode consultar fontes externas.' : 'Indisponível nesta integração.'}
         on={s.web} change={web => change({ web })} disabled={!model.web}/>
-      <Switch title="Executar código" text="O código roda no ambiente do provedor." on={s.code} change={code => change({ code })} disabled={!model.code}/>
+      <Switch title="Executar código" text={model.code ? "O código roda no ambiente do provedor." : "Indisponível neste modelo."} on={s.code} change={code => change({ code })} disabled={!model.code}/>
       {(s.code || (s.provider === 'openai' && (s.web || s.image))) && <div className="sandbox">
         {s.provider === 'openai' && <>
           {s.code && <label className="field">Memória do sandbox

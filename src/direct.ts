@@ -2,25 +2,56 @@ import type { ChatEvent, ChatRequest, Provider } from '../shared/types.ts'
 import { models } from '../shared/models.ts'
 import { openai } from '../server/openai.ts'
 import { gemini } from '../server/gemini.ts'
+import { groq } from '../server/groq.ts'
 import { anthropic } from '../server/anthropic.ts'
 import { PublicError } from '../server/transport.ts'
 
-const adapters = { openai, gemini, anthropic }
+import { persist, savedProviders, unlock } from './vault.ts'
+
+const adapters = { openai, gemini, anthropic, groq }
 const credentials = new Map<Provider, string>()
+
+function validate(key: string) {
+  if (!/^[!-~]{12,4096}$/.test(key)) throw new Error('Confira a chave e remova os espaços.')
+}
 
 export function session(provider?: Provider, key?: string) {
   if (provider) {
     if (key === undefined) credentials.delete(provider)
     else {
-      if (!/^[!-~]{12,4096}$/.test(key)) throw new Error('Confira a chave e remova os espaços.')
+      validate(key)
       credentials.set(provider, key)
     }
   }
-  return { openai: credentials.has('openai'), gemini: credentials.has('gemini'), anthropic: credentials.has('anthropic') }
+  return { openai: credentials.has('openai'), gemini: credentials.has('gemini'), anthropic: credentials.has('anthropic'), groq: credentials.has('groq') }
+}
+
+export async function manageKeys(provider?: Provider, key?: string, remember = false) {
+  let saved: IDBValidKey[]
+  try { saved = await savedProviders() }
+  catch {
+    if (provider && (remember || key === undefined)) throw new Error('Armazenamento de chaves indisponível. Verifique as permissões do site.')
+    saved = []
+  }
+  if (provider) {
+    if (key !== undefined) validate(key)
+    if (remember && key) {
+      await persist(provider, key)
+      session(provider)
+      saved.push(provider)
+    } else {
+      if (saved.includes(provider)) await persist(provider)
+      saved = saved.filter(p => p !== provider)
+      session(provider, key)
+    }
+  }
+  const state = session()
+  for (const p of ['openai', 'gemini', 'anthropic', 'groq'] as const) state[p] ||= saved.includes(p)
+  return state
 }
 
 export async function* direct(input: ChatRequest, signal: AbortSignal): AsyncGenerator<ChatEvent> {
-  const key = credentials.get(input.provider)
+  const key = credentials.get(input.provider) ?? await unlock(input.provider)
   if (!key) throw new Error('Adicione a chave do provedor escolhido.')
   if (!models.some(m => m.provider === input.provider && m.id === input.model)) throw new Error('Selecione outro modelo.')
   const timeout = AbortSignal.timeout(600000)

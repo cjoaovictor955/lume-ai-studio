@@ -97,8 +97,8 @@ export function applyEvent(answer: Answer, e: ChatEvent, elapsed: number): Answe
 
 export const pages = import.meta.env?.MODE === 'pages'
 const headers = { 'Content-Type': 'application/json', 'X-Lume': '1' }
-export async function keys(provider?: Provider, key?: string): Promise<Keys> {
-  if (pages) return (await import('./direct.ts')).session(provider, key)
+export async function keys(provider?: Provider, key?: string, remember = false): Promise<Keys> {
+  if (pages) return (await import('./direct.ts')).manageKeys(provider, key, remember)
   const response = await fetch('/api/keys', {
     headers, method: provider ? key === undefined ? 'DELETE' : 'PUT' : 'GET',
     body: provider && JSON.stringify({ provider, key }),

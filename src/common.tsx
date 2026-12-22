@@ -2,10 +2,11 @@ import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 're
 import { FileText, X } from 'lucide-react'
 import openai from '@lobehub/icons-static-svg/icons/openai.svg'
 import anthropic from '@lobehub/icons-static-svg/icons/claude-color.svg'
+import groq from '@lobehub/icons-static-svg/icons/groq.svg'
 import gemini from '@lobehub/icons-static-svg/icons/gemini-color.svg'
 import type { Attachment, Provider } from '../shared/types.ts'
 
-const icons = { openai, anthropic, gemini }
+const icons = { openai, anthropic, gemini, groq }
 export function Logo({ provider }: { provider: Provider }) {
   return <img className={'provider ' + provider} alt="" src={icons[provider]} />
 }
