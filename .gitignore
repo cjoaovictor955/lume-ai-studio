@@ -10,3 +10,10 @@ coverage/
 .DS_Store
 output/
 .playwright-cli/
+app/.gradle/
+app/build/
+local.properties
+*.p12
+*.jks
+client_secret*.json
+google-services.json

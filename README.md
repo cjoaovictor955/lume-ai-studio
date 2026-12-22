@@ -2,6 +2,10 @@
 
 Estúdio de IA minimalista com OpenAI, Gemini, Claude, Groq, OpenRouter e DeepSeek. Use suas próprias chaves, configure modelos e acompanhe o contexto de cada conversa.
 
+## Aplicativos
+
+[Baixar para Windows e Android](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Guia de instalação, Google Drive e compilação](app/README.md). O acesso à conta é opcional e requer configuração OAuth. A sincronização é exclusiva dos aplicativos instalados.
+
 ## Acessar pelo GitHub Pages
 
 [Abrir o Lume online](https://cjoaovictor955.github.io/lume-ai-studio/). O site é gratuito. Os provedores podem cobrar pelas chamadas. Clique no modelo no topo, pesquise **GPT-5.6 Sol** e use a estrela para torná-lo padrão. Ao abrir uma empresa no seletor, o Lume consulta todas as páginas do catálogo disponível para a chave daquela empresa. A busca inicial usa a lista local. Para pesquisar todos os IDs da conta, entre na empresa e pesquise ali. Sem chave ou se a consulta falhar, aparece a lista local.
