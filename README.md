@@ -27,7 +27,7 @@ Abra [127.0.0.1:4317](http://127.0.0.1:4317). Mantenha o processo ativo enquanto
 
 ## Ferramentas
 
-Clique no botão de controles ao lado do clipe para escolher o raciocínio e ativar busca, código ou imagens conforme o modelo. A mudança vale imediatamente para esta conversa. Use **Avançado** para definir limites e padrões. O nome do modelo usado aparece nos detalhes de cada resposta. O Lume recupera o texto dos eventos finais da OpenAI quando os trechos transmitidos estão incompletos. Se o provedor encerrar sem conteúdo, o rascunho volta ao editor sem reenvio automático.
+Clique no botão de controles ao lado do clipe para escolher o raciocínio e ativar busca, código ou imagens conforme o modelo. A mudança vale imediatamente para esta conversa. O menu abre acima do botão e se fecha com Esc ou um clique fora dele. Use **Mais ajustes** para definir limites e padrões. O nome do modelo usado aparece nos detalhes de cada resposta. O Lume recupera o texto dos eventos finais da OpenAI quando os trechos transmitidos estão incompletos. Se o provedor encerrar sem conteúdo, o rascunho volta ao editor sem reenvio automático.
 
 | Integração | Raciocínio | Pesquisa web | Código hospedado | Gerar imagem |
 | --- | --- | --- | --- | --- |
@@ -44,7 +44,7 @@ O provedor define os modelos e as ferramentas disponíveis para cada conta. Habi
 - **Janela de contexto** mostra a entrada e a saída da última resposta quando a API informa esses números. Ao editar a conversa, o sinal ≈ indica uma estimativa local. Ela considera histórico, prompt e anexos e pode variar bastante, especialmente para imagens e PDFs. O indicador não é um total de gastos.
 - **Anexos** podem ser arrastados, colados ou selecionados no clipe. São aceitos PNG, JPEG, WebP, PDF e texto em UTF-8, incluindo Markdown, CSV e código. Até 16 MiB por seleção. O servidor aceita até 32 MiB por pedido JSON completo, incluindo histórico e anexos em base64. O limite de contexto do modelo e os limites de cada provedor continuam valendo.
 - **Pesquisa** mostra as fontes citadas como links. A integração do Claude permite até cinco buscas por pedido. A pesquisa do Gemini fica desativada por causa dos [requisitos de apresentação de sugestões do Google](https://aistudio.google.com/docs/terms#grounding-with-google-search).
-- **Histórico** permite reabrir ou excluir conversas. A exportação Markdown inclui texto, nomes dos anexos e referências. Baixe as imagens geradas pelo botão junto à imagem.
+- **Histórico** permite reabrir ou excluir conversas. **Exportar conversa** abre uma prévia em TXT ou Markdown. Por padrão, só as perguntas e respostas entram no arquivo. Cada uma pode ser desmarcada. É possível incluir separadamente consultas, fontes, resumos públicos do raciocínio, código executado, saídas, nomes dos anexos e prompt do sistema. A prévia mostra o começo do arquivo e uma estimativa para o total. Revise os dados antes de compartilhar. Links, código e formatação escritos na mensagem continuam no texto. Você pode anexar o TXT em outro chat se couber na janela. Baixe as imagens geradas pelo botão junto à imagem.
 
 ## Privacidade e execução
 
@@ -56,7 +56,15 @@ Cada envio inclui o prompt, as mensagens selecionadas e os anexos correspondente
 
 ### Projetos longos
 
-O chat exibe páginas de 12 interações. Use **Anteriores** para consultar mensagens antigas e o alfinete para fixar uma pergunta, seus anexos e a resposta no contexto. A paginação não controla o envio. O Lume conserva os itens fixados e a última interação e prioriza o começo da conversa, mensagens recentes e correspondências de termos da pergunta. Se necessário, reduz o histórico enviado com base em estimativas de tamanho e na janela do modelo. O aviso de contexto parcial indica quantas interações ficaram de fora. Para reduzir o volume enviado, ative **Contexto compacto**, com meta de 32 mil tokens. Os itens obrigatórios podem ultrapassar essa meta.
+O chat exibe páginas de 12 interações. Use **Anteriores** para consultar mensagens antigas e o alfinete para fixar uma pergunta, seus anexos e a resposta no contexto. A paginação não controla o envio. Clique no contador de tokens e em **Gerenciar contexto** para mudar de estratégia. Por padrão, o Lume pergunta antes de reduzir o histórico. É possível mudar o padrão em Configurações.
+
+A margem de entrada é estimada em 85% da janela ou menos se for preciso reservar mais tokens para a saída. O aplicativo também verifica o volume dos anexos. Se o provedor recusar o tamanho, o Lume preserva o rascunho e reduz a meta para 75% da estimativa recusada nessa conversa e modelo durante a sessão. Não há reenvio automático.
+
+- **Compactar** mira 32 mil tokens. O Lume seleciona pares de mensagens por relevância, prioriza o começo e as últimas interações e inclui pequenos trechos de outros turnos quando há espaço. Essa seleção é local e pode perder detalhes.
+- **Rolagem infinita** mantém os pares mais recentes que cabem em sequência. As interações antigas continuam no histórico local. As duas estratégias preservam os fixados. Se os itens obrigatórios ultrapassarem a janela, reduza o pedido ou desafixe mensagens.
+- **Exportar conversa** permite selecionar os campos sem modificar a conversa. O Lume já exclui o resumo de raciocínio dos envios normais. Retirá-lo de um arquivo não garante que a conversa inteira caiba.
+
+**Reutilizar pesquisas** vem ligado em Configurações. O Lume inclui até cerca de 4.800 caracteres de consultas, títulos e links do mesmo provedor entre as interações selecionadas, priorizando as recentes e fontes citadas, sem repetir endereços. Não baixa as páginas nem executa novas buscas. Desligar a busca na web impede novas pesquisas pelo modelo. Para excluir as referências adicionais dos próximos pedidos, desligue também a reutilização.
 
 Em **Configurações → Executar código**, ajuste a [memória do sandbox da OpenAI](https://developers.openai.com/api/docs/guides/tools-code-interpreter) e o limite conjunto de chamadas das ferramentas. Mais memória pode aumentar os custos. A opção **Reutilizar código e saída** inclui os últimos 6.000 caracteres de código e 3.000 da saída da execução mais recente do mesmo provedor presente no contexto. A opção começa desligada. Ela não recupera variáveis nem arquivos de um contêiner encerrado.
 
