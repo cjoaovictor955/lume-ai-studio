@@ -4,7 +4,7 @@ Estúdio de IA minimalista com OpenAI, Gemini, Claude, Groq, OpenRouter e DeepSe
 
 ## Aplicativos
 
-[Baixar para Windows e Android](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Guia de instalação, Google Drive e compilação](app/README.md). O acesso à conta é opcional e requer configuração OAuth. A sincronização é exclusiva dos aplicativos instalados.
+[Baixar para Windows e Android](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Guia de instalação, Google Drive e compilação](app/README.md). O login Google é opcional e requer OAuth. No Drive, a pasta Lume reúne os chats em Markdown. A partir da versão 1.1, o Android prepara atualizações em redes sem franquia e o Windows avisa quando há uma nova versão. A sincronização é exclusiva dos aplicativos instalados.
 
 ## Acessar pelo GitHub Pages
 
