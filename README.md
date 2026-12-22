@@ -57,6 +57,30 @@ A busca, as edições manuais e a criação de ramos são locais. Cada ramo salv
 
 Em **Ferramentas** e **Configurações**, arraste o seletor de raciocínio ou use as setas do teclado nos modelos compatíveis.
 
+## Criar e editar imagens
+
+Abra **Ferramentas → Criar ou editar imagem**, selecione o modelo e clique em **Usar no chat**. Descreva a cena ou anexe referências em PNG, JPEG ou WebP. Uma resposta pode ser baixada ou usada novamente em **Editar imagem**. O modo dedicado envia apenas o prompt do sistema, o pedido atual e seus anexos. Para incluir uma imagem anterior, anexe-a explicitamente.
+
+- Deixe a proporção e a qualidade em automático ou escolha os controles disponíveis para o modelo. Em modelos compatíveis, escolha **Resolução → Personalizada** e informe a largura e a altura em pixels. O tamanho aceito e o resultado dependem da API. Os ajustes avançados incluem formato, transparência e complexidade conforme a integração. No Gemini, selecione o tamanho em K.
+- Para edição localizada, use **Marcar área** no anexo. Passe o mouse para prever o diâmetro, pinte a região em azul com o mouse ou o dedo e clique em **Aplicar seleção**. Há borracha, desfazer, refazer, inversão, zoom e arraste. Com **Preservar fora da seleção** ligado, o Lume recompõe a imagem no aparelho, no tamanho original e em PNG, inclusive nas regiões transparentes. A resolução solicitada ao modelo pode ser diferente do tamanho desse arquivo final.
+- Use uma única imagem com máscara em [GPT Image](https://developers.openai.com/api/docs/guides/image-generation/), API de edição compatível ou WebUI. [Gemini](https://ai.google.dev/gemini-api/docs/image-generation) e [OpenRouter](https://openrouter.ai/docs/guides/overview/multimodal/image-generation) usam referências inteiras nesta versão. A disponibilidade varia por conta e modelo. É possível digitar outro ID de imagem.
+- O Lume não aplica cota diária de imagens. Há limites de memória, de anexos (16 MB por seleção), de dimensões e do serviço escolhido. Provedores podem cobrar por geração e edição.
+
+## Modelos locais e APIs personalizadas
+
+No seletor de modelos, abra **Modelos locais e APIs → Adicionar modelo**. Inicie o servidor de sua escolha, confira a URL, use **Buscar modelos** ou digite o ID e salve. A chave Bearer é opcional. O Lume funciona como cliente. Ele não instala pesos nem executa um modelo embutido.
+
+| Preset | URL base usual | Função |
+| --- | --- | --- |
+| [Ollama](https://docs.ollama.com/api/openai-compatibility) | `http://127.0.0.1:11434/v1` | Chat, inclusive visão quando disponível |
+| [LM Studio](https://lmstudio.ai/docs/developer/openai-compat) | `http://127.0.0.1:1234/v1` | Chat com descoberta de modelos |
+| [Stable Diffusion WebUI](https://github.com/AUTOMATIC1111/stable-diffusion-webui/wiki/API) | `http://127.0.0.1:7860` | Inicie com `--api`. Geração e edição com checkpoint, semente, passos, intensidade e prompt negativo |
+| API compatível | URL base fornecida pelo serviço, geralmente até `/v1` | Chat via `/chat/completions` com ou sem streaming, ou imagem via `/images/generations` e `/images/edits` com resposta base64 |
+
+A conexão é direta, inclusive na edição local com Node. Permita no servidor apenas as origens que você usa, como `https://cjoaovictor955.github.io` para a edição web, `https://lume.invalid` nos apps e `http://127.0.0.1:5173` em desenvolvimento. Pode ser preciso autorizar acesso à rede local no navegador. HTTP fica restrito ao próprio dispositivo. No telefone, use uma URL HTTPS confiável e autenticada para um servidor no PC. Evite expor servidores sem autenticação à internet.
+
+Conexões pessoais e suas chaves são salvas no cofre do IndexedDB neste perfil e abertas ao iniciar o Lume. A mesma ressalva sobre scripts na origem vale para elas. Confira o endereço antes de buscar modelos ou enviar. Remova pelo ícone de lixeira em **Meus modelos**. Os dados da conexão não acompanham o histórico sincronizado. Configure o modelo em cada aparelho.
+
 ## Ferramentas
 
 Clique no botão de controles ao lado do clipe para escolher o raciocínio e ativar busca, código ou imagens conforme o modelo. A mudança vale imediatamente para esta conversa. O menu abre acima do botão e se fecha com Esc ou um clique fora dele. Use **Mais ajustes** para definir limites e padrões. O nome do modelo usado aparece nos detalhes de cada resposta. O Lume recupera o texto dos eventos finais da OpenAI quando os trechos transmitidos estão incompletos. Se o provedor encerrar sem conteúdo, o rascunho volta ao editor sem reenvio automático.
@@ -64,15 +88,15 @@ Clique no botão de controles ao lado do clipe para escolher o raciocínio e ati
 | Integração | Raciocínio | Pesquisa web | Código hospedado | Gerar imagem |
 | --- | --- | --- | --- | --- |
 | [OpenAI Responses](https://developers.openai.com/api/docs/quickstart) | Sim | Sim | Sim | Sim |
-| [Gemini](https://aistudio.google.com/api-reference/generate-content/stream-generate-content) | Sim | Desativada | Sim | Não |
+| [Gemini](https://aistudio.google.com/api-reference/generate-content/stream-generate-content) | Sim | Desativada | Sim | Modo dedicado |
 | [Claude Messages](https://platform.claude.com/docs/en/models/overview) | Sim | Sim | Sim | Não |
 | [Groq Chat Completions](https://console.groq.com/docs/api-reference) | Sim | Não | Não | Não |
-| [OpenRouter](https://openrouter.ai/docs/api_reference/models) | Conforme o modelo | Não | Não | Não |
+| [OpenRouter](https://openrouter.ai/docs/api_reference/models) | Conforme o modelo | Não | Não | Modo dedicado |
 | [DeepSeek](https://api-docs.deepseek.com/) | Conforme o modelo | Não | Não | Não |
 
 Para usar a Groq, busque **Groq** no seletor e escolha GPT-OSS 20B ou 120B. Insira uma chave da Groq no painel de chaves. Os dois modelos usam a API da Groq e aceitam texto e arquivos de texto. Se o contexto tiver uma imagem ou PDF, o envio é bloqueado antes da chamada. O modo automático usa o padrão do provedor.
 
-Para usar **OpenRouter** ou **DeepSeek**, salve a chave na aba da empresa em **Chaves de API**. Escolha a mesma empresa no seletor e pesquise o nome ou o ID do modelo. As integrações aceitam texto e arquivos de texto. Cada empresa usa sua própria chave, inclusive quando duas oferecem o mesmo modelo. Por exemplo, selecionar GPT-OSS no OpenRouter usa somente a chave do OpenRouter. O Lume não tenta outra empresa quando uma chamada falha.
+Para usar **OpenRouter** ou **DeepSeek**, salve a chave na aba da empresa em **Chaves de API**. Escolha a mesma empresa no seletor e pesquise o nome ou o ID do modelo. No chat, essas integrações aceitam texto e arquivos de texto. Cada empresa usa sua própria chave, inclusive quando duas oferecem o mesmo modelo. Por exemplo, selecionar GPT-OSS no OpenRouter usa somente a chave do OpenRouter. O Lume não tenta outra empresa quando uma chamada falha.
 
 O [catálogo do OpenRouter](https://openrouter.ai/docs/api_reference/models) considera as permissões da chave e as preferências da conta. O serviço encaminha os pedidos para provedores de modelos. Confira preços e privacidade antes de enviar. Na rota [openrouter/free](https://openrouter.ai/openrouter/free), o modelo pode variar. Clique no horário da resposta para ver a rota escolhida e, quando for diferente, o modelo informado pelo serviço. Se o navegador bloquear a conexão de um provedor no Pages, use a edição local.
 
@@ -86,7 +110,7 @@ O provedor define os modelos e as ferramentas disponíveis para cada conta. Habi
 
 ## Privacidade e execução
 
-Na versão local, o servidor Node escuta somente em `127.0.0.1`. Cada chave fica na memória do processo, associada a uma sessão por cookie HttpOnly. A sessão expira após quatro horas sem uso. Para apagar uma chave, use **Chaves de API → Remover chave** ou pare o servidor. Nesta versão local, o aplicativo não grava chaves no armazenamento do navegador nem nos arquivos do projeto.
+Na versão local, o servidor Node escuta somente em `127.0.0.1`. Cada chave fica na memória do processo, associada a uma sessão por cookie HttpOnly. A sessão expira após quatro horas sem uso. Para apagar uma chave, use **Chaves de API → Remover chave** ou pare o servidor. Essa sessão em memória se aplica aos provedores integrados. As conexões pessoais em **Meus modelos** usam o cofre local do navegador, conforme descrito acima.
 
 O histórico normal, incluindo instruções e anexos, fica no IndexedDB do navegador. As preferências e os padrões escolhidos ficam no armazenamento local. Em um computador compartilhado, use **Conversa temporária** e evite salvar instruções sensíveis como padrão. A conversa temporária dispensa o histórico local. As políticas de retenção do provedor ainda se aplicam.
 
