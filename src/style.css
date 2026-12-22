@@ -62,10 +62,11 @@ header { padding: 0 clamp(18px, 2.25vw, 40px); height: 62px; flex-shrink: 0; gap
 .brand { font-weight: 600; font-size: 21px; letter-spacing: -.055em; gap: 9px; margin-right: 2px }
 .brand::after { content: ''; height: 21px; border-right: 1px solid var(--border); margin-left: 13px }
 .provider { width: 21px; height: 21px; flex: none }
-.app:not(.light) :is(.openai,.groq) { filter: invert(1) }
+.app:not(.light) :is(.openai,.groq,.openrouter) { filter: invert(1) }
 .choose { min-width: 0 }
 .model { max-width: 100%; font-size: 14px; font-weight: 500; padding: 0 10px; gap: 10px; height: 40px; letter-spacing: -.022em }
 .model > span { max-width: min(26vw, 260px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.model-provider::after { content: ' · ' }
 .model svg { color: var(--muted) }
 .model[aria-expanded=true] svg { transform: rotate(180deg) }
 .meter > button { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 425; gap: 4px; padding: 0 10px }
@@ -166,6 +167,7 @@ footer button:hover:not(:disabled) { color: var(--accent); background: none }
 .catalog-head { position: sticky; top: -8px; background: var(--sheet); z-index: 1 }
 .brand-option { width: 100%; justify-content: flex-start; padding: 12px; gap: 12px; overflow-wrap: anywhere }
 .brand-option > svg:last-child { margin-left: auto; color: var(--muted) }
+.model-entry { content-visibility: auto; contain-intrinsic-height: auto 44px }
 .model-entry button:first-child { min-width: 0; text-align: left; font-size: 13px }
 .model-entry button span { overflow-wrap: anywhere }
 .model-entry small { flex-shrink: 0 }
@@ -186,7 +188,7 @@ dialog::backdrop { background: #03050a88; backdrop-filter: blur(5px) }
 .dialog-body { padding: 20px 25px 25px }
 .dialog-title { justify-content: space-between; margin: -2px -5px 16px 0 }
 dialog p, .context p { color: var(--soft); font-size: 13px; line-height: 1.6 }
-.provider-tabs { padding: 4px; background: var(--field); border: 1px solid var(--border); border-radius: 14px; margin-bottom: 23px }
+.provider-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 4px; background: var(--field); border: 1px solid var(--border); border-radius: 14px; margin-bottom: 23px }
 .provider-tabs button { flex: 1; padding: 0 5px; font-size: 12px; gap: 6px }
 .field { display: flex; flex-direction: column; font-size: 13px; font-weight: 500; gap: 8px; margin-bottom: 14px }
 dialog input, dialog select, dialog textarea { background: var(--field); border: 1px solid var(--border); padding: 12px; width: 100%; border-radius: 10px; font-size: 14px; font-weight: 420 }
@@ -348,8 +350,9 @@ dialog.revision { width: min(650px, calc(100% - 22px)) }
   .rail, .brand, .meter svg { display: none }
   .expanded .rail, .mobile { display: flex }
   header { height: 60px; padding: 0 10px; gap: 2px }
-  .model { padding: 0 6px; gap: 6px; font-size: 13px; white-space: nowrap }
-  .model-provider { display: none }
+  .model { padding: 0 6px; gap: 6px; font-size: 13px; white-space: nowrap; text-align: left }
+  .model-provider { display: block; font-size: 10px; color: var(--soft); line-height: 1.4 }
+  .model-provider::after { content: none }
   .meter > button { padding: 0 6px; font-size: 11px; white-space: nowrap }
   .anchor.choose, .anchor.meter { position: static }
   .choose .popup, .context { top: 56px; left: 12px; width: min(340px, calc(100vw - 24px)); max-height: calc(100dvh - 76px) }

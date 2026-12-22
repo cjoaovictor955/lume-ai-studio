@@ -2,11 +2,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
 import { rememberModels, effortLabels, getModel, models, providers, withModel, type Model } from '../shared/models.ts'
 import type { Effort, Provider, Settings } from '../shared/types.ts'
-import { download, exportFields, exportParts, plainOptions, type ExportOptions, keys, number, pages, short, type Conversation, type Keys } from './chat.ts'
+import { download, exportFields, exportParts, plainOptions, modelTitle, type ExportOptions, keys, number, pages, short, type Conversation, type Keys } from './chat.ts'
 import { Dialog, IconButton, Logo, Switch } from './common.tsx'
 
 interface Modal { close: () => void }
-const links = {
+const links: Record<Provider,string> = {
+  openrouter: 'https://openrouter.ai/settings/keys',
+  deepseek: 'https://platform.deepseek.com/api_keys',
   groq: 'https://console.groq.com/keys',
   openai: 'https://platform.openai.com/api-keys',
   anthropic: 'https://platform.claude.com/settings/keys',
@@ -35,7 +37,7 @@ export function KeyPanel({ selected, state, update, close }: Modal & {
   }
   return <Dialog heading="Chaves de API" close={close}>
     <div className="provider-tabs">
-      {models.filter((m, i) => models.findIndex(x => x.provider === m.provider) === i).map(({ provider: p }) =>
+      {(Object.keys(brands) as Provider[]).map(p =>
         <button key={p} aria-pressed={p === provider} disabled={busy} onClick={() => {
           setValue(''); setError(''); select(p)
         }}>{p === 'gemini' ? 'Gemini' : providers[p]}{state[p] && <Check size={14}/>}</button>)}
@@ -50,6 +52,7 @@ export function KeyPanel({ selected, state, update, close }: Modal & {
         text={remember ? 'Salva a chave criptografada neste perfil. Use só em dispositivos pessoais.' :
           'A nova chave vale até recarregar a aba e substitui a cópia salva.'}/>}
       <p>{pages ? 'O navegador envia a chave ao provedor. Scripts e extensões com acesso ao site podem usá-la.' : 'A chave fica na memória do servidor local por até 4 horas sem uso.'} A chave é usada ao abrir o catálogo da empresa ou enviar mensagens. O uso pode gerar cobranças.</p>
+      {provider === 'openrouter' && <p>O OpenRouter encaminha o conteúdo ao provedor que executa o modelo. Confira as regras de privacidade e os preços da sua conta.</p>}
       <a className="inline-link" target="_blank" rel="noreferrer" href={links[provider]}>Obter chave em {providers[provider]} <ExternalLink size={14}/></a>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="buttons">
@@ -76,7 +79,9 @@ export function SystemPanel({ settings, apply, close }: Modal & {
   </Dialog>
 }
 
-const brands = { openai: 'OpenAI', anthropic: 'Anthropic', gemini: 'Google', groq: 'Groq' }
+const brands: Record<Provider,string> = {
+  openai:'OpenAI', anthropic:'Anthropic', gemini:'Google', groq:'Groq', openrouter:'OpenRouter', deepseek:'DeepSeek',
+}
 async function discover(provider: Provider, signal: AbortSignal): Promise<Model[]> {
   if (pages) return (await import('./direct.ts')).listModels(provider,signal)
   const response = await fetch('/api/models',{ method:'POST', signal,
@@ -106,7 +111,7 @@ export function ModelList({ current, defaultId, select, setDefault, access }: {
   },[brand,connected,refresh])
   const clean = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '')
   const favorite = getModel(defaultId)
-  const local = favorite.apiId ? [favorite,...models] : models
+  const local = favorite.apiId && !models.some(m => m.id === favorite.id) ? [favorite,...models] : models
   const list = remote ?? local.filter(m => !brand || m.provider === brand)
   const matches = list.filter(m => clean(providers[m.provider] + m.label + (m.apiId ?? m.id)).includes(clean(query)))
   const searching = !!query.trim()
@@ -122,8 +127,8 @@ export function ModelList({ current, defaultId, select, setDefault, access }: {
         placeholder={brand ? 'Buscar em ' + brands[brand] : 'Buscar modelo ou empresa'} value={query} onChange={e => setQuery(e.target.value)}/></label>
     </div>
     {!brand && !searching && <button className="brand-option default-model" disabled={favorite.unavailable}
-      onClick={() => select(favorite)} title={favorite.label}>
-      <Star size={16} fill="currentColor"/><span>{favorite.label}</span><small>Padrão</small>
+      onClick={() => select(favorite)} title={modelTitle(favorite.id)}>
+      <Star size={16} fill="currentColor"/><span>{modelTitle(favorite.id)}</span><small>Padrão</small>
     </button>}
     {!brand && (Object.keys(brands) as Provider[]).filter(p => !searching || clean(providers[p]).includes(clean(query))).map(p =>
       <button className="brand-option" key={p} onClick={() => { choose(p); setQuery('') }}>
@@ -135,10 +140,10 @@ export function ModelList({ current, defaultId, select, setDefault, access }: {
       {!matches.length && <small className="footnote">Nenhum modelo encontrado.</small>}
       {matches.map(m => <div className="row model-entry" key={m.id}>
         <button disabled={m.unavailable} title={m.apiId ?? m.id} aria-pressed={m.id === current.id} onClick={() => select(m)}>
-          {!brand && <Logo provider={m.provider}/>}<span>{m.label.replace(/^Groq · /,'')}</span>
-          <small>{m.unavailable ? 'Fora do chat' : m.estimated ? '≈32k' : short(m.context)}</small>{m.id === current.id && <Check size={15}/>}
+          {!brand && <Logo provider={m.provider}/>}<span>{brand ? m.label.replace(/^(Groq|OpenRouter|DeepSeek) · /,'') : modelTitle(m.id)}</span>
+          <small>{m.unavailable ? 'Fora do chat' : m.estimated ? '≈' + short(m.context) : short(m.context)}</small>{m.id === current.id && <Check size={15}/>}
         </button>
-        {!m.unavailable && <IconButton label={m.id === defaultId ? m.label + ' é o padrão' : 'Definir ' + m.label + ' como padrão'}
+        {!m.unavailable && <IconButton label={m.id === defaultId ? modelTitle(m.id) + ' é o padrão' : 'Definir ' + modelTitle(m.id) + ' como padrão'}
           aria-pressed={m.id === defaultId} onClick={() => setDefault(m)}>
           <Star size={16} fill={m.id === defaultId ? 'currentColor' : 'none'}/>
         </IconButton>}
@@ -151,8 +156,8 @@ export function ModelList({ current, defaultId, select, setDefault, access }: {
 function EffortSlider({ model, value, change }: { model: Model, value: Effort, change: (effort: Effort) => void }) {
   const [drag, setDrag] = useState<number>()
   if (model.efforts.length < 2) return <small className="footnote">Raciocínio automático · sem ajustes para este modelo</small>
-  const current = drag ?? model.efforts.indexOf(value)
   const max = model.efforts.length - 1
+  const current = Math.min(max, Math.max(0,drag ?? model.efforts.indexOf(value)))
   const label = effortLabels[model.efforts[current]]
   return <div className="effort-slider">
     <div className="row"><Brain size={17}/>Raciocínio<output>{label}</output></div>

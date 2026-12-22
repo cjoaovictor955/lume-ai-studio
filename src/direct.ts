@@ -3,13 +3,14 @@ import { catalog } from '../shared/catalog.ts'
 import { resolveModel } from '../shared/models.ts'
 import { openai } from '../server/openai.ts'
 import { gemini } from '../server/gemini.ts'
+import { deepseek, openrouter } from '../server/compatible.ts'
 import { groq } from '../server/groq.ts'
 import { anthropic } from '../server/anthropic.ts'
 import { PublicError } from '../server/transport.ts'
 
 import { persist, savedProviders, unlock } from './vault.ts'
 
-const adapters = { openai, gemini, anthropic, groq }
+const adapters = { openai, gemini, anthropic, groq, openrouter, deepseek }
 const credentials = new Map<Provider, string>()
 
 function validate(key: string) {
@@ -24,7 +25,10 @@ export function session(provider?: Provider, key?: string) {
       credentials.set(provider, key)
     }
   }
-  return { openai: credentials.has('openai'), gemini: credentials.has('gemini'), anthropic: credentials.has('anthropic'), groq: credentials.has('groq') }
+  return {
+    openai: credentials.has('openai'), gemini: credentials.has('gemini'), anthropic: credentials.has('anthropic'),
+    groq: credentials.has('groq'), openrouter: credentials.has('openrouter'), deepseek: credentials.has('deepseek'),
+  }
 }
 
 export async function manageKeys(provider?: Provider, key?: string, remember = false) {
@@ -47,7 +51,7 @@ export async function manageKeys(provider?: Provider, key?: string, remember = f
     }
   }
   const state = session()
-  for (const p of ['openai', 'gemini', 'anthropic', 'groq'] as const) state[p] ||= saved.includes(p)
+  for (const p of Object.keys(adapters) as Provider[]) state[p] ||= saved.includes(p)
   return state
 }
 
@@ -58,10 +62,10 @@ export async function listModels(provider: Provider, signal: AbortSignal) {
 }
 
 export async function* direct(input: ChatRequest, signal: AbortSignal): AsyncGenerator<ChatEvent> {
-  const key = credentials.get(input.provider) ?? await unlock(input.provider)
-  if (!key) throw new Error('Adicione a chave do provedor escolhido.')
   const model = resolveModel(input.model)
   if (!model || model.unavailable || model.provider !== input.provider) throw new Error('Selecione outro modelo.')
+  const key = credentials.get(input.provider) ?? await unlock(input.provider)
+  if (!key) throw new Error('Adicione a chave do provedor escolhido.')
   const timeout = AbortSignal.timeout(600000)
   const requestSignal = AbortSignal.any([signal, timeout])
   try {

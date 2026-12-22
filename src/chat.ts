@@ -1,12 +1,20 @@
 import { speedStats } from './native.ts'
 import type { Attachment, ChatEvent, ChatRequest, Message, Provider, Settings } from '../shared/types.ts'
-import { catalogModel, getModel, rememberModels, resolveModel, withModel } from '../shared/models.ts'
+import { catalogModel, getModel, modelEfforts, models, providers, rememberModels, resolveModel, withModel } from '../shared/models.ts'
+
+export function modelTitle(id: string) {
+  const m = resolveModel(id)
+  if (!m) return id
+  const provider = providers[m.provider]
+  return m.label.startsWith(provider + ' ') ? m.label : provider + ' · ' + m.label
+}
 
 export type Keys = Record<Provider, boolean>
 export type Source = Extract<ChatEvent, { type: 'source' }>
 export interface Answer extends Message {
   role: 'assistant'
   model: string
+  servedModel?: string
   usage?: Extract<ChatEvent, { type: 'usage' }>
   stage?: Extract<ChatEvent, { type: 'status' }>['stage']
   summary: string
@@ -59,19 +67,25 @@ export function title(chat: HistoryEntry) {
   return first?.text.trim().slice(0, 80) || first?.files?.[0]?.name || chat.draftTitle || 'Nova conversa'
 }
 interface StoredSettings extends Settings {
-  limits?: { context?: number, maxOutput: number }
+  limits?: { context?: number, maxOutput: number, efforts?: unknown }
 }
 export function storedSettings(settings: Settings): StoredSettings {
   const m = getModel(settings.model)
-  return m.apiId ? { ...settings, limits:{ context:m.estimated ? undefined : m.context, maxOutput:m.maxOutput } } : settings
+  return m.apiId ? { ...settings, limits:{
+    context:m.estimated ? undefined : m.context, maxOutput:m.maxOutput,
+    efforts:m.provider === 'openrouter' || m.provider === 'deepseek' ? m.efforts : undefined,
+  } } : settings
 }
 export function restoreSettings(value: StoredSettings) {
   const m = resolveModel(value.model)
   const limits = value.limits
   const valid = (n: number) => Number.isSafeInteger(n) && n > 0 && n <= 100_000_000
-  if (m?.apiId && m.estimated && !m.unavailable && limits && valid(limits.maxOutput) &&
+  if (m?.apiId && (m.estimated || models.includes(m)) && !m.unavailable && limits && valid(limits.maxOutput) &&
     (limits.context === undefined || valid(limits.context))) {
-    rememberModels([catalogModel(m.provider,m.apiId,limits.context,limits.maxOutput)])
+    const levels = limits.efforts
+    const efforts = m.provider === 'openrouter' || m.provider === 'deepseek'
+      ? modelEfforts(m.provider,levels,Array.isArray(levels) && levels.includes('none')) : undefined
+    rememberModels([catalogModel(m.provider,m.apiId,limits.context,limits.maxOutput,false,efforts)])
   }
   return withModel(getModel(value.model), value)
 }
@@ -137,6 +151,7 @@ export function applyEvent(answer: Answer, e: ChatEvent, elapsed: number): Answe
   const a = { ...answer, elapsed }
   if (answer.stage === 'reasoning') a.reasoningMs += elapsed - answer.elapsed
   switch (e.type) {
+    case 'model': a.servedModel = e.id; break
     case 'status': a.stage = e.stage; break
     case 'text': a.text += e.delta; a.stage = 'answer'; break
     case 'summary': a.summary += e.delta; break

@@ -2,9 +2,8 @@ import { memo, useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import { Check, ChevronRight, Copy, Download, GitBranch, Globe, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
-import { getModel } from '../shared/models.ts'
 import { Files, data } from './common.tsx'
-import { number, type Answer, type Source, type Turn } from './chat.ts'
+import { modelTitle, number, type Answer, type Source, type Turn } from './chat.ts'
 import { IconButton } from './common.tsx'
 
 const plugins = [gfm]
@@ -44,7 +43,8 @@ function Activity({ a, start }: { a: Answer, start?: number }) {
   return <details className="activity" onToggle={e => setExpanded(e.currentTarget.open)}>
     <summary><ChevronRight size={15}/><span>{info.join(' · ')}</span></summary>
     {expanded && <div>
-      <small>{getModel(a.model).label}</small>
+      <small>{modelTitle(a.model)}</small>
+      {a.servedModel && <p>Modelo informado · {a.servedModel}</p>}
       {!start && <>
         {a.firstTextMs !== undefined && <p>Primeiro texto · {duration(a.firstTextMs)}</p>}
         {a.speed ? <>

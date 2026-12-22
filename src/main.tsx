@@ -9,7 +9,7 @@ import { getModel, providers, withModel } from '../shared/models.ts'
 import type { Message, Settings, Attachment } from '../shared/types.ts'
 import {
   acceptFiles, applyEvent, conversation, estimate, visibleTurns, pageSize, storedSettings,
-  keys, newAnswer, textMeter, number, readDefaults, readFile, reply, short, title,
+  keys, modelTitle, newAnswer, textMeter, number, readDefaults, readFile, reply, short, title,
   type Conversation, type HistoryEntry, type Keys, type Turn,
 } from './chat.ts'
 import { Files, IconButton } from './common.tsx'
@@ -62,7 +62,7 @@ function App({ initial }: { initial: Initial }) {
     } catch { /* The browser may block saved preferences. */ }
     return []
   })
-  const [access, setAccess] = useState<Keys>({ openai: false, anthropic: false, gemini: false, groq: false })
+  const [access, setAccess] = useState<Keys>({ openai: false, anthropic: false, gemini: false, groq: false, openrouter: false, deepseek: false })
   const [partial, setPartial] = useState(initial.state.partial)
   const [draft, setDraft] = useState(initial.state.text)
   const [files, setFiles] = useState<Attachment[]>(initial.state.files)
@@ -471,8 +471,10 @@ function App({ initial }: { initial: Initial }) {
         <IconButton label="Abrir menu" className="mobile menu-btn" onClick={() => setDrawer(true)}><Menu/></IconButton>
         <div className="brand">Lume</div>
         <div data-popup className="anchor choose">
-          <button className="model" aria-label={model.label} disabled={!!live} onClick={() => toggle('models')} aria-expanded={popup === 'models'}>
-            <span>{s.provider === 'groq' && <span className="model-provider">Groq · </span>}{model.label.replace(/^Groq · /, '')}</span><ChevronDown size={16}/>
+          <button className="model" title={modelTitle(s.model)} aria-label={modelTitle(s.model)} disabled={!!live} onClick={() => toggle('models')} aria-expanded={popup === 'models'}>
+            <span>{(s.provider === 'groq' || s.provider === 'openrouter') &&
+              <span className="model-provider">{providers[s.provider]}</span>}{model.label.replace(/^(Groq|OpenRouter) · /,'')}</span>
+            <ChevronDown size={16}/>
           </button>
           {popup === 'models' && <div className="popup"><ModelList access={access} current={model} defaultId={defaults.model}
             select={m => {
