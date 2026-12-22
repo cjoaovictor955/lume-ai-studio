@@ -6,7 +6,7 @@ Estúdio de IA minimalista com OpenAI, Gemini, Claude e Groq. Use suas próprias
 
 [Abrir o Lume online](https://cjoaovictor955.github.io/lume-ai-studio/). O site é gratuito. Os provedores podem cobrar pelas chamadas. Clique no modelo no topo, pesquise **GPT-5.6 Sol** e use a estrela para torná-lo padrão. Ao abrir OpenAI, Anthropic, Google ou Groq, o Lume consulta todas as páginas do catálogo disponível para a chave daquela empresa. A busca inicial usa a lista local. Para pesquisar todos os IDs da conta, entre na empresa e pesquise ali. Sem chave ou se a consulta falhar, aparece a lista local.
 
-Modelos reconhecidos como incompatíveis aparecem com **Fora do chat**. A listagem não garante suporte ao envio de mensagens. Modelos sem perfil predefinido usam ajustes automáticos, sem ferramentas opcionais. Quando os limites não estão disponíveis na sessão, a janela estimada é de 32.768 tokens. Abra a empresa novamente para atualizar.
+Modelos reconhecidos como incompatíveis aparecem com **Fora do chat**. A listagem não garante suporte ao envio de mensagens. Modelos sem perfil predefinido usam ajustes automáticos, sem ferramentas opcionais. O Lume conserva os limites conhecidos ao salvar o modelo padrão e as conversas. Quando os limites não estão disponíveis, a janela estimada é de 32.768 tokens. Abra a empresa novamente para atualizar.
 
 No fim da resposta, clique no horário para ver a duração, o tempo até o primeiro texto, a mediana e o pico de tokens por segundo. O cálculo agrupa o texto recebido em intervalos de um segundo a partir do primeiro bloco, incluindo pausas e o último intervalo incompleto. A aproximação usa 3,5 caracteres por token. O agrupamento da rede pode alterar os resultados. Respostas em um único instante não exibem velocidade. Os totais de uso enviados pelo provedor aparecem separados. Versões editadas mostram a data da edição e os registros antigos conservam apenas os dados disponíveis.
 
@@ -29,9 +29,21 @@ Abra [127.0.0.1:4317](http://127.0.0.1:4317). Mantenha o processo ativo enquanto
 3. Abra **Prompt do sistema** para definir as instruções da conversa. O editor não impõe limite de caracteres. Em **Configurações**, você pode salvar instruções, ferramentas e parâmetros como padrão neste navegador.
 4. Envie com Enter e quebre a linha com Shift+Enter. Se desativar o envio com Enter, use Ctrl+Enter. Para buscar conversas, use Ctrl+K.
 
+## Continuar de onde parou
+
+A barra lateral mostra até 40 conversas recentes e identifica rascunhos. No celular, toque no menu para abrir a lista. No computador, você pode recolher a barra e o Lume lembra a preferência. A estrela do seletor deixa o modelo padrão no topo e vale para novas conversas. Ao reabrir um chat, ele mantém o próprio modelo.
+
+Cada aba lembra a conversa selecionada. Uma nova aba usa a última seleção. O rascunho, os anexos e os ajustes ficam no IndexedDB deste navegador. O aviso **Rascunho salvo neste navegador** indica que a gravação terminou. Se duas abas editarem a mesma conversa, use **Salvar cópia** para preservar as duas versões. Ao atualizar de uma versão anterior, pode ser preciso fechar as abas antigas do Lume para liberar a migração do histórico.
+
+Se um envio for interrompido, o Lume recupera a pergunta sem fazer uma nova chamada. Durante a geração, salva trechos do texto recebido com intervalo mínimo de 1,5 segundo. Os últimos trechos podem se perder. Uma **Resposta parcial** fica fora do contexto e da exportação até você decidir como usar o texto. Você pode descartá-la ou trazê-la para o rascunho.
+
+Conversas, rascunhos e anexos são dados locais sem criptografia adicional. Não há sincronização entre dispositivos. A conversa temporária fica fora do salvamento e da busca. Limpar os dados do site apaga o histórico. Exporte o que quiser conservar antes disso.
+
 ## Histórico, versões e comparação
 
 - Use **Ctrl + K** (ou **⌘ + K**) para pesquisar títulos e o texto das perguntas e respostas. A busca ignora acentos e maiúsculas e abre a mensagem encontrada, inclusive nas páginas antigas. Dentro de uma pasta, a busca inclui as subpastas. Use **…** para mover ou renomear uma conversa.
+- A busca local usa **Rust e Tantivy** no navegador. O índice em memória começa a ser montado ao abrir o histórico e é liberado ao fechar. Digite, por exemplo, `revis relator` para encontrar “revisão do relatório”. Cada termo precisa aparecer no mesmo título ou mensagem. Termos exatos recebem peso adicional. Em conversas sem envio, a busca cobre o título do rascunho. O conteúdo de anexos e os registros de ferramentas ficam fora do índice.
+- A busca básica por texto fica disponível durante a preparação, caso o WebAssembly falhe ou para consultas só com símbolos, com mais de 64 termos ou com algum termo de 256 bytes ou mais. A busca no histórico não chama APIs de IA.
 - A estrela marca cada pergunta ou resposta separadamente. Use **Favoritos** para filtrá-las. O alfinete continua reservando espaço no contexto do modelo.
 - Clique no lápis para editar. O reenvio e a geração de outra resposta criam uma versão com o histórico anterior à pergunta. Marque **Enviar sem as mensagens anteriores** para começar só com a nova pergunta e seus anexos. O modelo e o prompt do sistema continuam valendo.
 - Na resposta, edite o texto manualmente ou selecione um trecho e peça uma alteração. Revise a proposta, aplique o trecho e salve a versão. **Enviar como pergunta** usa o texto da resposta como uma nova pergunta sem histórico. As mensagens posteriores permanecem no original.
@@ -91,6 +103,7 @@ A edição local em `dist` depende do Node. A edição estática em `docs` usa o
 - `npm run dev` inicia o site e a API em [127.0.0.1:5173](http://127.0.0.1:5173).
 - `npm run check` verifica TypeScript. `npm test` executa os testes em Node com respostas simuladas e servidor HTTP local, sem chaves reais.
 - `src/` contém a interface React e a persistência local. `shared/models.ts` reúne modelos, limites e recursos. `server/` valida as solicitações e adapta os eventos de cada provedor ao fluxo NDJSON. `tests/` verifica esses contratos.
+- [Módulos nativos](native/README.md) reúne a busca com Tantivy e a ordenação de contexto em Rust, além do cálculo de mediana e pico em C++. Os artefatos WebAssembly já estão versionados. Consulte também os [avisos das dependências da busca](native/THIRD_PARTY.txt).
 - Depois de atualizar o código, execute `npm ci` e `npm run build` de novo.
 
 ## Licença
