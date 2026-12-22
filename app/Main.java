@@ -1,0 +1,182 @@
+package studio.lume.app;
+
+import android.app.Activity;
+import android.content.*;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.*;
+import android.util.Base64;
+import android.view.*;
+import android.webkit.*;
+import android.widget.*;
+import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+import com.google.android.gms.auth.api.identity.Identity;
+import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.common.api.Scope;
+import org.json.JSONObject;
+import java.io.*;
+import java.util.*;
+
+public final class Main extends Activity {
+    static { System.loadLibrary("lume"); }
+    private static native byte[] asset(String path);
+    private static final String HOME = "https://lume.invalid/index.html";
+    private WebView view;
+    private ValueCallback<Uri[]> chooser;
+    private byte[] saving;
+
+    private static String type(String path) {
+        if (path.endsWith(".html")) return "text/html";
+        if (path.endsWith(".css")) return "text/css";
+        if (path.endsWith(".js")) return "text/javascript";
+        if (path.endsWith(".wasm")) return "application/wasm";
+        if (path.endsWith(".woff2")) return "font/woff2";
+        if (path.endsWith(".svg")) return "image/svg+xml";
+        return "text/plain";
+    }
+    private void notice(String message) { Toast.makeText(this,message,Toast.LENGTH_LONG).show(); }
+    private void external(Uri uri) {
+        if (uri == null || !("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))) return;
+        try { startActivity(new Intent(Intent.ACTION_VIEW,uri).addCategory(Intent.CATEGORY_BROWSABLE)); }
+        catch (ActivityNotFoundException e) { notice("Nenhum navegador disponível."); }
+    }
+
+    private void finishLogin(String token) {
+        if (!isDestroyed() && HOME.equals(view.getUrl()))
+            view.evaluateJavascript("window.dispatchEvent(new CustomEvent('lume-google',{detail:"+JSONObject.quote(token==null?"":token)+"}))",null);
+    }
+    private void authorize(boolean interactive) {
+        AuthorizationRequest request=AuthorizationRequest.builder()
+            .setRequestedScopes(Collections.singletonList(new Scope("https://www.googleapis.com/auth/drive.appdata"))).build();
+        Identity.getAuthorizationClient(this).authorize(request)
+            .addOnSuccessListener(this,result->{
+                if(!result.hasResolution()) finishLogin(result.getAccessToken());
+                else if(interactive && result.getPendingIntent()!=null) {
+                    try { startIntentSenderForResult(result.getPendingIntent().getIntentSender(),3,null,0,0,0); }
+                    catch(IntentSender.SendIntentException e) { finishLogin(null); }
+                } else finishLogin(null);
+            }).addOnFailureListener(this,error->finishLogin(null));
+    }
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        view = new WebView(this);
+        view.setBackgroundColor(0xff0b0b0d);
+        setContentView(view);
+        if (Build.VERSION.SDK_INT >= 35) view.setOnApplyWindowInsetsListener((v, insets) -> {
+            Insets edges = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            v.setPadding(edges.left,edges.top,edges.right,edges.bottom);
+            return WindowInsets.CONSUMED;
+        });
+        WebSettings prefs = view.getSettings();
+        prefs.setAllowFileAccess(false);
+        prefs.setAllowContentAccess(false);
+        prefs.setDomStorageEnabled(true);
+        prefs.setJavaScriptEnabled(true);
+        prefs.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        prefs.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        view.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest request) {
+                Uri u=request.getUrl();
+                if (!"lume.invalid".equals(u.getHost())) return null;
+                String path=u.getEncodedPath();
+                String key=path==null || path.isEmpty()?"":path.substring(1);
+                byte[] data=asset(key);
+                return new WebResourceResponse(type(key), "UTF-8", data==null?404:200, data==null?"Not Found":"OK",
+                    Collections.singletonMap("Cache-Control","no-store"),new ByteArrayInputStream(data==null?new byte[0]:data));
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r) {
+                if (HOME.equals(r.getUrl().toString())) return false;
+                if(r.isForMainFrame() && r.hasGesture()) external(r.getUrl());
+                return true;
+            }
+        });
+        view.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> callback,FileChooserParams params) {
+                if (chooser!=null) chooser.onReceiveValue(null);
+                chooser=callback;
+                Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
+                try { startActivityForResult(picker,1); }
+                catch(ActivityNotFoundException e) { chooser=null; callback.onReceiveValue(null); }
+                return true;
+            }
+            @Override public boolean onJsPrompt(WebView v,String url,String message,String data,JsPromptResult response) {
+                if (HOME.equals(url) && HOME.equals(v.getUrl()) && "lume-google".equals(message)) {
+                    response.confirm("started");
+                    v.post(()->authorize("login".equals(data)));
+                    return true;
+                }
+                if (!HOME.equals(url) || !"lume-save".equals(message)) return false;
+                if (saving!=null || data==null || data.length()>32*1024*1024) {
+                    response.confirm("error"); return true;
+                }
+                int split=data.indexOf(',');
+                String ext=split>0 && split<8 ? data.substring(0,split) : "";
+                String mime;
+                switch(ext) {
+                    case "txt": mime="text/plain"; break;
+                    case "md": mime="text/markdown"; break;
+                    case "png": mime="image/png"; break;
+                    case "jpg": case "jpeg": mime="image/jpeg"; break;
+                    case "webp": mime="image/webp"; break;
+                    default: response.confirm("error"); return true;
+                }
+                try {
+                    saving=Base64.decode(data.substring(split+1),Base64.DEFAULT);
+                    Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType(mime).putExtra(Intent.EXTRA_TITLE,"Lume-"+System.currentTimeMillis()+"."+ext);
+                    startActivityForResult(save,2);
+                    response.confirm("ok");
+                } catch (IllegalArgumentException|ActivityNotFoundException e) {
+                    saving=null; response.confirm("error");
+                }
+                return true;
+            }
+        });
+        view.loadUrl(HOME);
+    }
+    @Override protected void onActivityResult(int code,int status,Intent data) {
+        super.onActivityResult(code,status,data);
+        if(code==3) {
+            try {
+                finishLogin(status==RESULT_OK && data!=null ?
+                    Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(data).getAccessToken() : null);
+            } catch(ApiException e) { finishLogin(null); }
+            return;
+        }
+        if(code==1 && chooser!=null) {
+            List<Uri> files=new ArrayList<>();
+            if(status==RESULT_OK && data!=null) {
+                ClipData values=data.getClipData();
+                if (values!=null) for(int i=0;i<values.getItemCount();i++) files.add(values.getItemAt(i).getUri());
+                else files.add(data.getData());
+            }
+            files.removeIf(uri -> uri==null || !"content".equals(uri.getScheme()));
+            chooser.onReceiveValue(files.isEmpty()?null:files.toArray(new Uri[0]));
+            chooser=null;
+        }
+        if(code==2 && saving!=null) {
+            byte[] bytes=saving;
+            saving=null;
+            Uri target=data==null?null:data.getData();
+            if(status!=RESULT_OK || target==null || !"content".equals(target.getScheme())) return;
+            new Thread(()->{
+                try (OutputStream output=getContentResolver().openOutputStream(target,"wt")) {
+                    if(output==null) throw new IOException();
+                    output.write(bytes);
+                } catch(IOException|SecurityException e) { runOnUiThread(()->notice("Falha ao gravar o arquivo.")); }
+            }).start();
+        }
+    }
+    @Override public void onBackPressed() {
+        view.evaluateJavascript("(function(){const d=document.querySelector('dialog[open]');if(d){d.dispatchEvent(new Event('cancel'));return true}const p=document.querySelector('.shade,.popup');if(p){if(p.classList.contains('shade'))p.click();else document.body.dispatchEvent(new Event('pointerdown',{bubbles:true}));return true}return false})()", result -> {
+            if(!"true".equals(result)) moveTaskToBack(true);
+        });
+    }
+    @Override protected void onDestroy() {
+        if (chooser!=null) chooser.onReceiveValue(null);
+        ((ViewGroup)view.getParent()).removeView(view);
+        view.destroy();
+        super.onDestroy();
+    }
+}
