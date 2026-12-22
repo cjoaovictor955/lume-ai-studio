@@ -89,8 +89,10 @@ export function applyEvent(answer: Answer, e: ChatEvent, elapsed: number): Answe
   return a
 }
 
+export const pages = import.meta.env?.MODE === 'pages'
 const headers = { 'Content-Type': 'application/json', 'X-Lume': '1' }
 export async function keys(provider?: Provider, key?: string): Promise<Keys> {
+  if (pages) return (await import('./direct.ts')).session(provider, key)
   const response = await fetch('/api/keys', {
     headers, method: provider ? key === undefined ? 'DELETE' : 'PUT' : 'GET',
     body: provider && JSON.stringify({ provider, key }),
@@ -101,6 +103,10 @@ export async function keys(provider?: Provider, key?: string): Promise<Keys> {
 }
 
 export async function* reply(request: ChatRequest, signal: AbortSignal): AsyncGenerator<ChatEvent> {
+  if (pages) {
+    yield* (await import('./direct.ts')).direct(request, signal)
+    return
+  }
   const response = await fetch('/api/chat', { method: 'POST', headers, body: JSON.stringify(request), signal })
   if (!response.ok) throw new Error((await response.json()).message)
   if (!response.body) throw new Error('O navegador não recebeu a resposta.')

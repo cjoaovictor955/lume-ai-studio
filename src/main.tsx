@@ -9,7 +9,7 @@ import { effortLabels, getModel, providers, withModel } from '../shared/models.t
 import type { Message, Settings, Attachment } from '../shared/types.ts'
 import {
   acceptFiles, applyEvent, contextCount, conversation, download, estimate, forApi, historyDB,
-  keys, newAnswer, number, readDefaults, readFile, reply, short, title,
+  keys, newAnswer, number, pages, readDefaults, readFile, reply, short, title,
   type Conversation, type Keys, type Turn,
 } from './chat.ts'
 import { Files, IconButton, Logo } from './common.tsx'
@@ -145,7 +145,7 @@ function App() {
       save({ ...chat, updated: Date.now(), turns: [...turns, { prompt, answer }], usageValid: true })
     } catch (e) {
       if (!retry) { setDraft(prompt.text); setFiles(prompt.files ?? []) }
-      const msg = e instanceof TypeError ? 'Conexão interrompida. Verifique o servidor local.' : (e as Error).message
+      const msg = e instanceof TypeError ? 'Conexão interrompida. Verifique sua rede.' : (e as Error).message
       if (abort.signal.aborted) setNotice('Resposta cancelada.')
       else {
         setError(msg)
@@ -162,7 +162,7 @@ function App() {
     }
   }
   useEffect(() => {
-    void keys().then(setAccess).catch(() => setError('Não foi possível acessar o servidor local.'))
+    void keys().then(setAccess).catch(() => setError('Não foi possível verificar as chaves. Recarregue a página.'))
     void historyDB.list().then(chats => setList(chats.sort((a, b) => b.updated - a.updated)))
       .catch(() => setError('Histórico indisponível neste navegador.'))
   }, [])
@@ -239,7 +239,7 @@ function App() {
     <main>
       <header>
         <IconButton label="Abrir menu" className="mobile menu-btn" onClick={() => setSide(true)}><Menu/></IconButton>
-        <div className="brand"><img src="/lume.svg" alt=""/>Lume</div>
+        <div className="brand"><img src={pages ? './lume.svg' : '/lume.svg'} alt=""/>Lume</div>
         <div data-popup className="anchor choose">
           <button className="model" disabled={!!live} onClick={() => toggle('models')} aria-expanded={popup === 'models'}>
             <Logo provider={s.provider}/><span>{model.label}</span><ChevronDown size={16}/>

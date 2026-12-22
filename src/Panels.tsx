@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Check, ExternalLink, KeyRound, MessageSquare, Search, Trash2, Star } from 'lucide-react'
 import { effortLabels, getModel, models, providers, withModel, type Model } from '../shared/models.ts'
 import type { Effort, Provider, Settings } from '../shared/types.ts'
-import { keys, number, short, title, type Conversation, type Keys } from './chat.ts'
+import { keys, number, pages, short, title, type Conversation, type Keys } from './chat.ts'
 import { Dialog, IconButton, Logo, Switch } from './common.tsx'
 
 interface Modal { close: () => void }
@@ -44,12 +44,12 @@ export function KeyPanel({ selected, state, update, close }: Modal & {
           placeholder={state[provider] ? 'Chave salva nesta sessão' : 'Cole sua chave aqui'}
           value={value} onChange={e => setValue(e.target.value)}/>
       </label>
-      <p>A chave fica na memória do servidor local por até 4 horas sem uso. A validação acontece no primeiro envio. O provedor pode cobrar pelo uso.</p>
+      <p>{pages ? 'A chave fica na memória desta aba até recarregar. O navegador envia a chave diretamente ao provedor. Extensões e scripts com acesso à página podem lê-la. Prefira uma chave restrita e de baixo limite.' : 'A chave fica na memória do servidor local por até 4 horas sem uso.'} A validação acontece no primeiro envio. O provedor pode cobrar pelo uso.</p>
       <a className="inline-link" target="_blank" rel="noreferrer" href={links[provider]}>Obter chave em {providers[provider]} <ExternalLink size={14}/></a>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="buttons">
         {state[provider] && <button type="button" className="danger" disabled={busy} onClick={() => void change(true)}>Remover chave</button>}
-        <button className="primary" disabled={!value.trim() || busy}><KeyRound size={16}/> Salvar chave</button>
+        <button className="primary" disabled={!value.trim() || busy}><KeyRound size={16}/> {pages ? 'Usar nesta aba' : 'Salvar chave'}</button>
       </div>
     </form>
   </Dialog>
@@ -74,9 +74,14 @@ export function SystemPanel({ settings, apply, close }: Modal & {
 export function ModelList({ current, defaultId, select, setDefault }: {
   current: Model, defaultId: string, select: (v: Model) => void, setDefault: (v: Model) => void
 }) {
+  const [query, setQuery] = useState('')
+  const clean = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const matches = models.filter(m => clean(providers[m.provider] + m.label).includes(clean(query)))
   return <div className="model-list">
-    <h3>Selecionar modelo</h3>
-    {models.map(m => <div className="row" key={m.id}>
+    <label className="searchbox"><Search size={16}/><input type="search" aria-label="Buscar modelo"
+      placeholder={'Buscar entre ' + models.length + ' modelos'} value={query} onChange={e => setQuery(e.target.value)}/></label>
+    {!matches.length && <small className="footnote">Nenhum modelo encontrado.</small>}
+    {matches.map(m => <div className="row" key={m.id}>
       <button aria-pressed={m.id === current.id} onClick={() => select(m)}>
         <Logo provider={m.provider}/>{m.label}
         <small>{short(m.context)}</small>{m.id === current.id && <Check size={16}/>}

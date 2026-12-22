@@ -115,6 +115,8 @@ footer button:hover:not(:disabled) { color: var(--accent); background: none }
 .popup { position: absolute; top: calc(100% + 10px); z-index: 4; padding: 8px; font-size: 14px; min-width: 204px; max-height: min(490px, 68dvh); overflow: auto }
 .popup h3 { margin: 9px 11px }
 .model-list { width: 296px }
+.model-list .searchbox { position: sticky; top: -8px; z-index: 1; padding: 12px; margin: 0 0 4px; background: var(--sheet); border-bottom: 1px solid var(--border) }
+.model-list input { min-width: 0; flex: 1 }
 .model-list .row > :first-child { flex: 1; justify-content: flex-start; min-height: 41px }
 .model-list small { margin-left: auto }
 .model-list .footnote { margin: 9px 10px }
