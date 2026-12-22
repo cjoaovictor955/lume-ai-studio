@@ -9,7 +9,7 @@ const dist = new URL('../dist/', import.meta.url)
 const api = createApi()
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript',
-  '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png',
+  '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png',
 }
 const server = createServer({ requestTimeout: 45_000, headersTimeout: 12_000 }, async (req, res) => {
   if (!['127.0.0.1:' + port, 'localhost:' + port].includes(req.headers.host ?? '')) {
@@ -21,7 +21,7 @@ const server = createServer({ requestTimeout: 45_000, headersTimeout: 12_000 }, 
   res.setHeader('X-Frame-Options', 'DENY')
   if (req.url?.startsWith('/api/')) return api(req, res)
   if (vite) return vite.middlewares(req, res)
-  res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
   const name = req.url?.split('?')[0] ?? ''
   if (!/^\/(?:index\.html|lume\.svg|assets\/[\w.-]+)?$/.test(name) || req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(404).end()
