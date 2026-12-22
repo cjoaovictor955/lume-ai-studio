@@ -85,7 +85,8 @@ export const anthropic: Adapter = async function* (request, key, signal) {
       content: [...(files ?? []).map(blockForFile), ...(text ? [{ type: 'text', text }] : [])],
     })),
   }
-  const headers = { 'x-api-key': key, 'anthropic-version': '2026-10-21' }
+  const headers = { 'x-api-key': key, 'anthropic-version': '2026-10-21',
+    ...(typeof window !== 'undefined' && { 'anthropic-dangerous-direct-browser-access': 'true' }) }
   const pending = new Map<number, ToolCall>()
   const commands = new Map<string, string>()
   const sources = new Map<string, Source>()
