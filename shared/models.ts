@@ -76,7 +76,8 @@ export function withModel(model: Model, initial?: Settings): Settings {
   return {
     model: model.id, provider: model.provider, effort,
     system: initial?.system ?? '',
-    ...(initial?.compact && { compact: true }),
+    ...(initial?.compact ? { compact: true } : initial?.rolling ? { rolling: true } : {}),
+    ...(initial?.recallWeb === false && { recallWeb: false }),
     ...(initial?.reuseCode && { reuseCode: true }),
     ...(model.provider === 'openai' && initial?.memory && { memory: initial.memory }),
     ...(model.provider === 'openai' && initial?.toolLimit !== undefined && { toolLimit: initial.toolLimit }),

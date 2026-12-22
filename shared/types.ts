@@ -14,6 +14,8 @@ export interface Settings {
   memory?: '1g' | '4g' | '16g' | '64g'
   toolLimit?: number
   compact?: boolean
+  rolling?: boolean
+  recallWeb?: boolean
   reuseCode?: boolean
 }
 
