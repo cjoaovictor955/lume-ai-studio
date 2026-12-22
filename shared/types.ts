@@ -1,8 +1,25 @@
 export type Provider = 'openai' | 'gemini' | 'anthropic' | 'groq' | 'openrouter' | 'deepseek'
+export type Engine = Provider | 'studio'
+export type ImageOptions = {
+  ratio: 'auto' | '1:1' | '3:2' | '2:3' | '16:9' | '9:16'
+  quality: 'auto' | 'low' | 'medium' | 'high'
+  resolution?: '1K' | '2K' | '4K'
+  complexity?: 'low' | 'medium' | 'high'
+  seed?: number
+  steps?: number
+  strength?: number
+  negative?: string
+  width?: number
+  height?: number
+  format?: 'png' | 'jpeg' | 'webp'
+  transparent?: boolean
+  preserve?: boolean
+}
 export type Effort = 'auto' | 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 export interface Settings {
-  provider: Provider
+  provider: Engine
+  picture?: ImageOptions
   model: string
   system: string
   effort: Effort
@@ -20,6 +37,7 @@ export interface Settings {
 }
 
 export interface Attachment {
+  mask?: string // PNG with transparent pixels where the user painted
   name: string
   mime: 'image/png' | 'image/jpeg' | 'image/webp' | 'application/pdf' | 'text/plain'
   data: string // Raw base64 for binary files, decoded UTF-8 for text/plain

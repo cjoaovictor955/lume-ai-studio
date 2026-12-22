@@ -1,4 +1,4 @@
-import type { Effort, Provider, Settings } from './types.ts'
+import type { Effort, Provider, Settings, Engine, ImageOptions } from './types.ts'
 
 export interface Model {
   apiId?: string
@@ -6,7 +6,8 @@ export interface Model {
   estimated?: boolean
   id: string
   label: string
-  provider: Provider
+  provider: Engine
+  picture?: boolean
   context: number
   maxOutput: number
   efforts: Effort[]
@@ -25,6 +26,27 @@ export const providers = {
   deepseek: 'DeepSeek',
 } as const satisfies Record<Provider, string>
 
+export const engines = {...providers,studio:'Meus modelos'}
+export const imageDefaults: ImageOptions = { ratio:'auto', quality:'auto' }
+export function pictureModel(provider:'openai'|'gemini'|'openrouter',apiId:string,label=apiId):Model {
+  return { id:'@paint:'+provider+':'+apiId, provider, label, apiId, picture:true, image:true,
+    estimated:true, context:32768, maxOutput:8192, efforts:['auto'], web:false, code:false, temperature:false }
+}
+export const imageModels = [
+  pictureModel('openai','gpt-image-2.5-sunburst','GPT Image 2.5 Sunburst'),
+  pictureModel('openai','gpt-image-2.5-flare','GPT Image 2.5 Flare'),
+  pictureModel('openai','gpt-image-1.5','GPT Image 1.5'),
+  pictureModel('gemini','gemini-3.1-flash-image','Nano Banana 2'),
+  pictureModel('gemini','gemini-3.1-flash-lite-image','Nano Banana 2 Lite'),
+  pictureModel('gemini','gemini-3-pro-image','Nano Banana Pro'),
+  pictureModel('openrouter','google/gemini-3.1-flash-image','Gemini Flash Image'),
+  pictureModel('openrouter','openai/gpt-image-2','GPT Image 2'),
+]
+export function studioModel(id:string,label:string,context?:number):Model {
+  const picture=id.startsWith('@studio:img-')
+  return {id,label,provider:'studio',picture,image:picture,web:false,code:false,temperature:false,
+    efforts:['auto'],context:context ?? 32768,estimated:!context,maxOutput:context ?? 8192}
+}
 const levels: Effort[] = ['auto', 'low', 'medium', 'high', 'xhigh']
 const base: Omit<Model, 'id' | 'label' | 'provider'> = {
   context: 1_050_000, maxOutput: 128_000, efforts: levels, web: true,
@@ -106,6 +128,9 @@ export function modelEfforts(provider: 'openrouter' | 'deepseek', supported: unk
 // Namespace discovered IDs so that two providers can expose the same model.
 const known = new Map<string, Model>()
 export function catalogModel(provider: Provider, apiId: string, context?: number, output?: number, other = false, efforts?: Effort[]): Model {
+  if (!other && isModelId(apiId) && ((provider==='openai' && /^gpt-image-/i.test(apiId)) ||
+    (provider==='gemini' && /^gemini-.*-image(?:-|$)/i.test(apiId))))
+    return imageModels.find(m=>m.provider===provider && m.apiId===apiId) ?? pictureModel(provider,apiId)
   const preset = models.find(m => m.provider === provider && (m.apiId ?? m.id) === apiId)
   if (preset && !preset.apiId) return other ? { ...preset, unavailable: true } : preset
   const id = '@' + provider + ':' + apiId
@@ -116,13 +141,20 @@ export function catalogModel(provider: Provider, apiId: string, context?: number
     efforts: efforts ?? preset?.efforts ?? ['auto'],
     web: false, code: false, image: false, temperature: provider === 'deepseek', unavailable }
 }
+export function registerStudio(model:Model) {
+  if(model.provider==='studio') known.set(model.id,model)
+}
+export function forgetStudio(id:string) { if(id.startsWith('@studio:')) known.delete(id) }
 export function rememberModels(list: Model[]) {
   for (const model of list) if (model.apiId) known.set(model.id, model)
 }
 export function resolveModel(id: unknown): Model | undefined {
   if (typeof id !== 'string') return
-  const preset = known.get(id) ?? models.find(m => m.id === id)
+  const preset = known.get(id) ?? models.find(m => m.id === id) ?? imageModels.find(m=>m.id===id)
   if (preset) return preset
+  if(/^@studio:(img|chat)-[a-f0-9-]{36}$/.test(id)) return {...studioModel(id,'Modelo deste dispositivo'),unavailable:true}
+  const image=/^@paint:(openai|gemini|openrouter):(.+)$/.exec(id)
+  if(image && isModelId(image[2])) return pictureModel(image[1] as 'openai'|'gemini'|'openrouter',image[2])
   const match = /^@([a-z]+):(.+)$/.exec(id)
   if (match && Object.hasOwn(providers, match[1]) && isModelId(match[2])) return catalogModel(match[1] as Provider, match[2])
 }
@@ -141,7 +173,8 @@ export function withModel(model: Model, initial?: Settings): Settings {
     ...(model.provider === 'openai' && initial?.memory && { memory: initial.memory }),
     ...(model.provider === 'openai' && initial?.toolLimit !== undefined && { toolLimit: initial.toolLimit }),
     code: model.code && !!initial?.code,
-    image: model.image && !!initial?.image,
+    image: !!model.picture || (model.image && !!initial?.image && !initial.picture),
+    ...(model.picture && {picture:initial?.model===model.id && initial.picture ? initial.picture : imageDefaults}),
     web: model.web && !!initial?.web,
     maxTokens: initial?.maxTokens && Math.min(initial.maxTokens, model.maxOutput),
     temperature: model.temperature && effort === 'none' ? initial?.temperature : undefined,
