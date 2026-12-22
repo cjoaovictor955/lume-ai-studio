@@ -2,7 +2,7 @@ import { lazy, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffe
 import { prepare, previewContext } from './context.ts'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
+  Cloud, CircleUserRound, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
   PanelLeft, Paperclip, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X,
 } from 'lucide-react'
 import { getModel, providers, withModel } from '../shared/models.ts'
@@ -18,6 +18,9 @@ import { Library, Tree } from './Library.tsx'
 import { Reference, Revision } from './Revision.tsx'
 import { editAnswer, fork, type Folder, type Location } from './versions.ts'
 import type { Action } from './Transcript.tsx'
+import { AccountPanel } from './Account.tsx'
+import { sync, type Account } from './sync.ts'
+import { unlock } from './vault.ts'
 import { Wave } from './Wave.tsx'
 import '@fontsource-variable/inter'
 import { WorkspaceConflict, empty, openWorkspace, pointTo, summarize, type Recent, type Snapshot, type Workspace } from './workspace.ts'
@@ -25,7 +28,8 @@ import './style.css'
 import './resume.css'
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
-type Panel = 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
+const nativeApp = location.origin === 'https://lume.invalid'
+type Panel = 'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
 type Live = { turn: Turn, start: number, tokens: number, omitted: number }
 
@@ -34,7 +38,7 @@ function preference(key: string) {
   catch { return null }
 }
 const narrow = matchMedia('(max-width: 539px)')
-type Initial = { state: Snapshot, db?: Workspace, recent: Recent[], defaults: Settings }
+type Initial = { account?:Account, state: Snapshot, db?: Workspace, recent: Recent[], defaults: Settings }
 
 function App({ initial }: { initial: Initial }) {
   const [light, setLight] = useState(() => preference('theme') === 'light')
@@ -42,6 +46,13 @@ function App({ initial }: { initial: Initial }) {
   const [defaults, setDefaults] = useState(initial.defaults)
   const [chat, setChat] = useState(initial.state.chat)
   const db = initial.db
+  const account = initial.account
+  const folderKey = 'folders.1' + (db?.suffix ?? '')
+  const [syncState,setSyncState] = useState('Aguardando sincronização.')
+  const [syncing,setSyncing] = useState(false)
+  const running = useRef(false)
+  const queued = useRef(false)
+  const [syncTick,tick] = useState(0)
   const [recent, setRecent] = useState(initial.recent)
   const [onlyStars, setOnlyStars] = useState(false)
   const [moving, setMoving] = useState(false)
@@ -57,7 +68,7 @@ function App({ initial }: { initial: Initial }) {
   const [jump, setJump] = useState<Location>()
   const [folders, setFolders] = useState<Folder[]>(() => {
     try {
-      const value = JSON.parse(preference('folders.1') ?? '[]')
+      const value = JSON.parse(preference(folderKey) ?? '[]')
       if (Array.isArray(value) && value.every(f => typeof f?.name === 'string' && typeof f.id === 'string')) return value
     } catch { /* The browser may block saved preferences. */ }
     return []
@@ -131,7 +142,7 @@ function App({ initial }: { initial: Initial }) {
   // A live prompt remains recoverable until its answer commits in the same transaction.
   const sending = live?.turn.prompt
   useLayoutEffect(() => {
-    if (db) try { pointTo(chat) } catch { setNotice('Não foi possível lembrar a conversa ativa.') }
+    if (db) try { pointTo(chat,db.suffix) } catch { setNotice('Não foi possível lembrar a conversa ativa.') }
   },[chat.id])
   useLayoutEffect(() => {
     const previous = last.current
@@ -151,6 +162,7 @@ function App({ initial }: { initial: Initial }) {
     })
     setWriting(true)
     void db.save(current,failed ? undefined : related).then(() => {
+      if (chat.turns.length && chat !== previous.chat && account) tick(n=>n+1)
       if (revision.current === id) { setWriting(false); setFailed(false); setConflict(false) }
     }).catch(error => {
       if (revision.current === id) {
@@ -168,6 +180,7 @@ function App({ initial }: { initial: Initial }) {
     if (value.id === chat.id) setChat({...chat,...patch})
     else if (db) {
       void db.organize(value).then(() => {
+        if (account) tick(n=>n+1)
         setRecent(old => old.map(c => c.id === value.id ? {...c,label:title(value)} : c))
       }).catch(() => { setError('Não foi possível organizar a conversa.'); close() })
     }
@@ -284,6 +297,7 @@ function App({ initial }: { initial: Initial }) {
     setMoving(true)
     try {
       await db.remove(c.id)
+      if (account) tick(n=>n+1)
       setList(old => old.filter(v => v.id !== c.id))
       setRecent(old => old.filter(v => v.id !== c.id))
       if (c.id === reference?.id) compare(undefined)
@@ -424,6 +438,66 @@ function App({ initial }: { initial: Initial }) {
     return () => observer.disconnect()
   }, [blank, chat.id, page])
 
+  async function refresh() {
+    if (!db || !account || failed || chat.temporary) return
+    if (running.current || (panel && panel !== 'account') || live || reading || moving || writing) {
+      queued.current = true
+      return
+    }
+    queued.current = false
+    running.current = true
+    setSyncing(true)
+    const atStart = revision.current
+    try {
+      const result = await sync(db,account)
+      const fresh = await db.recent()
+      if (atStart === revision.current) {
+        setRecent(fresh)
+        if (result.changes.has(chat.id)) {
+          const value = result.changes.get(chat.id)
+          if (!value) switchChat(empty(conversation(defaults)))
+          else {
+            // Refresh the local revision before the next edit.
+            setMoving(true)
+            const state = await db.read(chat.id)
+            if (state && atStart === revision.current) {
+              last.current = {...state,pending:false}
+              setChat(state.chat); setDraft(state.text); setFiles(state.files); setPartial(state.partial)
+              setJump(undefined); setPage(0)
+            }
+            setMoving(false)
+          }
+        }
+      } else tick(n=>n+1)
+      setSyncState('Sincronizado às ' + new Date().toLocaleTimeString('pt-BR') +
+        (result.copies ? ' · Outra versão preservada' : ''))
+    } catch(error) {
+      setMoving(false)
+      setSyncState(error instanceof Error && error.constructor===Error ? error.message : 'Não foi possível sincronizar. Tente de novo.')
+    } finally { running.current=false; setSyncing(false) }
+  }
+  const refreshRef = useRef(refresh)
+  useLayoutEffect(()=>{refreshRef.current=refresh})
+  useEffect(()=>{
+    if (queued.current && !syncing && !live && !reading && !writing && !moving && !failed && !chat.temporary && !panel) {
+      queued.current = false
+      tick(n=>n+1)
+    }
+  },[syncing,live,reading,writing,moving,failed,chat.temporary,panel])
+  useEffect(()=>{
+    if (!account) return
+    const update=()=>{ if (!document.hidden) void refreshRef.current() }
+    const timer=setTimeout(update,syncTick?4000:150)
+    // Avoid polling on mobile. Refresh when the app returns to the foreground or saves.
+    window.addEventListener('online',update)
+    document.addEventListener('visibilitychange',update)
+    return ()=>{
+      clearTimeout(timer)
+      window.removeEventListener('online',update)
+      document.removeEventListener('visibilitychange',update)
+    }
+  },[account,syncTick])
+
   const blocked = !!live || reading || moving
   const newChat = () => void visit(conversation(defaults),undefined,false,true)
   const activeTools = s.web || s.code || s.image || !['auto', 'none'].includes(s.effort)
@@ -462,6 +536,8 @@ function App({ initial }: { initial: Initial }) {
           {recent.length > 40 && <button onClick={() => open('history')} disabled={blocked}>Ver todas</button>}
         </>}
       </div>
+      {nativeApp && <IconButton label="Conta e histórico" disabled={blocked || writing || chat.temporary || failed}
+        onClick={()=>open('account')}>{account?<Cloud/>:<CircleUserRound/>}<span>{account?'Minha conta':'Conectar conta'}</span></IconButton>}
       <IconButton label="Chaves de API" className={access[s.provider] ? 'connected' : ''} disabled={!!live} onClick={() => open('keys')}><KeyRound/><span>Chaves de API</span></IconButton>
       <IconButton label={light ? 'Tema escuro' : 'Tema claro'} onClick={theme}>{light ? <Moon/> : <Sun/>}<span>{light ? 'Tema escuro' : 'Tema claro'}</span></IconButton>
       <IconButton label="Configurações" disabled={!!live} onClick={() => open('settings')}><Settings2/><span>Configurações</span></IconButton>
@@ -598,13 +674,14 @@ function App({ initial }: { initial: Initial }) {
     {panel === 'limit' && <ContextPanel chat={chat} reason={reason} tokens={preview.tokens}
       budget={preview.budget} apply={value => { configure(value); setError('') }} onExport={() => open('export')} close={close}/>}
     {panel === 'export' && <ExportPanel chat={chat} close={close}/>}
+    {panel === 'account' && db && <AccountPanel db={db} account={account} close={close} refresh={()=>void refresh()} syncing={syncing} status={syncState}/>}
     {panel === 'keys' && <KeyPanel selected={s.provider} state={access} update={a => { setAccess(a); setError('') }} close={close}/>}
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
     {panel === 'settings' && <SettingsPanel access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
       enter={enter} setEnter={v => { setEnter(v); remember('enter', String(v)) }} apply={configure} close={close}/>}
     {panel === 'history' && <Library initialFavorites={onlyStars} active={chat} list={list} select={visit} remove={remove} update={organize}
       compare={showReference} close={close} folders={folders} changeFolders={value => {
-        if (!remember('folders.1', JSON.stringify(value))) return false
+        if (!remember(folderKey, JSON.stringify(value))) return false
         setFolders(value); return true
       }}/>}
     {panel === 'tree' && <Tree active={chat} list={chat.temporary ? temporary : list} select={visit}
@@ -618,7 +695,13 @@ function App({ initial }: { initial: Initial }) {
 
 const root = createRoot(document.getElementById('root')!)
 const defaults = readDefaults()
-openWorkspace(() => {
-  root.render(<div className="restore-warning" role="alert">O histórico está aberto numa versão antiga. Feche as outras abas do Lume para continuar.</div>)
-}).then(db => db.start(defaults)).then(initial => root.render(<App initial={{ ...initial,defaults }}/>))
-  .catch(() => root.render(<App initial={{ state:empty(conversation(defaults)),recent:[],defaults }}/>))
+async function start() {
+  const saved = nativeApp ? await unlock('history-sync') : undefined
+  const account:Account|undefined = saved && JSON.parse(saved)
+  const db = await openWorkspace(() => {
+    root.render(<div className="restore-warning" role="alert">O histórico está aberto numa versão antiga. Feche as outras abas do Lume para continuar.</div>)
+  },account ? '.'+account.id : '')
+  const initial = await db.start(defaults)
+  root.render(<App initial={{...initial,defaults,account}}/>)
+}
+void start().catch(() => root.render(<App initial={{state:empty(conversation(defaults)),recent:[],defaults}}/>))

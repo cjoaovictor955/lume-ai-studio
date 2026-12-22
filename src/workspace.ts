@@ -10,21 +10,21 @@ export function summarize({chat,text,files,pending,partial}: Snapshot): Recent |
     text.slice(0,80).trim() || files[0]?.name || 'Rascunho', branch:!!chat.branch, draft:!!(text || files.length || partial), pending }
 }
 const pointer = 'lume.active.1'
-export function activeId() {
-  try { return sessionStorage.getItem(pointer) ?? localStorage.getItem(pointer) }
+export function activeId(suffix = '') {
+  try { return sessionStorage.getItem(pointer+suffix) ?? localStorage.getItem(pointer+suffix) }
   catch { return null }
 }
-export function pointTo(chat: Conversation) {
+export function pointTo(chat: Conversation, suffix = '') {
   // Each tab remembers its own chat. A new tab uses the last selection.
   const id = chat.temporary ? '' : chat.id
-  sessionStorage.setItem(pointer,id)
-  localStorage.setItem(pointer,id)
+  sessionStorage.setItem(pointer+suffix,id)
+  localStorage.setItem(pointer+suffix,id)
 }
 
 const stores = ['chats','recent','drafts']
-export function openWorkspace(blocked: () => void) {
+export function openWorkspace(blocked: () => void, suffix = '') {
   return new Promise<Workspace>((resolve,reject) => {
-    const request = indexedDB.open('lume-local',2)
+    const request = indexedDB.open('lume-local'+suffix,2)
     request.onblocked = blocked
     request.onupgradeneeded = event => {
       const db = request.result
@@ -46,7 +46,7 @@ export function openWorkspace(blocked: () => void) {
     request.onsuccess = () => {
       const db = request.result
       db.onversionchange = () => db.close()
-      resolve(new Workspace(db))
+      resolve(new Workspace(db,suffix))
     }
     request.onerror = () => reject(request.error)
   })
@@ -71,7 +71,49 @@ export class WorkspaceConflict extends Error {}
 export class Workspace {
   private versions = new Map<string,string>()
   private db: IDBDatabase
-  constructor(db: IDBDatabase) { this.db = db }
+  readonly suffix: string
+  constructor(db: IDBDatabase, suffix = '') { this.db = db; this.suffix = suffix }
+  // A consistent, credential-free snapshot. Unsent drafts never leave this device.
+  cloudSnapshot() {
+    return transaction(this.db,stores,'readonly',tx => {
+      const chats = tx.objectStore('chats').getAll()
+      const recent = tx.objectStore('recent').getAll()
+      const base = tx.objectStore('drafts').get(['sync','base'])
+      return () => ({
+        chats:(chats.result as Conversation[]).filter(c=>!c.temporary && c.turns.length),
+        recent:recent.result as (Recent & {version?:string})[],
+        base:(base.result ?? {}) as Record<string,string>
+      })
+    })
+  }
+  applyCloud(before: Awaited<ReturnType<Workspace['cloudSnapshot']>>, changes: Map<string,Conversation|undefined>, base: Record<string,string>) {
+    return transaction(this.db,stores,'readwrite',tx => {
+      const recent = tx.objectStore('recent')
+      const chats = tx.objectStore('chats')
+      const drafts = tx.objectStore('drafts')
+      const previous = new Map(before.recent.map(row=>[row.id,row]))
+      const check = drafts.get(['sync','base'])
+      check.onsuccess = () => {
+        if (JSON.stringify(check.result ?? {}) !== JSON.stringify(before.base)) tx.abort()
+      }
+      for (const [id,chat] of changes) {
+        const request = recent.get(id)
+        request.onsuccess = () => {
+          const old = previous.get(id)
+          if (!!old !== !!request.result || old?.version !== request.result?.version) { tx.abort(); return }
+          if (chat) {
+            chats.put(chat)
+            recent.put({...summarize(empty(chat)),draft:!!old?.draft,pending:!!old?.pending,version:crypto.randomUUID()})
+          } else if (!old?.draft) {
+            recent.delete(id)
+            chats.delete(id)
+          }
+        }
+      }
+      drafts.put(base,['sync','base'])
+      return () => undefined
+    })
+  }
   recent() {
     return transaction(this.db,['recent'],'readonly', tx => {
       const request = tx.objectStore('recent').getAll()
@@ -127,7 +169,7 @@ export class Workspace {
   }
   async start(defaults: Settings) {
     const recent = await this.recent()
-    const id = activeId() ?? recent[0]?.id
+    const id = activeId(this.suffix) ?? recent[0]?.id
     const state = id ? await this.read(id) : undefined
     return { state:state ?? empty(conversation(defaults)), recent, db:this }
   }
