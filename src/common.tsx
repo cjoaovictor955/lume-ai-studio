@@ -1,0 +1,60 @@
+import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { FileText, X } from 'lucide-react'
+import openai from '@lobehub/icons-static-svg/icons/openai.svg'
+import anthropic from '@lobehub/icons-static-svg/icons/claude-color.svg'
+import gemini from '@lobehub/icons-static-svg/icons/gemini-color.svg'
+import type { Attachment, Provider } from '../shared/types.ts'
+
+const icons = { openai, anthropic, gemini }
+export function Logo({ provider }: { provider: Provider }) {
+  return <img className={'provider ' + provider} alt="" src={icons[provider]} />
+}
+
+export function IconButton({ label, className = '', ...props }:
+  ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+  return <button type="button" className={'icon ' + className} aria-label={label} title={label} {...props}/>
+}
+
+export function Dialog({ heading, close, children, className = '' }: {
+  heading: string, close: () => void, children: ReactNode, className?: string
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    dialog.querySelector<HTMLElement>('[data-focus]')?.focus()
+    return () => dialog.close()
+  }, [])
+  return <dialog ref={ref} className={className} aria-labelledby="dialog-title" onCancel={close}
+    onClick={event => { if (event.target === ref.current) close() }}>
+    <div className="dialog-body">
+      <div className="row dialog-title"><h2 id="dialog-title">{heading}</h2>
+        <IconButton label="Fechar" onClick={close}><X /></IconButton></div>
+      {children}
+    </div>
+  </dialog>
+}
+
+export function Switch({ title, text, on, change, disabled }: {
+  title: string, text?: string, on: boolean, change: (value: boolean) => void, disabled?: boolean
+}) {
+  return <button type="button" className="switch-row row" role="switch" aria-checked={on}
+    disabled={disabled} onClick={() => change(!on)}>
+    <span>{title}{text && <small>{text}</small>}</span><span className="switch" />
+  </button>
+}
+
+export function data(file: Attachment) {
+  return 'data:' + file.mime + ';base64,' + file.data
+}
+
+export function Files({ files, remove }: { files?: Attachment[], remove?: (i: number) => void }) {
+  if (!files?.length) return null
+  return <div className="files">
+    {files.map((f, i) => <div className="attachment" key={i}>
+      {f.mime.startsWith('image/') ? <img src={data(f)} alt="" /> : <FileText size={18}/>}
+      <span title={f.name}>{f.name}</span>
+      {remove && <IconButton label={'Remover ' + f.name} onClick={() => remove(i)}><X size={14}/></IconButton>}
+    </div>)}
+  </div>
+}

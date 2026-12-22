@@ -1,0 +1,167 @@
+import { useState } from 'react'
+import { Check, ExternalLink, KeyRound, MessageSquare, Search, Trash2, Star } from 'lucide-react'
+import { effortLabels, getModel, models, providers, withModel, type Model } from '../shared/models.ts'
+import type { Effort, Provider, Settings } from '../shared/types.ts'
+import { keys, number, short, title, type Conversation, type Keys } from './chat.ts'
+import { Dialog, IconButton, Logo, Switch } from './common.tsx'
+
+interface Modal { close: () => void }
+const links = {
+  openai: 'https://platform.openai.com/api-keys',
+  anthropic: 'https://platform.claude.com/settings/keys',
+  gemini: 'https://aistudio.google.com/apikey',
+}
+
+export function KeyPanel({ selected, state, update, close }: Modal & {
+  selected: Provider, state: Keys, update: (state: Keys) => void
+}) {
+  const [provider, select] = useState(selected)
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function change(remove = false) {
+    if (busy) return
+    setBusy(true)
+    try {
+      update(await keys(provider, remove ? undefined : value.trim()))
+      setValue('')
+      setError('')
+      if (!remove) close()
+    } catch (e) {
+      setError(e instanceof TypeError ? 'O servidor local não respondeu.' : (e as Error).message)
+    } finally { setBusy(false) }
+  }
+  return <Dialog heading="Chaves de API" close={close}>
+    <div className="provider-tabs">
+      {models.filter((m, i) => models.findIndex(x => x.provider === m.provider) === i).map(({ provider: p }) =>
+        <button key={p} aria-pressed={p === provider} disabled={busy} onClick={() => {
+          setValue(''); setError(''); select(p)
+        }}><Logo provider={p}/>{p === 'gemini' ? 'Gemini' : providers[p]}{state[p] && <Check size={14}/>}</button>)}
+    </div>
+    <form onSubmit={e => { e.preventDefault(); void change() }}>
+      <label className="field">{state[provider] ? 'Substituir chave' : 'Chave da API'} · {providers[provider]}
+        <input data-focus autoComplete="off" spellCheck={false} type="password" required
+          placeholder={state[provider] ? 'Chave salva nesta sessão' : 'Cole sua chave aqui'}
+          value={value} onChange={e => setValue(e.target.value)}/>
+      </label>
+      <p>A chave fica na memória do servidor local por até 4 horas sem uso. A validação acontece no primeiro envio. O provedor pode cobrar pelo uso.</p>
+      <a className="inline-link" target="_blank" rel="noreferrer" href={links[provider]}>Obter chave em {providers[provider]} <ExternalLink size={14}/></a>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="buttons">
+        {state[provider] && <button type="button" className="danger" disabled={busy} onClick={() => void change(true)}>Remover chave</button>}
+        <button className="primary" disabled={!value.trim() || busy}><KeyRound size={16}/> Salvar chave</button>
+      </div>
+    </form>
+  </Dialog>
+}
+
+export function SystemPanel({ settings, apply, close }: Modal & {
+  settings: Settings, apply: (value: Settings) => void
+}) {
+  const [text, setText] = useState(settings.system)
+  return <Dialog heading="Prompt do sistema" className="system" close={close}>
+    <p>Defina como o modelo deve responder nesta conversa. O editor não limita caracteres. O texto ocupa espaço na janela de contexto.</p>
+    <textarea data-focus aria-label="Instruções do sistema" placeholder="Ex.: Responda em português, explique as decisões e inclua exemplos práticos."
+      value={text} onChange={e => setText(e.target.value)}/>
+    <div className="buttons">
+      <small>{number(text.length)} caracteres</small>
+      <button type="button" className="plain" onClick={() => setText('')}>Limpar</button>
+      <button className="primary" onClick={() => { apply({ ...settings, system: text }); close() }}>Aplicar</button>
+    </div>
+  </Dialog>
+}
+
+export function ModelList({ current, defaultId, select, setDefault }: {
+  current: Model, defaultId: string, select: (v: Model) => void, setDefault: (v: Model) => void
+}) {
+  return <div className="model-list">
+    <h3>Selecionar modelo</h3>
+    {models.map(m => <div className="row" key={m.id}>
+      <button aria-pressed={m.id === current.id} onClick={() => select(m)}>
+        <Logo provider={m.provider}/>{m.label}
+        <small>{short(m.context)}</small>{m.id === current.id && <Check size={16}/>}
+      </button>
+      <IconButton label={m.id === defaultId ? m.label + ' é o padrão' : 'Definir ' + m.label + ' como padrão'}
+        aria-pressed={m.id === defaultId} onClick={() => setDefault(m)}>
+        <Star size={16} fill={m.id === defaultId ? 'currentColor' : 'none'}/>
+      </IconButton>
+    </div>)}
+    <small className="footnote">A estrela define o modelo das novas conversas.</small>
+  </div>
+}
+
+export function SettingsPanel({ value, apply, save, close, defaults, openKeys, enter, setEnter }: Modal & {
+  value: Settings, defaults: Settings, apply: (v: Settings) => void, save: (value: Settings) => boolean,
+  openKeys: () => void, enter: boolean, setEnter: (v: boolean) => void
+}) {
+  const [s, set] = useState(value)
+  const [keep, setKeep] = useState(false)
+  const [fail, setFail] = useState(false)
+  const [shortcut, setShortcut] = useState(enter)
+  const model = getModel(s.model)
+  const change = (patch: Partial<Settings>) => set(withModel(model, { ...s, ...patch }))
+  return <Dialog heading="Configurações" close={close} className="settings">
+    <form onSubmit={e => {
+      e.preventDefault()
+      if (s.provider !== value.provider && !window.confirm('As próximas mensagens e o contexto desta conversa irão para ' + providers[s.provider] + '. Continuar?')) return
+      if (keep && !save(s)) { setFail(true); return }
+      apply(s); setEnter(shortcut); close()
+    }}>
+      <label className="field">Modelo da conversa
+        <select value={s.model} onChange={e => set(withModel(getModel(e.target.value), s))}>
+          {models.map(m => <option key={m.id} value={m.id}>{m.label}{defaults.model === m.id ? ' · Padrão' : ''}</option>)}
+        </select>
+      </label>
+      <div className="two-fields">
+        <label className="field">Raciocínio
+          <select value={s.effort} onChange={e => change({ effort: e.target.value as Effort })}>
+            {model.efforts.map(v => <option value={v} key={v}>{effortLabels[v]}</option>)}
+          </select>
+        </label>
+        <label className="field">Tokens de saída
+          <input type="number" min={16} max={model.maxOutput} placeholder={s.provider === 'anthropic' ? '16384' : 'Automático'}
+            value={s.maxTokens ?? ''} onChange={e => change({ maxTokens: e.target.value ? Number(e.target.value) : undefined })}/>
+        </label>
+      </div>
+      {model.temperature && s.effort === 'none' && <label className="field">Temperatura (0 a 2)
+        <input type="number" min="0" max="2" step="0.1" placeholder="Automático" value={s.temperature ?? ''}
+          onChange={e => change({ temperature: e.target.value ? Number(e.target.value) : undefined })}/>
+      </label>}
+      <h3>Ferramentas</h3>
+      <Switch title="Pesquisar na web" text={model.web ? 'O modelo pode consultar fontes externas.' : 'Indisponível nesta integração.'}
+        on={s.web} change={web => change({ web })} disabled={!model.web}/>
+      <Switch title="Executar código" text="O código roda no ambiente do provedor." on={s.code} change={code => change({ code })} disabled={!model.code}/>
+      <Switch title="Gerar imagens" text={model.image ? 'Permite criar ou editar imagens no chat.' : 'Selecione um modelo da OpenAI para gerar imagens.'}
+        on={s.image} change={image => change({ image })} disabled={!model.image}/>
+      <h3>Preferências</h3>
+      <Switch title="Enviar com Enter" text={shortcut ? 'Shift + Enter insere uma nova linha.' : 'Use Ctrl + Enter para enviar.'}
+        on={shortcut} change={setShortcut}/>
+      <Switch title="Usar como padrão em novos chats" text="Salva modelo, ferramentas, parâmetros e prompt do sistema neste navegador."
+        on={keep} change={setKeep}/>
+      {fail && <p role="alert" className="error">Sem espaço para salvar o padrão. Desmarque a opção para aplicar só nesta conversa.</p>}
+      <div className="buttons">
+        <button type="button" className="plain" onClick={openKeys}><KeyRound size={16}/> Chaves de API</button>
+        <button className="primary">Aplicar</button>
+      </div>
+    </form>
+  </Dialog>
+}
+
+export function HistoryPanel({ list, select, remove, close }: Modal & {
+  list: Conversation[], select: (chat: Conversation) => void, remove: (chat: Conversation) => void
+}) {
+  const [q, query] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const filtered = list.filter(chat => chat.turns.some(t => (t.prompt.text + ' ' + t.answer.text).toLowerCase().includes(q.toLowerCase())))
+  return <Dialog heading="Histórico" close={close} className="history">
+    <label className="searchbox"><Search size={18}/><input type="search" placeholder="Buscar nas conversas" data-focus aria-label="Buscar" value={q} onChange={e => query(e.target.value)}/></label>
+    {!filtered.length && <p>{q ? 'Nenhuma conversa encontrada.' : 'As conversas salvas neste navegador aparecerão aqui.'}</p>}
+    {filtered.map(chat => <div className="row history-item" key={chat.id}>
+      <button className="go" onClick={() => select(chat)}><MessageSquare size={17}/><span>{title(chat)}
+        <small>{getModel(chat.settings.model).label} · {new Date(chat.updated).toLocaleDateString('pt-BR')}</small></span>
+      </button>
+      {confirm === chat.id ? <button className="danger" onClick={() => remove(chat)}>Confirmar exclusão</button> :
+        <IconButton label="Excluir conversa" onClick={() => setConfirm(chat.id)}><Trash2 size={16}/></IconButton>}
+    </div>)}
+  </Dialog>
+}

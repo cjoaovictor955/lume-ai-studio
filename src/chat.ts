@@ -1,0 +1,181 @@
+import type { Attachment, ChatEvent, ChatRequest, Message, Provider, Settings } from '../shared/types.ts'
+import { getModel, withModel } from '../shared/models.ts'
+
+export type Keys = Record<Provider, boolean>
+export type Source = Extract<ChatEvent, { type: 'source' }>
+export interface Answer extends Message {
+  role: 'assistant'
+  model: string
+  usage?: Extract<ChatEvent, { type: 'usage' }>
+  stage?: Extract<ChatEvent, { type: 'status' }>['stage']
+  summary: string
+  queries: string[]
+  sources: Source[]
+  scripts: Extract<ChatEvent, { type: 'code' }>[]
+  warnings: string[]
+  elapsed: number
+  reasoningMs: number
+}
+export interface Turn {
+  prompt: Message
+  answer: Answer
+}
+export interface Conversation {
+  id: string
+  updated: number
+  settings: Settings
+  turns: Turn[]
+  usageValid?: boolean
+  temporary: boolean
+}
+export function conversation(settings: Settings, temporary = false): Conversation {
+  return { id: crypto.randomUUID(), updated: Date.now(), settings, turns: [], temporary }
+}
+export function title(chat: Conversation) {
+  const first = chat.turns[0]?.prompt
+  return first?.text.trim().slice(0, 80) || first?.files?.[0]?.name || 'Nova conversa'
+}
+export function readDefaults(): Settings {
+  try {
+    const value: Settings | null = JSON.parse(localStorage.getItem('lume.defaults.1') ?? 'null')
+    if (value && typeof value.system === 'string') return withModel(getModel(value.model), value)
+  } catch { /* Storage may be disabled. Use the built-in defaults. */ }
+  return withModel(getModel())
+}
+
+export function forApi(turns: Turn[]): Message[] {
+  return turns.flatMap(({ prompt, answer }): Message[] =>
+    [{ role: 'user', text: prompt.text, files: prompt.files }, { role: 'assistant', text: answer.text, files: answer.files }])
+}
+
+export const number = (n: number) => n.toLocaleString('pt-BR')
+export const short = (n: number) => n >= 1e6 ? number(Number((n / 1e6).toFixed(2))) + 'M' :
+  n >= 1000 ? number(Number((n / 1000).toFixed(1))) + 'k' : String(n)
+
+// Deliberately an estimate until a provider returns usage. Reasoning is not
+// included in future messages and previous tool calls are never replayed.
+export function estimate(text: string, files: Attachment[] = []) {
+  const chars = text.length + files.reduce((n, f) => n + (f.mime === 'text/plain' ? f.data.length : 0), 0)
+  return Math.ceil(chars / 3.5) + files.reduce((n, f) =>
+    n + (f.mime === 'application/pdf' ? Math.max(1000, Math.ceil(f.data.length / 140)) :
+      f.mime.startsWith('image/') ? 1024 : 0), 0)
+}
+
+export function contextCount(chat: Conversation) {
+  return estimate(chat.settings.system) + forApi(chat.turns).reduce((n, m) => n + estimate(m.text, m.files) + 4, 0)
+}
+
+export function newAnswer(model: string): Answer {
+  return { role: 'assistant', model, text: '', summary: '', sources: [], queries: [],
+    scripts: [], warnings: [], elapsed: 0, reasoningMs: 0 }
+}
+
+export function applyEvent(answer: Answer, e: ChatEvent, elapsed: number): Answer {
+  const a = { ...answer, elapsed }
+  if (answer.stage === 'reasoning') a.reasoningMs += elapsed - answer.elapsed
+  switch (e.type) {
+    case 'status': a.stage = e.stage; break
+    case 'text': a.text += e.delta; a.stage = 'answer'; break
+    case 'summary': a.summary += e.delta; break
+    case 'search': a.queries = [...a.queries, e.query]; break
+    case 'source': a.sources = [...a.sources, e]; break
+    case 'code': a.scripts = [...a.scripts, e]; break
+    case 'image': a.files = [...(a.files ?? []), e.file]; break
+    case 'usage': a.usage = e; break
+    case 'warning': a.warnings = [...a.warnings, e.message]; break
+    case 'error': throw new Error(e.message)
+    case 'done': a.stage = undefined; break
+  }
+  return a
+}
+
+const headers = { 'Content-Type': 'application/json', 'X-Lume': '1' }
+export async function keys(provider?: Provider, key?: string): Promise<Keys> {
+  const response = await fetch('/api/keys', {
+    headers, method: provider ? key === undefined ? 'DELETE' : 'PUT' : 'GET',
+    body: provider && JSON.stringify({ provider, key }),
+  })
+  const result = await response.json()
+  if (!response.ok) throw new Error(result.message)
+  return result
+}
+
+export async function* reply(request: ChatRequest, signal: AbortSignal): AsyncGenerator<ChatEvent> {
+  const response = await fetch('/api/chat', { method: 'POST', headers, body: JSON.stringify(request), signal })
+  if (!response.ok) throw new Error((await response.json()).message)
+  if (!response.body) throw new Error('O navegador não recebeu a resposta.')
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let pending = ''
+  try {
+    for (;;) {
+      const part = await reader.read()
+      if (part.done) throw new Error('A resposta foi interrompida. Tente novamente.')
+      const lines = (pending + part.value).split('\n')
+      pending = lines.pop() ?? ''
+      for (const line of lines) {
+        if (!line) continue
+        const event: ChatEvent = JSON.parse(line)
+        yield event
+        if (event.type === 'done') return
+      }
+    }
+  } finally {
+    await reader.cancel()
+  }
+}
+
+let database: Promise<IDBDatabase> | undefined
+async function transaction<T>(access: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>) {
+  database ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open('lume-local', 1)
+    request.onupgradeneeded = () => request.result.createObjectStore('chats', { keyPath: 'id' })
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
+  })
+  const db = await database
+  return new Promise<T>((resolve, reject) => {
+    const tx = db.transaction('chats', access)
+    const op = operation(tx.objectStore('chats'))
+    tx.oncomplete = () => resolve(op.result)
+    tx.onabort = () => reject(tx.error)
+  })
+}
+
+export const historyDB = {
+  list: () => transaction<Conversation[]>('readonly', store => store.getAll()),
+  save: (chat: Conversation) => transaction('readwrite', store => store.put(chat)),
+  remove: (id: string) => transaction('readwrite', store => store.delete(id)),
+}
+
+export const acceptFiles = 'image/png,image/jpeg,image/webp,application/pdf,text/plain,.txt,.md,.csv,.tsv,.json,.js,.ts,.jsx,.tsx,.html,.css,.sql,.py,.xml,.yaml,.yml,.log,.toml,.java,.cpp,.c,.rs,.go,.lua,.luau'
+export async function readFile(file: File): Promise<Attachment> {
+  if (!file.size) throw new Error('O arquivo ' + file.name + ' está vazio.')
+  const name = file.name
+  const mime = file.type
+  if (mime === 'image/png' || mime === 'image/webp' || mime === 'image/jpeg' || mime === 'application/pdf') {
+    const data = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result).split(',')[1])
+      reader.onerror = () => reject(new Error('Falha ao ler ' + name))
+      reader.readAsDataURL(file)
+    })
+    return { name, data, mime }
+  }
+  if (mime.startsWith('text/') || acceptFiles.split(',').some(ext => ext.startsWith('.') && name.toLowerCase().endsWith(ext))) {
+    return { name, data: new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()), mime: 'text/plain' }
+  }
+  throw new Error('Use PNG, JPEG, WebP, PDF ou um arquivo de texto em UTF-8.')
+}
+
+export function download(chat: Conversation) {
+  const text = ['# ' + title(chat), ...chat.turns.flatMap(({ prompt, answer }) => [
+    '## Você', prompt.text, ...(prompt.files ?? []).map(f => 'Anexo: ' + f.name),
+    '## ' + getModel(answer.model).label, answer.text,
+    ...answer.sources.map(s => '- [' + s.title + '](' + s.url + ')'),
+  ])].join('\n\n')
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }))
+  link.download = 'lume-' + chat.id.slice(0, 8) + '.md'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
