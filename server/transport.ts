@@ -29,7 +29,22 @@ export async function* streamJSON(
     body: JSON.stringify(body), signal, redirect: 'error',
   })
   if (!response.ok || !response.body) {
-    await response.body?.cancel()
+    if (response.body && (response.status === 400 || response.status === 422)) {
+      // Classify size errors without surfacing provider messages or buffering unbounded responses.
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let reason = ''
+      try {
+        while (reason.length < 8192) {
+          const { value, done } = await reader.read()
+          if (done) break
+          reason += decoder.decode(value.subarray(0, 8192), { stream: true })
+        }
+      } finally { await reader.cancel() }
+      if (/context_length_exceeded|maximum context length|exceeds? the (?:available )?context window|context window of this model|prompt is too long|exceeds? the maximum number of tokens/i.test(reason)) {
+        throw new PublicError('Limite de contexto atingido. Reduza o histórico ou os anexos.')
+      }
+    } else await response.body?.cancel()
     throw new PublicError(upstreamError(response.status, response.headers.get('retry-after')))
   }
 
