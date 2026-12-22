@@ -2,7 +2,13 @@
 
 Estúdio de IA minimalista com OpenAI, Gemini e Claude. Use suas próprias chaves, configure modelos e acompanhe o contexto de cada conversa.
 
-## Começar
+## Acessar pelo GitHub Pages
+
+[Abrir o Lume online](https://cjoaovictor955.github.io/lume-ai-studio/). O site é gratuito. Os provedores podem cobrar pelas chamadas. Clique no modelo no topo, pesquise **GPT-5.6 Sol** e use a estrela para torná-lo padrão. O catálogo tem 15 modelos. A disponibilidade depende da conta.
+
+Na edição web, o navegador chama o provedor diretamente. A chave digitada fica na memória da aba até recarregar ou remover. Extensões e scripts com acesso à página podem ler essa chave. Use apenas em ambiente de confiança. Para chaves sensíveis, prefira a versão local com servidor, conforme a [orientação da OpenAI](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety). O histórico é separado por origem e não sincroniza com a versão local.
+
+## Começar localmente
 
 Instale [Node.js 24](https://nodejs.org/) com npm. Na pasta do projeto, execute os comandos abaixo.
 
@@ -37,13 +43,13 @@ O provedor define os modelos e as ferramentas disponíveis para cada conta. Habi
 
 ## Privacidade e execução
 
-O servidor Node escuta somente em `127.0.0.1`. Cada chave fica na memória do processo, associada a uma sessão por cookie HttpOnly. A sessão expira após quatro horas sem uso. Para apagar uma chave, use **Chaves de API → Remover chave** ou pare o servidor. O aplicativo não grava chaves no armazenamento do navegador nem nos arquivos do projeto.
+Na versão local, o servidor Node escuta somente em `127.0.0.1`. Cada chave fica na memória do processo, associada a uma sessão por cookie HttpOnly. A sessão expira após quatro horas sem uso. Para apagar uma chave, use **Chaves de API → Remover chave** ou pare o servidor. O aplicativo não grava chaves no armazenamento do navegador nem nos arquivos do projeto.
 
 O histórico normal, incluindo instruções e anexos, fica no IndexedDB do navegador. As preferências e os padrões escolhidos ficam no armazenamento local. Em um computador compartilhado, use **Conversa temporária** e evite salvar instruções sensíveis como padrão. A conversa temporária dispensa o histórico local. As políticas de retenção do provedor ainda se aplicam.
 
 Cada envio inclui o prompt, as mensagens e os anexos da conversa atual. Trocar de provedor nessa conversa repassa esse contexto no próximo envio. Para começar com contexto vazio, abra uma nova conversa e confira as instruções padrão.
 
-Este repositório contém o código de uma aplicação local. O diretório `dist` depende das rotas `/api/keys` e `/api/chat` do servidor Node. Hospedagem estática isolada, como GitHub Pages, não executa essas rotas. Evite expor o servidor na rede ou colocá-lo atrás de um proxy sem implementar autenticação, HTTPS e isolamento para múltiplos usuários.
+A edição local em `dist` depende do Node. A edição estática em `docs` usa os mesmos adaptadores no navegador. Para atualizá-la, execute `npm run build:pages`, revise a pasta gerada e versione suas alterações. O GitHub Pages serve a pasta `/docs` da branch `main`. Mantenha as chaves fora dos arquivos do projeto.
 
 ## Desenvolvimento
 
