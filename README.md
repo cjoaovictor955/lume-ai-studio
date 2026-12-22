@@ -25,6 +25,18 @@ Abra [127.0.0.1:4317](http://127.0.0.1:4317). Mantenha o processo ativo enquanto
 3. Abra **Prompt do sistema** para definir as instruções da conversa. O editor não impõe limite de caracteres. Em **Configurações**, você pode salvar instruções, ferramentas e parâmetros como padrão neste navegador.
 4. Envie com Enter e quebre a linha com Shift+Enter. Se desativar o envio com Enter, use Ctrl+Enter. Para buscar conversas, use Ctrl+K.
 
+## Histórico, versões e comparação
+
+- Use **Ctrl + K** (ou **⌘ + K**) para pesquisar títulos e o texto das perguntas e respostas. A busca ignora acentos e maiúsculas e abre a mensagem encontrada, inclusive nas páginas antigas. Dentro de uma pasta, a busca inclui as subpastas. Use **…** para mover ou renomear uma conversa.
+- A estrela marca cada pergunta ou resposta separadamente. Use **Favoritos** para filtrá-las. O alfinete continua reservando espaço no contexto do modelo.
+- Clique no lápis para editar. O reenvio e a geração de outra resposta criam uma versão com o histórico anterior à pergunta. Marque **Enviar sem as mensagens anteriores** para começar só com a nova pergunta e seus anexos. O modelo e o prompt do sistema continuam valendo.
+- Na resposta, edite o texto manualmente ou selecione um trecho e peça uma alteração. Revise a proposta, aplique o trecho e salve a versão. **Enviar como pergunta** usa o texto da resposta como uma nova pergunta sem histórico. As mensagens posteriores permanecem no original.
+- **Ramificar daqui** cria uma cópia até aquela resposta. Abra **Ramificações** para navegar entre versões. Use o ícone de duas colunas na árvore ou no histórico para comparar. A referência é somente leitura e fica acima do chat em telas pequenas. Troque os lados ou traga uma resposta para o rascunho antes de decidir o que enviar.
+
+A busca, as edições manuais e a criação de ramos são locais. Cada ramo salvo ocupa espaço no navegador, incluindo os anexos copiados. Versões temporárias ficam em memória até sair da conversa temporária ou recarregar. Reenvios e regenerações usam a API selecionada e podem gerar cobrança. A regeneração de trecho envia a pergunta com seus anexos, o texto completo da resposta com a seleção indicada, a orientação e o contexto anterior que couber. As ferramentas de busca, código e geração de imagens ficam desligadas nessa operação.
+
+Em **Ferramentas** e **Configurações**, arraste o seletor de raciocínio ou use as setas do teclado nos modelos compatíveis.
+
 ## Ferramentas
 
 Clique no botão de controles ao lado do clipe para escolher o raciocínio e ativar busca, código ou imagens conforme o modelo. A mudança vale imediatamente para esta conversa. O menu abre acima do botão e se fecha com Esc ou um clique fora dele. Use **Mais ajustes** para definir limites e padrões. O nome do modelo usado aparece nos detalhes de cada resposta. O Lume recupera o texto dos eventos finais da OpenAI quando os trechos transmitidos estão incompletos. Se o provedor encerrar sem conteúdo, o rascunho volta ao editor sem reenvio automático.
