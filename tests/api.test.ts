@@ -9,12 +9,12 @@ const chat: ChatRequest = {
   provider: 'openai', model: 'gpt-5.4-mini', effort: 'auto', system: '',
   code: false, image: false, web: false, messages: [{ role: 'user', text: 'Olá' }],
 }
-const empty = { openai: false, gemini: false, anthropic: false, groq: false }
+const empty = { openai: false, gemini: false, anthropic: false, groq: false, openrouter: false, deepseek: false }
 const keyA = 'fixture-alpha-12345'
 const keyB = 'fixture-bravo-12345'
 
 async function serve(t: TestContext, adapter: Adapter, timeoutMs?: number) {
-  const server = createServer(createApi({ openai: adapter, gemini: adapter, anthropic: adapter, groq: adapter }, timeoutMs))
+  const server = createServer(createApi({ openai: adapter, gemini: adapter, anthropic: adapter, groq: adapter, openrouter: adapter, deepseek: adapter }, timeoutMs))
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => {
@@ -186,4 +186,22 @@ test('API cancela o provedor ao desconectar o cliente durante a resposta', { tim
   assert.equal(first.done, false)
   await reader.cancel()
   await aborted
+})
+
+test('O servidor separa o OpenRouter da Groq quando o nome do modelo é igual',async t => {
+  const selected: string[] = []
+  const { request, connect } = await serve(t,async function* (input,key) {
+    selected.push(input.provider + ':' + key)
+    yield {type:'done'}
+  })
+  const cookie = await connect()
+  const model = 'openai/gpt-oss-20b'
+  const router = {...chat,provider:'openrouter',model:'@openrouter:' + model}
+  const groq = {...chat,provider:'groq',model}
+  assert.equal((await request('POST','chat',router,cookie)).status,401)
+  assert.equal((await request('PUT','keys',{provider:'openrouter',key:keyB},cookie)).status,200)
+  assert.equal((await request('POST','chat',{...groq,provider:'openrouter'},cookie)).status,400)
+  assert.equal((await request('POST','chat',groq,cookie)).status,401)
+  assert.deepEqual(await events(await request('POST','chat',router,cookie)),[{type:'done'}])
+  assert.deepEqual(selected,['openrouter:' + keyB])
 })

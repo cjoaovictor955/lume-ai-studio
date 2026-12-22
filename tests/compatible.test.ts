@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { deepseek, openrouter } from '../server/compatible.ts'
+import { PublicError } from '../server/transport.ts'
+import type { ChatEvent, ChatRequest } from '../shared/types.ts'
+import { direct, session } from '../src/direct.ts'
+
+const router: ChatRequest = {
+  provider: 'openrouter', model: '@openrouter:openrouter/free', effort: 'auto', system: 'Em português',
+  web: false, code: false, image: false, maxTokens: 800,
+  messages: [
+    { role: 'user', text: 'Olá' }, { role: 'assistant', text: 'Oi' },
+    { role: 'user', text: 'Leia', files: [{ name: 'a.txt', mime: 'text/plain', data: 'ação' }] },
+  ],
+}
+const seek: ChatRequest = { ...router, provider: 'deepseek', model: '@deepseek:deepseek-flash', effort: 'max' }
+const signal = new AbortController().signal
+const fixture = 'fixture-router-test'
+const other = 'fixture-seek-test'
+const usage = { prompt_tokens: 45, completion_tokens: 21, completion_tokens_details: { reasoning_tokens: 17 } }
+const answer = { choices: [{ delta: { content: 'OK' } }] }
+const stop = { choices: [{ finish_reason: 'stop' }] }
+const limit = { choices: [{ finish_reason: 'length' }] }
+
+async function collect(stream: AsyncIterable<ChatEvent>) {
+  const events: ChatEvent[] = []
+  for await (const event of stream) events.push(event)
+  return events
+}
+
+function sse(...chunks: object[]) {
+  const body = chunks.map(chunk => 'data: ' + JSON.stringify(chunk) + '\r\n\r\n').join('')
+  return new Response(': keep-alive\r\n\r\n' + body + 'data: [DONE]\r\n\r\n')
+}
+
+test('Pages separa chaves e opções em conversas simultâneas e omite o raciocínio privado', async t => {
+  const routerUrl = 'https://openrouter.ai/api/v1/chat/completions'
+  const seekUrl = 'https://api.deepseek.com/chat/completions'
+  const model = 'openai/gpt-oss-20b:free'
+  const fetch = t.mock.method(globalThis, 'fetch', async (url: string, _init: RequestInit) => url === routerUrl
+    ? sse({ model, choices: [{ delta: { reasoning: 'privado', reasoning_details: [{ text: 'privado' }] } }] },
+      { model, ...answer }, stop, { model, ...stop, usage }, { choices: [], usage })
+    : sse({ model, choices: [{ delta: { reasoning_content: 'privado' } }], usage: null },
+      answer, { ...stop, usage }))
+  session('openrouter', fixture)
+  session('deepseek', other)
+  t.after(() => { session('openrouter'); session('deepseek') })
+  const events = await Promise.all([collect(direct(router, signal)), collect(direct(seek, signal))])
+  const expected = [{ type: 'text', delta: 'OK' }, { type: 'usage', input: 45, output: 21, reasoning: 17 }, { type: 'done' }]
+  assert.deepEqual(events, [[{ type: 'model', id: model }, ...expected], expected])
+  session('deepseek')
+  await assert.rejects(direct(seek, signal).next(), /chave/)
+  assert.equal(fetch.mock.callCount(), 2)
+  for (const [url, key, options] of [
+    [routerUrl, fixture, { model: 'openrouter/free', reasoning: { exclude: true } }],
+    [seekUrl, other, { model: 'deepseek-flash', reasoning_effort: 'max' }],
+  ] as const) {
+    const init = fetch.mock.calls.find(call => call.arguments[0] === url)?.arguments[1]
+    assert.ok(init)
+    assert.equal(init.method, 'POST')
+    assert.equal(init.redirect, 'error')
+    assert.equal(new Headers(init.headers).get('authorization'), 'Bearer ' + key)
+    assert.deepEqual(JSON.parse(String(init.body)), {
+      ...options, stream: true, stream_options: { include_usage: true }, max_tokens: 800,
+      messages: [
+        { role: 'system', content: 'Em português' }, { role: 'user', content: 'Olá' },
+        { role: 'assistant', content: 'Oi' }, { role: 'user', content: 'Leia\n\nArquivo a.txt\nação' },
+      ],
+    })
+  }
+})
+
+test('OpenRouter valida o modelo efetivo e só anuncia uma mudança, inclusive no delta', async t => {
+  const id = 'openai/gpt-oss-20b'
+  const fetch = t.mock.method(globalThis, 'fetch', async () => sse(
+    { model: id }, { model: 'id inválido' }, { model: fixture },
+    { choices: [{ delta: { model: 'empresa/modelo:free', content: 'OK' } }] }, { model: 'outro', ...stop }))
+  const events = await collect(openrouter({ ...router, model: '@openrouter:' + id, effort: 'high' }, fixture, signal))
+  assert.deepEqual(events, [{ type: 'model', id: 'empresa/modelo:free' }, { type: 'text', delta: 'OK' }, { type: 'done' }])
+  const body = JSON.parse(String(fetch.mock.calls[0].arguments[1]?.body))
+  assert.equal(body.model, id)
+  assert.deepEqual(body.reasoning, { exclude: true, effort: 'high' })
+})
+
+test('DeepSeek só envia temperatura sem raciocínio e preserva o padrão automático', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => sse(answer, stop))
+  for (const effort of ['auto', 'none'] as const) {
+    await collect(deepseek({ ...seek, effort, temperature: 0 }, other, signal))
+    const body = JSON.parse(String(fetch.mock.calls.at(-1)?.arguments[1]?.body))
+    assert.equal(body.reasoning_effort, effort === 'auto' ? undefined : 'none')
+    assert.equal(body.temperature, effort === 'auto' ? undefined : 0)
+  }
+})
+
+test('Ferramentas, anexos binários e modelos de outro provedor são recusados antes do envio', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => sse(answer, stop))
+  for (const [adapter, request] of [[openrouter, router], [deepseek, seek]] as const) {
+    for (const mime of ['image/png', 'application/pdf'] as const) {
+      const files = [{ name: 'a', mime, data: 'QQ==' }]
+      const input = { ...request, messages: [{ ...request.messages[0], files }, ...request.messages.slice(1)] }
+      await assert.rejects(adapter(input, fixture, signal).next(), /PDF/)
+    }
+    for (const flag of ['image', 'web', 'code']) {
+      await assert.rejects(adapter({ ...request, [flag]: true }, fixture, signal).next(), /ferramentas/)
+    }
+    await assert.rejects(adapter({ ...request, model: 'gpt-5.4' }, fixture, signal).next(), /provedor/)
+  }
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('Limite sem conteúdo, fluxo incompleto, evento inválido e erro SSE não geram sucesso nem expõem dados', async t => {
+  const responses = [
+    sse(answer, limit), sse(limit), sse(answer), sse(stop), sse(answer, stop, limit),
+    sse({ error: { message: fixture }, ...answer }), new Response('data: ' + fixture + '\n\n'),
+  ]
+  const fetch = t.mock.method(globalThis, 'fetch', async () => responses.shift())
+  const run = () => collect(openrouter(router, fixture, signal))
+  const events = await run()
+  assert.deepEqual(events.map(event => event.type), ['text', 'warning', 'done'])
+  for (const expected of [/Limite/, /interrompida/, /não concluiu/, /interrompeu/, /interrompeu/, /inválida/]) {
+    await assert.rejects(run(), e => e instanceof PublicError && expected.test(e.message) && !e.message.includes(fixture))
+  }
+  assert.equal(fetch.mock.callCount(), 7)
+})
+
+test('Cancelar DeepSeek interrompe o fluxo mesmo com dados pendentes e impede novo envio', async t => {
+  const controller = new AbortController()
+  const fetch = t.mock.method(globalThis, 'fetch', async () => sse({ ...answer, usage }, stop))
+  const stream = deepseek(seek, other, controller.signal)
+  assert.deepEqual((await stream.next()).value, { type: 'text', delta: 'OK' })
+  assert.equal(fetch.mock.calls[0].arguments[1]?.signal, controller.signal)
+  controller.abort()
+  await assert.rejects(stream.next(), { name: 'AbortError' })
+  await assert.rejects(deepseek(seek, other, controller.signal).next(), { name: 'AbortError' })
+  assert.equal(fetch.mock.callCount(), 1)
+})

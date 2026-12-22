@@ -1,11 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { catalog } from '../shared/catalog.ts'
-import { getModel, withModel, resolveModel } from '../shared/models.ts'
+import { getModel, rememberModels, withModel, resolveModel } from '../shared/models.ts'
 import { direct, session } from '../src/direct.ts'
 import { textMeter } from '../src/chat.ts'
 
-for (const [p, cursor] of [['openai','after'],['anthropic','after_id'],['gemini','pageToken'],['groq','']] as const) {
+for (const [p, cursor] of [['openai','after'],['anthropic','after_id'],['gemini','pageToken'],['groq',''],
+  ['openrouter',''],['deepseek','']] as const) {
   test('Catálogo e paginação de ' + p, async () => {
     let pages = 0
     const models = await catalog(p,'fixture',new AbortController().signal,async (input,init) => {
@@ -13,6 +14,12 @@ for (const [p, cursor] of [['openai','after'],['anthropic','after_id'],['gemini'
       assert.equal(url.protocol,'https:')
       assert.equal(init?.redirect,'error')
       assert.ok(!url.href.includes('fixture'))
+      if (p === 'openrouter' || p === 'deepseek') {
+        assert.equal(url.href, p === 'openrouter' ? 'https://openrouter.ai/api/v1/models/user' : 'https://api.deepseek.com/models')
+        assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer fixture')
+        assert.equal(init?.credentials, 'omit')
+        assert.equal(init?.cache, 'no-store')
+      }
       if (pages++) assert.equal(url.searchParams.get(cursor),'fim +')
       const next = pages === 1 && !!cursor
       const id = pages === 1 ? 'custom-chat' : 'second'
@@ -29,11 +36,78 @@ for (const [p, cursor] of [['openai','after'],['anthropic','after_id'],['gemini'
     else assert.ok(models.at(-1)?.unavailable)
   })
 }
+test('OpenRouter distingue o mesmo ID da Groq e prioriza as capacidades da conta', async t => {
+  const id = 'openai/gpt-oss-20b'
+  const preset = getModel('@openrouter:' + id)
+  assert.equal(preset.provider, 'openrouter')
+  assert.equal(preset.apiId, id)
+  const list = await catalog('openrouter', 'fixture', new AbortController().signal, async () => Response.json({data:[
+    { id, context_length: 64_000, top_provider: {max_completion_tokens: 4096},
+      architecture: { input_modalities: ['text','image'], output_modalities: ['text'] },
+      endpoints: ['/api/v1/chat/completions'], reasoning: { supported_efforts: ['high','low','minimal'], mandatory: true } },
+    { id: '~example/latest', top_provider: {context_length: 96_000}, reasoning: { supported_efforts: null, mandatory: false } },
+    { id: 'example/media', architecture: { output_modalities: ['image'] } },
+    { id: 'example/speech', architecture: { input_modalities: ['audio'] } },
+    { id: 'example/responses', endpoints: ['/api/v1/responses'] },
+    { id: 'example/chat:batch' }, { id: 'example/chat:free:online' },
+  ]}))
+  assert.equal(list.length, 7)
+  assert.deepEqual(list.filter(m => !m.unavailable).map(m => m.apiId), [id, '~example/latest'])
+  assert.equal(resolveModel(list[1].id)?.apiId, '~example/latest')
+  assert.equal(list[1].context, 96_000)
+  assert.deepEqual(list[1].efforts, ['auto','none','low','medium','high','xhigh','max'])
+  assert.ok(resolveModel('@openrouter:example/chat:free:online')?.unavailable)
+  assert.equal(resolveModel('@openrouter:example/chat?token=unexpected'), undefined)
+  assert.equal(list[0].id, preset.id)
+  rememberModels([list[0]])
+  t.after(() => rememberModels([preset]))
+  assert.equal(getModel(id).provider, 'groq')
+  const selected = getModel(preset.id)
+  assert.equal(selected.context, 64_000)
+  assert.equal(selected.maxOutput, 4096)
+  assert.deepEqual(selected.efforts, ['auto','low','high'])
+  const settings = withModel(selected, {...withModel(getModel()), web:true, code:true, image:true, maxTokens:8000})
+  assert.equal(settings.maxTokens, 4096)
+  assert.deepEqual([settings.web, settings.code, settings.image], [false, false, false])
+})
+test('DeepSeek aplica os limites e os níveis de raciocínio informados e preserva os modelos locais', async () => {
+  const list = await catalog('deepseek', 'fixture', new AbortController().signal, async () => Response.json({data:[
+    { id: 'deepseek-flash', context_window: 98_304, max_output_tokens: 32_768, effort: { supported_levels: ['low','max'] } },
+    { id: 'deepseek-v4-pro' },
+    { id: 'deepseek-other', context_window: -1, max_output_tokens: '5000' },
+    { id: 'deepseek-speech', output_modalities: ['audio'] },
+  ]}))
+  assert.equal(list[0].id, '@deepseek:deepseek-flash')
+  assert.equal(list[0].context, 98_304)
+  assert.equal(list[0].maxOutput, 32_768)
+  assert.deepEqual(list[0].efforts, ['auto','none','low','max'])
+  assert.equal(list[1].context, 1_048_576)
+  assert.equal(list[1].maxOutput, 393_216)
+  assert.deepEqual(list[1].efforts, ['auto','none','low','high','max'])
+  assert.ok(list[2].estimated)
+  assert.equal(list[2].maxOutput, 8192)
+  assert.ok(list[3].unavailable)
+  const settings = {...withModel(list[0]), temperature: 0.3}
+  assert.equal(withModel(list[0], {...settings, effort:'none'}).temperature, 0.3)
+  assert.equal(withModel(list[0], {...settings, effort:'high'}).temperature, undefined)
+})
 test('Falhas e paginação repetida não retornam um catálogo parcial', async () => {
   const signal = new AbortController().signal
   await assert.rejects(catalog('openai','fixture',signal,async () => new Response('',{status:401})))
   await assert.rejects(catalog('anthropic','fixture',signal,async () => Response.json({data:[],has_more:true,last_id:'a'})))
   assert.equal(resolveModel('@invalid:custom'),undefined)
+})
+test('Credenciais ecoadas pelo catálogo não viram modelos, URLs ou mensagens de erro', async () => {
+  const signal = new AbortController().signal
+  const key = 'fixture-private'
+  const list = await catalog('openrouter', key, signal, async () => Response.json({data:[{ id:'modelo/' + key }]}))
+  assert.deepEqual(list, [])
+  await assert.rejects(catalog('openrouter', key, signal, async () =>
+    Response.json({ data:[], has_more:true, last_id:key })), {message: 'Paginação inválida.'})
+  for (const status of [401, 429, 503]) {
+    await assert.rejects(catalog('deepseek', key, signal, async () =>
+      new Response(key, {status})), {message: 'Catálogo indisponível.'})
+  }
 })
 test('Mediana, pico e pausas no texto recebido', () => {
   const meter = textMeter()
