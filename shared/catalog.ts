@@ -1,4 +1,4 @@
-import { catalogModel, type Model } from './models.ts'
+import { catalogModel, isModelId, modelEfforts, type Model } from './models.ts'
 import type { Provider } from './types.ts'
 
 const endpoints = {
@@ -6,9 +6,14 @@ const endpoints = {
   groq: 'https://api.groq.com/openai/v1/models',
   anthropic: 'https://api.anthropic.com/v1/models',
   gemini: 'https://generativelanguage.googleapis.com/v1beta/models',
-}
+  openrouter: 'https://openrouter.ai/api/v1/models/user',
+  deepseek: 'https://api.deepseek.com/models',
+} satisfies Record<Provider, string>
 function limit(n: unknown) {
   return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && n <= 100_000_000 ? n : undefined
+}
+function excludes(list: unknown, item: string) {
+  return Array.isArray(list) && !list.includes(item)
 }
 
 export async function catalog(provider: Provider, key: string, signal: AbortSignal, request = fetch) {
@@ -27,17 +32,30 @@ export async function catalog(provider: Provider, key: string, signal: AbortSign
     const list = google ? body.models ?? [] : body.data
     if (!Array.isArray(list)) throw new Error('Catálogo inválido.')
     for (const item of list) {
-      const raw = google ? item.name : item.id
-      if (typeof raw !== 'string') continue
+      const raw = google ? item?.name : item?.id
+      if (typeof raw !== 'string' || raw.includes(key)) continue
       const id = google ? raw.replace(/^models\//,'') : raw
-      const other = item.active === false || !/^[a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,511}$/.test(id) ||
-        (google && Array.isArray(item.supportedGenerationMethods) && !item.supportedGenerationMethods.includes('generateContent'))
-      result.set(id, catalogModel(provider,id,limit(item.inputTokenLimit ?? item.context_window ?? item.max_input_tokens),
-        limit(item.outputTokenLimit ?? item.max_completion_tokens ?? item.max_tokens),other))
+      const other = item.active === false || !isModelId(id) ||
+        (google && excludes(item.supportedGenerationMethods, 'generateContent'))
+      if (provider === 'openrouter' || provider === 'deepseek') {
+        const router = provider === 'openrouter'
+        const modalities = router ? item.architecture : item
+        const unsupported = excludes(modalities?.input_modalities, 'text') || excludes(modalities?.output_modalities, 'text') ||
+          (router && excludes(item.endpoints, '/api/v1/chat/completions'))
+        const context = router ? limit(item.context_length) ?? limit(item.top_provider?.context_length) : limit(item.context_window)
+        const output = router ? limit(item.top_provider?.max_completion_tokens) ?? limit(item.max_completion_tokens) : limit(item.max_output_tokens)
+        const efforts = router
+          ? modelEfforts(provider, item.reasoning?.supported_efforts, item.reasoning?.mandatory === false)
+          : modelEfforts(provider, item.effort?.supported_levels, true)
+        result.set(id, catalogModel(provider, id, context, output, other || unsupported, efforts))
+      } else {
+        result.set(id, catalogModel(provider,id,limit(item.inputTokenLimit ?? item.context_window ?? item.max_input_tokens),
+          limit(item.outputTokenLimit ?? item.max_completion_tokens ?? item.max_tokens),other))
+      }
     }
     if (google ? !body.nextPageToken : !body.has_more) break
     const cursor = google ? body.nextPageToken : body.last_id
-    if (typeof cursor !== 'string' || !cursor || seen.has(cursor)) throw new Error('Paginação inválida.')
+    if (typeof cursor !== 'string' || !cursor || cursor.includes(key) || seen.has(cursor)) throw new Error('Paginação inválida.')
     seen.add(cursor)
     url.searchParams.set(google ? 'pageToken' : provider === 'anthropic' ? 'after_id' : 'after',cursor)
   }

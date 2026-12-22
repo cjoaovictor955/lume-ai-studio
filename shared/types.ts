@@ -1,4 +1,4 @@
-export type Provider = 'openai' | 'gemini' | 'anthropic' | 'groq'
+export type Provider = 'openai' | 'gemini' | 'anthropic' | 'groq' | 'openrouter' | 'deepseek'
 export type Effort = 'auto' | 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 export interface Settings {
@@ -36,6 +36,7 @@ export interface ChatRequest extends Settings {
 }
 
 export type ChatEvent =
+  | { type: 'model', id: string }
   | { type: 'text', delta: string }
   | { type: 'summary', delta: string }
   | { type: 'status', stage: 'reasoning' | 'web' | 'code' | 'image' | 'answer' }

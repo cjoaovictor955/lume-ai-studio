@@ -21,7 +21,9 @@ export const providers = {
   gemini: 'Google Gemini',
   anthropic: 'Anthropic',
   groq: 'Groq',
-} as const
+  openrouter: 'OpenRouter',
+  deepseek: 'DeepSeek',
+} as const satisfies Record<Provider, string>
 
 const levels: Effort[] = ['auto', 'low', 'medium', 'high', 'xhigh']
 const base: Omit<Model, 'id' | 'label' | 'provider'> = {
@@ -45,6 +47,17 @@ const groq: Model = {
   context: 131_072, maxOutput: 65_536, efforts: ['auto', 'low', 'medium', 'high'],
   web: false, code: false, image: false, temperature: false,
 }
+const openrouter: Model = {
+  provider: 'openrouter', id: '@openrouter:openrouter/free', apiId: 'openrouter/free', label: 'Modelos gratuitos',
+  // The selected backend varies per request, so there is no fixed context window.
+  context: 32_768, estimated: true, maxOutput: 8192, efforts: ['auto'],
+  web: false, code: false, image: false, temperature: false,
+}
+const deepseek: Model = {
+  provider: 'deepseek', id: '@deepseek:deepseek-flash', apiId: 'deepseek-flash', label: 'DeepSeek V4.1 Flash',
+  context: 1_048_576, maxOutput: 393_216, efforts: ['auto', 'none', 'low', 'high', 'max'],
+  web: false, code: false, image: false, temperature: true,
+}
 export const models: Model[] = [
   { ...gpt54, id: 'gpt-5.4-mini', label: 'GPT-5.4 mini', context: 400_000 },
   sol,
@@ -66,6 +79,11 @@ export const models: Model[] = [
   { ...groq, id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B', efforts: ['auto'], maxOutput: 32768 },
   { ...groq, id: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B', efforts: ['auto'], maxOutput: 16384 },
   { ...groq, id: 'openai/gpt-oss-120b', label: 'Groq · GPT-OSS 120B' },
+  openrouter,
+  { ...openrouter, id: '@openrouter:openai/gpt-oss-20b', apiId: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B',
+    context: 131_072, estimated: false, maxOutput: 131_072, efforts: ['auto', 'low', 'medium', 'high'] },
+  deepseek,
+  { ...deepseek, id: '@deepseek:deepseek-v4-pro', apiId: 'deepseek-v4-pro', label: 'DeepSeek V4 Pro' },
 ]
 
 export const effortLabels: Record<Effort, string> = {
@@ -73,26 +91,40 @@ export const effortLabels: Record<Effort, string> = {
   medium: 'Médio', high: 'Alto', xhigh: 'Muito alto', max: 'Máximo',
 }
 
+export function isModelId(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 512 && /^~?[a-zA-Z0-9][a-zA-Z0-9._:/@+-]*$/.test(value)
+}
+
+// OpenRouter uses null for all efforts and omits the field when no selection is possible.
+export function modelEfforts(provider: 'openrouter' | 'deepseek', supported: unknown, allowNone: boolean): Effort[] | undefined {
+  const choices: Effort[] = provider === 'deepseek' ? ['low', 'high', 'max'] : ['low', 'medium', 'high', 'xhigh', 'max']
+  const efforts: Effort[] = allowNone ? ['auto', 'none'] : ['auto']
+  if (provider === 'openrouter' && supported === null) return efforts.concat(choices)
+  if (Array.isArray(supported)) return efforts.concat(choices.filter(level => supported.includes(level)))
+}
+
 // Namespace discovered IDs so that two providers can expose the same model.
 const known = new Map<string, Model>()
-export function catalogModel(provider: Provider, apiId: string, context?: number, output?: number, other = false): Model {
-  const preset = models.find(m => m.provider === provider && m.id === apiId)
-  if (preset) return other ? { ...preset, unavailable: true } : preset
+export function catalogModel(provider: Provider, apiId: string, context?: number, output?: number, other = false, efforts?: Effort[]): Model {
+  const preset = models.find(m => m.provider === provider && (m.apiId ?? m.id) === apiId)
+  if (preset && !preset.apiId) return other ? { ...preset, unavailable: true } : preset
   const id = '@' + provider + ':' + apiId
-  const unavailable = other || /whisper|embedding|moderation|realtime|transcribe|dall-e|gpt-image|^tts-|[-_]tts|audio|^sora-|^imagen-|^veo-|prompt-guard|^babbage-|^davinci-/i.test(apiId)
-  return { provider, id, apiId, label: apiId, context: context ?? 32768,
-    estimated: !context, maxOutput: output ?? 8192, efforts: ['auto'],
-    web: false, code: false, image: false, temperature: false, unavailable }
+  const unavailable = other || (provider === 'openrouter' && /:(online|batch)(?::|$)/i.test(apiId)) ||
+    /whisper|embedding|moderation|realtime|transcribe|dall-e|gpt-image|^tts-|[-_]tts|audio|^sora-|^imagen-|^veo-|prompt-guard|^babbage-|^davinci-/i.test(apiId)
+  return { provider, id, apiId, label: preset?.label ?? apiId, context: context ?? preset?.context ?? 32_768,
+    estimated: !context && (!preset || !!preset.estimated), maxOutput: output ?? preset?.maxOutput ?? 8192,
+    efforts: efforts ?? preset?.efforts ?? ['auto'],
+    web: false, code: false, image: false, temperature: provider === 'deepseek', unavailable }
 }
 export function rememberModels(list: Model[]) {
   for (const model of list) if (model.apiId) known.set(model.id, model)
 }
 export function resolveModel(id: unknown): Model | undefined {
   if (typeof id !== 'string') return
-  const preset = models.find(m => m.id === id) ?? known.get(id)
+  const preset = known.get(id) ?? models.find(m => m.id === id)
   if (preset) return preset
-  const match = /^@(openai|anthropic|gemini|groq):([a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,511})$/.exec(id)
-  if (match) return catalogModel(match[1] as Provider, match[2])
+  const match = /^@([a-z]+):(.+)$/.exec(id)
+  if (match && Object.hasOwn(providers, match[1]) && isModelId(match[2])) return catalogModel(match[1] as Provider, match[2])
 }
 export function getModel(id?: string) {
   return resolveModel(id) ?? models[0]
