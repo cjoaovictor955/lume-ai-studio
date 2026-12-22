@@ -13,6 +13,9 @@ export interface Answer extends Message {
   sources: Source[]
   scripts: Extract<ChatEvent, { type: 'code' }>[]
   warnings: string[]
+  finishedAt?: number
+  firstTextMs?: number
+  speed?: { median: number, peak: number }
   elapsed: number
   reasoningMs: number
 }
@@ -76,6 +79,32 @@ export function estimate(text: string, files: Attachment[] = []) {
 
 export function contextCount(chat: Conversation) {
   return estimate(chat.settings.system) + forApi(chat.turns).reduce((n, m) => n + estimate(m.text, m.files) + 4, 0)
+}
+
+// Sample visible text only. Usage totals can include hidden reasoning.
+// Keep one counter per second, never the full stream or per-chunk timestamps.
+export function textMeter() {
+  let firstTextMs: number | undefined
+  let lastMs = 0
+  const bins: number[] = []
+  return {
+    add(delta: string, ms: number) {
+      if (!delta) return
+      firstTextMs ??= ms
+      lastMs = ms
+      const index = Math.min(3600,Math.max(0,Math.floor((ms-firstTextMs)/1000)))
+      while (bins.length <= index) bins.push(0)
+      bins[index] += delta.length
+    },
+    finish() {
+      const finishedAt = Date.now()
+      if (firstTextMs === undefined || lastMs === firstTextMs) return { finishedAt, firstTextMs }
+      const rates = bins.map(chars => chars/3.5).sort((a,b) => a-b)
+      const middle = Math.floor(rates.length/2)
+      const median = (rates[middle] + rates[Math.floor((rates.length-1)/2)])/2
+      return { finishedAt, firstTextMs, speed: { median, peak: rates[rates.length-1] } }
+    },
+  }
 }
 
 export function newAnswer(model: string): Answer {

@@ -63,6 +63,7 @@ header { padding: 0 clamp(18px, 2.25vw, 40px); height: 62px; flex-shrink: 0; gap
 .provider { width: 21px; height: 21px; flex: none }
 .app:not(.light) :is(.openai,.groq) { filter: invert(1) }
 .model { font-size: 14px; font-weight: 500; padding: 0 10px; gap: 10px; height: 40px; letter-spacing: -.022em }
+.model > span { max-width: min(26vw, 260px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .model svg { color: var(--muted) }
 .meter > button { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; font-weight: 425; gap: 4px; padding: 0 10px }
 .meter svg { margin-right: 5px }
@@ -151,8 +152,16 @@ footer button:hover:not(:disabled) { color: var(--accent); background: none }
 .export-panel pre { max-height: 22dvh; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; background: var(--field); border-radius: 10px }
 .export-panel .buttons { justify-content: space-between }
 .popup h3 { margin: 9px 11px }
-.model-list { width: 296px }
-.model-list .searchbox { position: sticky; top: -8px; z-index: 1; padding: 12px; margin: 0 0 4px; background: var(--sheet); border-bottom: 1px solid var(--border) }
+.model-list { width: min(316px,100%) }
+.choose .model-list { width: 316px }
+.catalog-head { position: sticky; top: -8px; background: var(--sheet); z-index: 1 }
+.brand-option { width: 100%; justify-content: flex-start; padding: 12px; gap: 12px; overflow-wrap: anywhere }
+.brand-option > svg:last-child { margin-left: auto; color: var(--muted) }
+.model-entry button:first-child { min-width: 0; text-align: left; font-size: 13px }
+.model-entry button span { overflow-wrap: anywhere }
+.model-entry small { flex-shrink: 0 }
+.model-list .footnote { display: block; line-height: 1.55 }
+.model-list .searchbox { padding: 12px; margin: 0 0 4px; background: var(--sheet); border-bottom: 1px solid var(--border) }
 .model-list input { min-width: 0; flex: 1 }
 .model-list .row > :first-child { flex: 1; justify-content: flex-start; min-height: 41px }
 .model-list small { margin-left: auto }
@@ -334,7 +343,7 @@ dialog.revision { width: min(650px, calc(100% - 22px)) }
   .meter > button { padding: 0 6px; font-size: 11px; white-space: nowrap }
   .anchor.choose, .anchor.meter { position: static }
   .choose .popup, .context { top: 56px; left: 12px; width: min(340px, calc(100vw - 24px)); max-height: calc(100dvh - 76px) }
-  .model-list { width: 100% }
+  .choose .model-list { width: 100% }
   .limit { width: calc(100% - 28px) }
   .intro { margin-bottom: 27px }
   .wave { height: clamp(100px, 26vw, 145px); overflow: hidden; margin-bottom: 8px }

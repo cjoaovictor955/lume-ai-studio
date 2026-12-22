@@ -1,6 +1,6 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
-import { effortLabels, getModel, models, providers, withModel, type Model } from '../shared/models.ts'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
+import { rememberModels, effortLabels, getModel, models, providers, withModel, type Model } from '../shared/models.ts'
 import type { Effort, Provider, Settings } from '../shared/types.ts'
 import { download, exportFields, exportParts, plainOptions, type ExportOptions, keys, number, pages, short, type Conversation, type Keys } from './chat.ts'
 import { Dialog, IconButton, Logo, Switch } from './common.tsx'
@@ -49,7 +49,7 @@ export function KeyPanel({ selected, state, update, close }: Modal & {
       {pages && <Switch title="Lembrar neste navegador" on={remember} change={setRemember} disabled={busy}
         text={remember ? 'Salva a chave criptografada neste perfil. Use só em dispositivos pessoais.' :
           'A nova chave vale até recarregar a aba e substitui a cópia salva.'}/>}
-      <p>{pages ? 'O navegador envia a chave ao provedor. Scripts e extensões com acesso ao site podem usá-la.' : 'A chave fica na memória do servidor local por até 4 horas sem uso.'} A validação acontece no primeiro envio. O uso pode gerar cobranças.</p>
+      <p>{pages ? 'O navegador envia a chave ao provedor. Scripts e extensões com acesso ao site podem usá-la.' : 'A chave fica na memória do servidor local por até 4 horas sem uso.'} A chave é usada ao abrir o catálogo da empresa ou enviar mensagens. O uso pode gerar cobranças.</p>
       <a className="inline-link" target="_blank" rel="noreferrer" href={links[provider]}>Obter chave em {providers[provider]} <ExternalLink size={14}/></a>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="buttons">
@@ -76,32 +76,75 @@ export function SystemPanel({ settings, apply, close }: Modal & {
   </Dialog>
 }
 
-export function ModelList({ current, defaultId, select, setDefault }: {
-  current: Model, defaultId: string, select: (v: Model) => void, setDefault: (v: Model) => void
+const brands = { openai: 'OpenAI', anthropic: 'Anthropic', gemini: 'Google', groq: 'Groq' }
+async function discover(provider: Provider, signal: AbortSignal): Promise<Model[]> {
+  if (pages) return (await import('./direct.ts')).listModels(provider,signal)
+  const response = await fetch('/api/models',{ method:'POST', signal,
+    headers:{ 'Content-Type':'application/json','X-Lume':'1' }, body:JSON.stringify({provider}) })
+  if (!response.ok) throw new Error('Falha ao consultar modelos.')
+  return response.json()
+}
+
+export function ModelList({ current, defaultId, select, setDefault, access }: {
+  current: Model, defaultId: string, select: (v: Model) => void, setDefault: (v: Model) => void, access: Keys
 }) {
   const [query, setQuery] = useState('')
+  const [brand, choose] = useState<Provider>()
+  const [remote, setRemote] = useState<Model[]>()
+  const [failed, fail] = useState(false)
+  const [refresh, reload] = useState(0)
+  const connected = !!brand && access[brand]
+  useEffect(() => {
+    if (!brand || !connected) return
+    const abort = new AbortController()
+    discover(brand,AbortSignal.any([abort.signal,AbortSignal.timeout(22000)])).then(list => {
+      if (abort.signal.aborted) return
+      rememberModels(list)
+      setRemote(list)
+    }).catch(() => { if (!abort.signal.aborted) fail(true) })
+    return () => abort.abort()
+  },[brand,connected,refresh])
   const clean = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '')
-  const matches = models.filter(m => clean(providers[m.provider] + m.label).includes(clean(query)))
+  const list = remote ?? models.filter(m => !brand || m.provider === brand)
+  const matches = list.filter(m => clean(providers[m.provider] + m.label + (m.apiId ?? m.id)).includes(clean(query)))
+  const searching = !!query.trim()
   return <div className="model-list">
-    <label className="searchbox"><Search size={16}/><input type="search" aria-label="Buscar modelo"
-      placeholder={'Buscar entre ' + models.length + ' modelos'} value={query} onChange={e => setQuery(e.target.value)}/></label>
-    {!matches.length && <small className="footnote">Nenhum modelo encontrado.</small>}
-    {matches.map(m => <div className="row" key={m.id}>
-      <button aria-pressed={m.id === current.id} onClick={() => select(m)}>
-        <Logo provider={m.provider}/>{m.label}
-        <small>{short(m.context)}</small>{m.id === current.id && <Check size={16}/>}
-      </button>
-      <IconButton label={m.id === defaultId ? m.label + ' é o padrão' : 'Definir ' + m.label + ' como padrão'}
-        aria-pressed={m.id === defaultId} onClick={() => setDefault(m)}>
-        <Star size={16} fill={m.id === defaultId ? 'currentColor' : 'none'}/>
-      </IconButton>
-    </div>)}
-    <small className="footnote">A estrela define o modelo das novas conversas.</small>
+    <div className="catalog-head">
+      {brand && <div className="row">
+        <button onClick={() => { choose(undefined); setQuery(''); setRemote(undefined); fail(false) }}>
+          <ChevronLeft size={16}/><Logo provider={brand}/>{brands[brand]}</button>
+        {connected && <IconButton label="Atualizar catálogo" disabled={!remote && !failed}
+          onClick={() => { setRemote(undefined); fail(false); reload(n=>n+1) }}><RefreshCw size={15}/></IconButton>}
+      </div>}
+      <label className="searchbox"><Search size={16}/><input type="search" aria-label="Buscar modelo"
+        placeholder={brand ? 'Buscar em ' + brands[brand] : 'Buscar modelo ou empresa'} value={query} onChange={e => setQuery(e.target.value)}/></label>
+    </div>
+    {!brand && (Object.keys(brands) as Provider[]).filter(p => !searching || clean(providers[p]).includes(clean(query))).map(p =>
+      <button className="brand-option" key={p} onClick={() => { choose(p); setQuery('') }}>
+        <Logo provider={p}/>{brands[p]}<small>{current.provider === p ? 'Atual' : access[p] ? 'Conectado' : ''}</small><ChevronRight size={15}/>
+      </button>)}
+    {brand && <small role="status" className="footnote">{!connected ? 'Lista local · Configure a chave para ver o catálogo completo.' :
+      failed ? 'Falha na consulta. Mostrando a lista local.' : remote ? remote.length + (remote.length === 1 ? ' modelo da conta' : ' modelos da conta') : 'Consultando a conta…'}</small>}
+    {(brand || searching) && <>
+      {!matches.length && <small className="footnote">Nenhum modelo encontrado.</small>}
+      {matches.map(m => <div className="row model-entry" key={m.id}>
+        <button disabled={m.unavailable} title={m.apiId ?? m.id} aria-pressed={m.id === current.id} onClick={() => select(m)}>
+          {!brand && <Logo provider={m.provider}/>}<span>{m.label.replace(/^Groq · /,'')}</span>
+          <small>{m.unavailable ? 'Fora do chat' : m.estimated ? '≈32k' : short(m.context)}</small>{m.id === current.id && <Check size={15}/>}
+        </button>
+        {!m.unavailable && <IconButton label={m.id === defaultId ? m.label + ' é o padrão' : 'Definir ' + m.label + ' como padrão'}
+          aria-pressed={m.id === defaultId} onClick={() => setDefault(m)}>
+          <Star size={16} fill={m.id === defaultId ? 'currentColor' : 'none'}/>
+        </IconButton>}
+      </div>)}
+      <small className="footnote">A estrela define o padrão das novas conversas.</small>
+    </>}
   </div>
 }
 
 function EffortSlider({ model, value, change }: { model: Model, value: Effort, change: (effort: Effort) => void }) {
   const [drag, setDrag] = useState<number>()
+  if (model.efforts.length < 2) return <small className="footnote">Raciocínio automático · sem ajustes para este modelo</small>
   const current = drag ?? model.efforts.indexOf(value)
   const max = model.efforts.length - 1
   const label = effortLabels[model.efforts[current]]
@@ -216,8 +259,8 @@ export function ContextPanel({ chat, apply, close, reason, tokens, budget, onExp
   </Dialog>
 }
 
-export function SettingsPanel({ value, apply, save, close, defaults, openKeys, enter, setEnter }: Modal & {
-  value: Settings, defaults: Settings, apply: (v: Settings) => void, save: (value: Settings) => boolean,
+export function SettingsPanel({ access, value, apply, save, close, defaults, openKeys, enter, setEnter }: Modal & {
+  access: Keys, value: Settings, defaults: Settings, apply: (v: Settings) => void, save: (value: Settings) => boolean,
   openKeys: () => void, enter: boolean, setEnter: (v: boolean) => void
 }) {
   const [s, set] = useState(value)
@@ -226,6 +269,11 @@ export function SettingsPanel({ value, apply, save, close, defaults, openKeys, e
   const [shortcut, setShortcut] = useState(enter)
   const model = getModel(s.model)
   const change = (patch: Partial<Settings>) => set(withModel(model, { ...s, ...patch }))
+  const [choosing, setChoosing] = useState(false)
+  if (choosing) return <Dialog key="picker" heading="Modelo da conversa" close={() => setChoosing(false)}>
+    <ModelList access={access} current={model} defaultId={defaults.model}
+      select={m => { set(withModel(m,s)); setChoosing(false) }} setDefault={m => save(withModel(m,defaults))}/>
+  </Dialog>
   return <Dialog heading="Configurações" close={close} className="settings">
     <form onSubmit={e => {
       e.preventDefault()
@@ -233,11 +281,8 @@ export function SettingsPanel({ value, apply, save, close, defaults, openKeys, e
       if (keep && !save(s)) { setFail(true); return }
       apply(s); setEnter(shortcut); close()
     }}>
-      <label className="field">Modelo da conversa
-        <select value={s.model} onChange={e => set(withModel(getModel(e.target.value), s))}>
-          {models.map(m => <option key={m.id} value={m.id}>{m.label}{defaults.model === m.id ? ' · Padrão' : ''}</option>)}
-        </select>
-      </label>
+      <div className="field">Modelo da conversa<button className="brand-option" type="button" onClick={() => setChoosing(true)}>
+        <Logo provider={s.provider}/>{model.label}<ChevronRight size={16}/></button></div>
       <EffortSlider model={model} value={s.effort} change={effort => change({effort})}/>
       <div className="settings-output">
         <label className="field">Tokens de saída

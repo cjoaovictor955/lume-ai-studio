@@ -1,5 +1,6 @@
 import type { ChatEvent, ChatRequest, Provider } from '../shared/types.ts'
-import { models } from '../shared/models.ts'
+import { catalog } from '../shared/catalog.ts'
+import { resolveModel } from '../shared/models.ts'
 import { openai } from '../server/openai.ts'
 import { gemini } from '../server/gemini.ts'
 import { groq } from '../server/groq.ts'
@@ -50,10 +51,17 @@ export async function manageKeys(provider?: Provider, key?: string, remember = f
   return state
 }
 
+export async function listModels(provider: Provider, signal: AbortSignal) {
+  const key = credentials.get(provider) ?? await unlock(provider)
+  if (!key) throw new Error('Configure a chave.')
+  return catalog(provider,key,signal)
+}
+
 export async function* direct(input: ChatRequest, signal: AbortSignal): AsyncGenerator<ChatEvent> {
   const key = credentials.get(input.provider) ?? await unlock(input.provider)
   if (!key) throw new Error('Adicione a chave do provedor escolhido.')
-  if (!models.some(m => m.provider === input.provider && m.id === input.model)) throw new Error('Selecione outro modelo.')
+  const model = resolveModel(input.model)
+  if (!model || model.unavailable || model.provider !== input.provider) throw new Error('Selecione outro modelo.')
   const timeout = AbortSignal.timeout(600000)
   const requestSignal = AbortSignal.any([signal, timeout])
   try {

@@ -9,7 +9,7 @@ import { getModel, providers, withModel } from '../shared/models.ts'
 import type { Message, Settings, Attachment } from '../shared/types.ts'
 import {
   acceptFiles, applyEvent, conversation, estimate, visibleTurns, pageSize, historyDB,
-  keys, newAnswer, number, readDefaults, readFile, reply, short, title,
+  keys, newAnswer, textMeter, number, readDefaults, readFile, reply, short, title,
   type Conversation, type Keys, type Turn,
 } from './chat.ts'
 import { Files, IconButton } from './common.tsx'
@@ -231,6 +231,8 @@ function App() {
     controller.current = abort
     follow.current = true
     const start = Date.now()
+    const clock = performance.now()
+    const meter = textMeter()
     let answer = newAnswer(s.model)
     const show = () => setLive({ start, turn: { prompt, answer }, tokens: plan.tokens, omitted: plan.omitted })
     setError(''); setPopup(undefined); show()
@@ -238,9 +240,12 @@ function App() {
     let frame = 0
     try {
       for await (const event of reply({ ...s, system: plan.system, messages: [...plan.messages, plan.prompt] }, abort.signal)) {
-        answer = applyEvent(answer, event, Date.now() - start)
+        const ms = performance.now() - clock
+        if (event.type === 'text') meter.add(event.delta,ms)
+        answer = applyEvent(answer, event, ms)
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; show() })
       }
+      answer = { ...answer, ...meter.finish() }
       save({ ...base, updated: Date.now(), turns: [...turns, { prompt, answer }], usageValid: true })
     } catch (e) {
       setDraft(prompt.text); setFiles(prompt.files ?? [])
@@ -357,7 +362,7 @@ function App() {
           <button className="model" aria-label={model.label} disabled={!!live} onClick={() => toggle('models')} aria-expanded={popup === 'models'}>
             <span>{s.provider === 'groq' && <span className="model-provider">Groq · </span>}{model.label.replace(/^Groq · /, '')}</span><ChevronDown size={16}/>
           </button>
-          {popup === 'models' && <div className="popup"><ModelList current={model} defaultId={defaults.model}
+          {popup === 'models' && <div className="popup"><ModelList access={access} current={model} defaultId={defaults.model}
             select={m => {
               if (m.provider !== s.provider && chat.turns.length &&
                 !window.confirm('Ao enviar, o histórico e os anexos desta conversa irão para ' + providers[m.provider] + '. Continuar?')) return
@@ -371,12 +376,12 @@ function App() {
               <circle cx="10" cy="10" r="7.6" fill="none" stroke="currentColor" opacity=".35" strokeWidth="2.4"/>
               <circle cx="10" cy="10" r="7.6" fill="none" stroke="var(--accent)" strokeWidth="2.4" pathLength="100" strokeDasharray={fraction * 100 + ' 100'} transform="rotate(-90 10 10)"/>
             </svg>
-            <span>{measured === null && tokens > 0 ? '≈' : ''}{short(tokens)} <span>/ {short(model.context)}</span></span>
+            <span>{measured === null && tokens > 0 ? '≈' : ''}{short(tokens)} <span>/ {model.estimated && "≈"}{short(model.context)}</span></span>
             <span className="token-word">tokens</span>
           </button>
           {popup === 'context' && <div className="popup context">
             <h3>Janela de contexto</h3>
-            <strong>{number(tokens)} de {number(model.context)} tokens</strong>
+            <strong>{number(tokens)} de {number(model.context)} tokens{model.estimated && " (janela estimada)"}</strong>
             <progress max={model.context} value={tokens}/>
             <p>{history.length - omitted} de {history.length} interações completas na previsão. {s.compact ? 'Compactação ativa.' : s.rolling ? 'Rolagem infinita ativa.' : 'Perguntar antes de reduzir.'}</p>
             {!!preview.webNotes && <p>Pesquisas reutilizadas de {preview.webNotes} respostas.</p>}
@@ -461,7 +466,7 @@ function App() {
     {panel === 'export' && <ExportPanel chat={chat} close={close}/>}
     {panel === 'keys' && <KeyPanel selected={s.provider} state={access} update={a => { setAccess(a); setError('') }} close={close}/>}
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
-    {panel === 'settings' && <SettingsPanel value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
+    {panel === 'settings' && <SettingsPanel access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
       enter={enter} setEnter={v => { setEnter(v); remember('enter', String(v)) }} apply={configure} close={close}/>}
     {panel === 'history' && <Library active={chat} list={list} select={switchChat} remove={remove} update={organize}
       compare={showReference} close={close} folders={folders} changeFolders={value => {

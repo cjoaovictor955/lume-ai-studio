@@ -21,7 +21,7 @@ export function editAnswer(chat: Conversation, at: number, text: string, partial
   const version = fork(chat, at, partial ? 'Trecho regenerado' : 'Resposta editada')
   const previous = version.turns[at]
   // Old searches, logs and usage describe the original generation only.
-  const answer = { ...newAnswer(previous.answer.model), text, files: previous.answer.files }
+  const answer = { ...newAnswer(previous.answer.model), text, finishedAt: Date.now(), files: previous.answer.files }
   version.turns[at] = { ...previous, answer, edited: true }
   return version
 }

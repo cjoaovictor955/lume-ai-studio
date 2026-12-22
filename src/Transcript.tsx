@@ -16,12 +16,15 @@ export function Text({ text }: { text: string }) {
   }}>{text}</Markdown>
 }
 const stages = { reasoning: 'Raciocinando', web: 'Pesquisando', code: 'Executando código', image: 'Criando imagem', answer: 'Respondendo' }
-const duration = (ms: number) => (ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' s'
+const duration = (ms: number) => (ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + ' s'
 function Sources({ list }: { list: Source[] }) {
   if (!list.length) return null
   return <div className="sources">{list.map(s => <a key={s.url} target="_blank" rel="noreferrer" title={s.title} href={s.url}>
     <Globe size={13}/>{new URL(s.url).hostname.replace(/^www\./, '')}</a>)}</div>
 }
+
+const stamp = (ms: number) => new Date(ms).toLocaleString('pt-BR', {dateStyle:'short',timeStyle:'short'})
+const rate = (n: number) => n.toLocaleString('pt-BR',{maximumFractionDigits:1})
 
 function Activity({ a, start }: { a: Answer, start?: number }) {
   const [expanded, setExpanded] = useState(false)
@@ -33,12 +36,24 @@ function Activity({ a, start }: { a: Answer, start?: number }) {
   }, [start])
   const info = []
   if (start) info.push((a.stage ? stages[a.stage] : 'Aguardando') + ' · ' + duration(Math.max(0, now - start)))
-  else if (a.reasoningMs > 0) info.push('Raciocínio · ≈' + duration(a.reasoningMs))
-  else info.push('Resposta em ' + duration(a.elapsed))
+  else {
+    if (a.finishedAt) info.push(stamp(a.finishedAt))
+    info.push(duration(a.elapsed))
+    if (a.speed) info.push('≈' + rate(a.speed.median) + ' tok/s')
+  }
   return <details className="activity" onToggle={e => setExpanded(e.currentTarget.open)}>
     <summary><ChevronRight size={15}/><span>{info.join(' · ')}</span></summary>
     {expanded && <div>
       <small>{getModel(a.model).label}</small>
+      {!start && <>
+        {a.firstTextMs !== undefined && <p>Primeiro texto · {duration(a.firstTextMs)}</p>}
+        {a.speed ? <>
+          <p>Mediana ≈ {rate(a.speed.median)} tok/s · Pico ≈ {rate(a.speed.peak)} tok/s</p>
+          <small>Estimativa por segundo de texto recebido, incluindo pausas. A rede pode afetar os valores.</small>
+        </> : a.finishedAt && <small>Sem amostras suficientes para medir a velocidade.</small>}
+        {a.usage && <p>Entrada · {number(a.usage.input)} tokens · Saída · {number(a.usage.output)} tokens</p>}
+        {a.reasoningMs > 0 && <p>Raciocínio · ≈{duration(a.reasoningMs)}</p>}
+      </>}
       {a.summary && <><h4>Resumo do raciocínio</h4>{start ? <div className="stream">{a.summary}</div> : <Text text={a.summary}/>}</>}
       {!!a.queries.length && <><h4>Pesquisas</h4><ol>{a.queries.map((q, i) => <li key={i}>{q}</li>)}</ol></>}
       {!!a.sources.length && <><h4>Fontes consultadas</h4><Sources list={a.sources}/></>}
@@ -87,7 +102,7 @@ export default memo(function Exchange({ turn, start, act, pin, jump }: {
       <IconButton label="Editar mensagem" onClick={() => act(turn,'editPrompt')}><Pencil size={15}/></IconButton>
     </div>}
     <div className="answer" tabIndex={-1}>
-      {turn.edited ? <small>Resposta editada</small> : <Activity a={a} start={start}/>}
+      {start && <Activity a={a} start={start}/>}
       <div className="markdown">
         {start ? <div className="stream">{a.text}</div> : <Formatted text={a.text}/>}
         {a.files?.map((f, i) => <div className="generated" key={i}>
@@ -97,6 +112,7 @@ export default memo(function Exchange({ turn, start, act, pin, jump }: {
         <Sources list={a.sources.filter(s => s.cited)}/>
       </div>
       {a.warnings.map((s, i) => <p className="warning" key={i}>{s}</p>)}
+      {!start && (turn.edited ? <small>Resposta editada{a.finishedAt && ' · ' + stamp(a.finishedAt)}</small> : <Activity a={a}/>)}
       {!start && <div className="actions">
         {a.text && <CopyText value={a.text}/>}
         {pin && <IconButton label={turn.pinned ? 'Desafixar do contexto' : 'Fixar no contexto'} aria-pressed={!!turn.pinned}
