@@ -11,6 +11,10 @@ export interface Settings {
   image: boolean
   maxTokens?: number
   temperature?: number
+  memory?: '1g' | '4g' | '16g' | '64g'
+  toolLimit?: number
+  compact?: boolean
+  reuseCode?: boolean
 }
 
 export interface Attachment {

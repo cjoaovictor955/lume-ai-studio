@@ -68,6 +68,10 @@ export function withModel(model: Model, initial?: Settings): Settings {
   return {
     model: model.id, provider: model.provider, effort,
     system: initial?.system ?? '',
+    ...(initial?.compact && { compact: true }),
+    ...(initial?.reuseCode && { reuseCode: true }),
+    ...(model.provider === 'openai' && initial?.memory && { memory: initial.memory }),
+    ...(model.provider === 'openai' && initial?.toolLimit !== undefined && { toolLimit: initial.toolLimit }),
     code: model.code && !!initial?.code,
     image: model.image && !!initial?.image,
     web: model.web && !!initial?.web,
