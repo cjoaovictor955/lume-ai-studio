@@ -1,3 +1,4 @@
+import { resolveModel } from '../shared/models.ts'
 import type { Adapter, Attachment, ChatEvent } from '../shared/types.ts'
 import { isRecord, PublicError, streamJSON } from './transport.ts'
 
@@ -13,7 +14,7 @@ function count(value: unknown) {
 
 export const gemini: Adapter = async function* (request, key, signal) {
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/'
-  const url = endpoint + encodeURIComponent(request.model) + ':streamGenerateContent?alt=sse'
+  const url = endpoint + encodeURIComponent(resolveModel(request.model)?.apiId ?? request.model) + ':streamGenerateContent?alt=sse'
   const body = {
     systemInstruction: request.system ? { parts: [{ text: request.system }] } : undefined,
     contents: request.messages.map(({ role, text, files }) => ({
@@ -23,7 +24,7 @@ export const gemini: Adapter = async function* (request, key, signal) {
     tools: request.code ? [{ codeExecution: {} }] : undefined,
     generationConfig: {
       maxOutputTokens: request.maxTokens,
-      thinkingConfig: {
+      thinkingConfig: request.model.startsWith('@') ? undefined : {
         includeThoughts: true,
         thinkingLevel: request.effort === 'auto' ? undefined : request.effort.toUpperCase(),
       },

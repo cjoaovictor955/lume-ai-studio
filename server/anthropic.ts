@@ -1,3 +1,4 @@
+import { resolveModel } from '../shared/models.ts'
 import type { Adapter, Attachment, ChatEvent } from '../shared/types.ts'
 import { isRecord, PublicError, streamJSON } from './transport.ts'
 
@@ -73,11 +74,11 @@ export const anthropic: Adapter = async function* (request, key, signal) {
   if (request.web) tools.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 })
   if (request.code) tools.push({ type: 'code_execution_20250825', name: 'code_execution' })
   const body = {
-    model: request.model,
+    model: resolveModel(request.model)?.apiId ?? request.model,
     stream: true,
     system: request.system || undefined,
-    max_tokens: request.maxTokens ?? 16_384,
-    thinking: { type: 'adaptive', display: 'summarized' },
+    max_tokens: request.maxTokens ?? Math.min(16384, resolveModel(request.model)?.maxOutput ?? 16384),
+    thinking: request.model.startsWith('@') ? undefined : { type: 'adaptive', display: 'summarized' },
     output_config: request.effort === 'auto' ? undefined : { effort: request.effort },
     tools: tools.length ? tools : undefined,
     messages: request.messages.map(({ role, text, files }) => ({

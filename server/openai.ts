@@ -1,3 +1,4 @@
+import { resolveModel } from '../shared/models.ts'
 import type { Adapter, Attachment, ChatEvent, ChatRequest, Message } from '../shared/types.ts'
 import { isRecord, PublicError, streamJSON } from './transport.ts'
 
@@ -49,7 +50,7 @@ function requestBody(request: ChatRequest) {
   if (image) tools.push({ type: 'image_generation', output_format: 'png' })
 
   return {
-    model, input: input(messages), instructions: system || undefined, stream: true, store: false,
+    model: resolveModel(model)?.apiId ?? model, input: input(messages), instructions: system || undefined, stream: true, store: false,
     tools, include, max_output_tokens: maxTokens,
     max_tool_calls: tools.length ? request.toolLimit : undefined,
     temperature: effort === 'none' ? temperature : undefined,

@@ -1,3 +1,4 @@
+import { resolveModel } from '../shared/models.ts'
 import type { Adapter, Message } from '../shared/types.ts'
 import { isRecord, PublicError, streamJSON } from './transport.ts'
 
@@ -14,10 +15,10 @@ function message({ role, text, files = [] }: Message) {
 export const groq: Adapter = async function* (request, key, signal) {
   const messages = request.messages.map(message)
   const body = {
-    model: request.model, stream: true,
+    model: resolveModel(request.model)?.apiId ?? request.model, stream: true,
     messages: request.system ? [{ role: 'system', content: request.system }, ...messages] : messages,
     max_completion_tokens: request.maxTokens,
-    include_reasoning: false,
+    include_reasoning: request.model.startsWith('openai/gpt-oss-') ? false : undefined,
     reasoning_effort: request.effort === 'auto' ? undefined : request.effort,
   }
   const stream = streamJSON('https://api.groq.com/openai/v1/chat/completions',

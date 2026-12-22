@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http'
 import type { Adapter, ChatRequest, Message, Provider } from '../shared/types.ts'
-import { models, providers } from '../shared/models.ts'
+import { catalog } from '../shared/catalog.ts'
+import { resolveModel, providers, type Model } from '../shared/models.ts'
 import { isRecord, PublicError } from './transport.ts'
 import { openai } from './openai.ts'
 import { gemini } from './gemini.ts'
@@ -10,7 +11,7 @@ import { groq } from './groq.ts'
 import { anthropic } from './anthropic.ts'
 
 const ttl = 4 * 60 * 60 * 1000
-type Session = { keys: Partial<Record<Provider, string>>, expires: number, busy: number }
+type Session = { catalog: Map<string,Model>, keys: Partial<Record<Provider, string>>, expires: number, busy: number }
 class TooLarge extends Error {}
 
 function isProvider(name: unknown): name is Provider {
@@ -29,9 +30,10 @@ function message(value: unknown, i: number): value is Message {
       && file.data.length % 4 === 0 && /^[a-zA-Z0-9+/]+={0,2}$/.test(file.data)
   })
 }
-function validChat(input: unknown): input is ChatRequest {
+function validChat(input: unknown, list: Map<string,Model>): input is ChatRequest {
   if (!isRecord(input)) return false
-  const model = models.find(m => m.id === input.model && m.provider === input.provider)
+  const model = typeof input.model === 'string' && list.get(input.model) || resolveModel(input.model)
+  if (model?.provider !== input.provider || model?.unavailable) return false
   if (!model || typeof input.system !== 'string' || !model.efforts.some(level => level === input.effort)) return false
   for (const flag of ['code', 'web', 'image'] as const) {
     if (typeof input[flag] !== 'boolean' || (input[flag] && !model[flag])) return false
@@ -83,7 +85,7 @@ export function createApi(
       (origin !== undefined || method !== 'GET') && origin !== 'http://' + host || req.headers['x-lume'] !== '1') {
       return send(res, 403, 'Origem inválida. Abra o Lume pelo endereço local.')
     }
-    if (!['/api/keys', '/api/chat'].includes(req.url ?? '')) return send(res, 404, 'Rota inválida.')
+    if (!['/api/keys', '/api/chat', '/api/models'].includes(req.url ?? '')) return send(res, 404, 'Rota inválida.')
     if (method !== 'GET' && req.headers['content-type']?.split(';')[0] !== 'application/json') {
       return send(res, 415, 'Envie JSON.')
     }
@@ -103,12 +105,14 @@ export function createApi(
             if (!session) {
               if (sessions.size >= 64) return send(res, 429, 'Muitas sessões locais abertas.')
               const id = randomBytes(32).toString('hex')
-              session = { keys: {}, expires: Date.now() + ttl, busy: 0 }
+              session = { catalog: new Map(), keys: {}, expires: Date.now() + ttl, busy: 0 }
               sessions.set(id, session)
               res.setHeader('Set-Cookie', 'lume=' + id + '; Path=/api; HttpOnly; SameSite=Strict')
             }
+            session.catalog.clear()
             session.keys[payload.provider] = payload.key
           } else if (session) {
+            session.catalog.clear()
             delete session.keys[payload.provider]
             if (!Object.keys(session.keys).length) {
               sessions.delete(sid)
@@ -124,8 +128,20 @@ export function createApi(
       active++
       session.busy++
       try {
+        if (req.url === '/api/models') {
+          const data = await jsonBody(req, 1024)
+          if (!isRecord(data) || !isProvider(data.provider)) return send(res,400,'Provedor inválido.')
+          const key = session.keys[data.provider]
+          if (!key) return send(res,401,'Configure a chave.')
+          try {
+            const list = await catalog(data.provider,key,AbortSignal.timeout(20000))
+            if (session.keys[data.provider] !== key) return send(res,409,'Chave alterada.')
+            for (const m of list) session.catalog.set(m.id,m)
+            return send(res,200,list)
+          } catch { return send(res,502,'Falha ao consultar o catálogo.') }
+        }
         const input = await jsonBody(req, 32 * 1024 * 1024)
-        if (!validChat(input)) return send(res, 400, 'Confira a conversa, os anexos e as opções do modelo.')
+        if (!validChat(input, session.catalog)) return send(res, 400, 'Confira a conversa, os anexos e as opções do modelo.')
         const key = session.keys[input.provider]
         if (!key) return send(res, 401, 'Adicione a chave do provedor escolhido.')
         const controller = new AbortController()
