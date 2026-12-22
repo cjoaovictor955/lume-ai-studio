@@ -1,10 +1,10 @@
 # Lume · AI Studio
 
-Estúdio de IA minimalista com OpenAI, Gemini, Claude e Groq. Use suas próprias chaves, configure modelos e acompanhe o contexto de cada conversa.
+Estúdio de IA minimalista com OpenAI, Gemini, Claude, Groq, OpenRouter e DeepSeek. Use suas próprias chaves, configure modelos e acompanhe o contexto de cada conversa.
 
 ## Acessar pelo GitHub Pages
 
-[Abrir o Lume online](https://cjoaovictor955.github.io/lume-ai-studio/). O site é gratuito. Os provedores podem cobrar pelas chamadas. Clique no modelo no topo, pesquise **GPT-5.6 Sol** e use a estrela para torná-lo padrão. Ao abrir OpenAI, Anthropic, Google ou Groq, o Lume consulta todas as páginas do catálogo disponível para a chave daquela empresa. A busca inicial usa a lista local. Para pesquisar todos os IDs da conta, entre na empresa e pesquise ali. Sem chave ou se a consulta falhar, aparece a lista local.
+[Abrir o Lume online](https://cjoaovictor955.github.io/lume-ai-studio/). O site é gratuito. Os provedores podem cobrar pelas chamadas. Clique no modelo no topo, pesquise **GPT-5.6 Sol** e use a estrela para torná-lo padrão. Ao abrir uma empresa no seletor, o Lume consulta todas as páginas do catálogo disponível para a chave daquela empresa. A busca inicial usa a lista local. Para pesquisar todos os IDs da conta, entre na empresa e pesquise ali. Sem chave ou se a consulta falhar, aparece a lista local.
 
 Modelos reconhecidos como incompatíveis aparecem com **Fora do chat**. A listagem não garante suporte ao envio de mensagens. Modelos sem perfil predefinido usam ajustes automáticos, sem ferramentas opcionais. O Lume conserva os limites conhecidos ao salvar o modelo padrão e as conversas. Quando os limites não estão disponíveis, a janela estimada é de 32.768 tokens. Abra a empresa novamente para atualizar.
 
@@ -24,7 +24,7 @@ npm start
 
 Abra [127.0.0.1:4317](http://127.0.0.1:4317). Mantenha o processo ativo enquanto usa o site. Depois da primeira compilação, basta rodar `npm start`. Para encerrar, use Ctrl+C no terminal. Se precisar trocar de porta, defina `PORT` antes de iniciar.
 
-1. Clique em **Configurar chave de API**. Escolha [OpenAI](https://platform.openai.com/api-keys), [Gemini](https://aistudio.google.com/apikey), [Groq](https://console.groq.com/keys) ou [Anthropic](https://platform.claude.com/settings/keys). Cole a chave apenas nesse campo. Ela será validada no primeiro pedido.
+1. Clique em **Configurar chave de API**. Escolha [OpenAI](https://platform.openai.com/api-keys), [Gemini](https://aistudio.google.com/apikey), [Groq](https://console.groq.com/keys), [Anthropic](https://platform.claude.com/settings/keys), [OpenRouter](https://openrouter.ai/settings/keys) ou [DeepSeek](https://platform.deepseek.com/api_keys). Cole a chave apenas nesse campo. Ela será validada no primeiro pedido.
 2. Escolha o modelo no topo. Clique na estrela para marcar o padrão de novas conversas. A seleção inicial é GPT-5.4 mini e o tema inicial é preto.
 3. Abra **Prompt do sistema** para definir as instruções da conversa. O editor não impõe limite de caracteres. Em **Configurações**, você pode salvar instruções, ferramentas e parâmetros como padrão neste navegador.
 4. Envie com Enter e quebre a linha com Shift+Enter. Se desativar o envio com Enter, use Ctrl+Enter. Para buscar conversas, use Ctrl+K.
@@ -63,8 +63,14 @@ Clique no botão de controles ao lado do clipe para escolher o raciocínio e ati
 | [Gemini](https://aistudio.google.com/api-reference/generate-content/stream-generate-content) | Sim | Desativada | Sim | Não |
 | [Claude Messages](https://platform.claude.com/docs/en/models/overview) | Sim | Sim | Sim | Não |
 | [Groq Chat Completions](https://console.groq.com/docs/api-reference) | Sim | Não | Não | Não |
+| [OpenRouter](https://openrouter.ai/docs/api_reference/models) | Conforme o modelo | Não | Não | Não |
+| [DeepSeek](https://api-docs.deepseek.com/) | Conforme o modelo | Não | Não | Não |
 
 Para usar a Groq, busque **Groq** no seletor e escolha GPT-OSS 20B ou 120B. Insira uma chave da Groq no painel de chaves. Os dois modelos usam a API da Groq e aceitam texto e arquivos de texto. Se o contexto tiver uma imagem ou PDF, o envio é bloqueado antes da chamada. O modo automático usa o padrão do provedor.
+
+Para usar **OpenRouter** ou **DeepSeek**, salve a chave na aba da empresa em **Chaves de API**. Escolha a mesma empresa no seletor e pesquise o nome ou o ID do modelo. As integrações aceitam texto e arquivos de texto. Cada empresa usa sua própria chave, inclusive quando duas oferecem o mesmo modelo. Por exemplo, selecionar GPT-OSS no OpenRouter usa somente a chave do OpenRouter. O Lume não tenta outra empresa quando uma chamada falha.
+
+O [catálogo do OpenRouter](https://openrouter.ai/docs/api_reference/models) considera as permissões da chave e as preferências da conta. O serviço encaminha os pedidos para provedores de modelos. Confira preços e privacidade antes de enviar. Na rota [openrouter/free](https://openrouter.ai/openrouter/free), o modelo pode variar. Clique no horário da resposta para ver a rota escolhida e, quando for diferente, o modelo informado pelo serviço. Se o navegador bloquear a conexão de um provedor no Pages, use a edição local.
 
 O provedor define os modelos e as ferramentas disponíveis para cada conta. Habilitar uma ferramenta permite ao modelo usá-la. A execução de código acontece no ambiente do provedor. O uso da API e das ferramentas pode gerar cobranças. O Lume não repete pedidos automaticamente.
 
