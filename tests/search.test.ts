@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { conversation, newAnswer } from '../src/chat.ts'
+import { fold, rankedHits, searchDocuments } from '../src/versions.ts'
+import { startSearch, type SearchRequest } from '../src/tantivy.ts'
+import { getModel, withModel } from '../shared/models.ts'
+
+const wasm = await WebAssembly.compile(new Uint8Array(await readFile(new URL('../native/search.wasm',import.meta.url))))
+
+test('Tantivy combina palavras, completa prefixos, prioriza termos exatos e mantém os ids', async () => {
+  const engine = await startSearch(wasm)
+  engine.index(['bancos regionais','','banco regional','banco privado','ação local','東京'].map(fold))
+  assert.deepEqual([...engine.search('banco',6)].sort(),[0,2,3])
+  assert.deepEqual([...engine.search('banco regional',6)],[2])
+  assert.deepEqual([...engine.search('banco regi',2)],[2,0])
+  assert.deepEqual([...engine.search('banco regi',1)],[2])
+  assert.deepEqual([...engine.search(fold('AÇÃO'),6)],[4])
+  assert.deepEqual([...engine.search('東',6)],[5])
+  assert.deepEqual([...engine.search('nada',6)],[])
+  assert.deepEqual([...engine.search('ação',0)],[])
+})
+
+test('O índice em memória pode ser substituído e não mistura conversas', async () => {
+  const engine = await startSearch(wasm)
+  engine.index([])
+  assert.equal(engine.search('apagar',20).length,0)
+  engine.index(['apagar'])
+  const old = engine.search('apagar',20)
+  engine.index(['novo'])
+  assert.equal(engine.search('apagar',20).length,0)
+  assert.deepEqual([...old],[0])
+  assert.deepEqual([...engine.search('novo',2)],[0])
+})
+
+test('Resultados do índice respeitam pasta e favorito, abrem o lado correto e não duplicam título', async () => {
+  const settings = withModel(getModel())
+  const first = conversation(settings)
+  const draft = {...conversation(settings),draftTitle:'Relatório anual'}
+  first.turns.push({
+    prompt:{role:'user', text:'Relatório',files:[{name:'nota.txt',mime:'text/plain',data:'anexosecreto'}]},
+    answer:{...newAnswer(settings.model),text:'Segue o relatório mensal'},favoriteAnswer:true
+  })
+  const docs = searchDocuments([draft,first])
+  const engine = await startSearch(wasm)
+  engine.index(docs.map(d => fold(d.text)))
+  const ids = engine.search('relat',docs.length)
+  const scope = new Set([first.id])
+  const hits = rankedHits(docs,ids,scope,'relat',false,40)
+  assert.equal(hits.length,2)
+  assert.ok(hits.every(hit => hit.chat === first && hit.index === 0))
+  assert.deepEqual(rankedHits(docs,ids,scope,'relat',true,40).map(h => h.side),['answer'])
+  assert.equal(rankedHits(docs,ids,new Set([draft.id]),'relat',false,40)[0].index,-1)
+  assert.equal(engine.search('anexosecreto',5).length,0)
+})
+
+test('O worker usa o contrato da tela e atende a consulta mais recente feita durante a indexação', {timeout:5000}, async t => {
+  const messages: {indexed?:boolean,serial?:number,ids?:Uint32Array,error?:boolean}[] = []
+  let finish!: () => void
+  const completed = new Promise<void>(resolve => { finish = resolve })
+  const worker = {
+    onmessage: undefined as ((event:{data:SearchRequest}) => void) | undefined,
+    postMessage(value:typeof messages[number]) {
+      messages.push(value)
+      if (value.error || value.serial) finish()
+    }
+  }
+  Object.defineProperty(globalThis,'self',{value:worker,configurable:true})
+  t.after(() => { Reflect.deleteProperty(globalThis,'self') })
+  const request = t.mock.method(globalThis,'fetch',async (url:URL) => {
+    assert.equal(url.href,new URL('../native/search.wasm',import.meta.url).href)
+    return new Response(new Uint8Array(await readFile(url)))
+  })
+  await import('../src/search.worker.ts')
+  worker.onmessage!({data:{documents:['Café da tarde','Água e açúcar','Café da manhã']}})
+  worker.onmessage!({data:{serial:1,term:'acucar'}})
+  worker.onmessage!({data:{serial:2,term:'manha CAF'}})
+  await completed
+  assert.equal(request.mock.callCount(),1)
+  assert.deepEqual(messages,[{indexed:true},{serial:2,ids:Uint32Array.of(2)}])
+})

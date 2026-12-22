@@ -1,0 +1,174 @@
+import { IDBFactory } from 'fake-indexeddb'
+import { empty, openWorkspace, pointTo, summarize } from '../src/workspace.ts'
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { conversation, newAnswer, readDefaults } from '../src/chat.ts'
+import { prepare, previewContext } from '../src/context.ts'
+import { getModel, withModel } from '../shared/models.ts'
+
+test('O favorito do catálogo restaura os limites informados pela conta', t => {
+  const model = '@gemini:demo-resume'
+  const stored = JSON.stringify({ ...withModel(getModel(model)), maxTokens:16000,
+    limits:{ context:99000, maxOutput:32000 } })
+  const previous = Object.getOwnPropertyDescriptor(globalThis,'localStorage')
+  Object.defineProperty(globalThis,'localStorage',{ configurable:true, value:{getItem:()=>stored} })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis,'localStorage',previous)
+    else Reflect.deleteProperty(globalThis,'localStorage')
+  })
+  const defaults = readDefaults()
+  assert.equal(defaults.model,model)
+  assert.equal(defaults.maxTokens,16000)
+  assert.equal(getModel(model).context,99000)
+})
+
+test('Um limite após recusa também restringe o conteúdo obrigatório', () => {
+  const s = { ...withModel(getModel()), rolling:true }
+  const c = conversation(s)
+  c.turns.push({prompt:{role:'user', text:'a'.repeat(20000)},answer:newAnswer(s.model), pinned:true})
+  const prompt = { role:'user' as const,text:'Continuar' }
+  for (const plan of [previewContext,prepare]) {
+    assert.equal(plan(c.turns,s,prompt,3500).tooLarge,true)
+    assert.equal(plan(c.turns,s,prompt,10000).tooLarge,false)
+  }
+})
+
+function setup() {
+  Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true})
+}
+const open = () => openWorkspace(() => assert.fail('Banco bloqueado'))
+const fresh = () => empty(conversation(withModel(getModel())))
+
+test('A migração preserva o chat anterior e constrói os títulos para a lateral', async () => {
+  setup()
+  const {chat} = fresh()
+  chat.turns.push({prompt:{role:'user',text:'Sessão antiga'},answer:newAnswer(chat.settings.model)})
+  await new Promise<void>((resolve,reject) => {
+    const req = indexedDB.open('lume-local',1)
+    req.onupgradeneeded = () => req.result.createObjectStore('chats',{keyPath:'id'}).put(chat)
+    req.onsuccess = () => { req.result.close(); resolve() }
+    req.onerror = () => reject(req.error)
+  })
+  const db = await open()
+  assert.equal((await db.recent())[0].label,'Sessão antiga')
+  assert.deepEqual((await db.read(chat.id))?.chat,chat)
+})
+
+test('Rascunho e anexo sobrevivem à interrupção e saem juntos ao concluir a resposta', async () => {
+  setup()
+  const db = await open()
+  const draft = fresh()
+  draft.text = 'Esboço'
+  draft.files.push({name:'nota.txt',mime:'text/plain',data:'abc'})
+  await db.save(draft)
+  const sending = {...draft,pending:true,partial:'Resposta incompleta'}
+  await db.save(sending,draft)
+  const reopened = await open()
+  const state = (await reopened.read(draft.chat.id))!
+  assert.equal(state.text,draft.text)
+  assert.equal(state.partial,sending.partial)
+  assert.deepEqual(state.files,draft.files)
+  assert.ok(state.pending)
+  assert.equal(state.chat.turns.length,0)
+  const next = empty({...state.chat,turns:[{prompt:{role:'user',text:draft.text},answer:newAnswer(state.chat.settings.model)}]})
+  await reopened.save(next,state)
+  const saved = (await reopened.read(next.chat.id))!
+  assert.equal(saved.chat.turns.length,1)
+  assert.equal(saved.text,'')
+  assert.deepEqual(saved.files,[])
+  assert.equal(saved.partial,undefined)
+  await reopened.remove(next.chat.id)
+  assert.equal(await reopened.read(next.chat.id),undefined)
+  assert.deepEqual(await reopened.recent(),[])
+})
+
+test('Temporárias não geram índice ou rascunho e conversas novas vazias ficam fora da lateral',async () => {
+  setup()
+  const db = await open()
+  const state = fresh()
+  await db.save(state)
+  assert.deepEqual(await db.recent(),[])
+  assert.deepEqual((await db.read(state.chat.id))?.chat.settings,state.chat.settings)
+  await db.discardEmpty(state.chat.id)
+  assert.equal(await db.read(state.chat.id),undefined)
+  state.chat.temporary = true
+  state.text = 'teste'
+  assert.equal(summarize(state),undefined)
+  assert.throws(() => db.save(state))
+  assert.deepEqual(await db.list(),[])
+})
+
+test('Outra aba não sobrescreve uma edição mais nova ou recria um chat excluído',async () => {
+  setup()
+  const one = await open(), two = await open()
+  const initial = {...fresh(),text:'a'}
+  await one.save(initial)
+  const old = (await two.read(initial.chat.id))!
+  await one.save({...initial,text:'b'},initial)
+  await assert.rejects(two.save({...old,text:'c'},old))
+  const latest = (await two.read(initial.chat.id))!
+  assert.equal(latest.text,'b')
+  await one.remove(initial.chat.id)
+  await assert.rejects(two.save({...latest,text:'d'},latest))
+  assert.deepEqual(await one.recent(),[])
+})
+
+test('Digitação rápida mantém a última escrita e rascunhos independentes',async () => {
+  setup()
+  const db = await open()
+  const draft = fresh()
+  await Promise.all(Array.from({length:50},(_,i) => db.save({...draft,text:String(i)},draft)))
+  await db.save({...fresh(),text:'outro'})
+  assert.equal((await db.read(draft.chat.id))?.text,'49')
+  assert.equal((await db.recent()).length,2)
+})
+
+test('A biblioteca preserva nomes e favoritos sem reter cargas dos anexos nem alterar o chat',async () => {
+  setup()
+  const db = await open()
+  const state = fresh()
+  const {chat} = state
+  chat.settings.system = 'sistema privado'
+  chat.turns.push({
+    prompt:{role:'user',text:'Amostra',files:[{name:'dados.txt',mime:'text/plain',data:'conteúdo privado'}]},
+    answer:{...newAnswer(chat.settings.model),text:'Resposta',summary:'resumo privado'},favoriteAnswer:true
+  })
+  await db.save(state)
+  const [entry] = await db.list()
+  assert.equal(entry.turns[0].favoriteAnswer,true)
+  assert.deepEqual(entry.turns[0].prompt.files,[{name:'dados.txt'}])
+  assert.ok(!JSON.stringify(entry).includes('privado'))
+  await db.organize({...entry,name:'Projeto',folder:'nova'})
+  assert.deepEqual((await db.read(chat.id))?.chat,{...chat,name:'Projeto',folder:'nova'})
+})
+
+test('Recarregar volta à seleção da aba, preserva o modelo e não reabre sessões temporárias',async t => {
+  setup()
+  for (const key of ['sessionStorage','localStorage']) {
+    const old = Object.getOwnPropertyDescriptor(globalThis,key)
+    const map = new Map<string,string>()
+    Object.defineProperty(globalThis,key,{configurable:true,value:{
+      getItem:(k:string) => map.get(k) ?? null,setItem:(k:string,v:string) => map.set(k,v)
+    }})
+    t.after(() => {
+      if (old) Object.defineProperty(globalThis,key,old)
+      else Reflect.deleteProperty(globalThis,key)
+    })
+  }
+  const db = await open()
+  const selected = {...fresh(),text:'Escolhida'}
+  const other = {...fresh(),text:'Outra'}
+  const defaults = withModel(getModel('openai/gpt-oss-20b'))
+  await db.save(selected)
+  await db.save(other)
+  pointTo(selected.chat)
+  localStorage.setItem('lume.active.1',other.chat.id)
+  const reloaded = await (await open()).start(defaults)
+  assert.equal(reloaded.state.text,'Escolhida')
+  assert.equal(reloaded.state.chat.settings.model,selected.chat.settings.model)
+  pointTo(conversation(defaults,true))
+  const blank = await db.start(defaults)
+  assert.equal(blank.state.text,'')
+  assert.equal(blank.state.chat.settings.model,defaults.model)
+  assert.ok(!blank.state.chat.temporary)
+})
