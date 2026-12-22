@@ -1,0 +1,66 @@
+import { strict as assert } from 'node:assert'
+import { test } from 'node:test'
+import { PublicError, streamJSON } from '../server/transport.ts'
+
+const marker = 'fixture-privado'
+function request() {
+  return streamJSON('https://example.invalid', { Authorization: 'Bearer ' + marker }, {}, new AbortController().signal)
+}
+
+for (const [status, retry, expected] of [
+  [401, '', /chave/],
+  [429, '27', /27 s\./],
+  [429, marker, /cota/],
+  [500, '', /indisponível/],
+] as const) {
+  test(`HTTP ${status} com Retry-After ${retry || 'ausente'} não revela dados nem repete o pedido`, async t => {
+    const headers = new Headers()
+    if (retry) headers.set('Retry-After', retry)
+    const response = new Response(JSON.stringify({ message: marker }), { status, headers })
+    const fetch = t.mock.method(globalThis, 'fetch', async () => response)
+    await assert.rejects(request().next(), error => {
+      assert.ok(error instanceof PublicError)
+      assert.match(error.message, expected)
+      assert.ok(!error.message.includes(marker))
+      return true
+    })
+    assert.equal(fetch.mock.callCount(), 1)
+    assert.equal(fetch.mock.calls[0].arguments[1]?.redirect, 'error')
+    assert.ok(response.bodyUsed)
+  })
+}
+
+test('SSE combina linhas e bytes UTF-8 fragmentados e para em [DONE]', async t => {
+  const raw = ': ping\r\nevent: update\r\ndata: {"texto":\r\ndata: "ação 🌍"}\r\n\r\n' +
+    'data: 42\n\ndata: [DONE]\n\ndata: inválido\n\n'
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const byte of new TextEncoder().encode(raw)) controller.enqueue(Uint8Array.of(byte))
+      controller.close()
+    },
+  })
+  t.mock.method(globalThis, 'fetch', async () => new Response(body))
+  const received = []
+  for await (const item of request()) received.push(item)
+  assert.deepEqual(received, [{ texto: 'ação 🌍' }, 42])
+})
+
+test('SSE entrega JSON completo ao fechar a conexão mesmo sem linha final', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('data: {"fim":true}'))
+  const stream = request()
+  assert.deepEqual(await stream.next(), { done: false, value: { fim: true } })
+  assert.equal((await stream.next()).done, true)
+})
+
+test('SSE cancela a leitura no provedor quando o consumidor encerra o fluxo', { timeout: 2000 }, async t => {
+  let cancelled = false
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new TextEncoder().encode('data: 123\n\n')) },
+    cancel() { cancelled = true },
+  })
+  t.mock.method(globalThis, 'fetch', async () => new Response(body))
+  const stream = request()
+  assert.deepEqual(await stream.next(), { done: false, value: 123 })
+  await stream.return(undefined)
+  assert.ok(cancelled)
+})

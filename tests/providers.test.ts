@@ -1,0 +1,175 @@
+import { strict as assert } from 'node:assert'
+import { test, type TestContext } from 'node:test'
+import { anthropic } from '../server/anthropic.ts'
+import { gemini } from '../server/gemini.ts'
+import { PublicError } from '../server/transport.ts'
+import type { Adapter, ChatEvent, ChatRequest } from '../shared/types.ts'
+
+const request: ChatRequest = {
+  provider: 'gemini', model: 'gemini-helium', effort: 'medium', system: 'Em português.',
+  web: false, code: true, image: false, maxTokens: 8000,
+  messages: [
+    { role: 'user', text: 'Olá' },
+    { role: 'assistant', text: 'Oi' },
+    { role: 'user', text: 'Compare', files: [
+      { name: 'foto.png', data: 'QQ==', mime: 'image/png' },
+      { name: 'doc.pdf', data: 'Qg==', mime: 'application/pdf' },
+      { name: 'dados.csv', data: 'a,b\n1,2', mime: 'text/plain' },
+    ] },
+  ],
+}
+
+function simulate(t: TestContext, adapter: Adapter, chunks: unknown[], options: Partial<ChatRequest> = {}) {
+  const data = chunks.map(chunk => 'data: ' + JSON.stringify(chunk) + '\r\n\r\n').join('')
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url: string, _init: RequestInit) =>
+    new Response(data, { headers: { 'Content-Type': 'text/event-stream' } }),
+  )
+  const signal = new AbortController().signal
+  const provider = adapter === anthropic ? { provider: 'anthropic', model: 'claude-sonnet-5-6' } as const : {}
+  async function collect() {
+    const events: ChatEvent[] = []
+    for await (const event of adapter({ ...request, ...provider, ...options }, 'test-key', signal)) events.push(event)
+    return events
+  }
+  return { fetch, signal, events: collect() }
+}
+
+const part = (value: object) => ({ candidates: [{ content: { parts: [value] } }] })
+const start = (index: number, content_block: object) => ({ type: 'content_block_start', index, content_block })
+const change = (index: number, delta: object) => ({ type: 'content_block_delta', index, delta })
+const stop = (index: number) => ({ type: 'content_block_stop', index })
+const finish = (stop_reason: string, usage: object = {}) => [
+  { type: 'message_delta', delta: { stop_reason }, usage }, { type: 'message_stop' },
+]
+
+test('Gemini transmite resumo, código e texto e contabiliza contexto sem duplicar o cache', async t => {
+  const sim = simulate(t, gemini, [
+    part({ thought: true, text: 'Comparei os dados.', thoughtSignature: 'privado' }),
+    part({ executableCode: { language: 'PYTHON', code: 'print(2)' } }),
+    part({ codeExecutionResult: { outcome: 'OUTCOME_OK', output: '2' } }),
+    part({ text: 'Dois.' }),
+    { candidates: [{ finishReason: 'STOP' }], usageMetadata: {
+      promptTokenCount: 500, cachedContentTokenCount: 20, toolUsePromptTokenCount: 14,
+      candidatesTokenCount: 32, thoughtsTokenCount: 68, totalTokenCount: 614,
+    } },
+  ])
+  assert.deepEqual(await sim.events, [
+    { type: 'status', stage: 'reasoning' }, { type: 'summary', delta: 'Comparei os dados.' },
+    { type: 'status', stage: 'code' }, { type: 'code', code: 'print(2)', output: '2' },
+    { type: 'status', stage: 'answer' }, { type: 'text', delta: 'Dois.' },
+    { type: 'usage', input: 514, output: 100, reasoning: 68 }, { type: 'done' },
+  ])
+  const [url, init] = sim.fetch.mock.calls[0].arguments
+  assert.ok(init)
+  assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:streamGenerateContent?alt=sse')
+  assert.equal(new Headers(init.headers).get('x-goog-api-key'), 'test-key')
+  assert.equal(init.signal, sim.signal)
+  const body = JSON.parse(String(init.body))
+  assert.deepEqual(body.systemInstruction, { parts: [{ text: request.system }] })
+  assert.deepEqual(body.tools, [{ codeExecution: {} }])
+  assert.deepEqual(body.generationConfig, { maxOutputTokens: 8000, thinkingConfig: {
+    includeThoughts: true, thinkingLevel: 'MEDIUM',
+  } })
+  assert.equal(body.contents[1].role, 'model')
+  assert.deepEqual(body.contents[2].parts, [
+    { inlineData: { mimeType: 'image/png', data: 'QQ==' } },
+    { inlineData: { mimeType: 'application/pdf', data: 'Qg==' } },
+    { text: 'Arquivo dados.csv\na,b\n1,2' }, { text: 'Compare' },
+  ])
+})
+
+test('Claude reúne chamadas de ferramentas, distingue fontes citadas e usa o total final de tokens', async t => {
+  const cited = { url: 'https://example.org', title: 'Fonte' }
+  const sim = simulate(t, anthropic, [
+    { type: 'message_start', message: { usage: { input_tokens: 10, output_tokens: 1 } } },
+    start(0, { type: 'thinking' }),
+    change(0, { type: 'thinking_delta', thinking: 'Consultei os dados.' }),
+    change(0, { type: 'signature_delta', signature: 'privado' }), stop(0),
+    start(1, { type: 'server_tool_use', name: 'web_search', id: 's' }),
+    change(1, { type: 'input_json_delta', partial_json: '{"query":"um' }),
+    change(1, { type: 'input_json_delta', partial_json: ' e dois"}' }), stop(1),
+    start(2, { type: 'web_search_tool_result', content: [
+      { ...cited, encrypted_content: 'privado' }, { url: 'javascript:void(0)' }, { url: 'https://example.net' },
+    ] }), stop(2),
+    start(3, { type: 'server_tool_use', name: 'bash_code_execution', id: 'x' }),
+    change(3, { type: 'input_json_delta', partial_json: '{"command":"echo 2"}' }), stop(3),
+    start(4, { type: 'bash_code_execution_tool_result', tool_use_id: 'x', content: { stdout: '2', return_code: 0 } }), stop(4),
+    start(5, { type: 'text' }), change(5, { type: 'text_delta', text: 'Dois.' }),
+    change(5, { type: 'citations_delta', citation: { ...cited, encrypted_index: 'privado' } }), stop(5),
+    ...finish('end_turn', {
+      input_tokens: 60, cache_read_input_tokens: 10, cache_creation_input_tokens: 30,
+      output_tokens: 35, output_tokens_details: { thinking_tokens: 15 },
+    }),
+  ], { web: true })
+  assert.deepEqual(await sim.events, [
+    { type: 'status', stage: 'reasoning' }, { type: 'summary', delta: 'Consultei os dados.' },
+    { type: 'status', stage: 'web' }, { type: 'search', query: 'um e dois' },
+    { type: 'status', stage: 'code' }, { type: 'code', code: 'echo 2', output: '2' },
+    { type: 'status', stage: 'answer' }, { type: 'text', delta: 'Dois.' },
+    { type: 'source', ...cited, cited: true },
+    { type: 'source', url: 'https://example.net', title: 'example.net', cited: false },
+    { type: 'usage', input: 100, output: 35, reasoning: 15 }, { type: 'done' },
+  ])
+  const [url, init] = sim.fetch.mock.calls[0].arguments
+  assert.ok(init)
+  assert.equal(url, 'https://api.anthropic.com/v1/messages')
+  assert.equal(init.signal, sim.signal)
+  assert.equal(new Headers(init.headers).get('x-api-key'), 'test-key')
+  assert.equal(new Headers(init.headers).get('anthropic-version'), '2026-10-21')
+  const body = JSON.parse(String(init.body))
+  assert.equal(body.stream, true)
+  assert.equal(body.max_tokens, 8000)
+  assert.equal(body.system, request.system)
+  assert.deepEqual(body.output_config, { effort: 'medium' })
+  assert.deepEqual(body.thinking, { type: 'adaptive', display: 'summarized' })
+  assert.deepEqual(body.tools, [
+    { type: 'web_search_20250305', name: 'web_search', max_uses: 5 },
+    { type: 'code_execution_20250825', name: 'code_execution' },
+  ])
+  assert.deepEqual(body.messages[2].content, [
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'QQ==' } },
+    { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'Qg==' } },
+    { type: 'text', text: 'Arquivo dados.csv\na,b\n1,2' }, { type: 'text', text: 'Compare' },
+  ])
+})
+
+for (const [name, adapter] of [['Gemini', gemini], ['Claude', anthropic]] as const) {
+  test(name + ' não sinaliza sucesso se o fluxo for interrompido', async t => {
+    const chunks = adapter === gemini ? [part({ text: 'Parcial' })] : [change(0, { type: 'text_delta', text: 'Parcial' })]
+    const { events } = simulate(t, adapter, chunks)
+    assert.ok(!(await events).some(event => event.type === 'done'))
+  })
+
+  test(name + ' oculta o erro bruto do provedor e não repete requisições', async t => {
+    const sim = simulate(t, adapter, [{ type: 'error', error: { message: 'privado' } }])
+    await assert.rejects(sim.events, e => e instanceof PublicError && !e.message.includes('privado'))
+    assert.equal(sim.fetch.mock.callCount(), 1)
+  })
+
+  test(name + ' respeita ferramentas desativadas, esforço automático e avisa sobre truncamento', async t => {
+    const chunks = adapter === gemini
+      ? [part({ text: 'Início' }), { candidates: [{ finishReason: 'MAX_TOKENS' }] }]
+      : [change(0, { type: 'text_delta', text: 'Início' }), ...finish('max_tokens')]
+    const sim = simulate(t, adapter, chunks, { code: false, effort: 'auto' })
+    const events = await sim.events
+    assert.ok(events.some(event => event.type === 'warning' && /limite/.test(event.message)))
+    assert.deepEqual(events.at(-1), { type: 'done' })
+    const body = JSON.parse(String(sim.fetch.mock.calls[0].arguments[1]?.body))
+    assert.equal(body.tools, undefined)
+    assert.equal(body.generationConfig?.thinkingConfig?.thinkingLevel, undefined)
+    assert.equal(body.output_config, undefined)
+  })
+}
+
+test('Claude não executa código implicitamente na busca nem cobra outra solicitação após pausa', async t => {
+  const sim = simulate(t, anthropic, finish('pause_turn'), { code: false, web: true })
+  await assert.rejects(sim.events, /pausou/)
+  assert.equal(sim.fetch.mock.callCount(), 1)
+  const body = JSON.parse(String(sim.fetch.mock.calls[0].arguments[1]?.body))
+  assert.deepEqual(body.tools, [{ type: 'web_search_20250305', name: 'web_search', max_uses: 5 }])
+})
+
+test('Gemini sinaliza bloqueio sem encaminhar dados brutos', async t => {
+  const { events } = simulate(t, gemini, [{ promptFeedback: { blockReason: 'SAFETY' } }])
+  await assert.rejects(events, /bloqueou/)
+})
