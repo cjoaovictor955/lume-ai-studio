@@ -174,3 +174,12 @@ test('OpenAI interrompe falhas sem repassar mensagens brutas da API', async t =>
   const { result } = simulate(t, [{ type: 'response.failed', response: { error: { message: 'segredo' } } }])
   await assert.rejects(result, e => e instanceof PublicError && !e.message.includes('segredo'))
 })
+
+test('Sandbox envia memória e teto total de ferramentas configurados', async t => {
+  const { result, fetch } = simulate(t, [{ type: 'response.completed', response: { output: [message] } }],
+    { code: true, web: true, memory: '4g', toolLimit: 3 })
+  await result
+  const body = JSON.parse(String(fetch.mock.calls[0].arguments[1]?.body))
+  assert.equal(body.max_tool_calls, 3)
+  assert.equal(body.tools.find((v: {type: string}) => v.type === 'code_interpreter').container.memory_limit, '4g')
+})
