@@ -1,12 +1,12 @@
 # Lume · AI Studio
 
-Estúdio de IA minimalista com OpenAI, Gemini e Claude. Use suas próprias chaves, configure modelos e acompanhe o contexto de cada conversa.
+Estúdio de IA minimalista com OpenAI, Gemini, Claude e Groq. Use suas próprias chaves, configure modelos e acompanhe o contexto de cada conversa.
 
 ## Acessar pelo GitHub Pages
 
-[Abrir o Lume online](https://cjoaovictor955.github.io/lume-ai-studio/). O site é gratuito. Os provedores podem cobrar pelas chamadas. Clique no modelo no topo, pesquise **GPT-5.6 Sol** e use a estrela para torná-lo padrão. O catálogo tem 15 modelos. A disponibilidade depende da conta.
+[Abrir o Lume online](https://cjoaovictor955.github.io/lume-ai-studio/). O site é gratuito. Os provedores podem cobrar pelas chamadas. Clique no modelo no topo, pesquise **GPT-5.6 Sol** e use a estrela para torná-lo padrão. O catálogo tem 17 modelos. A disponibilidade depende da conta.
 
-Na edição web, o navegador chama o provedor diretamente. A chave digitada fica na memória da aba até recarregar ou remover. Extensões e scripts com acesso à página podem ler essa chave. Use apenas em ambiente de confiança. Para chaves sensíveis, prefira a versão local com servidor, conforme a [orientação da OpenAI](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety). O histórico é separado por origem e não sincroniza com a versão local.
+Na edição web, o navegador chama o provedor diretamente. Com **Lembrar neste navegador** ativado por padrão, **Salvar chave** grava uma cópia por provedor no IndexedDB do perfil. A página verifica apenas quais provedores estão salvos ao abrir. A chave é descriptografada ao enviar uma mensagem. A proteção usa AES-GCM com uma chave não exportável do Web Crypto no mesmo banco. Quem tiver acesso ao perfil e scripts ou extensões com acesso à origem podem usar a credencial. Outros projetos no mesmo domínio do GitHub Pages compartilham a origem. Desative a opção antes de inserir uma chave em dispositivos compartilhados. **Usar nesta aba** substitui a cópia salva por uma temporária. Para apagar, use **Chaves de API → Remover chave**. Limpar os dados do site também apaga as conversas. Use apenas em ambiente de confiança. Para chaves sensíveis, prefira a versão local com servidor, conforme a [orientação da OpenAI](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety). O histórico é separado por origem e não sincroniza com a versão local.
 
 ## Começar localmente
 
@@ -20,18 +20,23 @@ npm start
 
 Abra [127.0.0.1:4317](http://127.0.0.1:4317). Mantenha o processo ativo enquanto usa o site. Depois da primeira compilação, basta rodar `npm start`. Para encerrar, use Ctrl+C no terminal. Se precisar trocar de porta, defina `PORT` antes de iniciar.
 
-1. Clique em **Configurar chave de API**. Escolha [OpenAI](https://platform.openai.com/api-keys), [Gemini](https://aistudio.google.com/apikey) ou [Anthropic](https://platform.claude.com/settings/keys). Cole a chave apenas nesse campo. Ela será validada no primeiro pedido.
+1. Clique em **Configurar chave de API**. Escolha [OpenAI](https://platform.openai.com/api-keys), [Gemini](https://aistudio.google.com/apikey), [Groq](https://console.groq.com/keys) ou [Anthropic](https://platform.claude.com/settings/keys). Cole a chave apenas nesse campo. Ela será validada no primeiro pedido.
 2. Escolha o modelo no topo. Clique na estrela para marcar o padrão de novas conversas. A seleção inicial é GPT-5.4 mini e o tema inicial é preto.
-3. Abra **Prompt do sistema** para definir as instruções da conversa. O editor não impõe limite de caracteres. Em **Ajustes do modelo**, você pode salvar instruções, ferramentas e parâmetros como padrão neste navegador.
+3. Abra **Prompt do sistema** para definir as instruções da conversa. O editor não impõe limite de caracteres. Em **Configurações**, você pode salvar instruções, ferramentas e parâmetros como padrão neste navegador.
 4. Envie com Enter e quebre a linha com Shift+Enter. Se desativar o envio com Enter, use Ctrl+Enter. Para buscar conversas, use Ctrl+K.
 
 ## Ferramentas
+
+Clique no botão de controles ao lado do clipe para escolher o raciocínio e ativar busca, código ou imagens conforme o modelo. A mudança vale imediatamente para esta conversa. Use **Avançado** para definir limites e padrões. O nome do modelo usado aparece nos detalhes de cada resposta. O Lume recupera o texto dos eventos finais da OpenAI quando os trechos transmitidos estão incompletos. Se o provedor encerrar sem conteúdo, o rascunho volta ao editor sem reenvio automático.
 
 | Integração | Raciocínio | Pesquisa web | Código hospedado | Gerar imagem |
 | --- | --- | --- | --- | --- |
 | [OpenAI Responses](https://developers.openai.com/api/docs/quickstart) | Sim | Sim | Sim | Sim |
 | [Gemini](https://aistudio.google.com/api-reference/generate-content/stream-generate-content) | Sim | Desativada | Sim | Não |
 | [Claude Messages](https://platform.claude.com/docs/en/models/overview) | Sim | Sim | Sim | Não |
+| [Groq Chat Completions](https://console.groq.com/docs/api-reference) | Sim | Não | Não | Não |
+
+Para usar a Groq, busque **Groq** no seletor e escolha GPT-OSS 20B ou 120B. Insira uma chave da Groq no painel de chaves. Os dois modelos usam a API da Groq e aceitam texto e arquivos de texto. Se o contexto tiver uma imagem ou PDF, o envio é bloqueado antes da chamada. O modo automático usa o padrão do provedor.
 
 O provedor define os modelos e as ferramentas disponíveis para cada conta. Habilitar uma ferramenta permite ao modelo usá-la. A execução de código acontece no ambiente do provedor. O uso da API e das ferramentas pode gerar cobranças. O Lume não repete pedidos automaticamente.
 
@@ -43,7 +48,7 @@ O provedor define os modelos e as ferramentas disponíveis para cada conta. Habi
 
 ## Privacidade e execução
 
-Na versão local, o servidor Node escuta somente em `127.0.0.1`. Cada chave fica na memória do processo, associada a uma sessão por cookie HttpOnly. A sessão expira após quatro horas sem uso. Para apagar uma chave, use **Chaves de API → Remover chave** ou pare o servidor. O aplicativo não grava chaves no armazenamento do navegador nem nos arquivos do projeto.
+Na versão local, o servidor Node escuta somente em `127.0.0.1`. Cada chave fica na memória do processo, associada a uma sessão por cookie HttpOnly. A sessão expira após quatro horas sem uso. Para apagar uma chave, use **Chaves de API → Remover chave** ou pare o servidor. Nesta versão local, o aplicativo não grava chaves no armazenamento do navegador nem nos arquivos do projeto.
 
 O histórico normal, incluindo instruções e anexos, fica no IndexedDB do navegador. As preferências e os padrões escolhidos ficam no armazenamento local. Em um computador compartilhado, use **Conversa temporária** e evite salvar instruções sensíveis como padrão. A conversa temporária dispensa o histórico local. As políticas de retenção do provedor ainda se aplicam.
 
