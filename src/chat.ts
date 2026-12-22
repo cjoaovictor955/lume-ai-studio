@@ -179,15 +179,43 @@ export async function readFile(file: File): Promise<Attachment> {
   throw new Error('Use PNG, JPEG, WebP, PDF ou um arquivo de texto em UTF-8.')
 }
 
-export function download(chat: Conversation) {
-  const text = ['# ' + title(chat), ...chat.turns.flatMap(({ prompt, answer }) => [
-    '## Você', prompt.text, ...(prompt.files ?? []).map(f => 'Anexo: ' + f.name),
-    '## ' + getModel(answer.model).label, answer.text,
-    ...answer.sources.map(s => '- [' + s.title + '](' + s.url + ')'),
-  ])].join('\n\n')
+export const exportFields = {
+  prompts: 'Perguntas', replies: 'Respostas', queries: 'Pesquisas', sources: 'Fontes e links',
+  thinking: 'Resumo do raciocínio', scripts: 'Código executado', outputs: 'Saídas do código',
+  attachments: 'Nomes dos anexos', system: 'Prompt do sistema',
+}
+
+export type ExportOptions = Partial<Record<keyof typeof exportFields, boolean>>
+export const plainOptions: ExportOptions = { prompts: true, replies: true }
+
+export function exportParts(chat: Conversation, options: ExportOptions = plainOptions, markdown = false) {
+  const parts: string[] = []
+  function add(label: string, text?: string) {
+    if (!text?.trim()) return
+    if (parts.length) parts.push('\n\n')
+    parts.push(markdown ? '## ' + label + '\n\n' : label + ': ', text)
+  }
+  if (options.system) add('Sistema', chat.settings.system)
+  for (const { prompt, answer } of chat.turns) {
+    if (options.prompts) add('Você', prompt.text)
+    if (options.attachments) for (const f of prompt.files ?? []) add('Anexo', f.name)
+    if (options.thinking) add('Resumo do raciocínio', answer.summary)
+    if (options.queries) for (const q of answer.queries) add('Pesquisa', q)
+    if (options.sources) for (const source of answer.sources) add('Fonte', source.title + ' — ' + source.url)
+    if (options.scripts || options.outputs) for (const s of answer.scripts) {
+      if (options.scripts) add('Código executado', s.code)
+      if (options.outputs) add('Saída', s.output)
+    }
+    if (options.replies) add(markdown ? getModel(answer.model).label : 'Assistente', answer.text)
+    if (options.attachments) for (const f of answer.files ?? []) add('Imagem gerada', f.name)
+  }
+  return parts
+}
+
+export function download(chat: Conversation, parts: string[], markdown: boolean) {
   const link = document.createElement('a')
-  link.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }))
-  link.download = 'lume-' + chat.id.slice(0, 8) + '.md'
+  link.href = URL.createObjectURL(new Blob(parts, { type: markdown ? 'text/markdown' : 'text/plain;charset=utf-8' }))
+  link.download = 'lume-' + chat.id.slice(0, 8) + (markdown ? '.md' : '.txt')
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }

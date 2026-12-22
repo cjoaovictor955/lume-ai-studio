@@ -1,8 +1,8 @@
-import { useState } from 'react'
-import { Check, ExternalLink, KeyRound, MessageSquare, Search, Trash2, Star } from 'lucide-react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Brain, Check, ChevronDown, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, MessageSquare, Search, Trash2, Star } from 'lucide-react'
 import { effortLabels, getModel, models, providers, withModel, type Model } from '../shared/models.ts'
 import type { Effort, Provider, Settings } from '../shared/types.ts'
-import { keys, number, pages, short, title, type Conversation, type Keys } from './chat.ts'
+import { download, exportFields, exportParts, plainOptions, type ExportOptions, keys, number, pages, short, title, type Conversation, type Keys } from './chat.ts'
 import { Dialog, IconButton, Logo, Switch } from './common.tsx'
 
 interface Modal { close: () => void }
@@ -100,25 +100,101 @@ export function ModelList({ current, defaultId, select, setDefault }: {
   </div>
 }
 
-export function ToolsPanel({ value, apply, more, close }: Modal & {
+export function ToolsPanel({ value, apply, more }: {
   value: Settings, apply: (s: Settings) => void, more: () => void
 }) {
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const menu = box.current!
+    const anchor = menu.parentElement!
+    const position = () => {
+      const rect = anchor.getBoundingClientRect()
+      menu.style.maxHeight = Math.max(90, rect.top - 18) + 'px'
+      menu.style.left = Math.max(-40, 10 - rect.left) + 'px'
+    }
+    position()
+    window.addEventListener('resize', position)
+    document.addEventListener('scroll', position, true)
+    return () => {
+      window.removeEventListener('resize', position)
+      document.removeEventListener('scroll', position, true)
+    }
+  }, [])
   const model = getModel(value.model)
   const change = (patch: Partial<Settings>) => apply(withModel(model, { ...value, ...patch }))
-  return <Dialog heading="Ferramentas" close={close} className="toolbox">
-    <label className="field">Raciocínio
-      <select data-focus value={value.effort} onChange={e => change({ effort: e.target.value as Effort })}>
+  return <div className="popup toolbox" role="group" id="tools" aria-label="Ferramentas" ref={box}>
+    <label className="effort"><Brain size={17}/>Raciocínio
+      <span>{effortLabels[value.effort]} <ChevronDown size={13}/></span>
+      <select aria-label="Raciocínio" value={value.effort} onChange={e => change({ effort: e.target.value as Effort })}>
         {model.efforts.map(v => <option key={v} value={v}>{effortLabels[v]}</option>)}
       </select>
     </label>
-    {model.provider === 'groq' && <p>Estes modelos aceitam texto e arquivos de texto. Busca, código e imagens estão indisponíveis.</p>}
-    {model.web && <Switch title="Pesquisar na web" on={value.web} change={web => change({ web })}/>}
-    {model.code && <Switch title="Executar código" on={value.code} change={code => change({ code })}/>}
-    {model.image && <Switch title="Gerar imagens" on={value.image} change={image => change({ image })}/>}
-    <div className="buttons">
-      <button className="plain" onClick={more}>Avançado</button>
-      <button className="primary" onClick={close}>Concluir</button>
+    {([['web', 'Pesquisar na web', Globe], ['code', 'Executar código', CodeXml],
+      ['image', 'Gerar imagens', Image]] as const).map(([key, name, Icon]) =>
+      model[key] && <button key={key} role="switch" aria-checked={value[key]} onClick={() => change({ [key]: !value[key] })}>
+        <Icon size={17}/>{name}<span className="switch"/>
+      </button>)}
+    <div className="tool-divider"/>
+    <button onClick={more}><Settings2 size={17}/>Mais ajustes</button>
+  </div>
+}
+
+export function ExportPanel({ chat, close }: Modal & { chat: Conversation }) {
+  const [options, setOptions] = useState<ExportOptions>(plainOptions)
+  const [markdown, setMarkdown] = useState(false)
+  const { parts, preview, count } = useMemo(() => {
+    const parts = exportParts(chat, options, markdown)
+    let count = 0
+    let preview = ''
+    for (const part of parts) {
+      count += part.length
+      if (preview.length < 1600) preview += part.slice(0, 1600 - preview.length)
+    }
+    if (count > preview.length) preview += '…'
+    return { parts, preview, count }
+  }, [chat, options, markdown])
+  return <Dialog heading="Exportar conversa" className="export-panel" close={close}>
+    <div className="formats">
+      <button aria-pressed={!markdown} onClick={() => setMarkdown(false)}>Texto (.txt)</button>
+      <button aria-pressed={markdown} onClick={() => setMarkdown(true)}>Markdown (.md)</button>
     </div>
+    <div className="sections">
+      {(Object.keys(exportFields) as (keyof ExportOptions)[]).map(key =>
+        <label key={key}><input type="checkbox" checked={!!options[key]}
+          onChange={e => setOptions({ ...options, [key]: e.target.checked })}/>{exportFields[key]}</label>)}
+    </div>
+    <small>Inclui apenas dados disponíveis. Links e código escritos nas respostas fazem parte do texto.</small>
+    <details><summary>Prévia · {number(count)} caracteres · ≈ {number(Math.ceil(count / 3.5))} tokens</summary>
+      <pre>{preview || 'Nenhum conteúdo selecionado.'}</pre>
+    </details>
+    <div className="buttons">
+      <button className="plain" onClick={() => { setOptions(plainOptions); setMarkdown(false) }}>Só conversa</button>
+      <button className="primary" disabled={!count} onClick={() => download(chat, parts, markdown)}><FileDown size={16}/>Baixar {markdown ? '.md' : '.txt'}</button>
+    </div>
+  </Dialog>
+}
+
+export function ContextPanel({ chat, apply, close, reason, tokens, budget, onExport }: Modal & {
+  chat: Conversation, apply: (s: Settings) => void, reason: string, tokens: number, budget: number, onExport: () => void
+}) {
+  const settings = chat.settings
+  function mode(compact: boolean, rolling: boolean) {
+    apply(withModel(getModel(settings.model), { ...settings, compact, rolling }))
+    close()
+  }
+  return <Dialog heading={reason ? 'Limite de contexto' : 'Gerenciar contexto'} className="context-options" close={close}>
+    <p>{reason || 'Escolha como usar o histórico nesta conversa. As mensagens originais ficam intactas.'}</p>
+    <small>≈ {number(tokens)} tokens · Meta de entrada de {number(budget)}</small>
+    <button aria-pressed={!!settings.compact} onClick={() => mode(true, false)}>
+      <Minimize2 size={19}/><span>Compactar<small>Prioriza o início, os fixados, os assuntos relevantes e os trechos recentes. Meta de 32 mil tokens.</small></span>
+    </button>
+    <button aria-pressed={!!settings.rolling} onClick={() => mode(false, true)}>
+      <InfinityIcon size={20}/><span>Rolagem infinita<small>Retira as mensagens mais antigas do envio à medida que a conversa cresce. Preserva os fixados.</small></span>
+    </button>
+    <button disabled={!chat.turns.length} onClick={onExport}>
+      <FileDown size={19}/><span>Exportar conversa<small>Comece com texto puro e escolha o que incluir. O arquivo ainda precisa caber no novo chat.</small></span>
+    </button>
+    {(settings.compact || settings.rolling) && <button className="reset-mode" onClick={() => mode(false, false)}>Voltar a perguntar ao atingir o limite</button>}
   </Dialog>
 }
 
@@ -184,8 +260,16 @@ export function SettingsPanel({ value, apply, save, close, defaults, openKeys, e
       <Switch title="Gerar imagens" text={model.image ? 'Permite criar ou editar imagens no chat.' : 'Selecione um modelo da OpenAI para gerar imagens.'}
         on={s.image} change={image => change({ image })} disabled={!model.image}/>
       <h3>Preferências</h3>
-      <Switch title="Contexto compacto" text="Mira 32 mil tokens. Prioriza itens fixados, o início, mensagens recentes e termos da pergunta. O histórico fica intacto."
-        on={!!s.compact} change={compact => change({compact})}/>
+      <label className="field">Ao atingir o limite de contexto
+        <select value={s.compact ? 'compact' : s.rolling ? 'rolling' : 'ask'}
+          onChange={e => change({compact: e.target.value === 'compact', rolling: e.target.value === 'rolling'})}>
+          <option value="ask">Perguntar antes de reduzir</option>
+          <option value="compact">Compactar</option>
+          <option value="rolling">Rolagem infinita</option>
+        </select>
+      </label>
+      <Switch title="Reutilizar pesquisas" text="Inclui consultas, títulos e links anteriores do mesmo provedor, mesmo com a busca desligada. Pode ocupar até cerca de 1.400 tokens."
+        on={s.recallWeb !== false} change={recallWeb => change({recallWeb})}/>
       <Switch title="Enviar com Enter" text={shortcut ? 'Shift + Enter insere uma nova linha.' : 'Use Ctrl + Enter para enviar.'}
         on={shortcut} change={setShortcut}/>
       <Switch title="Usar como padrão em novos chats" text="Salva modelo, ferramentas, parâmetros e prompt do sistema neste navegador."
@@ -204,7 +288,9 @@ export function HistoryPanel({ list, select, remove, close }: Modal & {
 }) {
   const [q, query] = useState('')
   const [confirm, setConfirm] = useState('')
-  const filtered = list.filter(chat => chat.turns.some(t => (t.prompt.text + ' ' + t.answer.text).toLowerCase().includes(q.toLowerCase())))
+  const term = q.trim().toLowerCase()
+  const filtered = term ? list.filter(chat => chat.turns.some(t =>
+    t.prompt.text.toLowerCase().includes(term) || t.answer.text.toLowerCase().includes(term))) : list
   return <Dialog heading="Histórico" close={close} className="history">
     <label className="searchbox"><Search size={18}/><input type="search" placeholder="Buscar nas conversas" data-focus aria-label="Buscar" value={q} onChange={e => query(e.target.value)}/></label>
     {!filtered.length && <p>{q ? 'Nenhuma conversa encontrada.' : 'As conversas salvas neste navegador aparecerão aqui.'}</p>}

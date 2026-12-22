@@ -69,6 +69,8 @@ header { padding: 0 clamp(18px, 2.25vw, 40px); height: 62px; flex-shrink: 0; gap
 .system-btn { border: 1px solid var(--border); color: var(--body); padding: 0 15px; min-height: 38px; font-size: 13px; border-radius: 20px; gap: 9px; font-weight: 450 }
 .temporary { color: var(--accent); font-size: 12px; align-self: center; gap: 6px; padding: 4px 10px; background: var(--tint); border-radius: 25px }
 .stage { min-height: 0; flex: 1; display: flex; flex-direction: column; align-items: center }
+.welcome:has(.toolbox) { overflow: visible }
+.welcome:has(.toolbox) .intro { opacity: .25 }
 .welcome { overflow-y: auto; padding: 0 0 clamp(10px, 7vh, 100px) }
 .welcome::before, .welcome::after { flex: 1; content: '' }
 .welcome > * { flex: none }
@@ -92,9 +94,6 @@ h1 { font-size: clamp(30px, 2.7vw, 38px); letter-spacing: -.055em; font-weight: 
 .composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); box-shadow: 0 6px 42px #677aff0d }
 .composer .files { grid-column: 1 / -1; margin: 4px 4px 8px }
 .composer textarea { width: 100%; resize: none; font-size: 15px; line-height: 22px; padding: 8px; min-height: 38px; max-height: min(28dvh, 265px); outline: none!important }
-.toolbox { width: min(340px, calc(100% - 26px)) }
-.toolbox .switch-row { min-height: 42px }
-.toolbox .buttons { justify-content: space-between }
 .composer textarea::placeholder { color: var(--muted) }
 .send { width: 38px; height: 38px; background: var(--button); color: #102042 }
 .send svg[width="24"] { stroke-width: 2.3; width: 23px; height: 23px }
@@ -106,6 +105,39 @@ footer button:hover:not(:disabled) { color: var(--accent); background: none }
 .anchor { position: relative }
 .popup, dialog { background: var(--sheet); color: var(--ink); border-radius: 20px; border: 1px solid var(--outline); box-shadow: var(--shadow) }
 .popup { position: absolute; top: calc(100% + 10px); z-index: 4; padding: 8px; font-size: 14px; min-width: 204px; max-height: min(490px, 68dvh); overflow: auto }
+.tool-anchor { display: flex }
+.popup.toolbox { bottom: calc(100% + 16px); top: auto; width: min(258px, calc(100vw - 36px));
+  padding: 6px; border-radius: 17px; border-color: var(--border); box-shadow: 0 10px 36px #0003, 0 2px 8px #0001; z-index: 5 }
+.toolbox button, .effort { display: flex; justify-content: flex-start; align-items: center; width: 100%; gap: 11px;
+  min-height: 41px; font-size: 13px; font-weight: 455; color: var(--body); padding: 0 11px; border-radius: 11px }
+.toolbox svg { color: var(--soft) }
+.toolbox [aria-checked=true] svg { color: var(--accent) }
+.toolbox .switch { margin-left: auto; width: 30px; height: 18px }
+.toolbox .switch::before { width: 12px; height: 12px }
+.toolbox [aria-checked=true] .switch::before { transform: translateX(12px) }
+.tool-divider { border-top: 1px solid var(--border); margin: 4px 9px }
+.toolbox button:last-child { color: var(--soft) }
+.effort { position: relative }
+.effort:hover { background: var(--hover) }
+.effort:focus-within { outline: 2px solid var(--accent); outline-offset: -2px }
+.effort span { display: flex; align-items: center; gap: 3px; margin-left: auto; font-size: 12px; color: var(--accent) }
+.effort select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; background: var(--sheet); font-size: 16px }
+.limit-hint { margin: 0 auto 3px; min-height: 28px; color: var(--muted); font-size: 12px }
+.context-link { color: var(--accent); font-size: 13px; margin: 8px 0 -6px; padding: 0 }
+.context-options .dialog-body > small { margin: 9px 0 17px }
+.context-options .dialog-body > button { width: 100%; padding: 13px 11px; gap: 14px; text-align: left; justify-content: flex-start; border-radius: 14px }
+.context-options .dialog-body > button svg { color: var(--accent) }
+.context-options button small { margin-top: 3px }
+.context-options .dialog-body .reset-mode { font-size: 12px; color: var(--soft); justify-content: center }
+.formats { display: flex; background: var(--field); padding: 4px; border-radius: 13px; gap: 3px }
+.formats button { flex: 1; padding: 0 3px; font-size: 13px }
+.sections { display: grid; grid-template-columns: 1fr 1fr; gap: 1px 8px; margin: 16px 0 }
+.sections label { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; min-height: 36px }
+.sections input { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); flex: none; cursor: pointer }
+.export-panel details { margin-top: 16px; font-size: 12px; color: var(--soft) }
+.export-panel summary { padding: 6px 0; cursor: pointer }
+.export-panel pre { max-height: 22dvh; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; background: var(--field); border-radius: 10px }
+.export-panel .buttons { justify-content: space-between }
 .popup h3 { margin: 9px 11px }
 .model-list { width: 296px }
 .model-list .searchbox { position: sticky; top: -8px; z-index: 1; padding: 12px; margin: 0 0 4px; background: var(--sheet); border-bottom: 1px solid var(--border) }
@@ -244,6 +276,7 @@ dialog input, dialog select, dialog textarea { background: var(--field); border:
   header .icon, .system-btn { width: 33px }
   .provider-tabs button { font-size: 11px }
   .two-fields { grid-template-columns: 1fr; gap: 0 }
+  .sections label { font-size: 12px }
 }
 @media (max-height:590px) {
   .wave { height: 72px; width: 300px }

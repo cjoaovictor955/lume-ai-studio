@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { prepare } from './context.ts'
+import { prepare, previewContext } from './context.ts'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowUp, ArrowUpRight, ChevronDown, Download, History, KeyRound, Menu, MessageCircleDashed, Moon,
@@ -8,19 +8,19 @@ import {
 import { getModel, providers, withModel } from '../shared/models.ts'
 import type { Message, Settings, Attachment } from '../shared/types.ts'
 import {
-  acceptFiles, applyEvent, conversation, download, estimate, visibleTurns, pageSize, historyDB,
+  acceptFiles, applyEvent, conversation, estimate, visibleTurns, pageSize, historyDB,
   keys, newAnswer, number, readDefaults, readFile, reply, short, title,
   type Conversation, type Keys, type Turn,
 } from './chat.ts'
 import { Files, IconButton } from './common.tsx'
-import { HistoryPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './Panels.tsx'
+import { ContextPanel, ExportPanel, HistoryPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './Panels.tsx'
 import { Wave } from './Wave.tsx'
 import '@fontsource-variable/inter'
 import './style.css'
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
-type Panel = 'tools' | 'keys' | 'system' | 'settings' | 'history'
-type Popup = 'models' | 'context'
+type Panel = 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
+type Popup = 'tools' | 'models' | 'context'
 type Live = { turn: Turn, start: number, retry: boolean, tokens: number, omitted: number }
 
 function preference(key: string) {
@@ -45,6 +45,8 @@ function App() {
   const [live, setLive] = useState<Live>()
   const [page, setPage] = useState(0)
   const [error, setError] = useState('')
+  const [rejected, setRejected] = useState<{ chat: string, model: string, ceiling: number }>()
+  const [reason, setReason] = useState('')
   const [notice, setNotice] = useState('')
   const textarea = useRef<HTMLTextAreaElement>(null)
   const upload = useRef<HTMLInputElement>(null)
@@ -57,10 +59,10 @@ function App() {
   const usage = chat.usageValid && chat.turns.at(-1)?.answer.usage
   const retrying = !!live?.retry
   const history = useMemo(() => retrying ? chat.turns.slice(0, -1) : chat.turns, [chat.turns, retrying])
-  const preview = useMemo(() => {
-    const { tokens, omitted } = prepare(history, s, {role: 'user', text: '', files})
-    return { tokens, omitted }
-  }, [history, s, files])
+  const ceiling = rejected?.chat === chat.id && rejected.model === s.model ? rejected.ceiling : undefined
+  const preview = useMemo(() => previewContext(history, s, { role: 'user', text: '', files }, ceiling), [history, s, files, ceiling])
+  const needsChoice = preview.needsChoice || (!s.compact && !s.rolling && history.length > 0 &&
+    preview.tokens + estimate(draft) > preview.budget)
   const measured = usage && !draft && !files.length && !live ? usage.input + usage.output : null
   const tokens = measured ?? (live ? live.tokens + estimate(live.turn.answer.text, live.turn.answer.files)
     : preview.tokens + estimate(draft))
@@ -84,9 +86,9 @@ function App() {
       void historyDB.save(value).catch(() => setError('Falha ao salvar o histórico. Exporte a conversa antes de sair.'))
     }
   }
-  function configure(value: Settings) {
+  function configure(value: Settings, keepOpen = false) {
     save({ ...chat, settings: value, usageValid: false })
-    setPopup(undefined)
+    if (!keepOpen) setPopup(undefined)
   }
   const pin = useCallback((turn: Turn) => {
     save({ ...chat, usageValid: false, turns: chat.turns.map(t => t === turn ? { ...t, pinned: !t.pinned } : t) })
@@ -94,13 +96,17 @@ function App() {
   function open(value: Panel) {
     setPopup(undefined); setSide(false); setPanel(value)
   }
+  function manageContext(message = '') {
+    setReason(message)
+    open('limit')
+  }
   function toggle(value: Popup) { setPopup(p => p === value ? undefined : value) }
   function close() { setPanel(undefined) }
   function switchChat(value: Conversation) {
     if (live || reading) return
     if ((draft || files.length || (chat.temporary && chat.turns.length)) &&
       !window.confirm('Descartar o rascunho ou a conversa temporária e continuar?')) return
-    setPage(0); setChat(value); setDraft(''); setFiles([]); setError(''); setSide(false); close()
+    setPopup(undefined); setPage(0); setChat(value); setDraft(''); setFiles([]); setError(''); setSide(false); close()
     follow.current = true
     requestAnimationFrame(() => textarea.current?.focus())
   }
@@ -135,13 +141,15 @@ function App() {
     if (controller.current || reading) return
     const prompt: Message = retry ? chat.turns.at(-1)!.prompt : { role: 'user', text: draft, files }
     if (!prompt.text.trim() && !prompt.files?.length) { textarea.current?.focus(); return }
-    if (!access[s.provider]) { open('keys'); return }
     const turns = retry ? chat.turns.slice(0, -1) : chat.turns
-    const plan = prepare(turns, s, prompt)
-    if (plan.tooLarge) {
-      setError('O pedido e os itens obrigatórios excedem a estimativa de espaço. Reduza os anexos, desafixe mensagens ou abra outro chat.')
+    const plan = prepare(turns, s, prompt, ceiling)
+    if (plan.needsChoice || plan.tooLarge) {
+      manageContext(plan.needsChoice
+        ? 'O próximo envio excede a margem de entrada. Escolha como continuar e envie de novo. Seu rascunho foi mantido.'
+        : 'O pedido e os itens obrigatórios não cabem. Reduza o texto ou os anexos, ou desafixe mensagens antes de enviar.')
       return
     }
+    if (!access[s.provider]) { open('keys'); return }
     setPage(0)
     const abort = new AbortController()
     controller.current = abort
@@ -153,12 +161,11 @@ function App() {
     if (!retry) { setDraft(''); setFiles([]) }
     let frame = 0
     try {
-      for await (const event of reply({ ...s, system: plan.system, messages: [...plan.messages, prompt] }, abort.signal)) {
+      for await (const event of reply({ ...s, system: plan.system, messages: [...plan.messages, plan.prompt] }, abort.signal)) {
         answer = applyEvent(answer, event, Date.now() - start)
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; show() })
       }
       const pinned = retry && chat.turns.at(-1)?.pinned
-      if (plan.omitted) answer = { ...answer, warnings: [...answer.warnings, 'Contexto parcial · ' + plan.omitted + ' interações ficaram só no histórico.'] }
       save({ ...chat, updated: Date.now(), turns: [...turns, { prompt, answer, pinned }], usageValid: true })
     } catch (e) {
       if (!retry) { setDraft(prompt.text); setFiles(prompt.files ?? []) }
@@ -166,7 +173,10 @@ function App() {
       if (abort.signal.aborted) setNotice('Resposta cancelada.')
       else {
         setError(msg)
-        if (/chave/i.test(msg)) {
+        if (/limite de contexto|recusou o tamanho|pedido muito grande/i.test(msg)) {
+          if (turns.length) setRejected({ chat: chat.id, model: s.model, ceiling: Math.max(1, Math.floor(plan.tokens * .75)) })
+          manageContext('O provedor recusou o tamanho do pedido. Reduza o histórico ou os anexos antes de reenviar.')
+        } else if (/chave/i.test(msg)) {
           void keys().then(setAccess).catch(() => setNotice('Servidor indisponível.'))
           open('keys')
         }
@@ -204,7 +214,10 @@ function App() {
     }
     const keyboard = (e: KeyboardEvent) => {
       if (panel) return
-      if (e.key === 'Escape') { setPopup(undefined); setSide(false) }
+      if (e.key === 'Escape') {
+        if (popup === 'tools') document.querySelector<HTMLButtonElement>('[aria-controls="tools"]')?.focus()
+        setPopup(undefined); setSide(false)
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !live) {
         e.preventDefault(); open('history')
       }
@@ -217,7 +230,7 @@ function App() {
       document.removeEventListener('focusin', outside)
       document.removeEventListener('keydown', keyboard)
     }
-  }, [panel, live !== undefined])
+  }, [panel, popup, live !== undefined])
   useEffect(() => {
     const box = textarea.current
     if (box) { box.style.height = '0px'; box.style.height = box.scrollHeight + 'px' }
@@ -251,7 +264,7 @@ function App() {
       <IconButton label="Conversa temporária" disabled={blocked} aria-pressed={chat.temporary} onClick={toggleTemporary}>
         <MessageCircleDashed/><span>Temporária</span>
       </IconButton>
-      {!!chat.turns.length && <IconButton label="Exportar conversa em Markdown" onClick={() => download(chat)}><Download/><span>Exportar</span></IconButton>}
+      {!!chat.turns.length && <IconButton label="Exportar conversa" onClick={() => open('export')}><Download/><span>Exportar</span></IconButton>}
       <div className="recents">
         {side && !!list.length && <><h3>Recentes</h3>{list.slice(0, 40).map(c =>
           <button key={c.id} disabled={blocked} aria-current={c.id === chat.id} onClick={() => switchChat(c)}>{title(c)}</button>)}</>}
@@ -289,9 +302,11 @@ function App() {
             <h3>Janela de contexto</h3>
             <strong>{number(tokens)} de {number(model.context)} tokens</strong>
             <progress max={model.context} value={tokens}/>
-            <p>{history.length - omitted} de {history.length} interações no contexto previsto. Fixe as decisões importantes no chat.</p>
+            <p>{history.length - omitted} de {history.length} interações completas na previsão. {s.compact ? 'Compactação ativa.' : s.rolling ? 'Rolagem infinita ativa.' : 'Perguntar antes de reduzir.'}</p>
+            {!!preview.webNotes && <p>Pesquisas reutilizadas de {preview.webNotes} respostas.</p>}
             <p>{measured !== null ? 'Entrada e saída da última resposta, conforme o provedor. Não soma chamadas anteriores.' :
               'Estimativa local para o histórico, o prompt e o rascunho. O tamanho de PDFs e imagens pode variar.'}</p>
+            <button className="context-link" disabled={!!live} onClick={() => manageContext()}>Gerenciar contexto<ArrowUpRight size={15}/></button>
           </div>}
         </div>
         <button className={'system-btn' + (s.system ? ' on' : '')} disabled={!!live} title="Prompt do sistema" aria-label="Prompt do sistema" onClick={() => open('system')}>
@@ -321,7 +336,12 @@ function App() {
             </div>
           </div>}
         <div className="limit compose-area">
-          {omitted > 0 && !live && <small>Contexto previsto · {omitted} interações só no histórico</small>}
+          {!live && (needsChoice || preview.tooLarge || omitted > 0) &&
+            <button className="limit-hint" onClick={() => manageContext(needsChoice ? 'O próximo envio pode ultrapassar a margem de entrada.' : '')}>
+              {needsChoice || preview.tooLarge ? 'Limite de contexto · Ver opções' :
+                (s.compact ? 'Compactação' : 'Rolagem infinita') + ' · ' + (history.length - omitted) + ' de ' + history.length + ' interações completas'}
+              <ChevronDown size={13}/>
+            </button>}
           {error && <div role="alert" className="alert">{error}<IconButton label="Fechar aviso" onClick={() => setError('')}><X size={16}/></IconButton></div>}
           <div className="composer">
             <Files files={files} remove={i => setFiles(files.filter((_, idx) => i !== idx))}/>
@@ -329,8 +349,12 @@ function App() {
               void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''
             }}/>
             <IconButton label="Anexar imagens e arquivos" disabled={blocked} onClick={() => upload.current?.click()}><Paperclip size={18}/></IconButton>
-            <IconButton className={activeTools ? 'on' : ''} label="Ferramentas" aria-haspopup="dialog"
-              disabled={!!live} onClick={() => open('tools')}><SlidersHorizontal size={18}/></IconButton>
+            <div data-popup className="anchor tool-anchor">
+              <IconButton className={activeTools || popup === 'tools' ? 'on' : ''} label="Ferramentas"
+                aria-expanded={popup === 'tools'} aria-controls={popup === 'tools' ? 'tools' : undefined}
+                disabled={!!live} onClick={() => toggle('tools')}><SlidersHorizontal size={18}/></IconButton>
+              {popup === 'tools' && <ToolsPanel value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
+            </div>
             <textarea ref={textarea} rows={1} value={draft} aria-label="Mensagem" readOnly={!!live}
               placeholder={reading ? 'Lendo arquivos…' : 'Mensagem…'}
               onChange={e => setDraft(e.target.value)}
@@ -351,7 +375,9 @@ function App() {
     </main>
     {notice && <div className="toast" role="status">{notice}</div>}
     {drag && <div className="drag" onDragLeave={() => setDrag(false)}>Solte os arquivos aqui</div>}
-    {panel === 'tools' && <ToolsPanel value={s} apply={configure} more={() => open('settings')} close={close}/>}
+    {panel === 'limit' && <ContextPanel chat={chat} reason={reason} tokens={preview.tokens + estimate(draft)}
+      budget={preview.budget} apply={value => { configure(value); setError('') }} onExport={() => open('export')} close={close}/>}
+    {panel === 'export' && <ExportPanel chat={chat} close={close}/>}
     {panel === 'keys' && <KeyPanel selected={s.provider} state={access} update={a => { setAccess(a); setError('') }} close={close}/>}
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
     {panel === 'settings' && <SettingsPanel value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
