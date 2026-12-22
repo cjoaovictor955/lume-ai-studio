@@ -1,4 +1,4 @@
-export type Provider = 'openai' | 'gemini' | 'anthropic'
+export type Provider = 'openai' | 'gemini' | 'anthropic' | 'groq'
 export type Effort = 'auto' | 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 export interface Settings {

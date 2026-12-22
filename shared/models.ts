@@ -17,6 +17,7 @@ export const providers = {
   openai: 'OpenAI',
   gemini: 'Google Gemini',
   anthropic: 'Anthropic',
+  groq: 'Groq',
 } as const
 
 const levels: Effort[] = ['auto', 'low', 'medium', 'high', 'xhigh']
@@ -36,6 +37,11 @@ const sol: Model = {
   ...gpt54, id: 'gpt-5.6-sol', label: 'GPT-5.6 Sol',
   efforts: [...gpt54.efforts, 'max'], temperature: false,
 }
+const groq: Model = {
+  provider: 'groq', id: 'openai/gpt-oss-20b', label: 'Groq · GPT-OSS 20B',
+  context: 131_072, maxOutput: 65_536, efforts: ['auto', 'low', 'medium', 'high'],
+  web: false, code: false, image: false, temperature: false,
+}
 export const models: Model[] = [
   { ...gpt54, id: 'gpt-5.4-mini', label: 'GPT-5.4 mini', context: 400_000 },
   sol,
@@ -52,6 +58,8 @@ export const models: Model[] = [
   { ...gemini, id: 'gemini-helium', label: 'Gemini Helium' },
   { ...base, provider: 'anthropic', id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', context: 1_000_000 },
   { ...base, provider: 'anthropic', id: 'claude-opus-5-6', label: 'Claude Opus 5.6', context: 1_000_000 },
+  groq,
+  { ...groq, id: 'openai/gpt-oss-120b', label: 'Groq · GPT-OSS 120B' },
 ]
 
 export const effortLabels: Record<Effort, string> = {
