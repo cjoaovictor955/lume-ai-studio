@@ -1,4 +1,4 @@
-# Lume 1.1 para Windows e Android
+# Lume 1.2 para Windows e Android
 
 ## Começar
 
@@ -6,6 +6,10 @@
 - No Android 9 ou mais recente, transfira **Lume.apk** por USB ou outro meio de confiança e abra-o com o instalador do sistema. O aplicativo usa o Android System WebView. Mantenha-o atualizado. O APK contém bibliotecas para arm64-v8a, armeabi-v7a e x86_64.
 - A interface e a busca no histórico ficam no aparelho. Para conversar com um modelo, configure a chave da empresa escolhida em **Chaves de API** em cada aparelho. A conta é opcional.
 - O site e os aplicativos usam perfis diferentes. Esta edição sincroniza entre os aplicativos instalados no Windows e no Android. O histórico do navegador continua separado.
+
+## Imagens e servidores locais
+
+Abra **Ferramentas → Criar ou editar imagem** para configurar a geração. Anexe uma imagem e toque em **Marcar área** para pintar uma seleção. Para usar um servidor pessoal, abra **Modelos locais e APIs** no seletor de modelos. Consulte o [guia de conexões e edição](../README.md#criar-e-editar-imagens). No Android, localhost aponta para o próprio aparelho. Use HTTPS para acessar o PC e permita a origem `https://lume.invalid` no servidor.
 
 ## Atualizações
 
@@ -74,4 +78,4 @@ $test.ExitCode
 
 O teste integrado do Windows usa um perfil separado e verifica a conta, o rascunho e a busca local sem chamar modelos. O código zero indica sucesso. O APK é assinado em cada compilação usando uma identidade local criada na primeira execução, em `%LOCALAPPDATA%\LumeBuild`. A senha do arquivo PKCS12 fica protegida por DPAPI. Preserve a identidade fora do repositório e faça backup protegido para futuras versões. A proteção DPAPI depende do perfil do Windows. Para distribuir atualizações Android, mantenha a assinatura e aumente o versionCode e o versionName em `app/build.gradle`, atualize a versão em `src/updates.ts` e publique a versão estável com a tag vX.Y.Z e os arquivos Lume.exe e Lume.apk.
 
-A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.1.0 · Licenças**.
+A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.2.0 · Licenças**.

@@ -7,6 +7,7 @@ $build = Join-Path $env:ANDROID_HOME 'build-tools/35.0.0'
 $dir = Join-Path (Get-Location) ('.cache/app/android-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force "$dir/res/drawable","$dir/res/xml","$dir/src","$dir/apk","output" | Out-Null
 Copy-Item app/Updater.java "$dir/src/Updater.java"
+Copy-Item app/network_security.xml "$dir/res/xml/network_security.xml"
 Copy-Item app/update_paths.xml "$dir/res/xml/update_paths.xml"
 Copy-Item app/Main.java "$dir/src/Main.java"
 Copy-Item app/lume.png "$dir/res/drawable/lume.png"
