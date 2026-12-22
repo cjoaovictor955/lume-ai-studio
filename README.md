@@ -47,7 +47,13 @@ Na versão local, o servidor Node escuta somente em `127.0.0.1`. Cada chave fica
 
 O histórico normal, incluindo instruções e anexos, fica no IndexedDB do navegador. As preferências e os padrões escolhidos ficam no armazenamento local. Em um computador compartilhado, use **Conversa temporária** e evite salvar instruções sensíveis como padrão. A conversa temporária dispensa o histórico local. As políticas de retenção do provedor ainda se aplicam.
 
-Cada envio inclui o prompt, as mensagens e os anexos da conversa atual. Trocar de provedor nessa conversa repassa esse contexto no próximo envio. Para começar com contexto vazio, abra uma nova conversa e confira as instruções padrão.
+Cada envio inclui o prompt, as mensagens selecionadas e os anexos correspondentes. Trocar de provedor nessa conversa repassa esse contexto no próximo envio. Para começar com contexto vazio, abra uma nova conversa e confira as instruções padrão.
+
+### Projetos longos
+
+O chat exibe páginas de 12 interações. Use **Anteriores** para consultar mensagens antigas e o alfinete para fixar uma pergunta, seus anexos e a resposta no contexto. A paginação não controla o envio. O Lume conserva os itens fixados e a última interação e prioriza o começo da conversa, mensagens recentes e correspondências de termos da pergunta. Se necessário, reduz o histórico enviado com base em estimativas de tamanho e na janela do modelo. O aviso de contexto parcial indica quantas interações ficaram de fora. Para reduzir o volume enviado, ative **Contexto compacto**, com meta de 32 mil tokens. Os itens obrigatórios podem ultrapassar essa meta.
+
+Em **Configurações → Executar código**, ajuste a [memória do sandbox da OpenAI](https://developers.openai.com/api/docs/guides/tools-code-interpreter) e o limite conjunto de chamadas das ferramentas. Mais memória pode aumentar os custos. A opção **Reutilizar código e saída** inclui os últimos 6.000 caracteres de código e 3.000 da saída da execução mais recente do mesmo provedor presente no contexto. A opção começa desligada. Ela não recupera variáveis nem arquivos de um contêiner encerrado.
 
 A edição local em `dist` depende do Node. A edição estática em `docs` usa os mesmos adaptadores no navegador. Para atualizá-la, execute `npm run build:pages`, revise a pasta gerada e versione suas alterações. O GitHub Pages serve a pasta `/docs` da branch `main`. Mantenha as chaves fora dos arquivos do projeto.
 
