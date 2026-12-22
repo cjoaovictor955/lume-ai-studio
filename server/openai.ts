@@ -93,7 +93,7 @@ export const openai: Adapter = async function* (request, key, signal) {
   const stream = streamJSON('https://api.openai.com/v1/responses', headers, requestBody(request), signal)
   const sources = new Map<string, Source>()
   const finished = new Set<string>()
-  const streamed = new Set<string>()
+  const streamed = new Map<string, string>()
   const channels = new Set<'text' | 'summary'>()
   let imageCount = 0
 
@@ -105,12 +105,17 @@ export const openai: Adapter = async function* (request, key, signal) {
     sources.set(url, { type: 'source', url, title: typeof title === 'string' && title ? title : link.hostname, cited })
   }
 
-  function* write(type: 'text' | 'summary', part: string, value: unknown): Generator<ChatEvent> {
+  function* write(type: 'text' | 'summary', part: string, value: unknown, final = false): Generator<ChatEvent> {
     if (typeof value !== 'string' || !value) return
-    const separate = channels.has(type) && !streamed.has(part)
+    const key = type + ':' + part
+    const previous = streamed.get(key) ?? ''
+    // Final snapshots can repeat several times or complete a partial delta.
+    const delta = final ? (value.startsWith(previous) ? value.slice(previous.length) : '') : value
+    if (!delta) return
+    const separate = channels.has(type) && !previous
     channels.add(type)
-    streamed.add(part)
-    yield { type, delta: separate ? '\n\n' + value : value }
+    streamed.set(key, previous + delta)
+    yield { type, delta: separate ? '\n\n' + delta : delta }
   }
 
   // The final response repeats output_item.done, which in turn repeats streamed text.
@@ -126,26 +131,28 @@ export const openai: Adapter = async function* (request, key, signal) {
       }
     }
     const id = String(item.id ?? index)
-    if (finished.has(id)) return
-    finished.add(id)
-    if (item.type === 'web_search_call' && isRecord(item.action)) {
-      yield* searches(item.action)
-    } else if (item.type === 'code_interpreter_call' && typeof item.code === 'string') {
-      const logs = records(item.outputs).flatMap(o => o.type === 'logs' && typeof o.logs === 'string' ? [o.logs] : [])
-      yield { type: 'code', code: item.code, output: logs.join('\n') || undefined }
-    } else if (item.type === 'image_generation_call' && typeof item.result === 'string' && item.result) {
-      const name = `imagem-${++imageCount}.png`
-      yield { type: 'image', file: { name, mime: 'image/png', data: item.result } }
-    } else if (item.type === 'reasoning' || item.type === 'message') {
+    if (item.type === 'message' || item.type === 'reasoning') {
       const summary = item.type === 'reasoning'
       for (const [i, part] of records(summary ? item.summary : item.content).entries()) {
         const partId = id + ':' + i
-        if (!streamed.has(partId)) {
-          if (summary && part.type === 'summary_text') yield* write('summary', partId, part.text)
-          if (!summary && part.type === 'output_text') yield* write('text', partId, part.text)
-          if (!summary && part.type === 'refusal') yield* write('text', partId, part.refusal)
-        }
+        if (summary && part.type === 'summary_text') yield* write('summary', partId, part.text, true)
+        if (!summary && part.type === 'output_text') yield* write('text', partId, part.text, true)
+        if (!summary && part.type === 'refusal') yield* write('text', partId, part.refusal, true)
       }
+      return
+    }
+    if (finished.has(id)) return
+    if (item.type === 'web_search_call' && isRecord(item.action)) {
+      finished.add(id)
+      yield* searches(item.action)
+    } else if (item.type === 'code_interpreter_call' && typeof item.code === 'string') {
+      finished.add(id)
+      const logs = records(item.outputs).flatMap(o => o.type === 'logs' && typeof o.logs === 'string' ? [o.logs] : [])
+      yield { type: 'code', code: item.code, output: logs.join('\n') || undefined }
+    } else if (item.type === 'image_generation_call' && typeof item.result === 'string' && item.result) {
+      finished.add(id)
+      const name = `imagem-${++imageCount}.png`
+      yield { type: 'image', file: { name, mime: 'image/png', data: item.result } }
     }
     if (item.status === 'failed') yield { type: 'warning', message: 'A OpenAI não conseguiu concluir uma das ferramentas.' }
   }
@@ -166,10 +173,24 @@ export const openai: Adapter = async function* (request, key, signal) {
       const index = summary ? event.summary_index : event.content_index
       const part = String(event.item_id ?? event.output_index) + ':' + String(index ?? 0)
       yield* write(summary ? 'summary' : 'text', part, event.delta)
+    } else if (event.type === 'response.output_text.done' || event.type === 'response.refusal.done' ||
+               event.type === 'response.reasoning_summary_text.done' || event.type === 'response.content_part.done') {
+      const summary = event.type === 'response.reasoning_summary_text.done'
+      const index = summary ? event.summary_index : event.content_index
+      const part = String(event.item_id ?? event.output_index) + ':' + String(index ?? 0)
+      if (event.type === 'response.content_part.done') {
+        if (!isRecord(event.part)) continue
+        if (event.part.type === 'output_text') yield* write('text', part, event.part.text, true)
+        if (event.part.type === 'refusal') yield* write('text', part, event.part.refusal, true)
+      } else {
+        yield* write(summary ? 'summary' : 'text', part,
+          event.type === 'response.refusal.done' ? event.refusal : event.text, true)
+      }
     } else if (event.type === 'response.completed' || event.type === 'response.incomplete') {
       if (!isRecord(event.response)) throw new PublicError('Formato de resposta inesperado da OpenAI.')
       const { output, usage, incomplete_details: details } = event.response
       for (const [i, item] of records(output).entries()) yield* finish(item, i)
+      if (!channels.has('text')) yield* write('text', 'aggregate', event.response.output_text, true)
       yield* sources.values()
       if (isRecord(usage)) {
         const input = count(usage.input_tokens)
@@ -185,7 +206,16 @@ export const openai: Adapter = async function* (request, key, signal) {
         if (!channels.has('text') && !imageCount) throw new PublicError(message)
         yield { type: 'warning', message }
       }
-      if (!channels.has('text') && !imageCount) throw new PublicError('A OpenAI não retornou texto nem imagens.')
+      if (!channels.has('text') && !imageCount) {
+        const items = records(output)
+        if (items.some(item => stage(item.type) && String(item.type).endsWith('_call'))) {
+          throw new PublicError('A OpenAI tentou usar ferramentas sem concluir a resposta. Confira o limite de chamadas ou desative as ferramentas.')
+        }
+        if (channels.has('summary') || items.some(item => item.type === 'reasoning')) {
+          throw new PublicError('A OpenAI encerrou após o raciocínio. Reduza o esforço ou aumente os tokens de saída.')
+        }
+        throw new PublicError('A OpenAI concluiu sem conteúdo visível. Tente outro modelo. O pedido não foi reenviado.')
+      }
       yield { type: 'done' }
       return
     }

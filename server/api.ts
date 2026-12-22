@@ -6,6 +6,7 @@ import { models, providers } from '../shared/models.ts'
 import { isRecord, PublicError } from './transport.ts'
 import { openai } from './openai.ts'
 import { gemini } from './gemini.ts'
+import { groq } from './groq.ts'
 import { anthropic } from './anthropic.ts'
 
 const ttl = 4 * 60 * 60 * 1000
@@ -65,7 +66,7 @@ function send(res: ServerResponse, status: number, value: string | object) {
 }
 
 export function createApi(
-  adapters: Record<Provider, Adapter> = { openai, gemini, anthropic },
+  adapters: Record<Provider, Adapter> = { openai, gemini, anthropic, groq },
   timeoutMs = 10 * 60_000,
 ): RequestListener {
   const sessions = new Map<string, Session>()
