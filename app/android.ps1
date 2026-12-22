@@ -5,7 +5,9 @@ $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 $env:LUME_ASSET_INDEX = (Resolve-Path .cache/app/index.rs).Path
 $build = Join-Path $env:ANDROID_HOME 'build-tools/35.0.0'
 $dir = Join-Path (Get-Location) ('.cache/app/android-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Force "$dir/res/drawable","$dir/src","$dir/apk","output" | Out-Null
+New-Item -ItemType Directory -Force "$dir/res/drawable","$dir/res/xml","$dir/src","$dir/apk","output" | Out-Null
+Copy-Item app/Updater.java "$dir/src/Updater.java"
+Copy-Item app/update_paths.xml "$dir/res/xml/update_paths.xml"
 Copy-Item app/Main.java "$dir/src/Main.java"
 Copy-Item app/lume.png "$dir/res/drawable/lume.png"
 foreach ($target in @(

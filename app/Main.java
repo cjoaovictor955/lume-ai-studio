@@ -22,6 +22,7 @@ public final class Main extends Activity {
     private static native byte[] asset(String path);
     private static final String HOME = "https://lume.invalid/index.html";
     private WebView view;
+    private Updater updater;
     private ValueCallback<Uri[]> chooser;
     private byte[] saving;
 
@@ -47,7 +48,8 @@ public final class Main extends Activity {
     }
     private void authorize(boolean interactive) {
         AuthorizationRequest request=AuthorizationRequest.builder()
-            .setRequestedScopes(Collections.singletonList(new Scope("https://www.googleapis.com/auth/drive.appdata"))).build();
+            .setRequestedScopes(Arrays.asList(new Scope("https://www.googleapis.com/auth/drive.appdata"),
+                new Scope("https://www.googleapis.com/auth/drive.file"))).build();
         Identity.getAuthorizationClient(this).authorize(request)
             .addOnSuccessListener(this,result->{
                 if(!result.hasResolution()) finishLogin(result.getAccessToken());
@@ -60,13 +62,25 @@ public final class Main extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         view = new WebView(this);
-        view.setBackgroundColor(0xff0b0b0d);
-        setContentView(view);
-        if (Build.VERSION.SDK_INT >= 35) view.setOnApplyWindowInsetsListener((v, insets) -> {
-            Insets edges = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-            v.setPadding(edges.left,edges.top,edges.right,edges.bottom);
-            return WindowInsets.CONSUMED;
+        updater=new Updater(this,status->{
+            if (!isDestroyed() && HOME.equals(view.getUrl()))
+                view.evaluateJavascript("window.dispatchEvent(new CustomEvent('lume-update',{detail:"+JSONObject.quote(status)+"}))",null);
         });
+        // Size the WebView itself. Chromium does not include View padding in its CSS viewport.
+        FrameLayout frame=new FrameLayout(this);
+        frame.setBackgroundColor(0xff0b0b0d);
+        view.setBackgroundColor(0xff0b0b0d);
+        frame.addView(view,FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.MATCH_PARENT);
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            frame.setOnApplyWindowInsetsListener((container,insets)->{
+                Insets edges=insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                container.setPadding(edges.left,edges.top,edges.right,edges.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        setContentView(frame);
+        frame.requestApplyInsets();
         WebSettings prefs = view.getSettings();
         prefs.setAllowFileAccess(false);
         prefs.setAllowContentAccess(false);
@@ -101,6 +115,10 @@ public final class Main extends Activity {
                 return true;
             }
             @Override public boolean onJsPrompt(WebView v,String url,String message,String data,JsPromptResult response) {
+                if (HOME.equals(url) && HOME.equals(v.getUrl()) && "lume-update".equals(message)) {
+                    response.confirm(updater.start(data)?"ok":"error");
+                    return true;
+                }
                 if (HOME.equals(url) && HOME.equals(v.getUrl()) && "lume-google".equals(message)) {
                     response.confirm("started");
                     v.post(()->authorize("login".equals(data)));
@@ -137,6 +155,7 @@ public final class Main extends Activity {
     }
     @Override protected void onActivityResult(int code,int status,Intent data) {
         super.onActivityResult(code,status,data);
+        if(code==4) updater.resumeInstall();
         if(code==3) {
             try {
                 finishLogin(status==RESULT_OK && data!=null ?

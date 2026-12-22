@@ -55,7 +55,7 @@ std::wstring authorize(const std::wstring& msg) {
     const auto port=std::to_wstring(ntohs(address.sin_port));
     const auto url=L"https://accounts.google.com/o/oauth2/v2/auth?client_id="+id+
         L"&redirect_uri=http%3A%2F%2F127.0.0.1%3A"+port+L"%2F&response_type=code&access_type=offline"
-        L"&prompt=consent%20select_account&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.appdata"
+        L"&prompt=consent%20select_account&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.appdata%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.file"
         L"&code_challenge_method=S256&code_challenge="+challenge+L"&state="+state;
     if(reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32) return {};
     const auto deadline=GetTickCount64()+180000;
