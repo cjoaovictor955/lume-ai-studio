@@ -1,0 +1,120 @@
+import { isModelId, providers, resolveModel } from '../shared/models.ts'
+import type { Adapter, ChatEvent, ChatRequest, Message } from '../shared/types.ts'
+import { isRecord, PublicError, streamJSON } from './transport.ts'
+
+const endpoints = {
+  groq: 'https://api.groq.com/openai/v1/chat/completions',
+  openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+  deepseek: 'https://api.deepseek.com/chat/completions',
+}
+type Provider = keyof typeof endpoints
+
+function message({ role, text, files = [] }: Message) {
+  const parts = files.map(file => {
+    if (file.mime !== 'text/plain') {
+      throw new PublicError('Este modelo no Lume aceita apenas texto. Remova imagens ou PDFs do contexto ou abra outra conversa.')
+    }
+    return 'Arquivo ' + file.name + '\n' + file.data
+  })
+  return { role, content: [text, ...parts].filter(Boolean).join('\n\n') }
+}
+
+function tokens(value: unknown): value is number {
+  return typeof value === 'number' && value >= 0 && Number.isSafeInteger(value)
+}
+
+async function* completion(
+  stream: AsyncIterable<unknown>, provider: Provider, model: string, key: string,
+): AsyncGenerator<ChatEvent> {
+  const service = (provider === 'groq' ? 'A ' : 'O ') + providers[provider]
+  let text = false
+  let finish: string | undefined
+  let reportedUsage = false
+  let reportedModel = false
+  for await (const chunk of stream) {
+    if (!isRecord(chunk)) continue
+    const first = Array.isArray(chunk.choices) && chunk.choices[0]
+    const choice = isRecord(first) ? first : undefined
+    // OpenRouter may repeat the same finish reason on the accounting chunk.
+    const reason = choice?.finish_reason
+    if (chunk.error || choice?.error || reason === 'error' || (finish && reason && reason !== finish)) {
+      throw new PublicError(service + ' interrompeu a geração.')
+    }
+    if (typeof reason === 'string') finish = reason
+    const delta = isRecord(choice?.delta) ? choice.delta : undefined
+    if (provider === 'openrouter' && !reportedModel) {
+      const id = [chunk.model, delta?.model].find(value => isModelId(value) && value !== model && !value.includes(key))
+      if (typeof id === 'string') {
+        reportedModel = true
+        yield { type: 'model', id }
+      }
+    }
+    // Only forward visible content. Reasoning and signatures are private.
+    if (typeof delta?.content === 'string' && delta.content) {
+      text ||= !!delta.content.trim()
+      yield { type: 'text', delta: delta.content }
+    }
+    const usage = chunk.usage ?? (provider === 'groq' && isRecord(chunk.x_groq) && chunk.x_groq.usage)
+    if (!reportedUsage && isRecord(usage)) {
+      const { prompt_tokens: input, completion_tokens: output, completion_tokens_details: details } = usage
+      const reasoning = isRecord(details) && details.reasoning_tokens
+      if (tokens(input) && tokens(output)) {
+        reportedUsage = true
+        yield { type: 'usage', input, output, reasoning: tokens(reasoning) ? reasoning : undefined }
+      }
+    }
+  }
+  if (!finish) throw new PublicError('A transmissão foi interrompida antes da conclusão.')
+  if (finish === 'length') {
+    const limit = 'Limite de saída atingido. Aumente os tokens de saída ou reduza o raciocínio.'
+    if (!text) throw new PublicError(limit)
+    yield { type: 'warning', message: limit }
+  } else if (finish !== 'stop' || !text) {
+    throw new PublicError(service + ' não concluiu a resposta. Verifique o modelo e o pedido.')
+  }
+  yield { type: 'done' }
+}
+
+export function chatCompletions(provider: Provider, options: (request: ChatRequest, model: string) => object): Adapter {
+  return async function* (request, key, signal) {
+    signal.throwIfAborted()
+    const selected = resolveModel(request.model)
+    if (request.provider !== provider || selected?.provider !== provider || selected.unavailable) {
+      throw new PublicError('Selecione outro modelo para o provedor escolhido.')
+    }
+    if (request.code || request.web || request.image) {
+      throw new PublicError('Este modelo no Lume aceita apenas texto. Desative as ferramentas.')
+    }
+    const model = selected.apiId ?? selected.id
+    const messages = request.messages.map(message)
+    const body = {
+      model, stream: true,
+      messages: request.system ? [{ role: 'system', content: request.system }, ...messages] : messages,
+      ...options(request, model),
+    }
+    const stream = streamJSON(endpoints[provider], { Authorization: 'Bearer ' + key }, body, signal)
+    try {
+      for await (const event of completion(stream, provider, model, key)) {
+        signal.throwIfAborted()
+        yield event
+      }
+    } catch (error) {
+      signal.throwIfAborted()
+      if (error instanceof SyntaxError) throw new PublicError('O provedor enviou uma resposta inválida.')
+      throw error
+    }
+  }
+}
+
+export const openrouter: Adapter = chatCompletions('openrouter', ({ effort, maxTokens }) => ({
+  stream_options: { include_usage: true },
+  max_tokens: maxTokens,
+  reasoning: { exclude: true, effort: effort === 'auto' ? undefined : effort },
+}))
+
+export const deepseek: Adapter = chatCompletions('deepseek', ({ effort, maxTokens, temperature }) => ({
+  stream_options: { include_usage: true },
+  max_tokens: maxTokens,
+  reasoning_effort: effort === 'auto' ? undefined : effort,
+  temperature: effort === 'none' ? temperature : undefined,
+}))
