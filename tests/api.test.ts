@@ -9,12 +9,12 @@ const chat: ChatRequest = {
   provider: 'openai', model: 'gpt-5.4-mini', effort: 'auto', system: '',
   code: false, image: false, web: false, messages: [{ role: 'user', text: 'Olá' }],
 }
-const empty = { openai: false, gemini: false, anthropic: false }
+const empty = { openai: false, gemini: false, anthropic: false, groq: false }
 const keyA = 'fixture-alpha-12345'
 const keyB = 'fixture-bravo-12345'
 
 async function serve(t: TestContext, adapter: Adapter, timeoutMs?: number) {
-  const server = createServer(createApi({ openai: adapter, gemini: adapter, anthropic: adapter }, timeoutMs))
+  const server = createServer(createApi({ openai: adapter, gemini: adapter, anthropic: adapter, groq: adapter }, timeoutMs))
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => {

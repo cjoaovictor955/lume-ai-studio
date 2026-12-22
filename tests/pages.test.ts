@@ -13,7 +13,7 @@ test('Pages envia GPT-5.6 Sol à OpenAI, respeita o esforço e remove a chave', 
   const fetch = t.mock.method(globalThis, 'fetch', async () =>
     new Response('data: {"type":"response.output_text.delta","delta":"OK"}\n\ndata: {"type":"response.completed","response":{"output":[]}}\n\n'))
   const signal = new AbortController().signal
-  assert.deepEqual(session('openai', key), {openai:true, anthropic:false, gemini:false})
+  assert.deepEqual(session('openai', key), {openai:true, anthropic:false, gemini:false, groq:false})
   const result = []
   for await (const event of direct(request, signal)) result.push(event)
   assert.equal(result.at(-1)?.type, 'done')

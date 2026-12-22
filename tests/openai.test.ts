@@ -183,3 +183,40 @@ test('Sandbox envia memória e teto total de ferramentas configurados', async t 
   assert.equal(body.max_tool_calls, 3)
   assert.equal(body.tools.find((v: {type: string}) => v.type === 'code_interpreter').container.memory_limit, '4g')
 })
+
+for (const event of [
+  { type: 'response.output_text.done', text: 'Resposta' },
+  { type: 'response.refusal.done', refusal: 'Resposta' },
+  { type: 'response.content_part.done', part: { type: 'output_text', text: 'Resposta' } },
+]) {
+  test('OpenAI recupera o texto disponível somente em ' + event.type, async t => {
+    const { result, fetch } = simulate(t, [
+      { ...event, item_id: 'a', content_index: 0 },
+      { type: 'response.completed', response: { output: [] } },
+    ])
+    assert.deepEqual((await result).filter(e => e.type === 'text'), [{ type: 'text', delta: 'Resposta' }])
+    assert.equal(fetch.mock.callCount(), 1)
+  })
+}
+
+test('OpenAI recupera itens tardios e completa deltas sem repetir texto nem imagens', async t => {
+  const img = { id: 'i', type: 'image_generation_call' }
+  const { result } = simulate(t, [
+    { type: 'response.output_text.delta', item_id: message.id, delta: 'Veja ' },
+    { type: 'response.output_item.done', item: { ...message, content: [] } },
+    { type: 'response.output_item.done', item: img },
+    { type: 'response.completed', response: { output: [message, { ...img, result: 'cG5n' }] } },
+  ])
+  const events = await result
+  assert.equal(events.filter(e => e.type === 'text').map(e => e.delta).join(''), message.content[0].text)
+  assert.deepEqual(events.filter(e => e.type === 'image').map(e => e.file.data), ['cG5n'])
+})
+
+test('OpenAI não trata resumo como resposta nem repete a chamada vazia', async t => {
+  const { result, fetch } = simulate(t, [
+    { type: 'response.reasoning_summary_text.done', text: 'Resumo' },
+    { type: 'response.completed', response: { output: [{ type: 'reasoning' }] } },
+  ])
+  await assert.rejects(result, /raciocínio/)
+  assert.equal(fetch.mock.callCount(), 1)
+})
