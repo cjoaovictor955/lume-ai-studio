@@ -1,10 +1,10 @@
-import type { Conversation } from './chat.ts'
+import { exportParts, type Conversation } from './chat.ts'
 import { openWorkspace, type Workspace } from './workspace.ts'
 import { resolveModel } from '../shared/models.ts'
 
 import { renew, type Session } from './oauth.ts'
 
-export type Account = Session & { pass:string, id:string, email?:string }
+export type Account = Session & { pass:string, id:string, email?:string, exports?:boolean, folder?:string }
 const utf8 = new TextEncoder()
 const limit = 48 * 1024 * 1024
 const maxFile = 16 * 1024 * 1024
@@ -18,25 +18,33 @@ async function derive(account:Account, salt:Uint8Array<ArrayBuffer>) {
   return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},key,
     {name:'AES-GCM',length:256},false,['encrypt','decrypt'])
 }
-async function encrypt(account:Account, chats:Conversation[]) {
+const simpleHeader=utf8.encode('LUME-GZIP-1\n')
+async function pack(account:Account, chats:Conversation[]) {
   const input = new Blob([JSON.stringify(chats)])
   if (input.size>limit) throw Error('Histórico acima de 48 MiB. Seus dados locais foram preservados.')
   const content = await new Response(input.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
   if (content.byteLength>maxFile-48) throw Error('Histórico compactado acima de 16 MiB.')
+  if(!account.pass) return new Blob([simpleHeader,content],{type:'application/octet-stream'})
   const salt=crypto.getRandomValues(new Uint8Array(16))
   const iv=crypto.getRandomValues(new Uint8Array(12))
   const key=await derive(account,salt)
   const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:utf8.encode('lume-v1:'+account.id)},key,content)
   return new Blob([salt,iv,data],{type:'application/octet-stream'})
 }
-async function decrypt(account:Account, bytes:Uint8Array<ArrayBuffer>): Promise<Conversation[]> {
-  if(bytes.length>maxFile || bytes.length<44) throw Error('Arquivo de histórico inválido.')
-  const key=await derive(account,bytes.slice(0,16))
+async function unpack(account:Account, bytes:Uint8Array<ArrayBuffer>): Promise<Conversation[]> {
+  if(bytes.length>maxFile || bytes.length<22) throw Error('Arquivo de histórico inválido.')
   let data:ArrayBuffer
-  try {
-    data=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(16,28),
-      additionalData:utf8.encode('lume-v1:'+account.id)},key,bytes.slice(28))
-  } catch { throw Error('Senha de sincronização incorreta ou histórico danificado.') }
+  if(simpleHeader.every((byte,i)=>byte===bytes[i])) {
+    if(account.pass) throw Error('Este histórico usa apenas o login do Google. Desative a senha extra para entrar.')
+    data=bytes.slice(simpleHeader.length).buffer
+  } else {
+    if(!account.pass) throw Error('Este histórico tem senha extra. Informe a senha em Mais opções.')
+    const key=await derive(account,bytes.slice(0,16))
+    try {
+      data=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(16,28),
+        additionalData:utf8.encode('lume-v1:'+account.id)},key,bytes.slice(28))
+    } catch { throw Error('Senha de sincronização incorreta ou histórico danificado.') }
+  }
   const reader=new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip')).getReader()
   const chunks:Uint8Array<ArrayBuffer>[]=[]
   let size=0
@@ -124,7 +132,7 @@ async function find(account:Account):Promise<Version|undefined> {
   return {id:file.id,version:file.version}
 }
 async function read(account:Account) {
-  if(account.pass.length<12) throw Error('Use pelo menos 12 caracteres na senha.')
+  if(account.pass && account.pass.length<12) throw Error('Use pelo menos 12 caracteres na senha.')
   await renew(account)
   const {user}=await (await request(account,root+'/about?fields=user(permissionId,emailAddress)')).json()
   if(typeof user?.permissionId!=='string' || !/^[\w-]+$/.test(user.permissionId) ||
@@ -135,10 +143,10 @@ async function read(account:Account) {
   if(!file) return {chats:[] as Conversation[],file}
   const response=await request(account,root+'/files/'+file.id+'?alt=media')
   file.etag=response.headers.get('ETag') || undefined
-  return {chats:await decrypt(account,new Uint8Array(await response.arrayBuffer())),file}
+  return {chats:await unpack(account,new Uint8Array(await response.arrayBuffer())),file}
 }
 async function write(account:Account,chats:Conversation[],file?:Version) {
-  const content=await encrypt(account,chats)
+  const content=await pack(account,chats)
   const current=await find(account)
   if(current?.id!==file?.id || current?.version!==file?.version) throw Error(conflict)
   const upload='/upload'+root+'/files'
@@ -147,14 +155,65 @@ async function write(account:Account,chats:Conversation[],file?:Version) {
       method:'PATCH',body:content,headers:file.etag?{'If-Match':file.etag}:{}
     })
   } else {
-    const boundary=crypto.randomUUID()
-    const metadata=JSON.stringify({name,parents:['appDataFolder']})
-    const body=new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+metadata,
-      '\r\n--'+boundary+'\r\nContent-Type: application/octet-stream\r\n\r\n',content,'\r\n--'+boundary+'--\r\n'],
-      {type:'multipart/related; boundary='+boundary})
+    const body=multipart({name,parents:['appDataFolder']},content)
     await request(account,upload+'?uploadType=multipart',{method:'POST',body})
   }
 }
+
+function multipart(metadata:object,content:Blob) {
+  const boundary=crypto.randomUUID()
+  return new Blob(['--'+boundary+'\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'+JSON.stringify(metadata),
+    '\r\n--'+boundary+'\r\nContent-Type: '+content.type+'\r\n\r\n',content,'\r\n--'+boundary+'--\r\n'],
+    {type:'multipart/related; boundary='+boundary})
+}
+
+type Item={id:string,shared?:boolean,sha256Checksum?:string,appProperties?:{chat?:string,hash?:string}}
+function checkedId(item:Item) {
+  if(!/^[\w-]+$/.test(item?.id ?? '') || item.shared) throw Error('Confira a privacidade da pasta Lume no Drive.')
+  return item.id
+}
+async function listFiles(account:Account,filter:string) {
+  const files:Item[]=[]
+  let pageToken=''
+  do {
+    const query=new URLSearchParams({spaces:'drive',q:'trashed=false and '+filter,pageSize:'1000',
+      fields:'nextPageToken,files(id,shared,sha256Checksum,appProperties)'})
+    if(pageToken) query.set('pageToken',pageToken)
+    const page=await (await request(account,root+'/files?'+query)).json()
+    files.push(...page.files)
+    pageToken=page.nextPageToken
+  } while(pageToken)
+  return files
+}
+async function exportChats(account:Account,chats:Conversation[]) {
+  const mimeType='application/vnd.google-apps.folder'
+  const folders=await listFiles(account,"mimeType='"+mimeType+"' and appProperties has { key='lume' and value='exports-v1' }")
+  if(folders.length>1) throw Error('Há mais de uma pasta Lume. Verifique as cópias no Drive.')
+  const folder=folders[0] ?? await (await request(account,root+'/files?fields=id,shared',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name:'Lume',mimeType,appProperties:{lume:'exports-v1'}})
+  })).json()
+  account.folder=checkedId(folder)
+  const files=await listFiles(account,"'"+account.folder+"' in parents and mimeType='text/markdown'")
+  const known=new Map(files.filter(f=>f.appProperties?.chat && !f.shared && f.sha256Checksum &&
+    f.sha256Checksum===f.appProperties.hash).map(f=>[f.appProperties!.chat!,f]))
+  for(const chat of chats) {
+    if(chat.temporary || !chat.turns.length) continue
+    const body=new Blob(exportParts(chat,undefined,true),{type:'text/markdown'})
+    const digest=await crypto.subtle.digest('SHA-256',await body.arrayBuffer())
+    const hash=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')
+    const previous=known.get(chat.id)
+    if(previous?.sha256Checksum===hash) continue
+    const label=(chat.name || chat.turns[0].prompt.text).replace(/[\\/:*?"<>|\s]+/g,' ').trim().slice(0,64)
+    const metadata={name:(label || 'Conversa')+' · '+chat.id.slice(0,8)+'.md',
+      appProperties:{chat:chat.id,hash},...(previous?{}:{parents:[account.folder]})}
+    const path=previous?'/'+checkedId(previous):''
+    await request(account,'/upload'+root+'/files'+path+'?uploadType=multipart',{
+      method:previous?'PATCH':'POST',body:multipart(metadata,body)
+    })
+  }
+}
+
 export async function copyLocalHistory(account:Account, local: Workspace) {
   if (!account.id || local.suffix) throw Error('Perfil local inválido.')
   const target=await openWorkspace(()=>{},'.'+account.id)
@@ -178,5 +237,10 @@ export async function sync(db:Workspace,account:Account) {
   const plan=await mergeHistory(local.chats,remote.chats,local.base,new Set(local.recent.filter(r=>r.draft).map(r=>r.id)))
   if(plan.upload) await write(account,plan.chats,remote.file)
   await db.applyCloud(local,plan.changes,plan.next)
-  return {changes:plan.changes,copies:plan.copies}
+  let warning=''
+  if(account.exports) {
+    try { await exportChats(account,plan.chats) }
+    catch { warning='Histórico sincronizado. Não foi possível atualizar os arquivos .md. Confira as permissões e se a pasta Lume é privada.' }
+  }
+  return {changes:plan.changes,copies:plan.copies,warning}
 }

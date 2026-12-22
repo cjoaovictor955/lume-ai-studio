@@ -18,6 +18,7 @@ import { Library, Tree } from './Library.tsx'
 import { Reference, Revision } from './Revision.tsx'
 import { editAnswer, fork, type Folder, type Location } from './versions.ts'
 import type { Action } from './Transcript.tsx'
+import { Updates } from './Updates.tsx'
 import { AccountPanel } from './Account.tsx'
 import { sync, type Account } from './sync.ts'
 import { unlock } from './vault.ts'
@@ -469,7 +470,7 @@ function App({ initial }: { initial: Initial }) {
           }
         }
       } else tick(n=>n+1)
-      setSyncState('Sincronizado às ' + new Date().toLocaleTimeString('pt-BR') +
+      setSyncState(result.warning || 'Sincronizado às ' + new Date().toLocaleTimeString('pt-BR') +
         (result.copies ? ' · Outra versão preservada' : ''))
     } catch(error) {
       setMoving(false)
@@ -585,6 +586,7 @@ function App({ initial }: { initial: Initial }) {
         </button>
         <IconButton label="Nova conversa" className="mobile fresh" disabled={blocked} onClick={newChat}><SquarePen/></IconButton>
       </header>
+      {nativeApp && <Updates disabled={blocked || writing || failed}/>}
       {chat.branch && <button className="branch-title" disabled={blocked} onClick={() => open('tree')}><GitBranch size={14}/><span>{title(chat)}</span></button>}
       {chat.temporary && <div className="temporary"><MessageCircleDashed size={15}/> Temporária · sem histórico</div>}
       <div className={'stage ' + (blank ? 'welcome' : 'talking')}>
@@ -608,6 +610,9 @@ function App({ initial }: { initial: Initial }) {
               </Suspense>
             </div>
           </div>}
+        {!access[s.provider] && <footer>
+          <button disabled={!!live} onClick={() => open('keys')}><KeyRound size={15}/>Configurar chave de API<ArrowUpRight size={14}/></button>
+        </footer>}
         <div className="limit compose-area">
           {!live && (needsChoice || preview.tooLarge || omitted > 0) &&
             <button className="limit-hint" onClick={() => manageContext(needsChoice ? 'O próximo envio pode ultrapassar a margem de entrada.' : '')}>
@@ -662,9 +667,6 @@ function App({ initial }: { initial: Initial }) {
             <small className="saved-draft">{writing ? 'Salvando…' : 'Rascunho salvo neste navegador'}</small>}
         </div>
       </div>
-      {!access[s.provider] && <footer>
-        <button disabled={!!live} onClick={() => open('keys')}><KeyRound size={15}/>Configurar chave de API<ArrowUpRight size={14}/></button>
-      </footer>}
     </main>
     {reference && <Reference key={reference.id} chat={reference} close={() => compare(undefined)} disabled={blocked}
       swap={() => void visit(reference,undefined,true)}

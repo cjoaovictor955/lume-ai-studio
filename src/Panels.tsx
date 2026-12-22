@@ -184,14 +184,20 @@ export function ToolsPanel({ value, apply, more }: {
     const menu = box.current!
     const anchor = menu.parentElement!
     const position = () => {
-      const rect = anchor.getBoundingClientRect()
-      menu.style.maxHeight = Math.max(90, rect.top - 18) + 'px'
-      menu.style.left = Math.max(-40, 10 - rect.left) + 'px'
+      const parent = menu.offsetParent ?? anchor
+      const rect = parent.getBoundingClientRect()
+      const mobile = parent !== anchor
+      const top = mobile ? document.querySelector('main header')?.getBoundingClientRect().bottom ?? 0 : 0
+      menu.style.maxHeight = Math.max(60, rect.top - top - 20) + 'px'
+      menu.style.left = Math.max(mobile ? 0 : -40, 10 - rect.left) + 'px'
     }
     position()
+    const resize = new ResizeObserver(position)
+    resize.observe(anchor.closest('.composer') ?? anchor)
     window.addEventListener('resize', position)
     document.addEventListener('scroll', position, true)
     return () => {
+      resize.disconnect()
       window.removeEventListener('resize', position)
       document.removeEventListener('scroll', position, true)
     }
