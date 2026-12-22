@@ -19,7 +19,8 @@ function sample() {
   return {...empty(chat),text:'Não sincronizar rascunho',partial:'Somente local'}
 }
 function simulate(t:TestContext) {
-  const state={user:'42',content:new Blob(),puts:0,conflict:false}
+  const exports=new Map<string,{text:string,hash:string,chat:string}>()
+  const state={user:'42',content:new Blob(),puts:0,conflict:false,folder:false,shared:false,exports,edits:0}
   t.mock.method(globalThis,'fetch',async (url:string,init:RequestInit)=>{
     assert.equal(init.redirect,'error')
     assert.equal(init.credentials,'omit')
@@ -27,6 +28,33 @@ function simulate(t:TestContext) {
     assert.equal(headers.get('Authorization'),'Bearer fixture-only-token')
     const root='https://www.googleapis.com/drive/v3'
     if(url===root+'/about?fields=user(permissionId,emailAddress)') return Response.json({user:{permissionId:state.user}})
+    if(url.startsWith(root+'/files?') && new URL(url).searchParams.get('spaces')==='drive') {
+      const q=new URL(url).searchParams.get('q')!
+      if(q.includes('google-apps.folder')) return Response.json({files:state.folder?[{id:'lume',shared:state.shared}]:[]})
+      assert.ok(q.includes("'lume' in parents"))
+      return Response.json({files:[...exports].map(([id,{text,chat,hash}])=>({id,
+        sha256Checksum:text==='edited'?'different':hash,appProperties:{chat,hash}}))})
+    }
+    if(url===root+'/files?fields=id,shared') {
+      assert.equal(init.method,'POST')
+      assert.equal(JSON.parse(String(init.body)).name,'Lume')
+      state.folder=true
+      return Response.json({id:'lume',shared:false})
+    }
+    if(init.body instanceof Blob && init.body.type.startsWith('multipart/') &&
+      (await init.body.text()).includes('Content-Type: text/markdown')) {
+      const [,meta,body]=(await init.body.text()).split('\r\n\r\n')
+      const data=JSON.parse(meta.split('\r\n')[0])
+      const id=init.method==='PATCH'?new URL(url).pathname.split('/').at(-1)!:'file'+exports.size
+      if(init.method==='POST') assert.deepEqual(data.parents,['lume'])
+      assert.ok(data.name.endsWith('.md'))
+      const text=body.split('\r\n--')[0]
+      const digest=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))).toString('hex')
+      assert.equal(data.appProperties.hash,digest)
+      exports.set(id,{text,...data.appProperties})
+      state.edits++
+      return Response.json({id})
+    }
     if(url.startsWith(root+'/files?')) {
       assert.equal(new URL(url).searchParams.get('spaces'),'appDataFolder')
       return Response.json({files:state.puts?[{id:'doc',version:String(state.puts),size:state.content.size}]:[]})
@@ -202,4 +230,49 @@ test('Uma renovação Android que retorna outra conta bloqueia até a leitura do
   const mock=t.mock.method(globalThis,'fetch',async()=>Response.json({user:{permissionId:'43'}}))
   await assert.rejects(sync(await device(),{...credentials(),id:'42',expires:0}),/diferente/)
   assert.equal(mock.mock.callCount(),1)
+})
+
+test('Só a conta Google basta para sincronizar sem senha extra. Markdown exclui anexos, ferramentas e rascunhos.',async t=>{
+  const remote=simulate(t)
+  const account=await connect({...credentials(),pass:'',exports:true})
+  const db=await device()
+  const original=sample()
+  original.chat.settings.system='instrução restrita'
+  original.chat.turns[0].answer.summary='pensamento privado'
+  original.chat.turns[0].answer.queries=['pesquisa privada']
+  await db.save(original)
+  assert.equal((await sync(db,account)).warning,'')
+  assert.equal(remote.exports.size,1)
+  const file=remote.exports.get('file0')!
+  assert.match(file.text,/Pergunta confidencial/)
+  assert.match(file.text,/Resposta do projeto/)
+  assert.doesNotMatch(file.text,/restrita|privad|rascunho|local/)
+  const second=await device()
+  await sync(second,await connect({...credentials(),pass:'',exports:true}))
+  assert.deepEqual((await second.read(original.chat.id))!.chat,original.chat)
+  assert.equal(remote.edits,1)
+  const changed=structuredClone(original)
+  changed.chat.turns[0].answer.text='Nova resposta'
+  await db.save(changed,original)
+  await sync(db,account)
+  assert.equal(remote.exports.size,1)
+  assert.match(remote.exports.get('file0')!.text,/Nova resposta/)
+  remote.exports.get('file0')!.text='edited'
+  await sync(db,account)
+  assert.equal(remote.exports.get('file0')!.text,'edited')
+  assert.equal(remote.exports.size,2)
+  remote.shared=true
+  assert.match((await sync(db,account)).warning,/privada/)
+  assert.equal(remote.edits,3)
+})
+
+test('Um arquivo com senha não é regravado pelo login simplificado e a exportação é opcional',async t=>{
+  const remote=simulate(t)
+  const account=await connect(credentials())
+  const db=await device()
+  await db.save(sample())
+  await sync(db,account)
+  await assert.rejects(connect({...credentials(),pass:''}),/senha extra/)
+  assert.equal(remote.puts,2)
+  assert.equal(remote.folder,false)
 })
