@@ -1,8 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Brain, Check, ChevronDown, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, MessageSquare, Search, Trash2, Star } from 'lucide-react'
+import { Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
 import { effortLabels, getModel, models, providers, withModel, type Model } from '../shared/models.ts'
 import type { Effort, Provider, Settings } from '../shared/types.ts'
-import { download, exportFields, exportParts, plainOptions, type ExportOptions, keys, number, pages, short, title, type Conversation, type Keys } from './chat.ts'
+import { download, exportFields, exportParts, plainOptions, type ExportOptions, keys, number, pages, short, type Conversation, type Keys } from './chat.ts'
 import { Dialog, IconButton, Logo, Switch } from './common.tsx'
 
 interface Modal { close: () => void }
@@ -100,6 +100,28 @@ export function ModelList({ current, defaultId, select, setDefault }: {
   </div>
 }
 
+function EffortSlider({ model, value, change }: { model: Model, value: Effort, change: (effort: Effort) => void }) {
+  const [drag, setDrag] = useState<number>()
+  const current = drag ?? model.efforts.indexOf(value)
+  const max = model.efforts.length - 1
+  const label = effortLabels[model.efforts[current]]
+  return <div className="effort-slider">
+    <div className="row"><Brain size={17}/>Raciocínio<output>{label}</output></div>
+    <div className="slider-line">
+      <div className="track">
+        <div className="fill" style={{width: current / max * 100 + '%'}}/>
+        {model.efforts.map((v,i) => <i key={v} className={i <= current ? 'lit' : ''}/>)}
+        <span style={{left: current / max * 100 + '%'}}/>
+      </div>
+      <input type="range" min={0} max={max} step={1} value={current} aria-label="Raciocínio" aria-valuetext={label}
+        onPointerDown={() => setDrag(current)} onPointerCancel={() => setDrag(undefined)}
+        onPointerUp={e => { change(model.efforts[e.currentTarget.valueAsNumber]); setDrag(undefined) }}
+        onChange={e => drag === undefined ? change(model.efforts[e.target.valueAsNumber]) : setDrag(e.target.valueAsNumber)}/>
+    </div>
+    <div className="ends"><small>{effortLabels[model.efforts[0]]}</small><small>{effortLabels[model.efforts[max]]}</small></div>
+  </div>
+}
+
 export function ToolsPanel({ value, apply, more }: {
   value: Settings, apply: (s: Settings) => void, more: () => void
 }) {
@@ -123,12 +145,8 @@ export function ToolsPanel({ value, apply, more }: {
   const model = getModel(value.model)
   const change = (patch: Partial<Settings>) => apply(withModel(model, { ...value, ...patch }))
   return <div className="popup toolbox" role="group" id="tools" aria-label="Ferramentas" ref={box}>
-    <label className="effort"><Brain size={17}/>Raciocínio
-      <span>{effortLabels[value.effort]} <ChevronDown size={13}/></span>
-      <select aria-label="Raciocínio" value={value.effort} onChange={e => change({ effort: e.target.value as Effort })}>
-        {model.efforts.map(v => <option key={v} value={v}>{effortLabels[v]}</option>)}
-      </select>
-    </label>
+    <EffortSlider model={model} value={value.effort} change={effort => change({effort})}/>
+    <div className="tool-divider"/>
     {([['web', 'Pesquisar na web', Globe], ['code', 'Executar código', CodeXml],
       ['image', 'Gerar imagens', Image]] as const).map(([key, name, Icon]) =>
       model[key] && <button key={key} role="switch" aria-checked={value[key]} onClick={() => change({ [key]: !value[key] })}>
@@ -220,12 +238,8 @@ export function SettingsPanel({ value, apply, save, close, defaults, openKeys, e
           {models.map(m => <option key={m.id} value={m.id}>{m.label}{defaults.model === m.id ? ' · Padrão' : ''}</option>)}
         </select>
       </label>
-      <div className="two-fields">
-        <label className="field">Raciocínio
-          <select value={s.effort} onChange={e => change({ effort: e.target.value as Effort })}>
-            {model.efforts.map(v => <option value={v} key={v}>{effortLabels[v]}</option>)}
-          </select>
-        </label>
+      <EffortSlider model={model} value={s.effort} change={effort => change({effort})}/>
+      <div className="settings-output">
         <label className="field">Tokens de saída
           <input type="number" min={16} max={model.maxOutput} placeholder={s.provider === 'anthropic' ? '16384' : 'Automático'}
             value={s.maxTokens ?? ''} onChange={e => change({ maxTokens: e.target.value ? Number(e.target.value) : undefined })}/>
@@ -280,26 +294,5 @@ export function SettingsPanel({ value, apply, save, close, defaults, openKeys, e
         <button className="primary">Aplicar</button>
       </div>
     </form>
-  </Dialog>
-}
-
-export function HistoryPanel({ list, select, remove, close }: Modal & {
-  list: Conversation[], select: (chat: Conversation) => void, remove: (chat: Conversation) => void
-}) {
-  const [q, query] = useState('')
-  const [confirm, setConfirm] = useState('')
-  const term = q.trim().toLowerCase()
-  const filtered = term ? list.filter(chat => chat.turns.some(t =>
-    t.prompt.text.toLowerCase().includes(term) || t.answer.text.toLowerCase().includes(term))) : list
-  return <Dialog heading="Histórico" close={close} className="history">
-    <label className="searchbox"><Search size={18}/><input type="search" placeholder="Buscar nas conversas" data-focus aria-label="Buscar" value={q} onChange={e => query(e.target.value)}/></label>
-    {!filtered.length && <p>{q ? 'Nenhuma conversa encontrada.' : 'As conversas salvas neste navegador aparecerão aqui.'}</p>}
-    {filtered.map(chat => <div className="row history-item" key={chat.id}>
-      <button className="go" onClick={() => select(chat)}><MessageSquare size={17}/><span>{title(chat)}
-        <small>{getModel(chat.settings.model).label} · {new Date(chat.updated).toLocaleDateString('pt-BR')}</small></span>
-      </button>
-      {confirm === chat.id ? <button className="danger" onClick={() => remove(chat)}>Confirmar exclusão</button> :
-        <IconButton label="Excluir conversa" onClick={() => setConfirm(chat.id)}><Trash2 size={16}/></IconButton>}
-    </div>)}
   </Dialog>
 }

@@ -20,6 +20,9 @@ export interface Turn {
   prompt: Message
   answer: Answer
   pinned?: boolean
+  favoritePrompt?: boolean
+  favoriteAnswer?: boolean
+  edited?: boolean
 }
 export const pageSize = 12
 export function visibleTurns(turns: Turn[], page: number) {
@@ -32,12 +35,16 @@ export interface Conversation {
   settings: Settings
   turns: Turn[]
   usageValid?: boolean
+  name?: string
+  folder?: string
+  branch?: { parent: string, root: string, at: number, kind: string }
   temporary: boolean
 }
 export function conversation(settings: Settings, temporary = false): Conversation {
   return { id: crypto.randomUUID(), updated: Date.now(), settings, turns: [], temporary }
 }
 export function title(chat: Conversation) {
+  if (chat.name) return chat.name
   const first = chat.turns[0]?.prompt
   return first?.text.trim().slice(0, 80) || first?.files?.[0]?.name || 'Nova conversa'
 }

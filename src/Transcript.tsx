@@ -1,7 +1,7 @@
-import { memo, useEffect, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import { Check, ChevronRight, Copy, Download, Globe, Pin, RotateCcw } from 'lucide-react'
+import { Check, ChevronRight, Copy, Download, GitBranch, Globe, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
 import { getModel } from '../shared/models.ts'
 import { Files, data } from './common.tsx'
 import { number, type Answer, type Source, type Turn } from './chat.ts'
@@ -60,15 +60,34 @@ function CopyText({ value }: { value: string }) {
     <span className="sr" role="status">{state}</span></IconButton>
 }
 
+export type Action = 'editPrompt' | 'editAnswer' | 'favoritePrompt' | 'favoriteAnswer' | 'fork' | 'retry'
 const Formatted = memo(Text)
-export default memo(function Exchange({ turn, start, retry, pin }: {
-  turn: Turn, start?: number, retry?: () => void, pin?: (turn: Turn) => void
+export default memo(function Exchange({ turn, start, act, pin, jump }: {
+  turn: Turn, start?: number, act?: (turn: Turn, action: Action) => void, pin?: (turn: Turn) => void
+  jump?: { side: 'answer' | 'prompt' }
 }) {
   const { prompt, answer: a } = turn
-  return <section className="exchange">
-    <div className="question"><Files files={prompt.files}/>{prompt.text && <div>{prompt.text}</div>}</div>
-    <div className="answer">
-      <Activity a={a} start={start}/>
+  const ref = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!jump) return
+    const node = ref.current?.querySelector<HTMLElement>(jump.side === 'prompt' ? '.question' : '.answer')
+    node?.scrollIntoView({block:'center'})
+    node?.focus({preventScroll:true})
+  }, [jump])
+  function favorite(user: boolean) {
+    const field = user ? 'favoritePrompt' : 'favoriteAnswer'
+    return <IconButton aria-pressed={!!turn[field]} onClick={() => act?.(turn,field)}
+      label={(turn[field] ? 'Desfavoritar ' : 'Favoritar ') + (user ? 'pergunta' : 'resposta')}>
+      <Star size={15} fill={turn[field] ? 'currentColor' : 'none'}/></IconButton>
+  }
+  return <section className="exchange" ref={ref}>
+    <div className="question" tabIndex={-1}><Files files={prompt.files}/>{prompt.text && <div>{prompt.text}</div>}</div>
+    {act && <div className="actions prompt-actions">
+      {favorite(true)}
+      <IconButton label="Editar mensagem" onClick={() => act(turn,'editPrompt')}><Pencil size={15}/></IconButton>
+    </div>}
+    <div className="answer" tabIndex={-1}>
+      {turn.edited ? <small>Resposta editada</small> : <Activity a={a} start={start}/>}
       <div className="markdown">
         {start ? <div className="stream">{a.text}</div> : <Formatted text={a.text}/>}
         {a.files?.map((f, i) => <div className="generated" key={i}>
@@ -82,7 +101,12 @@ export default memo(function Exchange({ turn, start, retry, pin }: {
         {a.text && <CopyText value={a.text}/>}
         {pin && <IconButton label={turn.pinned ? 'Desafixar do contexto' : 'Fixar no contexto'} aria-pressed={!!turn.pinned}
           onClick={() => pin(turn)}><Pin size={16} fill={turn.pinned ? 'currentColor' : 'none'}/></IconButton>}
-        {retry && <IconButton label="Gerar novamente" onClick={retry}><RotateCcw size={16}/></IconButton>}
+        {act && <>
+          {favorite(false)}
+          <IconButton label="Editar resposta ou regenerar trecho" onClick={() => act(turn,'editAnswer')}><Pencil size={15}/></IconButton>
+          <IconButton label="Gerar novamente em nova versão" onClick={() => act(turn,'retry')}><RotateCcw size={15}/></IconButton>
+          <IconButton label="Ramificar daqui" onClick={() => act(turn,'fork')}><GitBranch size={16}/></IconButton>
+        </>}
       </div>}
     </div>
   </section>

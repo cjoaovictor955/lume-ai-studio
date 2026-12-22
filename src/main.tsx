@@ -1,8 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { prepare, previewContext } from './context.ts'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowUp, ArrowUpRight, ChevronDown, Download, History, KeyRound, Menu, MessageCircleDashed, Moon,
+  ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, History, KeyRound, Menu, MessageCircleDashed, Moon,
   PanelLeft, Paperclip, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X,
 } from 'lucide-react'
 import { getModel, providers, withModel } from '../shared/models.ts'
@@ -13,15 +13,19 @@ import {
   type Conversation, type Keys, type Turn,
 } from './chat.ts'
 import { Files, IconButton } from './common.tsx'
-import { ContextPanel, ExportPanel, HistoryPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './Panels.tsx'
+import { ContextPanel, ExportPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './Panels.tsx'
+import { Library, Tree } from './Library.tsx'
+import { Reference, Revision } from './Revision.tsx'
+import { editAnswer, fork, type Folder, type Location } from './versions.ts'
+import type { Action } from './Transcript.tsx'
 import { Wave } from './Wave.tsx'
 import '@fontsource-variable/inter'
 import './style.css'
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
-type Panel = 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
+type Panel = 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
-type Live = { turn: Turn, start: number, retry: boolean, tokens: number, omitted: number }
+type Live = { turn: Turn, start: number, tokens: number, omitted: number }
 
 function preference(key: string) {
   try { return localStorage.getItem('lume.' + key) }
@@ -33,6 +37,17 @@ function App() {
   const [defaults, setDefaults] = useState(readDefaults)
   const [chat, setChat] = useState(() => conversation(defaults))
   const [list, setList] = useState<Conversation[]>([])
+  const [temporary, setTemporary] = useState<Conversation[]>([])
+  const [reference, compare] = useState<Conversation>()
+  const [target, setTarget] = useState<Location>()
+  const [jump, setJump] = useState<Location>()
+  const [folders, setFolders] = useState<Folder[]>(() => {
+    try {
+      const value = JSON.parse(preference('folders.1') ?? '[]')
+      if (Array.isArray(value) && value.every(f => typeof f?.name === 'string' && typeof f.id === 'string')) return value
+    } catch { /* The browser may block saved preferences. */ }
+    return []
+  })
   const loadingHistory = useRef(false)
   const [access, setAccess] = useState<Keys>({ openai: false, anthropic: false, gemini: false, groq: false })
   const [draft, setDraft] = useState('')
@@ -57,8 +72,7 @@ function App() {
   const model = getModel(s.model)
   const blank = !chat.turns.length && !live
   const usage = chat.usageValid && chat.turns.at(-1)?.answer.usage
-  const retrying = !!live?.retry
-  const history = useMemo(() => retrying ? chat.turns.slice(0, -1) : chat.turns, [chat.turns, retrying])
+  const history = chat.turns
   const ceiling = rejected?.chat === chat.id && rejected.model === s.model ? rejected.ceiling : undefined
   const preview = useMemo(() => previewContext(history, s, { role: 'user', text: '', files }, ceiling), [history, s, files, ceiling])
   const needsChoice = preview.needsChoice || (!s.compact && !s.rolling && history.length > 0 &&
@@ -79,12 +93,23 @@ function App() {
     setNotice(getModel(value.model).label + ' definido para novas conversas.')
     return true
   }
-  function save(value: Conversation) {
-    setChat(value)
-    if (!value.temporary && value.turns.length) {
+  function storeChat(value: Conversation) {
+    if (!value.turns.length) return
+    if (value.temporary) {
+      setTemporary(old => [value, ...old.filter(c => c.id !== value.id)])
+    } else {
       setList(old => [value, ...old.filter(c => c.id !== value.id)])
       void historyDB.save(value).catch(() => setError('Falha ao salvar o histórico. Exporte a conversa antes de sair.'))
     }
+  }
+  function save(value: Conversation) {
+    setChat(value)
+    storeChat(value)
+  }
+  function organize(value: Conversation) {
+    storeChat(value)
+    if (value.id === chat.id) setChat(value)
+    if (value.id === reference?.id) compare(value)
   }
   function configure(value: Settings, keepOpen = false) {
     save({ ...chat, settings: value, usageValid: false })
@@ -102,16 +127,65 @@ function App() {
   }
   function toggle(value: Popup) { setPopup(p => p === value ? undefined : value) }
   function close() { setPanel(undefined) }
-  function switchChat(value: Conversation) {
-    if (live || reading) return
-    if ((draft || files.length || (chat.temporary && chat.turns.length)) &&
-      !window.confirm('Descartar o rascunho ou a conversa temporária e continuar?')) return
-    setPopup(undefined); setPage(0); setChat(value); setDraft(''); setFiles([]); setError(''); setSide(false); close()
-    follow.current = true
+  function switchChat(value: Conversation, location?: Location) {
+    if (live || reading) return false
+    const leavingTemp = chat.temporary && !value.temporary && (chat.turns.length || temporary.length)
+    const changing = value.id !== chat.id
+    if (changing && (draft || files.length || leavingTemp) &&
+      !window.confirm('Descartar o rascunho ou as conversas temporárias e continuar?')) return false
+    if (leavingTemp) setTemporary([])
+    if (changing) { setDraft(''); setFiles([]); compare(undefined) }
+    setPopup(undefined); setChat(value); setError(''); setSide(false); close()
+    setJump(location ? {index: location.index, side: location.side} : undefined)
+    setPage(location ? Math.floor((value.turns.length - 1 - location.index) / pageSize) : 0)
+    follow.current = !location
+    if (!location) requestAnimationFrame(() => textarea.current?.focus())
+    return true
+  }
+  function showReference(value: Conversation) {
+    if (value.id === chat.id) return
+    compare(value); close(); setSide(false)
+  }
+  function activate(version: Conversation) {
+    setJump(undefined); setPage(0); close(); follow.current = true
+    setError(''); setSide(false); setPopup(undefined)
+    compare(undefined)
+    save(version)
+    setNotice('Nova versão criada. Veja a original em Ramificações.')
     requestAnimationFrame(() => textarea.current?.focus())
   }
+  function resend(index: number, prompt: Message, fresh = false, retry = false) {
+    if (draft || files.length) {
+      if (!window.confirm('Substituir o rascunho pela mensagem desta versão?')) return
+    }
+    const version = fork(chat,index,retry ? 'Nova resposta' : 'Pergunta editada',fresh ? 0 : index)
+    if (!retry) version.name = 'Edição · ' + (prompt.text.trim().slice(0,60) || 'Anexo')
+    close(); compare(undefined); setJump(undefined); setPage(0)
+    setDraft(prompt.text); setFiles(prompt.files ?? []); setError('')
+    follow.current = true
+    setChat(version)
+    void send({ version, prompt })
+  }
+  function action(turn: Turn, kind: Action) {
+    const index = chat.turns.indexOf(turn)
+    if (live || reading || index < 0) return
+    if (kind === 'favoritePrompt' || kind === 'favoriteAnswer') {
+      const turns = chat.turns.slice()
+      turns[index] = { ...turn, [kind]: !turn[kind] }
+      save({ ...chat, turns })
+    } else if (kind === 'fork') activate(fork(chat,index,'Ramo'))
+    else if (kind === 'retry') resend(index,turn.prompt,false,true)
+    else {
+      setTarget({ index, side: kind === 'editPrompt' ? 'prompt' : 'answer' })
+      open('revision')
+    }
+  }
+  // Keep the transcript memoized while typing without closing over a stale draft.
+  const latestAction = useRef(action)
+  useLayoutEffect(() => { latestAction.current = action })
+  const act = useCallback((turn: Turn, kind: Action) => latestAction.current(turn,kind), [])
   function toggleTemporary() {
-    if (chat.turns.length) switchChat(conversation(defaults, !chat.temporary))
+    if (chat.turns.length || temporary.length || chat.branch) switchChat(conversation(defaults, !chat.temporary))
     else setChat({ ...chat, temporary: !chat.temporary })
     setSide(false)
   }
@@ -119,7 +193,8 @@ function App() {
     try {
       await historyDB.remove(c.id)
       setList(old => old.filter(v => v.id !== c.id))
-      if (c.id === chat.id) { setPage(0); setChat(conversation(defaults)) }
+      if (c.id === reference?.id) compare(undefined)
+      if (c.id === chat.id) { setPage(0); setJump(undefined); compare(undefined); setChat(conversation(defaults)) }
     } catch { setError('Não foi possível excluir a conversa.'); close() }
   }
   async function attach(input: File[]) {
@@ -137,11 +212,12 @@ function App() {
     finally { setReading(false); textarea.current?.focus() }
   }
 
-  async function send(retry = false) {
+  async function send(change?: { version: Conversation, prompt: Message }) {
     if (controller.current || reading) return
-    const prompt: Message = retry ? chat.turns.at(-1)!.prompt : { role: 'user', text: draft, files }
+    const base = change?.version ?? chat
+    const prompt: Message = change?.prompt ?? { role: 'user', text: draft, files }
     if (!prompt.text.trim() && !prompt.files?.length) { textarea.current?.focus(); return }
-    const turns = retry ? chat.turns.slice(0, -1) : chat.turns
+    const turns = base.turns
     const plan = prepare(turns, s, prompt, ceiling)
     if (plan.needsChoice || plan.tooLarge) {
       manageContext(plan.needsChoice
@@ -150,31 +226,30 @@ function App() {
       return
     }
     if (!access[s.provider]) { open('keys'); return }
-    setPage(0)
+    setJump(undefined); setPage(0)
     const abort = new AbortController()
     controller.current = abort
     follow.current = true
     const start = Date.now()
     let answer = newAnswer(s.model)
-    const show = () => setLive({ start, retry, turn: { prompt, answer }, tokens: plan.tokens, omitted: plan.omitted })
+    const show = () => setLive({ start, turn: { prompt, answer }, tokens: plan.tokens, omitted: plan.omitted })
     setError(''); setPopup(undefined); show()
-    if (!retry) { setDraft(''); setFiles([]) }
+    setDraft(''); setFiles([])
     let frame = 0
     try {
       for await (const event of reply({ ...s, system: plan.system, messages: [...plan.messages, plan.prompt] }, abort.signal)) {
         answer = applyEvent(answer, event, Date.now() - start)
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; show() })
       }
-      const pinned = retry && chat.turns.at(-1)?.pinned
-      save({ ...chat, updated: Date.now(), turns: [...turns, { prompt, answer, pinned }], usageValid: true })
+      save({ ...base, updated: Date.now(), turns: [...turns, { prompt, answer }], usageValid: true })
     } catch (e) {
-      if (!retry) { setDraft(prompt.text); setFiles(prompt.files ?? []) }
+      setDraft(prompt.text); setFiles(prompt.files ?? [])
       const msg = e instanceof TypeError ? 'Conexão interrompida. Verifique sua rede.' : (e as Error).message
       if (abort.signal.aborted) setNotice('Resposta cancelada.')
       else {
         setError(msg)
         if (/limite de contexto|recusou o tamanho|pedido muito grande/i.test(msg)) {
-          if (turns.length) setRejected({ chat: chat.id, model: s.model, ceiling: Math.max(1, Math.floor(plan.tokens * .75)) })
+          if (turns.length) setRejected({ chat: base.id, model: s.model, ceiling: Math.max(1, Math.floor(plan.tokens * .75)) })
           manageContext('O provedor recusou o tamanho do pedido. Reduza o histórico ou os anexos antes de reenviar.')
         } else if (/chave/i.test(msg)) {
           void keys().then(setAccess).catch(() => setNotice('Servidor indisponível.'))
@@ -192,7 +267,7 @@ function App() {
     void keys().then(setAccess).catch(() => setError('Não foi possível verificar as chaves. Recarregue a página.'))
   }, [])
   useEffect(() => {
-    if ((!side && panel !== 'history') || loadingHistory.current) return
+    if ((!side && panel !== 'history' && panel !== 'tree') || loadingHistory.current) return
     loadingHistory.current = true
     void historyDB.list().then(chats => setList(current => {
       const byId = new Map(chats.map(c => [c.id, c]))
@@ -218,7 +293,7 @@ function App() {
         if (popup === 'tools') document.querySelector<HTMLButtonElement>('[aria-controls="tools"]')?.focus()
         setPopup(undefined); setSide(false)
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !live) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !live && !reading) {
         e.preventDefault(); open('history')
       }
     }
@@ -230,7 +305,7 @@ function App() {
       document.removeEventListener('focusin', outside)
       document.removeEventListener('keydown', keyboard)
     }
-  }, [panel, popup, live !== undefined])
+  }, [panel, popup, live !== undefined, reading])
   useEffect(() => {
     const box = textarea.current
     if (box) { box.style.height = '0px'; box.style.height = box.scrollHeight + 'px' }
@@ -251,7 +326,7 @@ function App() {
   const closeSide = () => setSide(false)
   const theme = () => { setLight(!light); remember('theme', light ? 'dark' : 'light') }
 
-  return <div className={'app' + (light ? ' light' : '') + (side ? ' expanded' : '')}
+  return <div className={'app' + (light ? ' light' : '') + (side ? ' expanded' : '') + (reference ? ' split' : '')}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!panel && !blocked) setDrag(true) } }}
     onDrop={e => { e.preventDefault(); setDrag(false); if (!panel) void attach([...e.dataTransfer.files]) }}>
     {side && <button className="shade" aria-label="Recolher menu" onClick={closeSide}/>}
@@ -264,6 +339,7 @@ function App() {
       <IconButton label="Conversa temporária" disabled={blocked} aria-pressed={chat.temporary} onClick={toggleTemporary}>
         <MessageCircleDashed/><span>Temporária</span>
       </IconButton>
+      {(!!chat.turns.length || chat.branch) && <IconButton label="Ramificações" disabled={blocked} onClick={() => open('tree')}><GitBranch/><span>Ramificações</span></IconButton>}
       {!!chat.turns.length && <IconButton label="Exportar conversa" onClick={() => open('export')}><Download/><span>Exportar</span></IconButton>}
       <div className="recents">
         {side && !!list.length && <><h3>Recentes</h3>{list.slice(0, 40).map(c =>
@@ -314,6 +390,7 @@ function App() {
         </button>
         <IconButton label="Nova conversa" className="mobile fresh" disabled={blocked} onClick={newChat}><SquarePen/></IconButton>
       </header>
+      {chat.branch && <button className="branch-title" disabled={blocked} onClick={() => open('tree')}><GitBranch size={14}/><span>{title(chat)}</span></button>}
       {chat.temporary && <div className="temporary"><MessageCircleDashed size={15}/> Temporária · sem histórico</div>}
       <div className={'stage ' + (blank ? 'welcome' : 'talking')}>
         {blank ? <div className="intro"><Wave light={light}/><h1>Como posso ajudar?</h1></div> :
@@ -324,13 +401,14 @@ function App() {
             <div className="limit">
               <Suspense fallback={<p>Carregando conversa…</p>}>
                 {history.length > pageSize && !live && <div className="paging">
-                  <button disabled={(page+1)*pageSize >= history.length} onClick={() => { follow.current = true; setPage(page+1) }}>Anteriores</button>
+                  <button disabled={(page+1)*pageSize >= history.length} onClick={() => { follow.current = true; setJump(undefined); setPage(page+1) }}>Anteriores</button>
                   <small>{Math.max(1, history.length - (page+1)*pageSize + 1)}–{history.length-page*pageSize} de {history.length}</small>
-                  <button disabled={!page} onClick={() => { follow.current = false; setPage(page-1) }}>Recentes</button>
+                  <button disabled={!page} onClick={() => { follow.current = false; setJump(undefined); setPage(page-1) }}>Recentes</button>
                 </div>}
                 {visibleTurns(history, page).map((turn, i) =>
                   <Exchange turn={turn} key={chat.id + '-' + (Math.max(0,history.length-(page+1)*pageSize)+i)}
-                    pin={live ? undefined : pin} retry={!live && turn === history.at(-1) ? () => void send(true) : undefined}/>)}
+                    jump={jump && history[jump.index] === turn ? jump : undefined}
+                    pin={blocked ? undefined : pin} act={blocked ? undefined : act}/>)}
                 {live && <Exchange turn={live.turn} start={live.start}/>}
               </Suspense>
             </div>
@@ -373,6 +451,9 @@ function App() {
         <button disabled={!!live} onClick={() => open('keys')}><KeyRound size={15}/>Configurar chave de API<ArrowUpRight size={14}/></button>
       </footer>}
     </main>
+    {reference && <Reference key={reference.id} chat={reference} close={() => compare(undefined)} disabled={blocked}
+      swap={() => { if (switchChat(reference) && chat.temporary === reference.temporary) compare(chat) }}
+      take={text => { setDraft(old => old ? old + '\n\n' + text : text); textarea.current?.focus() }}/>}
     {notice && <div className="toast" role="status">{notice}</div>}
     {drag && <div className="drag" onDragLeave={() => setDrag(false)}>Solte os arquivos aqui</div>}
     {panel === 'limit' && <ContextPanel chat={chat} reason={reason} tokens={preview.tokens + estimate(draft)}
@@ -382,7 +463,16 @@ function App() {
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
     {panel === 'settings' && <SettingsPanel value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
       enter={enter} setEnter={v => { setEnter(v); remember('enter', String(v)) }} apply={configure} close={close}/>}
-    {panel === 'history' && <HistoryPanel list={list} select={switchChat} remove={remove} close={close}/>}
+    {panel === 'history' && <Library active={chat} list={list} select={switchChat} remove={remove} update={organize}
+      compare={showReference} close={close} folders={folders} changeFolders={value => {
+        if (!remember('folders.1', JSON.stringify(value))) return false
+        setFolders(value); return true
+      }}/>}
+    {panel === 'tree' && <Tree active={chat} list={chat.temporary ? temporary : list} select={switchChat}
+      compare={showReference} close={close} branch={() => activate(fork(chat,chat.turns.length-1,'Ramo'))}/>}
+    {panel === 'revision' && target && <Revision chat={chat} target={target} close={close} connected={access[s.provider]}
+      submit={(prompt,fresh) => resend(target.index,prompt,fresh)}
+      apply={(text,partial) => activate(editAnswer(chat,target.index,text,partial))}/>}
     <span className="sr" role="status">{live ? 'Gerando resposta' : chat.turns.length ? 'Resposta concluída' : ''}</span>
   </div>
 }
