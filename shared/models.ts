@@ -1,6 +1,9 @@
 import type { Effort, Provider, Settings } from './types.ts'
 
 export interface Model {
+  apiId?: string
+  unavailable?: boolean
+  estimated?: boolean
   id: string
   label: string
   provider: Provider
@@ -59,6 +62,9 @@ export const models: Model[] = [
   { ...base, provider: 'anthropic', id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', context: 1_000_000 },
   { ...base, provider: 'anthropic', id: 'claude-opus-5-6', label: 'Claude Opus 5.6', context: 1_000_000 },
   groq,
+  { ...groq, id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B', efforts: ['auto'], maxOutput: 131072 },
+  { ...groq, id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B', efforts: ['auto'], maxOutput: 32768 },
+  { ...groq, id: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B', efforts: ['auto'], maxOutput: 16384 },
   { ...groq, id: 'openai/gpt-oss-120b', label: 'Groq · GPT-OSS 120B' },
 ]
 
@@ -67,8 +73,29 @@ export const effortLabels: Record<Effort, string> = {
   medium: 'Médio', high: 'Alto', xhigh: 'Muito alto', max: 'Máximo',
 }
 
+// Namespace discovered IDs so that two providers can expose the same model.
+const known = new Map<string, Model>()
+export function catalogModel(provider: Provider, apiId: string, context?: number, output?: number, other = false): Model {
+  const preset = models.find(m => m.provider === provider && m.id === apiId)
+  if (preset) return other ? { ...preset, unavailable: true } : preset
+  const id = '@' + provider + ':' + apiId
+  const unavailable = other || /whisper|embedding|moderation|realtime|transcribe|dall-e|gpt-image|^tts-|[-_]tts|audio|^sora-|^imagen-|^veo-|prompt-guard|^babbage-|^davinci-/i.test(apiId)
+  return { provider, id, apiId, label: apiId, context: context ?? 32768,
+    estimated: !context, maxOutput: output ?? 8192, efforts: ['auto'],
+    web: false, code: false, image: false, temperature: false, unavailable }
+}
+export function rememberModels(list: Model[]) {
+  for (const model of list) if (model.apiId) known.set(model.id, model)
+}
+export function resolveModel(id: unknown): Model | undefined {
+  if (typeof id !== 'string') return
+  const preset = models.find(m => m.id === id) ?? known.get(id)
+  if (preset) return preset
+  const match = /^@(openai|anthropic|gemini|groq):([a-zA-Z0-9][a-zA-Z0-9._:/@+-]{0,511})$/.exec(id)
+  if (match) return catalogModel(match[1] as Provider, match[2])
+}
 export function getModel(id?: string) {
-  return models.find(model => model.id === id) ?? models[0]
+  return resolveModel(id) ?? models[0]
 }
 
 export function withModel(model: Model, initial?: Settings): Settings {
