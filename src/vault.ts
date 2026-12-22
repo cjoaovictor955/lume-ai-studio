@@ -23,10 +23,10 @@ async function run<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) 
   } finally { db.close() }
 }
 
-const associated = (provider: Provider | 'history-sync') => new TextEncoder().encode('lume:' + provider)
+const associated = (provider: Provider | 'history-sync' | 'connections') => new TextEncoder().encode('lume:' + provider)
 
 // Protect against accidental plaintext exports. Scripts on this origin can still use the key.
-export async function seal(provider: Provider | 'history-sync', value: string): Promise<Entry> {
+export async function seal(provider: Provider | 'history-sync' | 'connections', value: string): Promise<Entry> {
   const secret = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const ciphertext = await crypto.subtle.encrypt(
@@ -34,7 +34,7 @@ export async function seal(provider: Provider | 'history-sync', value: string): 
   return { secret, iv, ciphertext }
 }
 
-export async function unseal(provider: Provider | 'history-sync', entry: Entry) {
+export async function unseal(provider: Provider | 'history-sync' | 'connections', entry: Entry) {
   const bytes = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: entry.iv, additionalData: associated(provider) }, entry.secret, entry.ciphertext)
   return new TextDecoder().decode(bytes)
@@ -45,7 +45,7 @@ export async function savedProviders() {
   return run('readonly', store => store.getAllKeys())
 }
 
-export async function persist(provider: Provider | 'history-sync', key?: string) {
+export async function persist(provider: Provider | 'history-sync' | 'connections', key?: string) {
   try {
     if (key) {
       const entry = await seal(provider, key)
@@ -59,7 +59,7 @@ export async function persist(provider: Provider | 'history-sync', key?: string)
   }
 }
 
-export async function unlock(provider: Provider | 'history-sync') {
+export async function unlock(provider: Provider | 'history-sync' | 'connections') {
   if (typeof indexedDB === 'undefined') return
   try {
     const entry = await run<Entry | undefined>('readonly', store => store.get(provider))

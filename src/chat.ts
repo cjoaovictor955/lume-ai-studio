@@ -1,6 +1,7 @@
+import { runConnection } from './connections.ts'
 import { speedStats } from './native.ts'
 import type { Attachment, ChatEvent, ChatRequest, Message, Provider, Settings } from '../shared/types.ts'
-import { catalogModel, getModel, modelEfforts, models, providers, rememberModels, resolveModel, withModel } from '../shared/models.ts'
+import { catalogModel, getModel, modelEfforts, models, engines as providers, rememberModels, resolveModel, withModel } from '../shared/models.ts'
 
 export function modelTitle(id: string) {
   const m = resolveModel(id)
@@ -9,7 +10,7 @@ export function modelTitle(id: string) {
   return m.label.startsWith(provider + ' ') ? m.label : provider + ' · ' + m.label
 }
 
-export type Keys = Record<Provider, boolean>
+export type Keys = Record<Provider, boolean> & {studio?:boolean}
 export type Source = Extract<ChatEvent, { type: 'source' }>
 export interface Answer extends Message {
   role: 'assistant'
@@ -80,7 +81,7 @@ export function restoreSettings(value: StoredSettings) {
   const m = resolveModel(value.model)
   const limits = value.limits
   const valid = (n: number) => Number.isSafeInteger(n) && n > 0 && n <= 100_000_000
-  if (m?.apiId && (m.estimated || models.includes(m)) && !m.unavailable && limits && valid(limits.maxOutput) &&
+  if (m?.apiId && m.provider!=='studio' && !m.picture && (m.estimated || models.includes(m)) && !m.unavailable && limits && valid(limits.maxOutput) &&
     (limits.context === undefined || valid(limits.context))) {
     const levels = limits.efforts
     const efforts = m.provider === 'openrouter' || m.provider === 'deepseek'
@@ -181,6 +182,16 @@ export async function keys(provider?: Provider, key?: string, remember = false):
 }
 
 export async function* reply(request: ChatRequest, signal: AbortSignal): AsyncGenerator<ChatEvent> {
+  if (request.provider==='studio') {
+    const timeout = AbortSignal.timeout(900000)
+    try {
+      yield* runConnection(request,AbortSignal.any([signal,timeout]))
+    } catch (error) {
+      if (timeout.aborted) throw new Error('O servidor não respondeu em 15 minutos.')
+      throw error
+    }
+    return
+  }
   if (pages) {
     yield* (await import('./direct.ts')).direct(request, signal)
     return

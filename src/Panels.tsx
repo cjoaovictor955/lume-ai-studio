@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
-import { rememberModels, effortLabels, getModel, models, providers, withModel, type Model } from '../shared/models.ts'
+import { Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
+import { rememberModels, effortLabels, getModel, models, engines as providers, withModel, type Model } from '../shared/models.ts'
 import type { Effort, Provider, Settings } from '../shared/types.ts'
 import { download, exportFields, exportParts, plainOptions, modelTitle, type ExportOptions, keys, number, pages, short, type Conversation, type Keys } from './chat.ts'
 import { Dialog, IconButton, Logo, Switch } from './common.tsx'
@@ -90,7 +90,8 @@ async function discover(provider: Provider, signal: AbortSignal): Promise<Model[
   return response.json()
 }
 
-export function ModelList({ current, defaultId, select, setDefault, access }: {
+export function ModelList({ current, defaultId, select, setDefault, access, studio, images }: {
+  studio?:()=>void, images?:()=>void
   current: Model, defaultId: string, select: (v: Model) => void, setDefault: (v: Model) => void, access: Keys
 }) {
   const [query, setQuery] = useState('')
@@ -130,6 +131,8 @@ export function ModelList({ current, defaultId, select, setDefault, access }: {
       onClick={() => select(favorite)} title={modelTitle(favorite.id)}>
       <Star size={16} fill="currentColor"/><span>{modelTitle(favorite.id)}</span><small>Padrão</small>
     </button>}
+    {!brand && studio && <button className="brand-option" onClick={studio}><Server size={18}/>Modelos locais e APIs<ChevronRight size={15}/></button>}
+    {!brand && images && <button className="brand-option" onClick={images}><Image size={18}/>Criar ou editar imagem<ChevronRight size={15}/></button>}
     {!brand && (Object.keys(brands) as Provider[]).filter(p => !searching || clean(providers[p]).includes(clean(query))).map(p =>
       <button className="brand-option" key={p} onClick={() => { choose(p); setQuery('') }}>
         <Logo provider={p}/>{brands[p]}<small>{current.provider === p ? 'Atual' : access[p] ? 'Conectado' : ''}</small><ChevronRight size={15}/>
@@ -141,7 +144,7 @@ export function ModelList({ current, defaultId, select, setDefault, access }: {
       {matches.map(m => <div className="row model-entry" key={m.id}>
         <button disabled={m.unavailable} title={m.apiId ?? m.id} aria-pressed={m.id === current.id} onClick={() => select(m)}>
           {!brand && <Logo provider={m.provider}/>}<span>{brand ? m.label.replace(/^(Groq|OpenRouter|DeepSeek) · /,'') : modelTitle(m.id)}</span>
-          <small>{m.unavailable ? 'Fora do chat' : m.estimated ? '≈' + short(m.context) : short(m.context)}</small>{m.id === current.id && <Check size={15}/>}
+          <small>{m.unavailable ? 'Fora do chat' : m.picture ? 'Imagem' : m.estimated ? '≈' + short(m.context) : short(m.context)}</small>{m.id === current.id && <Check size={15}/>}
         </button>
         {!m.unavailable && <IconButton label={m.id === defaultId ? modelTitle(m.id) + ' é o padrão' : 'Definir ' + modelTitle(m.id) + ' como padrão'}
           aria-pressed={m.id === defaultId} onClick={() => setDefault(m)}>
@@ -176,7 +179,8 @@ function EffortSlider({ model, value, change }: { model: Model, value: Effort, c
   </div>
 }
 
-export function ToolsPanel({ value, apply, more }: {
+export function ToolsPanel({ value, apply, more, images }: {
+  images:()=>void
   value: Settings, apply: (s: Settings) => void, more: () => void
 }) {
   const box = useRef<HTMLDivElement>(null)
@@ -205,11 +209,12 @@ export function ToolsPanel({ value, apply, more }: {
   const model = getModel(value.model)
   const change = (patch: Partial<Settings>) => apply(withModel(model, { ...value, ...patch }))
   return <div className="popup toolbox" role="group" id="tools" aria-label="Ferramentas" ref={box}>
-    <EffortSlider model={model} value={value.effort} change={effort => change({effort})}/>
+    <button onClick={images}><Image size={18}/>Criar ou editar imagem<ChevronRight size={14}/></button>
+    {!model.picture && <EffortSlider model={model} value={value.effort} change={effort => change({effort})}/>}
     <div className="tool-divider"/>
     {([['web', 'Pesquisar na web', Globe], ['code', 'Executar código', CodeXml],
-      ['image', 'Gerar imagens', Image]] as const).map(([key, name, Icon]) =>
-      model[key] && <button key={key} role="switch" aria-checked={value[key]} onClick={() => change({ [key]: !value[key] })}>
+      ['image', 'Imagens no chat', Image]] as const).map(([key, name, Icon]) =>
+      !model.picture && model[key] && <button key={key} role="switch" aria-checked={value[key]} onClick={() => change({ [key]: !value[key] })}>
         <Icon size={17}/>{name}<span className="switch"/>
       </button>)}
     <div className="tool-divider"/>
@@ -333,8 +338,8 @@ export function SettingsPanel({ access, value, apply, save, close, defaults, ope
           on={!!s.reuseCode} change={reuseCode => change({reuseCode})}/>
         <small>Arquivos e variáveis do sandbox podem expirar. O Lume não executa código no seu computador.</small></>}
       </div>}
-      <Switch title="Gerar imagens" text={model.image ? 'Permite criar ou editar imagens no chat.' : 'Selecione um modelo da OpenAI para gerar imagens.'}
-        on={s.image} change={image => change({ image })} disabled={!model.image}/>
+      <Switch title="Gerar imagens" text={model.image ? 'Permite criar ou editar imagens no chat.' : 'Use Criar ou editar imagem em Ferramentas.'}
+        on={s.image} change={image => change({ image })} disabled={!model.image || model.picture}/>
       <h3>Preferências</h3>
       <label className="field">Ao atingir o limite de contexto
         <select value={s.compact ? 'compact' : s.rolling ? 'rolling' : 'ask'}

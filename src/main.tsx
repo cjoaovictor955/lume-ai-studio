@@ -1,3 +1,4 @@
+import {preserveOutside} from './pixels.ts'
 import { lazy, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { prepare, previewContext } from './context.ts'
 import { createRoot } from 'react-dom/client'
@@ -5,7 +6,7 @@ import {
   Cloud, CircleUserRound, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
   PanelLeft, Paperclip, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X,
 } from 'lucide-react'
-import { getModel, providers, withModel } from '../shared/models.ts'
+import { getModel, engines as providers, withModel } from '../shared/models.ts'
 import type { Message, Settings, Attachment } from '../shared/types.ts'
 import {
   acceptFiles, applyEvent, conversation, estimate, visibleTurns, pageSize, storedSettings,
@@ -25,12 +26,16 @@ import { unlock } from './vault.ts'
 import { Wave } from './Wave.tsx'
 import '@fontsource-variable/inter'
 import { WorkspaceConflict, empty, openWorkspace, pointTo, summarize, type Recent, type Snapshot, type Workspace } from './workspace.ts'
+import {loadConnections,profiles} from './connections.ts'
+import {Studio} from './Studio.tsx'
+import {MaskEditor} from './MaskEditor.tsx'
 import './style.css'
 import './resume.css'
+import './studio.css'
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
-type Panel = 'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
+type Panel = 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
 type Live = { turn: Turn, start: number, tokens: number, omitted: number }
 
@@ -78,6 +83,7 @@ function App({ initial }: { initial: Initial }) {
   const [partial, setPartial] = useState(initial.state.partial)
   const [draft, setDraft] = useState(initial.state.text)
   const [files, setFiles] = useState<Attachment[]>(initial.state.files)
+  const [maskIndex,chooseMask]=useState(0)
   const [reading, setReading] = useState(false)
   const [drag, setDrag] = useState(false)
   const [mobile, setMobile] = useState(narrow.matches)
@@ -113,6 +119,7 @@ function App({ initial }: { initial: Initial }) {
   const controller = useRef<AbortController | null>(null)
   const s = chat.settings
   const model = getModel(s.model)
+  const ready=s.provider==='studio'?!model.unavailable:access[s.provider]
   const blank = !chat.turns.length && !live
   const usage = chat.usageValid && chat.turns.at(-1)?.answer.usage
   const history = chat.turns
@@ -197,6 +204,21 @@ function App({ initial }: { initial: Initial }) {
   function open(value: Panel) {
     setPopup(undefined); setDrawer(false); setPanel(value)
   }
+  function selectEngine(value:Settings) {
+    const m=getModel(value.model)
+    if((m.provider!==s.provider || (m.provider==='studio' && m.id!==s.model)) && (chat.turns.length || files.length || s.system)) {
+      const destination=m.provider==='studio'?profiles().find(p=>p.id===m.id)?.base:providers[m.provider]
+      const scope=m.picture?'o pedido, as referências atuais e as instruções':'o histórico, as instruções e os anexos'
+      if(!window.confirm('Ao enviar, '+scope+' irão para '+destination+'. Continuar?')) return
+    }
+    close()
+    configure(value)
+    setError('')
+  }
+  const reuse=useCallback((file:Attachment)=>{
+    setFiles(old=>[...old,file])
+    open('image')
+  },[])
   function manageContext(message = '') {
     setReason(message)
     open('limit')
@@ -334,7 +356,8 @@ function App({ initial }: { initial: Initial }) {
         : 'O pedido e os itens obrigatórios não cabem. Reduza o texto ou os anexos, ou desafixe mensagens antes de enviar.')
       return
     }
-    if (!access[s.provider]) { open('keys'); return }
+    if(prompt.files?.some(f=>f.mask) && !model.picture) {open('image'); return}
+    if (!ready) { open(s.provider==='studio'?'studio':'keys'); return }
     setJump(undefined); setPage(0)
     const abort = new AbortController()
     controller.current = abort
@@ -352,6 +375,10 @@ function App({ initial }: { initial: Initial }) {
       for await (const event of reply({ ...s, system: plan.system, messages: [...plan.messages, plan.prompt] }, abort.signal)) {
         const ms = performance.now() - clock
         if (event.type === 'text') meter.add(event.delta,ms)
+        if(event.type==='image' && prompt.files?.[0]?.mask && s.picture?.preserve!==false) {
+          event.file=await preserveOutside(prompt.files[0],event.file)
+          abort.signal.throwIfAborted()
+        }
         answer = applyEvent(answer, event, ms)
         if (!base.temporary && event.type === 'text' && ms - savedAt >= 1500) {
           setPartial(answer.text)
@@ -374,7 +401,7 @@ function App({ initial }: { initial: Initial }) {
           manageContext('O provedor recusou o tamanho do pedido. Reduza o histórico ou os anexos antes de reenviar.')
         } else if (/chave/i.test(msg)) {
           void keys().then(setAccess).catch(() => setNotice('Servidor indisponível.'))
-          open('keys')
+          open(s.provider==='studio'?'studio':'keys')
         }
       }
     } finally {
@@ -553,12 +580,8 @@ function App({ initial }: { initial: Initial }) {
               <span className="model-provider">{providers[s.provider]}</span>}{model.label.replace(/^(Groq|OpenRouter) · /,'')}</span>
             <ChevronDown size={16}/>
           </button>
-          {popup === 'models' && <div className="popup"><ModelList access={access} current={model} defaultId={defaults.model}
-            select={m => {
-              if (m.provider !== s.provider && chat.turns.length &&
-                !window.confirm('Ao enviar, o histórico e os anexos desta conversa irão para ' + providers[m.provider] + '. Continuar?')) return
-              configure(withModel(m, s))
-            }} setDefault={m => saveDefaults(withModel(m, defaults))}/></div>}
+          {popup === 'models' && <div className="popup"><ModelList studio={()=>open('studio')} images={()=>open('image')} access={access} current={model} defaultId={defaults.model}
+            select={m => selectEngine(withModel(m,s))} setDefault={m => saveDefaults(withModel(m, defaults))}/></div>}
         </div>
         <div className="space"/>
         <div data-popup className="anchor meter">
@@ -603,15 +626,15 @@ function App({ initial }: { initial: Initial }) {
                   <button disabled={!page} onClick={() => { follow.current = false; setJump(undefined); setPage(page-1) }}>Recentes</button>
                 </div>}
                 {visibleTurns(history, page).map((turn, i) =>
-                  <Exchange turn={turn} key={chat.id + '-' + (Math.max(0,history.length-(page+1)*pageSize)+i)}
+                  <Exchange turn={turn} reuse={blocked?undefined:reuse} key={chat.id + '-' + (Math.max(0,history.length-(page+1)*pageSize)+i)}
                     jump={jump && history[jump.index] === turn ? jump : undefined}
                     pin={blocked ? undefined : pin} act={blocked ? undefined : act}/>)}
                 {live && <Exchange turn={live.turn} start={live.start}/>}
               </Suspense>
             </div>
           </div>}
-        {!access[s.provider] && <footer>
-          <button disabled={!!live} onClick={() => open('keys')}><KeyRound size={15}/>Configurar chave de API<ArrowUpRight size={14}/></button>
+        {!ready && <footer>
+          <button disabled={!!live} onClick={() => open(s.provider==='studio'?'studio':'keys')}><KeyRound size={15}/>{s.provider==='studio'?'Conectar modelo':'Configurar chave de API'}<ArrowUpRight size={14}/></button>
         </footer>}
         <div className="limit compose-area">
           {!live && (needsChoice || preview.tooLarge || omitted > 0) &&
@@ -640,7 +663,7 @@ function App({ initial }: { initial: Initial }) {
             }}>Salvar cópia</button>
           </> : "Salvamento local indisponível. Exporte antes de sair."}</div>}
           <div className="composer">
-            <Files files={files} remove={i => setFiles(files.filter((_, idx) => i !== idx))}/>
+            <Files files={files} edit={blocked?undefined:i=>{chooseMask(i);open('mask')}} remove={i => setFiles(files.filter((_, idx) => i !== idx))}/>
             <input ref={upload} type="file" accept={acceptFiles} multiple hidden onChange={e => {
               void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''
             }}/>
@@ -649,10 +672,10 @@ function App({ initial }: { initial: Initial }) {
               <IconButton className={activeTools || popup === 'tools' ? 'on' : ''} label="Ferramentas"
                 aria-expanded={popup === 'tools'} aria-controls={popup === 'tools' ? 'tools' : undefined}
                 disabled={!!live} onClick={() => toggle('tools')}><SlidersHorizontal size={18}/></IconButton>
-              {popup === 'tools' && <ToolsPanel value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
+              {popup === 'tools' && <ToolsPanel images={()=>open('image')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
             </div>
             <textarea ref={textarea} rows={1} value={draft} aria-label="Mensagem" readOnly={!!live}
-              placeholder={reading ? 'Lendo arquivos…' : 'Mensagem…'}
+              placeholder={reading ? 'Lendo arquivos…' : model.picture ? files.length?'Descreva a edição…':'Descreva a imagem…':'Mensagem…'}
               onChange={e => setDraft(e.target.value)}
               onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); void attach([...e.clipboardData.files]) } }}
               onKeyDown={e => {
@@ -677,7 +700,16 @@ function App({ initial }: { initial: Initial }) {
       budget={preview.budget} apply={value => { configure(value); setError('') }} onExport={() => open('export')} close={close}/>}
     {panel === 'export' && <ExportPanel chat={chat} close={close}/>}
     {panel === 'account' && db && <AccountPanel db={db} account={account} close={close} refresh={()=>void refresh()} syncing={syncing} status={syncState}/>}
-    {panel === 'keys' && <KeyPanel selected={s.provider} state={access} update={a => { setAccess(a); setError('') }} close={close}/>}
+    {panel==='mask' && files[maskIndex] && <MaskEditor file={files[maskIndex]} close={close}
+      apply={file=>{
+        setFiles(old=>old.map((f,i)=>i===maskIndex?file:f))
+        if(file.mask) open('image')
+        else close()
+      }}/>}
+    {(panel==='studio'||panel==='image') && <Studio current={s} images={panel==='image'} access={access}
+      masked={files.some(f=>!!f.mask)} defaultId={defaults.model} favorite={m=>saveDefaults(withModel(m,defaults))}
+      apply={selectEngine} close={close}/>}
+    {panel === 'keys' && <KeyPanel selected={s.provider==='studio'?'openai':s.provider} state={access} update={a => { setAccess(a); setError('') }} close={close}/>}
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
     {panel === 'settings' && <SettingsPanel access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
       enter={enter} setEnter={v => { setEnter(v); remember('enter', String(v)) }} apply={configure} close={close}/>}
@@ -688,7 +720,7 @@ function App({ initial }: { initial: Initial }) {
       }}/>}
     {panel === 'tree' && <Tree active={chat} list={chat.temporary ? temporary : list} select={visit}
       compare={showReference} close={close} branch={() => activate(fork(chat,chat.turns.length-1,'Ramo'))}/>}
-    {panel === 'revision' && target && <Revision chat={chat} target={target} close={close} connected={access[s.provider]}
+    {panel === 'revision' && target && <Revision chat={chat} target={target} close={close} connected={ready}
       submit={(prompt,fresh) => resend(target.index,prompt,fresh)}
       apply={(text,partial) => activate(editAnswer(chat,target.index,text,partial))}/>}
     <span className="sr" role="status">{live ? 'Gerando resposta' : chat.turns.length ? 'Resposta concluída' : ''}</span>
@@ -696,8 +728,10 @@ function App({ initial }: { initial: Initial }) {
 }
 
 const root = createRoot(document.getElementById('root')!)
-const defaults = readDefaults()
+let defaults = readDefaults()
 async function start() {
+  try {await loadConnections();defaults=readDefaults()}
+  catch {console.warn('Conexões pessoais indisponíveis neste dispositivo.')}
   const saved = nativeApp ? await unlock('history-sync') : undefined
   const account:Account|undefined = saved && JSON.parse(saved)
   const db = await openWorkspace(() => {

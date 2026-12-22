@@ -1,15 +1,16 @@
 import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
-import { FileText, X } from 'lucide-react'
+import { FileText, Server, X } from 'lucide-react'
 import openai from '@lobehub/icons-static-svg/icons/openai.svg'
 import anthropic from '@lobehub/icons-static-svg/icons/claude-color.svg'
 import deepseek from '@lobehub/icons-static-svg/icons/deepseek-color.svg'
 import openrouter from '@lobehub/icons-static-svg/icons/openrouter.svg'
 import groq from '@lobehub/icons-static-svg/icons/groq.svg'
 import gemini from '@lobehub/icons-static-svg/icons/gemini-color.svg'
-import type { Attachment, Provider } from '../shared/types.ts'
+import type { Attachment, Engine } from '../shared/types.ts'
 
 const icons = { openai, anthropic, gemini, groq, openrouter, deepseek }
-export function Logo({ provider }: { provider: Provider }) {
+export function Logo({ provider }: { provider: Engine }) {
+  if(provider==='studio') return <Server size={19}/>
   return <img className={'provider ' + provider} alt="" src={icons[provider]} />
 }
 
@@ -57,12 +58,12 @@ export function data(file: Attachment) {
   return uri
 }
 
-export function Files({ files, remove }: { files?: Attachment[], remove?: (i: number) => void }) {
+export function Files({ files, remove, edit }: { files?: Attachment[], remove?: (i: number) => void, edit?:(i:number)=>void }) {
   if (!files?.length) return null
   return <div className="files">
     {files.map((f, i) => <div className="attachment" key={i}>
       {f.mime.startsWith('image/') ? <img src={data(f)} alt="" /> : <FileText size={18}/>}
-      <span title={f.name}>{f.name}</span>
+      {edit && f.mime.startsWith('image/') ? <button type="button" className="mark-file" title="Pintar a região para editar" onClick={()=>edit(i)}>{f.mask?'Editar seleção':'Marcar área'}</button> : <span title={f.name}>{f.name}</span>}
       {remove && <IconButton label={'Remover ' + f.name} onClick={() => remove(i)}><X size={14}/></IconButton>}
     </div>)}
   </div>

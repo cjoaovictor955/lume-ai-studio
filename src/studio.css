@@ -1,0 +1,45 @@
+.studio .dialog-body, .mask-editor .dialog-body { padding: 20px 22px }
+dialog.studio { width:min(496px,calc(100% - 22px)) }
+.studio .field { margin:14px 0 0; min-width:0 }
+.studio .field :is(input,select), .studio select { min-width:0; text-overflow:ellipsis; font-size:14px }
+.studio .field textarea { min-height:74px; resize:vertical }
+.studio .connect-link { color:var(--accent); padding:0 6px; font-size:13px; margin:4px 0 }
+.studio details { margin:16px 0 12px; border-block:1px solid var(--border); padding:12px 0 }
+.studio summary { cursor:pointer; color:var(--soft); font-size:13px; font-weight:520 }
+.studio small { display:block; line-height:1.55; margin-top:10px }
+.studio .row input[type=checkbox] { width:18px; height:18px; flex:none; margin-right:10px }
+.studio .picture-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+.ratios { display:flex; gap:6px; margin:12px 0 2px }
+.ratios button { flex:1; flex-direction:column; gap:6px; height:62px; font-size:11px; padding:6px 1px; min-width:0; color:var(--soft); background:var(--field); border:1px solid var(--border) }
+.ratios button[aria-pressed=true] { border-color:var(--accent); color:var(--accent) }
+.ratios i { border:1.5px solid currentColor; border-radius:3px; margin-block:auto }
+.ratios svg { margin-block:auto }
+.saved-engine { border-bottom:1px solid var(--border) }
+.saved-engine > button:first-child { text-align:left; flex:1; min-width:0; justify-content:flex-start; padding:11px 4px; overflow-wrap:anywhere }
+.saved-engine small { margin:0 }
+.studio .error,.mask-editor .error { margin-top:12px; color:var(--warning) }
+.attachment .mark-file, .generated .reuse { padding:5px 8px; min-height:30px; color:var(--accent); font-size:12px; display:inline-flex }
+.generated .reuse { margin-left:6px; vertical-align:top }
+dialog.mask-editor { width:min(780px,calc(100% - 16px)); max-height:96dvh }
+.paint-scroll { background:repeating-conic-gradient(var(--hover) 0 25%, transparent 0 50%) 50% / 18px 18px,var(--field); border-radius:14px; overflow:auto; max-height:52dvh; overscroll-behavior:contain; margin:10px 0 }
+.paint-space { position:relative; user-select:none; -webkit-user-select:none; overflow:hidden; line-height:0 }
+.paint-space img { display:block; width:100%; pointer-events:none }
+.paint-space canvas { position:absolute; inset:0; width:100%; height:100%; opacity:.58 }
+.brush-cursor { pointer-events:none; display:none; position:absolute; transform:translate(-50%,-50%); border-radius:50%; border:1.5px solid white; box-shadow:0 0 0 1px #0009; background:#72adff33 }
+.painting-tools { flex-wrap:wrap; gap:4px }
+.painting-tools .icon { position:relative; overflow:visible }
+.painting-tools .icon:hover::after { content:attr(aria-label); position:absolute; z-index:1; top:100%; left:0; padding:6px; background:var(--panel); font-size:12px; border-radius:8px; width:max-content; pointer-events:none }
+.zoom-tools { gap:5px; margin-bottom:12px }
+.zoom-tools label { min-width:0; font-size:12px; gap:8px; margin-right:auto }
+.zoom-tools input { flex:1; min-width:45px; padding:0; accent-color:var(--accent) }
+.zoom-tools small { min-width:35px; text-align:center }
+@media(max-width:540px){
+  .studio .dialog-body,.mask-editor .dialog-body { padding:14px }
+  .painting-tools { gap:0; justify-content:space-between }
+  .painting-tools .icon { width:35px; height:38px }
+  .painting-tools .icon:nth-last-child(-n+3):hover::after { left:auto; right:0 }
+  .ratios { gap:4px }
+  .studio .field :is(input,select) { font-size:16px; padding:9px }
+  .studio .picture-grid { gap:8px }
+  .mask-editor .buttons { margin-top:12px }
+}

@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import { Check, ChevronRight, Copy, Download, GitBranch, Globe, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
+import type { Attachment } from '../shared/types.ts'
 import { Files, data } from './common.tsx'
 import { modelTitle, number, type Answer, type Source, type Turn } from './chat.ts'
 import { IconButton } from './common.tsx'
@@ -77,7 +78,8 @@ function CopyText({ value }: { value: string }) {
 
 export type Action = 'editPrompt' | 'editAnswer' | 'favoritePrompt' | 'favoriteAnswer' | 'fork' | 'retry'
 const Formatted = memo(Text)
-export default memo(function Exchange({ turn, start, act, pin, jump }: {
+export default memo(function Exchange({ turn, start, act, pin, jump, reuse }: {
+  reuse?:(file:Attachment)=>void
   turn: Turn, start?: number, act?: (turn: Turn, action: Action) => void, pin?: (turn: Turn) => void
   jump?: { side: 'answer' | 'prompt' }
 }) {
@@ -106,8 +108,12 @@ export default memo(function Exchange({ turn, start, act, pin, jump }: {
       <div className="markdown">
         {start ? <div className="stream">{a.text}</div> : <Formatted text={a.text}/>}
         {a.files?.map((f, i) => <div className="generated" key={i}>
-          <img src={data(f)} alt={'Imagem gerada ' + (i + 1)}/>
+          <img loading="lazy" decoding="async" src={data(f)} onLoad={e=>{
+            const image=e.currentTarget
+            image.title=image.naturalWidth+' × '+image.naturalHeight+' px · '+f.mime.slice(6).toUpperCase()
+          }} alt={'Imagem gerada ' + (i + 1)}/>
           <a download={f.name} href={data(f)}><Download size={16}/> Baixar imagem</a>
+          {reuse && <button className="reuse" title="Usar como referência em uma edição" onClick={()=>reuse(f)}><Pencil size={14}/> Editar imagem</button>}
         </div>)}
         <Sources list={a.sources.filter(s => s.cited)}/>
       </div>

@@ -76,6 +76,8 @@ function research(turn: Turn, seen: Set<string>, limit: number) {
 
 function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, ceiling = Infinity) {
   const model = getModel(s.model)
+  // Dedicated image endpoints receive only the current prompt and explicit references.
+  if (model.picture) turns=[]
   const hard = model.context - (s.maxTokens ?? 0)
   const normal = Math.min(Math.floor(model.context * .85), hard, ceiling)
   const budget = s.compact ? Math.min(32000, normal) : normal

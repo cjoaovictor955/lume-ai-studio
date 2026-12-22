@@ -1,6 +1,7 @@
 import type { ChatEvent, ChatRequest, Provider } from '../shared/types.ts'
 import { catalog } from '../shared/catalog.ts'
 import { resolveModel } from '../shared/models.ts'
+import { images } from '../server/images.ts'
 import { openai } from '../server/openai.ts'
 import { gemini } from '../server/gemini.ts'
 import { deepseek, openrouter } from '../server/compatible.ts'
@@ -63,13 +64,14 @@ export async function listModels(provider: Provider, signal: AbortSignal) {
 
 export async function* direct(input: ChatRequest, signal: AbortSignal): AsyncGenerator<ChatEvent> {
   const model = resolveModel(input.model)
-  if (!model || model.unavailable || model.provider !== input.provider) throw new Error('Selecione outro modelo.')
+  if (input.provider==='studio' || !model || model.unavailable || model.provider !== input.provider) throw new Error('Selecione outro modelo.')
   const key = credentials.get(input.provider) ?? await unlock(input.provider)
   if (!key) throw new Error('Adicione a chave do provedor escolhido.')
   const timeout = AbortSignal.timeout(600000)
   const requestSignal = AbortSignal.any([signal, timeout])
   try {
-    for await (const event of adapters[input.provider](input, key, requestSignal)) {
+    const adapter=model.picture?images:adapters[input.provider]
+    for await (const event of adapter(input, key, requestSignal)) {
       yield event
       if (event.type === 'done') return
     }

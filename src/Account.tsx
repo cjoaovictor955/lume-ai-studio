@@ -86,6 +86,6 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
     <details onToggle={e=>{
       if(e.currentTarget.open && !licenses) void fetch('./licenses.txt').then(r=>r.text()).then(setLicenses)
         .catch(()=>setLicenses('Não foi possível abrir os avisos.'))
-    }}><summary>Lume 1.1.0 · Licenças</summary>{licenses && <pre>{licenses}</pre>}</details>
+    }}><summary>Lume 1.2.0 · Licenças</summary>{licenses && <pre>{licenses}</pre>}</details>
   </Dialog>
 }
