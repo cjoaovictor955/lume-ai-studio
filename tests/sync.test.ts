@@ -1,0 +1,205 @@
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { IDBFactory } from 'fake-indexeddb'
+import { conversation, newAnswer } from '../src/chat.ts'
+import { getModel, withModel } from '../shared/models.ts'
+import { empty, openWorkspace } from '../src/workspace.ts'
+import { login, renew } from '../src/oauth.ts'
+import { connect, copyLocalHistory, sync } from '../src/sync.ts'
+
+const credentials=()=>({expires:Date.now()+600000,token:'fixture-only-token',pass:'senha de teste isolada',id:''})
+async function device() {
+  Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true})
+  return openWorkspace(()=>assert.fail('blocked'),'.42')
+}
+function sample() {
+  const chat=conversation(withModel(getModel()))
+  chat.turns.push({prompt:{role:'user',text:'Pergunta confidencial'},
+    answer:{...newAnswer(chat.settings.model),text:'Resposta do projeto'},favoriteAnswer:true})
+  return {...empty(chat),text:'Não sincronizar rascunho',partial:'Somente local'}
+}
+function simulate(t:TestContext) {
+  const state={user:'42',content:new Blob(),puts:0,conflict:false}
+  t.mock.method(globalThis,'fetch',async (url:string,init:RequestInit)=>{
+    assert.equal(init.redirect,'error')
+    assert.equal(init.credentials,'omit')
+    const headers=new Headers(init.headers)
+    assert.equal(headers.get('Authorization'),'Bearer fixture-only-token')
+    const root='https://www.googleapis.com/drive/v3'
+    if(url===root+'/about?fields=user(permissionId,emailAddress)') return Response.json({user:{permissionId:state.user}})
+    if(url.startsWith(root+'/files?')) {
+      assert.equal(new URL(url).searchParams.get('spaces'),'appDataFolder')
+      return Response.json({files:state.puts?[{id:'doc',version:String(state.puts),size:state.content.size}]:[]})
+    }
+    if(url===root+'/files/doc?alt=media') return new Response(state.content,{headers:{ETag:'v'+state.puts}})
+    assert.ok(init.body instanceof Blob)
+    assert.ok(!(await init.body.text()).includes('confidencial'))
+    if(init.method==='POST') {
+      assert.equal(url,'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart')
+      const data=Buffer.from(await init.body.arrayBuffer())
+      const boundary=init.body.type.split('boundary=')[1]
+      assert.ok(data.includes('"parents":["appDataFolder"]'))
+      state.content=init.body.slice(data.indexOf('application/octet-stream\r\n\r\n')+28,data.indexOf('\r\n--'+boundary+'--'))
+    } else {
+      assert.equal(init.method,'PATCH')
+      assert.equal(url,'https://www.googleapis.com/upload/drive/v3/files/doc?uploadType=media')
+      assert.equal(headers.get('If-Match'),'v'+state.puts)
+      if(state.conflict) return new Response('',{status:412})
+      state.content=init.body
+    }
+    state.puts++
+    return Response.json({})
+  })
+  return state
+}
+
+test('PC e celular compartilham respostas concluídas e favoritos, sem rascunhos, e propagam exclusão',async t=>{
+  const remote=simulate(t)
+  const a=await device(),b=await device()
+  const account=await connect(credentials())
+  const draft=sample()
+  const id=draft.chat.id
+  await a.save(draft)
+  await a.save({...empty(conversation(draft.chat.settings)),text:'sem envio'})
+  await sync(a,account)
+  await sync(b,await connect(credentials()))
+  assert.equal((await b.list()).length,1)
+  const loaded=(await b.read(id))!
+  assert.deepEqual(loaded.chat,draft.chat)
+  assert.equal(loaded.text,'')
+  assert.equal(loaded.partial,undefined)
+  assert.equal(remote.puts,2)
+  await a.remove(id)
+  await sync(a,account)
+  await sync(b,account)
+  assert.deepEqual(await b.list(),[])
+  assert.equal(remote.puts,3)
+})
+
+test('Históricos divergentes conservam as duas variantes e convergem',async t=>{
+  const remote=simulate(t)
+  const account=await connect(credentials())
+  const a=await device(),b=await device()
+  const original=sample()
+  await a.save(original)
+  await sync(a,account);await sync(b,account)
+  const other=(await b.read(original.chat.id))!
+  await a.save({...original,chat:{...original.chat,name:'PC'}},original)
+  await b.save({...other,chat:{...other.chat,name:'Celular'}},other)
+  await sync(a,account)
+  assert.equal((await sync(b,account)).copies,1)
+  const writes=remote.puts
+  await sync(a,account)
+  assert.equal(remote.puts,writes)
+  assert.deepEqual((await a.list()).map(c=>c.name).sort(),['Celular','Outra versão · PC'])
+  assert.equal((await a.read(original.chat.id))?.text,original.text)
+})
+test('Não grava em outra conta Google, com senha incorreta ou em conflito de versão',async t=>{
+  const remote=simulate(t)
+  remote.user='43'
+  await assert.rejects(connect({...credentials(),id:'42'}),/diferente/)
+  assert.equal(remote.puts,0)
+  remote.user='42'
+  const account=await connect(credentials())
+  await assert.rejects(connect({...credentials(),pass:'outra senha do teste'}),/Senha/)
+  const db=await device()
+  await db.save(sample())
+  remote.conflict=true
+  await assert.rejects(sync(db,account),/outra alteração/)
+  assert.equal(remote.puts,1)
+  assert.equal((await db.list()).length,1)
+  await assert.rejects(sync(db,{...account,id:'43'}),/diferente/)
+})
+test('Uma escrita local concorrente impede que a sincronização apague o chat',async()=>{
+  const db=await device(),initial=sample()
+  await db.save(initial)
+  const before=await db.cloudSnapshot()
+  await db.save({...initial,text:'nova alteração'},initial)
+  await assert.rejects(db.applyCloud(before,new Map([[initial.chat.id,undefined]]),{}))
+  assert.equal((await db.read(initial.chat.id))?.text,'nova alteração')
+})
+
+test('Importar por opção preserva as conversas locais e ignora os rascunhos da outra área',async t=>{
+  simulate(t)
+  const profile=await device()
+  const local=await openWorkspace(()=>assert.fail('blocked'))
+  const original=sample()
+  await local.save(original)
+  await local.save({...empty(conversation(original.chat.settings)),text:'oculto'})
+  const account=await connect(credentials())
+  assert.deepEqual(await profile.list(),[])
+  await copyLocalHistory(account,local)
+  await copyLocalHistory(account,local)
+  assert.equal((await profile.list()).length,1)
+  assert.equal((await profile.read(original.chat.id))?.text,'')
+  assert.equal((await local.read(original.chat.id))?.text,original.text)
+  await sync(profile,account)
+  const second=await device()
+  await sync(second,account)
+  assert.equal((await second.list()).length,1)
+})
+for(const code of [401,403,429,500]) {
+  test('Erro '+code+' de acesso não ecoa credenciais nem tenta novo envio',async t=>{
+    const mock=t.mock.method(globalThis,'fetch',async ()=>new Response('fixture-only-token',{status:code}))
+    await assert.rejects(connect(credentials()),err=>err instanceof Error && !err.message.includes('fixture-only-token'))
+    assert.equal(mock.mock.callCount(),1)
+  })
+}
+
+test('OAuth do Windows exige state, PKCE e redirecionamento local. Renova sem repetir o login.',async t=>{
+  const config=new File([JSON.stringify({installed:{client_id:'lume-test.apps.googleusercontent.com',client_secret:'fixture'}})],'oauth.json')
+  const host=new EventTarget()
+  let invalid=true,challenge=''
+  const bridge=Object.assign(host,{
+    postMessage(message:string) {
+      const [kind,id,state,proof]=message.split(':')
+      assert.equal(kind,'google')
+      assert.equal(id,'lume-test.apps.googleusercontent.com')
+      assert.equal(state.length,43)
+      challenge=proof
+      host.dispatchEvent(new MessageEvent('message',{data:'http://127.0.0.1:50321/?code=fixture&state='+(invalid?'bad':state)}))
+    }
+  })
+  Object.defineProperty(globalThis,'window',{value:{chrome:{webview:bridge}},configurable:true})
+  t.after(()=>{ Reflect.deleteProperty(globalThis,'window') })
+  const tokens=t.mock.method(globalThis,'fetch',async(url:string,init:RequestInit)=>{
+    assert.equal(url,'https://oauth2.googleapis.com/token')
+    assert.equal(init.redirect,'error')
+    assert.ok(init.body instanceof URLSearchParams)
+    if(init.body.get('grant_type')==='authorization_code'){
+      assert.equal(init.body.get('redirect_uri'),'http://127.0.0.1:50321/')
+      const verifier=init.body.get('code_verifier')
+      assert.ok(verifier)
+      const proof=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))
+      assert.equal(Buffer.from(proof).toString('base64url'),challenge)
+      return Response.json({access_token:'first',refresh_token:'again',expires_in:3600})
+    }
+    assert.equal(init.body.get('grant_type'),'refresh_token')
+    assert.equal(init.body.get('refresh_token'),'again')
+    return Response.json({access_token:'renewed',expires_in:3600})
+  })
+  await assert.rejects(login(config),/inválido/)
+  assert.equal(tokens.mock.callCount(),0)
+  invalid=false
+  const session=await login(config)
+  await renew(session)
+  assert.equal(session.token,'first')
+  session.expires=0
+  await renew(session)
+  assert.equal(session.token,'renewed')
+  assert.equal(tokens.mock.callCount(),2)
+})
+
+test('Uma renovação Android que retorna outra conta bloqueia até a leitura do arquivo',async t=>{
+  const host=Object.assign(new EventTarget(),{prompt(message:string,mode:string) {
+    assert.equal(message,'lume-google')
+    assert.equal(mode,'refresh')
+    host.dispatchEvent(new CustomEvent('lume-google',{detail:'fixture-only-token'}))
+    return 'started'
+  }})
+  Object.defineProperty(globalThis,'window',{value:host,configurable:true})
+  t.after(()=>{ Reflect.deleteProperty(globalThis,'window') })
+  const mock=t.mock.method(globalThis,'fetch',async()=>Response.json({user:{permissionId:'43'}}))
+  await assert.rejects(sync(await device(),{...credentials(),id:'42',expires:0}),/diferente/)
+  assert.equal(mock.mock.callCount(),1)
+})
