@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { prepare } from './context.ts'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowUp, ArrowUpRight, Brain, Check, ChevronDown, CodeXml, Download, FileText, Globe,
@@ -8,7 +9,7 @@ import {
 import { effortLabels, getModel, providers, withModel } from '../shared/models.ts'
 import type { Message, Settings, Attachment } from '../shared/types.ts'
 import {
-  acceptFiles, applyEvent, contextCount, conversation, download, estimate, forApi, historyDB,
+  acceptFiles, applyEvent, conversation, download, estimate, visibleTurns, pageSize, historyDB,
   keys, newAnswer, number, pages, readDefaults, readFile, reply, short, title,
   type Conversation, type Keys, type Turn,
 } from './chat.ts'
@@ -21,7 +22,7 @@ import './style.css'
 const Exchange = lazy(() => import('./Transcript.tsx'))
 type Panel = 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'models' | 'effort' | 'context'
-type Live = { turn: Turn, start: number, retry: boolean }
+type Live = { turn: Turn, start: number, retry: boolean, tokens: number, omitted: number }
 
 function preference(key: string) {
   try { return localStorage.getItem('lume.' + key) }
@@ -33,6 +34,7 @@ function App() {
   const [defaults, setDefaults] = useState(readDefaults)
   const [chat, setChat] = useState(() => conversation(defaults))
   const [list, setList] = useState<Conversation[]>([])
+  const loadingHistory = useRef(false)
   const [access, setAccess] = useState<Keys>({ openai: false, anthropic: false, gemini: false })
   const [draft, setDraft] = useState('')
   const [files, setFiles] = useState<Attachment[]>([])
@@ -42,6 +44,7 @@ function App() {
   const [popup, setPopup] = useState<Popup>()
   const [panel, setPanel] = useState<Panel>()
   const [live, setLive] = useState<Live>()
+  const [page, setPage] = useState(0)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const textarea = useRef<HTMLTextAreaElement>(null)
@@ -54,11 +57,15 @@ function App() {
   const blank = !chat.turns.length && !live
   const usage = chat.usageValid && chat.turns.at(-1)?.answer.usage
   const retrying = !!live?.retry
-  const estimateBase = useMemo(() => contextCount(retrying ? { ...chat, turns: chat.turns.slice(0, -1) } : chat), [chat, retrying])
+  const history = useMemo(() => retrying ? chat.turns.slice(0, -1) : chat.turns, [chat.turns, retrying])
+  const preview = useMemo(() => {
+    const { tokens, omitted } = prepare(history, s, {role: 'user', text: '', files})
+    return { tokens, omitted }
+  }, [history, s, files])
   const measured = usage && !draft && !files.length && !live ? usage.input + usage.output : null
-  const tokens = measured ?? estimateBase + (live
-    ? estimate(live.turn.prompt.text, live.turn.prompt.files) + estimate(live.turn.answer.text, live.turn.answer.files)
-    : estimate(draft, files))
+  const tokens = measured ?? (live ? live.tokens + estimate(live.turn.answer.text, live.turn.answer.files)
+    : preview.tokens + estimate(draft))
+  const omitted = live?.omitted ?? preview.omitted
   const fraction = Math.min(tokens / model.context, 1)
 
   function remember(key: string, value: string) {
@@ -82,6 +89,9 @@ function App() {
     save({ ...chat, settings: value, usageValid: false })
     setPopup(undefined)
   }
+  const pin = useCallback((turn: Turn) => {
+    save({ ...chat, usageValid: false, turns: chat.turns.map(t => t === turn ? { ...t, pinned: !t.pinned } : t) })
+  }, [chat])
   function open(value: Panel) {
     setPopup(undefined); setSide(false); setPanel(value)
   }
@@ -91,7 +101,7 @@ function App() {
     if (live || reading) return
     if ((draft || files.length || (chat.temporary && chat.turns.length)) &&
       !window.confirm('Descartar o rascunho ou a conversa temporária e continuar?')) return
-    setChat(value); setDraft(''); setFiles([]); setError(''); setSide(false); close()
+    setPage(0); setChat(value); setDraft(''); setFiles([]); setError(''); setSide(false); close()
     follow.current = true
     requestAnimationFrame(() => textarea.current?.focus())
   }
@@ -104,7 +114,7 @@ function App() {
     try {
       await historyDB.remove(c.id)
       setList(old => old.filter(v => v.id !== c.id))
-      if (c.id === chat.id) setChat(conversation(defaults))
+      if (c.id === chat.id) { setPage(0); setChat(conversation(defaults)) }
     } catch { setError('Não foi possível excluir a conversa.'); close() }
   }
   async function attach(input: File[]) {
@@ -128,21 +138,29 @@ function App() {
     if (!prompt.text.trim() && !prompt.files?.length) { textarea.current?.focus(); return }
     if (!access[s.provider]) { open('keys'); return }
     const turns = retry ? chat.turns.slice(0, -1) : chat.turns
+    const plan = prepare(turns, s, prompt)
+    if (plan.tooLarge) {
+      setError('O pedido e os itens obrigatórios excedem a estimativa de espaço. Reduza os anexos, desafixe mensagens ou abra outro chat.')
+      return
+    }
+    setPage(0)
     const abort = new AbortController()
     controller.current = abort
     follow.current = true
     const start = Date.now()
     let answer = newAnswer(s.model)
-    const show = () => setLive({ start, retry, turn: { prompt, answer } })
+    const show = () => setLive({ start, retry, turn: { prompt, answer }, tokens: plan.tokens, omitted: plan.omitted })
     setError(''); setPopup(undefined); show()
     if (!retry) { setDraft(''); setFiles([]) }
     let frame = 0
     try {
-      for await (const event of reply({ ...s, messages: [...forApi(turns), prompt] }, abort.signal)) {
+      for await (const event of reply({ ...s, system: plan.system, messages: [...plan.messages, prompt] }, abort.signal)) {
         answer = applyEvent(answer, event, Date.now() - start)
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; show() })
       }
-      save({ ...chat, updated: Date.now(), turns: [...turns, { prompt, answer }], usageValid: true })
+      const pinned = retry && chat.turns.at(-1)?.pinned
+      if (plan.omitted) answer = { ...answer, warnings: [...answer.warnings, 'Contexto parcial · ' + plan.omitted + ' interações ficaram só no histórico.'] }
+      save({ ...chat, updated: Date.now(), turns: [...turns, { prompt, answer, pinned }], usageValid: true })
     } catch (e) {
       if (!retry) { setDraft(prompt.text); setFiles(prompt.files ?? []) }
       const msg = e instanceof TypeError ? 'Conexão interrompida. Verifique sua rede.' : (e as Error).message
@@ -163,9 +181,19 @@ function App() {
   }
   useEffect(() => {
     void keys().then(setAccess).catch(() => setError('Não foi possível verificar as chaves. Recarregue a página.'))
-    void historyDB.list().then(chats => setList(chats.sort((a, b) => b.updated - a.updated)))
-      .catch(() => setError('Histórico indisponível neste navegador.'))
   }, [])
+  useEffect(() => {
+    if ((!side && panel !== 'history') || loadingHistory.current) return
+    loadingHistory.current = true
+    void historyDB.list().then(chats => setList(current => {
+      const byId = new Map(chats.map(c => [c.id, c]))
+      for (const chat of current) byId.set(chat.id, chat)
+      return [...byId.values()].sort((a,b) => b.updated - a.updated)
+    })).catch(() => {
+      loadingHistory.current = false
+      setError('Histórico indisponível neste navegador.')
+    })
+  }, [side, panel])
   useEffect(() => {
     if (!notice) return
     const timer = setTimeout(() => setNotice(''), 3200)
@@ -203,7 +231,7 @@ function App() {
     observer.observe(view.firstElementChild!)
     scroll()
     return () => observer.disconnect()
-  }, [blank, chat.id])
+  }, [blank, chat.id, page])
 
   const blocked = !!live || reading
   const newChat = () => switchChat(conversation(defaults))
@@ -229,7 +257,7 @@ function App() {
       </IconButton>
       {!!chat.turns.length && <IconButton label="Exportar conversa em Markdown" onClick={() => download(chat)}><Download/><span>Exportar</span></IconButton>}
       <div className="recents">
-        {side && !!list.length && <><h3>Recentes</h3>{list.map(c =>
+        {side && !!list.length && <><h3>Recentes</h3>{list.slice(0, 40).map(c =>
           <button key={c.id} disabled={blocked} aria-current={c.id === chat.id} onClick={() => switchChat(c)}>{title(c)}</button>)}</>}
       </div>
       <IconButton label="Chaves de API" className={access[s.provider] ? 'connected' : ''} disabled={!!live} onClick={() => open('keys')}><KeyRound/><span>Chaves de API</span></IconButton>
@@ -265,6 +293,7 @@ function App() {
             <h3>Janela de contexto</h3>
             <strong>{number(tokens)} de {number(model.context)} tokens</strong>
             <progress max={model.context} value={tokens}/>
+            <p>{history.length - omitted} de {history.length} interações no contexto previsto. Fixe as decisões importantes no chat.</p>
             <p>{measured !== null ? 'Entrada e saída da última resposta, conforme o provedor. Não soma chamadas anteriores.' :
               'Estimativa local para o histórico, o prompt e o rascunho. O tamanho de PDFs e imagens pode variar.'}</p>
           </div>}
@@ -278,19 +307,26 @@ function App() {
       {chat.temporary && <div className="temporary"><MessageCircleDashed size={15}/> Temporária · sem histórico</div>}
       <div className={'stage ' + (blank ? 'welcome' : 'talking')}>
         {blank ? <div className="intro"><Wave light={light}/><h1>Como posso ajudar?</h1></div> :
-          <div className="log" ref={log} onScroll={e => {
+          <div className="log" key={page} ref={log} onScroll={e => {
             const v = e.currentTarget
             follow.current = v.scrollHeight - v.clientHeight - v.scrollTop < 90
           }}>
             <div className="limit">
               <Suspense fallback={<p>Carregando conversa…</p>}>
-                {(live?.retry ? chat.turns.slice(0, -1) : chat.turns).map((turn, i) =>
-                  <Exchange turn={turn} key={i} retry={!live && i === chat.turns.length - 1 ? () => void send(true) : undefined}/>)}
+                {history.length > pageSize && !live && <div className="paging">
+                  <button disabled={(page+1)*pageSize >= history.length} onClick={() => { follow.current = true; setPage(page+1) }}>Anteriores</button>
+                  <small>{Math.max(1, history.length - (page+1)*pageSize + 1)}–{history.length-page*pageSize} de {history.length}</small>
+                  <button disabled={!page} onClick={() => { follow.current = false; setPage(page-1) }}>Recentes</button>
+                </div>}
+                {visibleTurns(history, page).map((turn, i) =>
+                  <Exchange turn={turn} key={chat.id + '-' + (Math.max(0,history.length-(page+1)*pageSize)+i)}
+                    pin={live ? undefined : pin} retry={!live && turn === history.at(-1) ? () => void send(true) : undefined}/>)}
                 {live && <Exchange turn={live.turn} start={live.start}/>}
               </Suspense>
             </div>
           </div>}
         <div className="limit compose-area">
+          {omitted > 0 && !live && <small>Contexto previsto · {omitted} interações só no histórico</small>}
           {error && <div role="alert" className="alert">{error}<IconButton label="Fechar aviso" onClick={() => setError('')}><X size={16}/></IconButton></div>}
           <div className="composer">
             <Files files={files} remove={i => setFiles(files.filter((_, idx) => i !== idx))}/>

@@ -168,6 +168,11 @@ dialog input, dialog select, dialog textarea { background: var(--field); border:
 .drag { position: fixed; inset: 8px; background: #17192cef; color: #fff; border: 1px dashed var(--button); z-index: 8; display: grid; place-items: center; font-size: 19px; border-radius: 22px }
 .log { width: 100%; min-height: 0; flex: 1; overflow-x: hidden; overflow-y: auto }
 .log .limit { padding: 30px 0 20px }
+.stream { white-space: pre-wrap; overflow-wrap: anywhere }
+.paging { display: flex; align-items: center; justify-content: center; gap: 8px; position: sticky; top: 0; background: var(--base); z-index: 1; padding: 4px 0; font-size: 12px }
+.compose-area > small { text-align: center; padding-bottom: 6px }
+.exchange { content-visibility: auto; contain-intrinsic-size: auto 350px }
+.settings .sandbox { padding: 12px; margin-block: 8px; border: 1px solid var(--outline); border-radius: 14px }
 .exchange { padding-bottom: 24px; overflow-wrap: anywhere; font-size: 15px; line-height: 1.7; color: var(--body) }
 .question { display: flex; align-items: flex-end; flex-direction: column; margin: 8px 0 28px }
 .question > :not(.files) { padding: 12px 20px; border-radius: 23px 23px 5px 23px; background: var(--panel); white-space: pre-wrap; max-width: 86% }

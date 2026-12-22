@@ -19,6 +19,12 @@ export interface Answer extends Message {
 export interface Turn {
   prompt: Message
   answer: Answer
+  pinned?: boolean
+}
+export const pageSize = 12
+export function visibleTurns(turns: Turn[], page: number) {
+  const end = Math.max(0, turns.length - page * pageSize)
+  return turns.slice(Math.max(0, end - pageSize), end)
 }
 export interface Conversation {
   id: string

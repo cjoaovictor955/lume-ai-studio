@@ -136,9 +136,29 @@ export function SettingsPanel({ value, apply, save, close, defaults, openKeys, e
       <Switch title="Pesquisar na web" text={model.web ? 'O modelo pode consultar fontes externas.' : 'Indisponível nesta integração.'}
         on={s.web} change={web => change({ web })} disabled={!model.web}/>
       <Switch title="Executar código" text="O código roda no ambiente do provedor." on={s.code} change={code => change({ code })} disabled={!model.code}/>
+      {(s.code || (s.provider === 'openai' && (s.web || s.image))) && <div className="sandbox">
+        {s.provider === 'openai' && <>
+          {s.code && <label className="field">Memória do sandbox
+            <select value={s.memory ?? '1g'} onChange={e => change({memory: e.target.value as Settings['memory']})}>
+              {['1','4','16','64'].map(n => <option key={n} value={n+'g'}>{n} GB</option>)}
+            </select>
+            <small>Mais memória pode aumentar o custo do contêiner na OpenAI.</small>
+          </label>}
+          <label className="field">Chamadas de ferramentas por resposta
+            <input type="number" min={1} max={100} placeholder="Padrão da OpenAI" value={s.toolLimit ?? ''}
+              onChange={e => change({toolLimit: e.target.value ? Number(e.target.value) : undefined})}/>
+            <small>Limite compartilhado entre código, busca e imagens.</small>
+          </label>
+        </>}
+        {s.code && <><Switch title="Reutilizar código e saída" text="Reenvia trechos da última execução do mesmo provedor no contexto selecionado. Confira se os logs contêm dados sensíveis."
+          on={!!s.reuseCode} change={reuseCode => change({reuseCode})}/>
+        <small>Arquivos e variáveis do sandbox podem expirar. O Lume não executa código no seu computador.</small></>}
+      </div>}
       <Switch title="Gerar imagens" text={model.image ? 'Permite criar ou editar imagens no chat.' : 'Selecione um modelo da OpenAI para gerar imagens.'}
         on={s.image} change={image => change({ image })} disabled={!model.image}/>
       <h3>Preferências</h3>
+      <Switch title="Contexto compacto" text="Mira 32 mil tokens. Prioriza itens fixados, o início, mensagens recentes e termos da pergunta. O histórico fica intacto."
+        on={!!s.compact} change={compact => change({compact})}/>
       <Switch title="Enviar com Enter" text={shortcut ? 'Shift + Enter insere uma nova linha.' : 'Use Ctrl + Enter para enviar.'}
         on={shortcut} change={setShortcut}/>
       <Switch title="Usar como padrão em novos chats" text="Salva modelo, ferramentas, parâmetros e prompt do sistema neste navegador."
