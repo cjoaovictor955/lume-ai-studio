@@ -119,6 +119,9 @@ export function chatCompletions(provider: Provider, options: (request: ChatReque
     const body = {
       model, stream: true,
       messages: request.system ? [{ role: 'system', content: request.system }, ...messages] : messages,
+      top_p:request.topP,
+      temperature:request.temperature,
+      ...(provider==='openrouter' && {repetition_penalty:request.repetition}),
       ...options(request, model),
     }
     const stream = streamJSON(endpoints[provider], { Authorization: 'Bearer ' + key }, body, signal)

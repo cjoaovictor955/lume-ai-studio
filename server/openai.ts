@@ -59,6 +59,7 @@ function requestBody(request: ChatRequest) {
     model: apiId, input: input(messages), instructions: system || undefined, stream: true, store: false,
     tools, include, max_output_tokens: maxTokens,
     max_tool_calls: tools.length ? request.toolLimit : undefined,
+    top_p: effort==='none' ? request.topP : undefined,
     temperature: effort === 'none' ? temperature : undefined,
     reasoning: effort === 'auto'
       ? (supportsSummary ? { summary: 'auto' } : undefined)

@@ -42,14 +42,17 @@ function validChat(input: unknown, list: Map<string,Model>): input is ChatReques
     if (typeof input[flag] !== 'boolean' || (input[flag] && !model[flag])) return false
   }
   if (input.provider==='studio' || (input.picture!==undefined && (!model.picture || !validPicture(input.picture)))) return false
-  const { maxTokens, temperature, messages } = input
+  const { maxTokens, temperature, messages,topP,repetition } = input
+  const adjustable=model.provider==='groq' || model.provider==='openrouter' || (model.temperature && input.effort==='none')
+  if(topP!==undefined && (!adjustable || model.picture || typeof topP!=='number' || !(topP>0 && topP<=1))) return false
+  if(repetition!==undefined && (model.provider!=='openrouter' || model.picture || typeof repetition!=='number' || !(repetition>0 && repetition<=2))) return false
   if (input.memory !== undefined && (model.provider !== 'openai' ||
     !['1g','4g','16g','64g'].some(v => input.memory === v))) return false
   if (input.toolLimit !== undefined && (model.provider !== 'openai' || typeof input.toolLimit !== 'number' ||
     !Number.isInteger(input.toolLimit) || input.toolLimit < 1 || input.toolLimit > 100)) return false
   if (maxTokens !== undefined && (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) ||
     maxTokens < 16 || maxTokens > model.maxOutput)) return false
-  if (temperature !== undefined && (!model.temperature || input.effort !== 'none' ||
+  if (temperature !== undefined && (!adjustable || model.picture ||
     typeof temperature !== 'number' || !(temperature >= 0 && temperature <= 2))) return false
   return Array.isArray(messages) && messages.length % 2 === 1 && messages.every(message)
 }
