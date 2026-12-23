@@ -54,6 +54,8 @@ export interface Message {
 
 export type Capability={name:string,description:string,parameters:Record<string,unknown>}
 export interface ChatRequest extends Settings {
+  lab?:boolean
+  audioWav?:string
   capabilities?:Capability[]
   messages: Message[]
 }
