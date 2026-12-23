@@ -1,0 +1,177 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {IDBFactory} from 'fake-indexeddb'
+import {getModel,withModel} from '../shared/models.ts'
+import type {ChatEvent,ChatRequest} from '../shared/types.ts'
+import {permission,permissionKey,runVcs,references} from '../src/automation.ts'
+import {documentFile} from '../src/extensions.ts'
+import {syncDocuments} from '../src/sync.ts'
+import {groq} from '../server/groq.ts'
+import {openai} from '../server/openai.ts'
+import {gemini} from '../server/gemini.ts'
+import {anthropic} from '../server/anthropic.ts'
+import {importPreferences} from '../src/profile.ts'
+
+function device() {
+  const map=new Map<string,string>()
+  const store={getItem:(k:string)=>map.get(k)??null,setItem:(k:string,v:string)=>map.set(k,v)}
+  Object.defineProperty(globalThis,'localStorage',{value:store,configurable:true})
+  Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true})
+  return store
+}
+
+test('Drive privado restaura partes com senha em outro dispositivo sem publicar uma cópia truncada',async t=>{
+  const entries=new Map<string,{id:string,bytes:Buffer}>()
+  const account={id:'42',token:'fixture',pass:'senha de testes',expires:Date.now()+600000}
+  const id=crypto.randomUUID()
+  const rows={'vcs.1/a':JSON.stringify({docs:[{id,name:'a.pdf'}]})}
+  const mock=t.mock.method(globalThis,'fetch',async (url:string,init:RequestInit)=>{
+    const u=new URL(url)
+    if(init.method==='POST') {
+      const data=Buffer.from(await (init.body as Blob).arrayBuffer())
+      const first=data.indexOf('\r\n\r\n')+4
+      const meta=JSON.parse(data.subarray(first,data.indexOf('\r\n',first)).toString())
+      assert.deepEqual(meta.parents,['appDataFolder'])
+      const start=data.indexOf('\r\n\r\n',first)+4
+      const bytes=data.subarray(start,data.lastIndexOf('\r\n--'))
+      entries.set(meta.name,{id:'file'+entries.size,bytes})
+      return Response.json({})
+    }
+    if(u.searchParams.has('q')){
+      assert.equal(u.searchParams.get('spaces'),'appDataFolder')
+      const file=entries.get(u.searchParams.get('q')!.split("'")[1])
+      return Response.json({files:file?[{id:file.id,size:file.bytes.length,version:'1'}]:[]})
+    }
+    const file=[...entries.values()].find(e=>u.pathname.endsWith('/'+e.id))!
+    return new Response(new Uint8Array(file.bytes))
+  })
+  const first=device()
+  assert.equal(await syncDocuments(account,first,rows),1)
+  const file=new File([new Uint8Array(6*1024*1024),'!'],'a.pdf',{type:'application/pdf'})
+  await documentFile('.42',id,file)
+  assert.equal(await syncDocuments(account,first,rows),0)
+  assert.deepEqual([...entries.keys()].map(k=>k.slice(-5)),['1.enc','0.enc'])
+  const count=mock.mock.callCount()
+  await syncDocuments(account,first,rows)
+  assert.equal(mock.mock.callCount(),count)
+  assert.equal(await syncDocuments(account,device(),rows),0)
+  const restored=await documentFile('.42',id)
+  assert.equal(restored?.type,file.type)
+  assert.deepEqual(await restored!.arrayBuffer(),await file.arrayBuffer())
+  const last=[...entries.values()][0]
+  last.bytes[35]^=1
+  await assert.rejects(syncDocuments(account,device(),rows),/danificado/)
+  assert.equal(await documentFile('.42',id),undefined)
+})
+
+const request:ChatRequest={...withModel(getModel('qwen/qwen3.8-27b')),system:'  literal\n',
+  vcs:{name:'A',locked:false,id:'a'},messages:[{role:'user',text:'teste'}]}
+const events=async (send:(input:ChatRequest,signal:AbortSignal)=>AsyncGenerator<ChatEvent>,signal=new AbortController().signal)=>{
+  const output:ChatEvent[]=[]
+  for await(const e of runVcs(request,'',signal,send))output.push(e)
+  return output
+}
+test('VCS separa trechos do texto, arquivos ausentes e cancelamento',async()=>{
+  const store=device()
+  store.setItem('lume.vcs.1',JSON.stringify([{id:'a',docs:[{id:'1',name:'a.txt'},{id:'2',name:'b.pdf'}]}]))
+  await documentFile('','1',new File(['semente azul'],'a.txt'))
+  const result=await references('',request,'azul',new AbortController().signal)
+  assert.match(result.files[0].data,/semente azul/)
+  assert.match(result.notes[0],/b.pdf.*pendente/)
+  await assert.rejects(references('',request,'azul',AbortSignal.abort()),/aborted/i)
+})
+test('Groq em fluxo usa uma Skill e um plugin, sem alterar histórico ou sistema',async t=>{
+  const store=device()
+  store.setItem('lume.vcs.1',JSON.stringify([{id:'a',docs:[],automate:true,plugins:['p'],skills:['s']}]))
+  store.setItem('lume.skills.1',JSON.stringify([{id:'s',name:'Revisão',text:'Revise a ortografia.'}]))
+  store.setItem('lume.plugins.1',JSON.stringify([{id:'p',name:'Linhas',text:'{"name":"Linhas","steps":["sort"]}'}]))
+  const requests:ChatRequest[]=[]
+  t.mock.method(globalThis,'fetch',async (_url:string,init:RequestInit)=>{
+    const body=JSON.parse(String(init.body))
+    assert.equal(body.messages[0].content,request.system)
+    const chunks=body.tools?[
+      {delta:{tool_calls:[{index:0,function:{name:'lume_skill_0',arguments:'{}'}},
+        {index:1,function:{name:'lume_plugin_1',arguments:'{"text":'}}]}},
+      {delta:{tool_calls:[{index:1,function:{arguments:'"z\\na"}'}}]},finish_reason:'tool_calls'}
+    ]:[{delta:{content:'Concluído'},finish_reason:'stop'}]
+    return new Response(chunks.map(c=>'data: '+JSON.stringify({choices:[c]})+'\n\n').join('')+'data: [DONE]\n\n',
+      {headers:{'Content-Type':'text/event-stream'}})
+  })
+  const result=await events(async function*(input,signal){requests.push(input);yield* groq(input,'fixture',signal)})
+  assert.equal(requests.length,2)
+  assert.equal(requests[0].capabilities?.length,2)
+  assert.equal(requests[1].capabilities,undefined)
+  assert.deepEqual(requests[1].messages[0].files?.map(f=>f.data),['Revise a ortografia.','a\nz'])
+  assert.equal(request.messages[0].files,undefined)
+  assert.deepEqual(result.slice(-2),[{type:'text',delta:'Concluído'},{type:'done'}])
+})
+test('MCP exige permissão local idêntica e chamada completa antes de executar',async t=>{
+  const store=device()
+  const url='https://example.org/mcp',key='lume.mcp.1.a'
+  store.setItem('lume.vcs.1',JSON.stringify([{id:'a',docs:[]}]))
+  store.setItem(key,url)
+  const tool={name:'buscar',inputSchema:{type:'object'},annotations:{readOnlyHint:true}}
+  const write={...tool,name:'escrever',annotations:{readOnlyHint:true,destructiveHint:true}}
+  const allow=(values:string[])=>store.setItem(permissionKey(key),JSON.stringify(values))
+  const grant=permission(url,tool)
+  allow([grant,permission(url,write)])
+  let calls=0
+  t.mock.method(globalThis,'fetch',async (_url:string,init:RequestInit)=>{
+    const {id,method,params}=JSON.parse(String(init.body))
+    if(!id)return new Response(null,{status:202})
+    if(method==='tools/call'){calls++;assert.deepEqual(params,{name:'buscar',arguments:{x:1}})}
+    const result=method==='initialize'?{protocolVersion:'2025-11-25'}:method==='tools/list'?{tools:[tool,write]}:{content:['resultado']}
+    return Response.json({id,jsonrpc:'2.0',result})
+  })
+  const call={type:'invoke' as const,name:'lume_mcp_0',args:'{"x":1}'}
+  await assert.rejects(events(async function*(){yield call}),/interrompida/)
+  await assert.rejects(events(async function*(){yield {...call,args:'{'};yield {type:'done'}}),/incompletos/)
+  await assert.rejects(events(async function*(){yield {...call,name:'lume_mcp_1'};yield {type:'done'}}),/autorizada/)
+  await assert.rejects(events(async function*(){yield call;allow([]);yield {type:'done'}}),/revogada/)
+  allow([permission(url,{...tool,description:'antiga'})])
+  await assert.rejects(events(async function*(){yield call;yield {type:'done'}}),/autorizada/)
+  assert.equal(calls,0)
+  allow([grant])
+  await events(async function*(input){
+    if(input.capabilities){assert.equal(input.capabilities.length,1);yield call}
+    else {assert.match(input.messages[0].files![0].data,/resultado/);yield {type:'text',delta:'ok'}}
+    yield {type:'done'}
+  })
+  assert.equal(calls,1)
+})
+
+test('Importação explícita inclui originais e preserva permissões locais separadas',async()=>{
+  const store=device(),id=crypto.randomUUID()
+  const agent={id:'a',name:'Teste',docs:[{id,name:'a.txt'}],settings:withModel(getModel())}
+  store.setItem('lume.vcs.1',JSON.stringify([agent]))
+  store.setItem('lume.mcp.1.a','https://example.org')
+  await documentFile('',id,new File(['original'],'a.txt'))
+  await importPreferences(store,'.42')
+  assert.equal(await (await documentFile('.42',id))?.text(),'original')
+  assert.equal(store.getItem('lume.mcp.1.42.a'),null)
+  assert.equal(store.getItem('lume.vcs.1.42'),JSON.stringify([agent]))
+})
+
+test('Adaptadores reconhecem chamadas concluídas sem duplicar eventos finais',async t=>{
+  const name='lume_skill_0',args='{}'
+  const item={type:'function_call',id:'fn1',name,arguments:args}
+  const responses=[
+    [{type:'response.output_item.done',item,output_index:0},{type:'response.completed',response:{output:[item]}}],
+    [{type:'content_block_start',index:0,content_block:{type:'tool_use',id:'fn1',name,input:{}}},
+      {type:'content_block_stop',index:0},{type:'message_delta',delta:{stop_reason:'tool_use'}},{type:'message_stop'}],
+    [{candidates:[{finishReason:'STOP',content:{parts:[{functionCall:{name,args:{}}}]}}]}]
+  ]
+  t.mock.method(globalThis,'fetch',async (_url:string,init:RequestInit)=>{
+    const body=JSON.parse(String(init.body))
+    assert.equal(body.tools[0].name??body.tools[0].functionDeclarations[0].name,name)
+    return new Response(responses.shift()!.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),
+      {headers:{'Content-Type':'text/event-stream'}})
+  })
+  for(const [adapter,model] of [[openai,'gpt-5.4-mini'],[anthropic,'claude-sonnet-5-6'],[gemini,'gemini-4-neon']] as const) {
+    const input={...withModel(getModel(model)),messages:request.messages,capabilities:[{name,description:'teste',parameters:{type:'object',properties:{}}}]}
+    const output=[]
+    for await(const e of adapter(input,'fixture',new AbortController().signal))output.push(e)
+    assert.deepEqual(output.filter(e=>e.type==='invoke'),[{type:'invoke',name,args}])
+    assert.equal(output.at(-1)?.type,'done')
+  }
+})
