@@ -109,6 +109,47 @@ test('WebUI envia parâmetros automáticos, semente zero, checkpoint e intensida
   assert.equal(second.denoising_strength,0)
 })
 
+test('Chat local aceita raciocínio separado em JSON e em streaming sem duplicar campos equivalentes',async t=>{
+  Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true})
+  t.after(()=>Reflect.deleteProperty(globalThis,'indexedDB'))
+  t.mock.method(globalThis,'fetch',async (_url:string,init:RequestInit)=>{
+    const {stream}=JSON.parse(String(init.body))
+    const finish_reason='stop'
+    if(!stream) return Response.json({choices:[{message:{reasoning_content:'Resumo',content:'OK'},finish_reason}]})
+    const delta={reasoning:'Resumo',reasoning_content:'Resumo',content:'OK'}
+    return new Response('data: '+JSON.stringify({choices:[{delta,finish_reason}]})+'\n\n')
+  })
+  for(const stream of [true,false]) {
+    const model=await addConnection({key:'',model:'modelo',name:'local',kind:'chat',base,stream})
+    const input={...withModel(getModel(model)),messages:[prompt]}
+    try {
+      assert.deepEqual(await collect(runConnection(input,signal)),[
+        {type:'status',stage:'reasoning'},{type:'summary',delta:'Resumo'},
+        {type:'status',stage:'answer'},{type:'text',delta:'OK'},{type:'done'},
+      ])
+      const controller=new AbortController()
+      const pending=runConnection(input,controller.signal)
+      assert.deepEqual((await pending.next()).value,{type:'status',stage:'reasoning'})
+      controller.abort()
+      await assert.rejects(pending.next(),{name:'AbortError'})
+    } finally { await removeConnection(model) }
+  }
+})
+
+test('Chat local sem streaming descarta conteúdo de respostas com erro',async t=>{
+  Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true})
+  t.after(()=>Reflect.deleteProperty(globalThis,'indexedDB'))
+  const error={message:'privado'}
+  const choice={message:{reasoning:'privado',content:'parcial'},finish_reason:'stop'}
+  const responses=[{error,choices:[choice]},{choices:[{...choice,error}]}]
+  t.mock.method(globalThis,'fetch',async ()=>Response.json(responses.shift()))
+  const model=await addConnection({key:'',model:'modelo',name:'local',kind:'chat',base,stream:false})
+  try {
+    const input={...withModel(getModel(model)),messages:[prompt]}
+    for(let i=0;i<2;i++) await assert.rejects(runConnection(input,signal).next(),{message:'O modelo interrompeu a geração.'})
+  } finally { await removeConnection(model) }
+})
+
 test('Conexões locais ficam no aparelho e isolam as chaves do catálogo e do chat',async t=>{
   Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true})
   t.after(()=>Reflect.deleteProperty(globalThis,'indexedDB'))

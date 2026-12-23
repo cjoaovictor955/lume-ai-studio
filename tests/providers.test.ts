@@ -161,6 +161,55 @@ for (const [name, adapter] of [['Gemini', gemini], ['Claude', anthropic]] as con
   })
 }
 
+test('Gemini de catálogo com raciocínio automático mantém o esforço e aceita resumo no último evento', async t => {
+  const sim = simulate(t, gemini, [
+    { candidates: [{ finishReason: 'STOP', content: { parts: [
+      { thought: true, thoughtSignature: 'privado' }, { thought: true, text: 'Resumo' }, { text: 'Resposta' },
+    ] } }] },
+  ], { model: '@gemini:gemini-3.6-flash', effort: 'auto', code: false })
+  assert.deepEqual(await sim.events, [
+    { type: 'status', stage: 'reasoning' }, { type: 'summary', delta: 'Resumo' },
+    { type: 'status', stage: 'answer' }, { type: 'text', delta: 'Resposta' }, { type: 'done' },
+  ])
+  const body = JSON.parse(String(sim.fetch.mock.calls[0].arguments[1]?.body))
+  assert.deepEqual(body.generationConfig.thinkingConfig, { includeThoughts: true })
+})
+
+test('Claude com raciocínio adaptativo por padrão admite resumo tardio e ignora assinaturas', async t => {
+  const sim = simulate(t, anthropic, [
+    start(0, { type: 'thinking', thinking: '' }),
+    change(0, { type: 'thinking_delta', thinking: '' }),
+    change(0, { type: 'thinking_delta', thinking: 'Resumo' }),
+    change(0, { type: 'signature_delta', signature: 'privado' }), stop(0),
+    start(1, { type: 'text' }), change(1, { type: 'text_delta', text: 'Resposta' }), stop(1),
+    ...finish('end_turn'),
+  ], { model: '@anthropic:claude-haiku-5-5', effort: 'auto', code: false })
+  assert.deepEqual(await sim.events, [
+    { type: 'status', stage: 'reasoning' }, { type: 'summary', delta: 'Resumo' },
+    { type: 'status', stage: 'answer' }, { type: 'text', delta: 'Resposta' }, { type: 'done' },
+  ])
+  const body = JSON.parse(String(sim.fetch.mock.calls[0].arguments[1]?.body))
+  assert.deepEqual(body.thinking, { type: 'adaptive', display: 'summarized' })
+  assert.equal(body.output_config, undefined)
+})
+
+for (const [model, adapter] of [
+  ['@anthropic:claude-sonnet-4-6', anthropic], ['@gemini:custom-chat', gemini],
+] as const) {
+  test(model + ' preserva o modo automático sem ativar raciocínio', async t => {
+    const chunks = adapter === gemini
+      ? [part({ text: 'Oi' }), { candidates: [{ finishReason: 'STOP' }] }]
+      : [start(0, { type: 'text' }), change(0, { type: 'text_delta', text: 'Oi' }), stop(0), ...finish('end_turn')]
+    const sim = simulate(t, adapter, chunks, { model, effort: 'auto', code: false })
+    assert.deepEqual(await sim.events, [
+      { type: 'status', stage: 'answer' }, { type: 'text', delta: 'Oi' }, { type: 'done' },
+    ])
+    const body = JSON.parse(String(sim.fetch.mock.calls[0].arguments[1]?.body))
+    assert.equal(body.generationConfig?.thinkingConfig, undefined)
+    assert.equal(body.thinking, undefined)
+  })
+}
+
 test('Claude não executa código implicitamente na busca nem cobra outra solicitação após pausa', async t => {
   const sim = simulate(t, anthropic, finish('pause_turn'), { code: false, web: true })
   await assert.rejects(sim.events, /pausou/)

@@ -132,12 +132,57 @@ test('OpenAI respeita o modo automático, relata truncamento e não inventa cons
   ])
   const events = await result
   const body = JSON.parse(String(fetch.mock.calls[0]!.arguments[1]?.body))
-  assert.equal(body.reasoning, undefined)
+  assert.deepEqual(body.reasoning, { summary: 'auto' })
   assert.equal(body.tools?.length ?? 0, 0)
   assert.ok(events.some(e => e.type === 'text' && e.delta === message.content[0]!.text))
   assert.ok(events.some(e => e.type === 'warning' && /limite/.test(e.message)))
   assert.ok(!events.some(e => e.type === 'usage'))
   assert.deepEqual(events.at(-1), { type: 'done' })
+})
+
+test('OpenAI pede resumo sem definir esforço em versões datadas de modelos conhecidos', async t => {
+  const { result, fetch } = simulate(t, [
+    { type: 'response.completed', response: { output: [message] } },
+  ], { model: '@openai:gpt-5.4-mini-2026-03-17' })
+  assert.ok(!(await result).some(e => e.type === 'summary'))
+  assert.deepEqual(JSON.parse(String(fetch.mock.calls[0].arguments[1]?.body)).reasoning, { summary: 'auto' })
+})
+
+test('OpenAI omite parâmetros de raciocínio em modelos desconhecidos do catálogo', async t => {
+  const { result, fetch } = simulate(t, [
+    { type: 'response.completed', response: { output: [message] } },
+  ], { model: '@openai:ft:custom-chat' })
+  await result
+  assert.equal(JSON.parse(String(fetch.mock.calls[0].arguments[1]?.body)).reasoning, undefined)
+})
+
+test('OpenAI completa resumos por parte e recupera o resumo final sem duplicar deltas', async t => {
+  const first = { type: 'summary_text', text: 'Conferi os dados.' }
+  const second = { type: 'summary_text', text: 'Somei os valores.' }
+  const third = { type: 'summary_text', text: 'Revisei o total.' }
+  const part = { type: 'response.reasoning_summary_part.done', item_id: 'r' }
+  const { result } = simulate(t, [
+    { type: 'response.reasoning_summary_text.delta', item_id: 'r', summary_index: 0, delta: 'Conferi' },
+    { ...part, summary_index: 0, part: first },
+    { ...part, summary_index: 1, part: second },
+    { ...part, summary_index: 2, part: { type: 'reasoning_text', text: 'Privado' } },
+    { type: 'response.completed', response: { output: [
+      { type: 'reasoning', id: 'r', summary: [first, second, third] }, message,
+    ] } },
+  ])
+  const events = await result
+  assert.deepEqual(events.filter(e => e.type === 'summary').map(e => e.delta),
+    ['Conferi', ' os dados.', '\n\nSomei os valores.', '\n\nRevisei o total.'])
+  assert.ok(!JSON.stringify(events).includes('Privado'))
+})
+
+test('OpenAI recupera o resumo quando só chega em reasoning_summary_part.done', async t => {
+  const { result } = simulate(t, [
+    { type: 'response.reasoning_summary_part.done', item_id: 'r', summary_index: 0,
+      part: { type: 'summary_text', text: 'Resumo' } },
+    { type: 'response.completed', response: { output: [message] } },
+  ])
+  assert.deepEqual((await result).filter(e => e.type === 'summary'), [{ type: 'summary', delta: 'Resumo' }])
 })
 
 test('OpenAI incorpora fontes disponíveis apenas no final e ignora contagens inválidas', async t => {

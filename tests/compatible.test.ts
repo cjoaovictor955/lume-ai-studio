@@ -33,26 +33,33 @@ function sse(...chunks: object[]) {
   return new Response(': keep-alive\r\n\r\n' + body + 'data: [DONE]\r\n\r\n')
 }
 
-test('Pages separa chaves e opções em conversas simultâneas e omite o raciocínio privado', async t => {
+test('Pages separa chaves, opções e raciocínios publicados em conversas simultâneas', async t => {
   const routerUrl = 'https://openrouter.ai/api/v1/chat/completions'
   const seekUrl = 'https://api.deepseek.com/chat/completions'
   const model = 'openai/gpt-oss-20b:free'
   const fetch = t.mock.method(globalThis, 'fetch', async (url: string, _init: RequestInit) => url === routerUrl
-    ? sse({ model, choices: [{ delta: { reasoning: 'privado', reasoning_details: [{ text: 'privado' }] } }] },
+    ? sse({ model, choices: [{ delta: { reasoning: 'Resumo', reasoning_details: [
+        { type: 'reasoning.summary', summary: 'Resumo' }, { text: 'privado' },
+        { type: 'reasoning.encrypted', data: 'privado', text: 'privado' },
+      ] } }] },
       { model, ...answer }, stop, { model, ...stop, usage }, { choices: [], usage })
-    : sse({ model, choices: [{ delta: { reasoning_content: 'privado' } }], usage: null },
+    : sse({ model, choices: [{ delta: { reasoning_content: 'Análise', signature: 'privado' } }], usage: null },
       answer, { ...stop, usage }))
   session('openrouter', fixture)
   session('deepseek', other)
   t.after(() => { session('openrouter'); session('deepseek') })
   const events = await Promise.all([collect(direct(router, signal)), collect(direct(seek, signal))])
-  const expected = [{ type: 'text', delta: 'OK' }, { type: 'usage', input: 45, output: 21, reasoning: 17 }, { type: 'done' }]
-  assert.deepEqual(events, [[{ type: 'model', id: model }, ...expected], expected])
+  const expected = (delta: string) => [
+    { type: 'status', stage: 'reasoning' }, { type: 'summary', delta },
+    { type: 'status', stage: 'answer' }, { type: 'text', delta: 'OK' },
+    { type: 'usage', input: 45, output: 21, reasoning: 17 }, { type: 'done' },
+  ]
+  assert.deepEqual(events, [[{ type: 'model', id: model }, ...expected('Resumo')], expected('Análise')])
   session('deepseek')
   await assert.rejects(direct(seek, signal).next(), /chave/)
   assert.equal(fetch.mock.callCount(), 2)
   for (const [url, key, options] of [
-    [routerUrl, fixture, { model: 'openrouter/free', reasoning: { exclude: true } }],
+    [routerUrl, fixture, { model: 'openrouter/free' }],
     [seekUrl, other, { model: 'deepseek-flash', reasoning_effort: 'max' }],
   ] as const) {
     const init = fetch.mock.calls.find(call => call.arguments[0] === url)?.arguments[1]
@@ -79,7 +86,30 @@ test('OpenRouter valida o modelo efetivo e só anuncia uma mudança, inclusive n
   assert.deepEqual(events, [{ type: 'model', id: 'empresa/modelo:free' }, { type: 'text', delta: 'OK' }, { type: 'done' }])
   const body = JSON.parse(String(fetch.mock.calls[0].arguments[1]?.body))
   assert.equal(body.model, id)
-  assert.deepEqual(body.reasoning, { exclude: true, effort: 'high' })
+  assert.deepEqual(body.reasoning, { effort: 'high' })
+})
+
+test('OpenRouter transmite texto uma vez e ignora assinaturas, dados cifrados e blocos desconhecidos', async t => {
+  const delta = (data: object) => ({ choices: [{ delta: data }] })
+  t.mock.method(globalThis, 'fetch', async () => sse(
+    delta({ reasoning: '[REDACTED]' }),
+    delta({ reasoning: 'privado', reasoning_details: [{ type: 'reasoning.encrypted', data: 'privado' }] }),
+    delta({ reasoning_details: [{ type: 'hidden', text: 'privado' }, null] }),
+    delta({ reasoning: 'Verifiquei', reasoning_details: [] }),
+    delta({ reasoning: ' os dados.', reasoning_details: [
+      { type: 'reasoning.text', text: ' os', signature: 'privado' },
+      { type: 'reasoning.text', text: ' dados.' },
+    ], content: 'OK' }), stop))
+  assert.deepEqual(await collect(openrouter(router, fixture, signal)), [
+    { type: 'status', stage: 'reasoning' }, { type: 'summary', delta: 'Verifiquei' },
+    { type: 'summary', delta: ' os dados.' }, { type: 'status', stage: 'answer' },
+    { type: 'text', delta: 'OK' }, { type: 'done' },
+  ])
+})
+
+test('DeepSeek não confunde raciocínio com resposta em caso de limite', async t => {
+  t.mock.method(globalThis, 'fetch', async () => sse({ choices: [{ delta: { reasoning_content: 'Análise' } }] }, limit))
+  await assert.rejects(collect(deepseek(seek, other, signal)), /Limite/)
 })
 
 test('DeepSeek só envia temperatura sem raciocínio e preserva o padrão automático', async t => {

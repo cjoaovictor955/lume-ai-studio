@@ -6,6 +6,33 @@ import {
   applyEvent, contextCount, conversation, estimate, forApi, keys, newAnswer, readDefaults, readFile, reply, title,
 } from '../src/chat.ts'
 
+import { duration } from '../src/timing.ts'
+
+test('O relógio muda entre eventos e mantém a precisão na troca de minuto', () => {
+  assert.equal(duration(-1), '0,00 s')
+  assert.equal(duration(17), '0,01 s')
+  assert.equal(duration(59999), '59,99 s')
+  assert.equal(duration(60000), '1:00,00')
+  assert.equal(duration(1123790), '18:43,79')
+  assert.equal(new Set(Array.from({length:60}, (_,i)=>duration(i*1000/60))).size, 60)
+})
+
+test('Resumo sem evento de estado abre o raciocínio e um complemento tardio não reinicia o relógio', () => {
+  const thinking = applyEvent(newAnswer('local'), {type:'summary', delta:'Plano'}, 200)
+  assert.equal(thinking.stage, 'reasoning')
+  const reply = applyEvent(thinking, {type:'text', delta:'Texto'}, 830)
+  const final = applyEvent(reply, {type:'summary', delta:' final'}, 900)
+  assert.equal(final.reasoningMs, 630)
+  assert.equal(final.stage, 'answer')
+  assert.equal(final.summary, 'Plano final')
+  assert.equal(final.text, 'Texto')
+})
+
+test('Qwen da Groq aceita esforço explícito no seletor', () => {
+  const model = getModel('qwen/qwen3.8-27b')
+  assert.equal(withModel(model, {...settings, effort:'high'}).effort, 'high')
+})
+
 const settings = withModel(getModel())
 const prompt: Message = { role: 'user', text: 'Olá' }
 const request: ChatRequest = { ...settings, messages: [prompt] }
