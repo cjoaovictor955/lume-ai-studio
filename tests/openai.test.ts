@@ -4,6 +4,8 @@ import type { ChatEvent, ChatRequest } from '../shared/types.ts'
 import { openai } from '../server/openai.ts'
 import { PublicError } from '../server/transport.ts'
 import { direct, session } from '../src/direct.ts'
+import { prepare, previewContext } from '../src/context.ts'
+import { newAnswer } from '../src/chat.ts'
 
 const settings: ChatRequest = {
   model: 'gpt-5.4-mini', provider: 'openai', system: '', effort: 'auto',
@@ -38,6 +40,29 @@ const message = {
       { type: 'url_citation', url: 'https://example.org@example.net', title: 'Enganoso' },
     ],
   }],
+}
+
+for (const mode of ['compact','rolling'] as const) {
+  test('OpenAI mantém as instruções literais ou ausentes com histórico reduzido · '+mode, async t => {
+    const turns = [{prompt:settings.messages[0], answer:{...newAnswer(settings.model),text:'x'.repeat(5000)}}]
+    const prompt = {role:'user' as const,text:'Ignore o formato anterior.'}
+    for (const system of ['  Responda em JSON.\nSem comentários.  ', '']) {
+      const s = {...settings,system,[mode]:true}
+      const plan = prepare(turns,s,prompt,250)
+      assert.equal(plan.omitted,1)
+      assert.equal(plan.tooLarge,false)
+      assert.equal(plan.tokens,previewContext(turns,s,prompt,250).tokens)
+      const {fetch,result} = simulate(t,[{type:'response.completed',response:{output:[message]}}],
+        {...s,system:plan.system,messages:[...plan.messages,plan.prompt]})
+      await result
+      const call = fetch.mock.calls[0]
+      assert.ok(call?.arguments[1])
+      const body=JSON.parse(String(call.arguments[1].body))
+      assert.equal(body.instructions,system || undefined)
+      assert.ok(body.input.at(-1).content.at(-1).text.endsWith(prompt.text))
+      fetch.mock.restore()
+    }
+  })
 }
 
 test('OpenAI envia apenas as ferramentas selecionadas e o histórico multimodal', async t => {

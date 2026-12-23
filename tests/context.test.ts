@@ -30,7 +30,8 @@ test('Seleção compacta mantém pares, início, referências, termos relevantes
   assert.ok(ids.includes('SQLite') && ids.includes('18'))
   assert.equal(ids.at(-1), '239')
   assert.ok(plan.omitted > 0 && plan.tokens < 32000)
-  assert.match(plan.system, /Histórico parcial/)
+  assert.equal(plan.system, '')
+  assert.match(plan.prompt.text, /^\[Histórico parcial/)
   assert.equal(plan.messages.length, (turns.length - plan.omitted) * 2)
   assert.ok(plan.messages.every((m,i) => m.role === (i % 2 ? 'assistant' : 'user')))
   assert.equal(turns.length, 240)
@@ -76,7 +77,8 @@ test('Rolagem infinita só transmite a cauda e os fixados, sem recuperar fontes 
   const kept = plan.messages.filter(m => m.role === 'user').map(m => m.text)
   assert.equal(kept[0], '6')
   assert.deepEqual(kept.slice(1), turns.slice(1-kept.length).map(t => t.prompt.text))
-  assert.equal(plan.prompt, prompt)
+  assert.equal(plan.system, '')
+  assert.equal(plan.prompt.text, '[Histórico parcial · turnos fora do contexto integral: '+plan.omitted+']\n\n'+prompt.text)
   assert.ok(!JSON.stringify(plan.messages).includes('antiga'))
   assert.equal(turns.length, 75)
   assert.equal(withModel(getModel(), s).rolling, true)
@@ -155,9 +157,21 @@ test('Um par recente que cabe com o aviso de histórico tem prioridade sobre tre
     assert.equal(plan.omitted,39)
     assert.equal(plan.messages[0].text,'39')
     assert.equal(plan.messages[1].text,turns[39].answer.text)
-    assert.match(plan.system,/Histórico parcial/)
+    assert.equal(plan.system,'')
+    assert.match(plan.prompt.text,/^\[Histórico parcial/)
     assert.ok(plan.tokens <= plan.budget && !plan.tooLarge)
   }
+})
+
+test('Aviso opcional não bloqueia instruções e pergunta quando só elas cabem', () => {
+  const settings = {...config,rolling:true,system:'Responda em português.'}
+  const limit = prepare([],settings,prompt).tokens
+  const plan = prepare(sample(1),settings,prompt,limit)
+  assert.equal(plan.omitted,1)
+  assert.equal(plan.tooLarge,false)
+  assert.equal(plan.system,settings.system)
+  assert.equal(plan.prompt,prompt)
+  assert.equal(prepare([],settings,prompt,limit-1).tooLarge,true)
 })
 
 test('Compactação encontra anexo antigo por nome e acentos mesmo sem reutilizar a web', () => {
@@ -202,7 +216,8 @@ test('O limite do pedido inclui máscaras de edição do histórico e do anexo a
   const plan = prepare(turns,{...config,rolling:true},request)
   assert.equal(plan.omitted,1)
   assert.equal(plan.tooLarge,false)
-  assert.equal(plan.prompt,request)
+  assert.equal(plan.prompt.files,request.files)
+  assert.equal(plan.prompt.text,'[Histórico parcial · turnos fora do contexto integral: 1]\n\n'+request.text)
   const image = withModel(getModel('@paint:openai:gpt-image-2.5-sunburst'))
   const large = 'A'.repeat(14 * 1024 * 1024)
   assert.equal(prepare([],image,{...prompt,files:[{...file,data:large,mask:large}]}).tooLarge,true)
