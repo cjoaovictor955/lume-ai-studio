@@ -68,6 +68,18 @@ function resizeEditor(box: HTMLTextAreaElement) {
 const narrow = matchMedia('(max-width: 539px)')
 type Initial = { account?:Account, state: Snapshot, db?: Workspace, recent: Recent[], defaults: Settings }
 
+// Keep the last confirmed status visible during short, successive IndexedDB writes.
+function DraftStatus({writing,live}:{writing:boolean,live:boolean}) {
+  const [saved,setSaved]=useState(false)
+  useEffect(()=>{
+    const timer=window.setTimeout(()=>setSaved(!writing),writing?700:180)
+    return ()=>clearTimeout(timer)
+  },[writing])
+  return <small className="saved-draft">{!saved ? t('Salvando…','Saving…','Guardando…') : live
+    ? t('Rascunho salvo · envio manual','Draft saved · send manually','Borrador guardado · envío manual')
+    : t('Rascunho salvo neste dispositivo','Draft saved on this device','Borrador guardado en este dispositivo')}</small>
+}
+
 function App({ initial }: { initial: Initial }) {
   const [language,setLanguage]=useState(locale)
   useEffect(()=>{
@@ -787,17 +799,22 @@ function App({ initial }: { initial: Initial }) {
             <progress aria-label={t('Contexto usado','Context used','Contexto usado')} max={model.context} value={tokens}/>
             <dl>
               <dt>{t('Em uso','In use','En uso')}</dt><dd>{measured===null && tokens>0?'≈ ':''}{number(tokens)} / {model.estimated?'≈ ':''}{number(model.context)}</dd>
-              <dt>{t('Entrada do último turno','Last turn input','Entrada del último turno')}</dt><dd>{totals.lastInput===undefined?'—':number(totals.lastInput)}</dd>
+              </dl>
+            <h3 className="totals">{t('Último turno','Last turn','Último turno')}</h3>
+            <dl>
+              <dt>{t('Entrada','Input','Entrada')}</dt><dd>{totals.lastInput===undefined?'—':number(totals.lastInput)}</dd>
+              <dt>{t('Entrada (cache)','Input (cache)','Entrada (caché)')}</dt><dd>{totals.lastCached===undefined?'—':number(totals.lastCached)}</dd>
               {omitted>0 && <><dt>{t('Turnos no contexto','Turns in context','Turnos en contexto')}</dt><dd>{history.length-omitted} / {history.length}</dd></>}
               {!!preview.webNotes && <><dt>{t('Turnos com buscas','Turns with searches','Turnos con búsquedas')}</dt><dd>{preview.webNotes}</dd></>}
             </dl>
             <h3 className="totals">{t('Total da sessão (','Session total (','Total de la sesión (')}{history.length} {history.length===1?t('turno','turn','turno'):t('turnos','turns','turnos')})</h3>
             <dl>
               <dt>{t('Tokens de entrada','Input tokens','Tokens de entrada')}</dt><dd>{totals.input===undefined?'—':number(totals.input)}</dd>
+              <dt>{t('Entrada (cache)','Input (cache)','Entrada (caché)')}</dt><dd>{totals.cached===undefined?'—':number(totals.cached)}</dd>
               <dt>{t('Tokens de saída','Output tokens','Tokens de salida')}</dt><dd>{totals.output===undefined?'—':number(totals.output)}</dd>
               <dt>{t('Tokens de raciocínio','Reasoning tokens','Tokens de razonamiento')}</dt><dd>{totals.reasoning===undefined?'—':number(totals.reasoning)}</dd>
             </dl>
-            {(totals.partial||totals.partialReasoning) && <small>{t('Contagem parcial do provedor','Partial provider count','Recuento parcial del proveedor')}</small>}
+            {(totals.partial||totals.partialReasoning||totals.partialCache) && <small>{t('Contagem parcial do provedor','Partial provider count','Recuento parcial del proveedor')}</small>}
             <button className="context-link" disabled={!!live} onClick={() => manageContext()}>{t('Gerenciar contexto','Manage context','Gestionar contexto')}<ArrowUpRight size={15}/></button>
           </div>}
         </div>
@@ -911,7 +928,7 @@ function App({ initial }: { initial: Initial }) {
               <IconButton key="submit" className="send" label={t('Enviar mensagem','Send message','Enviar mensaje')} disabled={reading} onClick={() => void send()}><ArrowUp/></IconButton>}
           </div>
           {!chat.temporary && !failed && (!!draft || !!files.length) &&
-            <small className="saved-draft">{writing ? t('Salvando…','Saving…','Guardando…') : live ? t('Rascunho salvo · envio manual','Draft saved · send manually','Borrador guardado · envío manual') : t('Rascunho salvo neste dispositivo','Draft saved on this device','Borrador guardado en este dispositivo')}</small>}
+            <DraftStatus key={chat.id} writing={writing} live={!!live}/>}
         </div>
       </div>
     </main>

@@ -128,7 +128,7 @@ export async function connectMcp(input:string,signal:AbortSignal) {
       }
     } finally {await reader.cancel()}
   }
-  const init=await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'Lume',version:'1.8.0'}})
+  const init=await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'Lume',version:'1.8.1'}})
   if(!['2025-11-25','2025-06-18','2025-03-26'].includes(init.protocolVersion)) throw Error('Versão MCP incompatível.')
   protocol=init.protocolVersion
   await rpc('notifications/initialized',{},true)

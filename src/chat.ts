@@ -43,19 +43,26 @@ export interface Turn {
 // Provider usage is per request. Keep the last request separate for the context gauge.
 export function sessionUsage(turns:Turn[]) {
   let input=0,output=0,reasoning=0,measured=0,known=0,requests=0,lastInput:number|undefined
+  let cached=0,reported=0,lastCached:number|undefined
   for(const {answer} of turns){
+    lastCached=undefined
     lastInput=undefined
     if(!answer.usage)continue
     measured++
+    let turnCache=0,complete=true
     for(const item of [...answer.priorUsage??[],answer.usage]){
+      if(item.cached===undefined)complete=false
+      else {turnCache+=item.cached;cached+=item.cached;reported++}
       requests++
       lastInput=(lastInput??0)+item.input
       input+=item.input
       output+=item.output
       if(item.reasoning!==undefined){reasoning+=item.reasoning;known++}
     }
+    if(complete)lastCached=turnCache
   }
-  return {input:measured?input:undefined,output:measured?output:undefined,
+  return {...(lastCached!==undefined && {lastCached}),...(reported && {cached}),
+    ...(reported>0 && reported<requests && {partialCache:true}),input:measured?input:undefined,output:measured?output:undefined,
     reasoning:known?reasoning:undefined,lastInput,partial:measured<turns.length,partialReasoning:known>0 && known<requests}
 }
 

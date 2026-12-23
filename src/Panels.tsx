@@ -3,7 +3,7 @@ import {locale, t} from './i18n.ts'
 import {ask} from './interface.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FlaskConical, Blocks, TextQuote, Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
-import { rememberModels, effortLabels, getModel, models, engines as providers, withModel, type Model } from '../shared/models.ts'
+import { catalogWithFavorite, rememberModels, effortLabels, getModel, models, engines as providers, withModel, type Model } from '../shared/models.ts'
 import type { Effort, Provider, Settings } from '../shared/types.ts'
 import { download, exportFields, exportParts, plainOptions, modelTitle, type ExportOptions, keys, number, pages, short, type Conversation, type Keys } from './chat.ts'
 import { Dialog, IconButton, Logo, Switch } from './common.tsx'
@@ -115,8 +115,7 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
   },[brand,connected,refresh])
   const clean = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '')
   const favorite = getModel(defaultId)
-  const local = favorite.apiId && !models.some(m => m.id === favorite.id) ? [favorite,...models] : models
-  const list = remote ?? local.filter(m => !brand || m.provider === brand)
+  const list = catalogWithFavorite(remote ?? models, favorite, brand)
   const term = clean(query)
   const matches = term ? list.filter(m => clean(providers[m.provider] + m.label + (m.apiId ?? m.id)).includes(term)) : list
   const searching = !!query.trim()
@@ -133,7 +132,7 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
     </div>
     {!brand && !searching && <button className="brand-option default-model" disabled={favorite.unavailable}
       onClick={() => select(favorite)} data-hint={modelTitle(favorite.id)}>
-      <Star size={16} fill="currentColor"/><span>{modelTitle(favorite.id)}</span><small>{t('Padrão', 'Default', 'Predeterminado')}</small>
+      <Star size={16} fill="currentColor"/><span>{modelTitle(favorite.id)}</span><small>{t('Favorito · Padrão', 'Favorite · Default', 'Favorito · Predeterminado')}</small>
     </button>}
     {!brand && studio && <button className="brand-option" onClick={studio}><Server size={18}/>{t('Modelos locais e APIs', 'Local models and APIs', 'Modelos locales y API')}<ChevronRight size={15}/></button>}
     {!brand && images && <button className="brand-option" onClick={images}><Image size={18}/>{t('Criar ou editar imagem', 'Create or edit an image', 'Crear o editar una imagen')}<ChevronRight size={15}/></button>}
@@ -326,7 +325,7 @@ export function SettingsPanel({ access, value, apply, save, close, defaults, ope
   const [choosing, setChoosing] = useState(false)
   if (choosing) return <Dialog key="picker" heading={t('Modelo da conversa', 'Chat model', 'Modelo de la conversación')} close={() => setChoosing(false)}>
     <ModelList access={access} current={model} defaultId={defaults.model}
-      select={m => { set(withModel(m,s)); setChoosing(false) }} setDefault={m => save(withModel(m,defaults))}/>
+      select={m => { set(withModel(m,s)); setChoosing(false) }} setDefault={m => { if(save(withModel(m,defaults))) set(withModel(m,s)) }}/>
   </Dialog>
   return <Dialog heading={t('Configurações', 'Settings', 'Configuración')} close={close} className="settings">
     <form onSubmit={async e => {
