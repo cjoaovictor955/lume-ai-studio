@@ -1,3 +1,5 @@
+import {Costs,Spending} from './Costs.tsx'
+import {overrides,type Rates} from './pricing.ts'
 import {locale,t} from './i18n.ts'
 import {preserveOutside} from './pixels.ts'
 import { lazy, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -7,7 +9,7 @@ import {
   FlaskConical, Blocks, Palette, ArrowDown, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
   PanelLeft, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X,
 } from 'lucide-react'
-import { getModel, engines as providers, withModel } from '../shared/models.ts'
+import { getModel, resolveModel, engines as providers, withModel } from '../shared/models.ts'
 import type { Message, Settings, Attachment } from '../shared/types.ts'
 import {
   acceptFiles, applyEvent, conversation, estimate, visibleTurns, pageSize, storedSettings,
@@ -34,8 +36,6 @@ import { Wave } from './Wave.tsx'
 import '@fontsource-variable/inter'
 import { WorkspaceConflict, empty, openWorkspace, pointTo, summarize, type Recent, type Snapshot, type Workspace } from './workspace.ts'
 import {loadConnections,profiles} from './connections.ts'
-import {Studio} from './Studio.tsx'
-import {MaskEditor} from './MaskEditor.tsx'
 import './style.css'
 import './resume.css'
 import './studio.css'
@@ -47,10 +47,12 @@ import {appearance,themeStyle,Personal} from './Personal.tsx'
 const Lab=lazy(()=>import('./Lab.tsx'))
 const References=lazy(()=>import('./References.tsx'))
 const Workshop=lazy(()=>import('./Workshop.tsx'))
+const Studio=lazy(()=>import('./Studio.tsx').then(m=>({default:m.Studio})))
+const MaskEditor=lazy(()=>import('./MaskEditor.tsx').then(m=>({default:m.MaskEditor})))
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
-type Panel = 'lab' | 'references' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
+type Panel = 'costs' | 'lab' | 'references' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
 type Live = { original:string, citation:string, turn: Turn, start: number, tokens: number, omitted: number }
 
@@ -94,6 +96,20 @@ function App({ initial }: { initial: Initial }) {
   },[])
   useEffect(bindHints,[])
   const suffix=initial.db?.suffix??''
+  const [rates,setRates]=useState(()=>overrides(preference('rates.1'+suffix)))
+  function saveRate(id:string,rate?:Rates) {
+    if(!resolveModel(id))return false
+    try {
+      const key='lume.rates.1'+suffix
+      const current=overrides(localStorage.getItem(key))
+      if(JSON.stringify(current[id])!==JSON.stringify(rates[id])){setRates(current);return false}
+      if(rate)current[id]=rate
+      else delete current[id]
+      localStorage.setItem(key,JSON.stringify(current))
+      setRates(current)
+      return true
+    } catch {return false}
+  }
   const [look,previewLook]=useState(()=>appearance(preference('appearance.1'+suffix)))
   const [light, setLight] = useState(() => preference('theme'+suffix) === 'light')
   const [enter, setEnter] = useState(() => preference('enter'+suffix) !== 'false')
@@ -224,7 +240,7 @@ function App({ initial }: { initial: Initial }) {
   const preview = useMemo(() => previewContext(history, s, { role: 'user', text: previewText, files }, ceiling),
     [history, s, files, ceiling, previewText])
   const needsChoice = preview.needsChoice
-  const tokens = live ? live.tokens + estimate(live.turn.answer.text,live.turn.answer.files) : preview.tokens
+  const tokens = live ? live.tokens + estimate('',live.turn.answer.files) : preview.tokens
   const {remaining,percent}=contextWindow(tokens,model.context)
   const omitted = live?.omitted ?? preview.omitted
   const fraction = Math.min(tokens / model.context, 1)
@@ -532,7 +548,7 @@ function App({ initial }: { initial: Initial }) {
     const quoteSize=change?change.size:prefix.length
     const parts=splitCitation(prompt.text,quoteSize)
     const makeTurn=():Turn=>({prompt,answer,...(parts.citation?{quoteSize}:{})})
-    const show = () => setLive({ start, original:parts.text, citation:parts.citation, turn: makeTurn(), tokens: plan.tokens, omitted: plan.omitted })
+    const show = () => setLive({ start, original:parts.text, citation:parts.citation, turn: makeTurn(), tokens: plan.tokens + meter.tokens(), omitted: plan.omitted })
     setError(''); setPopup(undefined); announce(t('Gerando resposta','Generating response','Generando respuesta')); show()
     setCitation(''); setDraft(''); setFiles([])
     let savedAt = -Infinity
@@ -896,6 +912,7 @@ function App({ initial }: { initial: Initial }) {
               </table>
               {totals.partial && <small>{t('* Dados parciais do provedor','* Partial provider data','* Datos parciales del proveedor')}</small>}
             </>}
+            <Spending turns={history} custom={rates} open={()=>open('costs')}/>
             <button className="context-link" disabled={!!live} onClick={() => manageContext()}>{t('Gerenciar contexto','Manage context','Gestionar contexto')}<ArrowUpRight size={15}/></button>
           </div>}
         </div>
@@ -1039,6 +1056,8 @@ function App({ initial }: { initial: Initial }) {
       take={text => { setDraft(old => old ? old + '\n\n' + text : text); textarea.current?.focus() }}/>}
     {notice && <div className="toast" role="status">{notice}</div>}
     {drag && <div className="drag" onDragLeave={() => setDrag(false)}>{t('Solte os arquivos aqui','Drop files here','Suelta los archivos aquí')}</div>}
+    {panel==='costs' && <Costs turns={history} active={s.model} custom={rates} save={saveRate}
+      close={close} nextInput={live?undefined:preview.tokens}/>}
     {panel==='personal' && <Personal value={look} preview={previewLook} close={()=>{
       previewLook(appearance(preference('appearance.1'+suffix)))
       close()
@@ -1052,7 +1071,7 @@ function App({ initial }: { initial: Initial }) {
         {ext==='apk'?'Android · APK':'Windows x64 · EXE'}</a>)}
     </Dialog>}
     {panel==='lab' && <Suspense fallback={<Dialog heading={t('Modo Teste','Test Mode','Modo de prueba')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
-      <Lab initial={s.model} access={access} close={close}/>
+      <Lab suffix={suffix} initial={s.model} access={access} close={close}/>
     </Suspense>}
     {panel==='references' && s.vcs && <Suspense fallback={<Dialog heading={t('Referências','References','Referencias')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       <References suffix={suffix} settings={s} query={composed} room={preview.inputRoom} bytes={preview.remainingBytes} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
@@ -1078,15 +1097,17 @@ function App({ initial }: { initial: Initial }) {
       budget={preview.budget} apply={value => { configure(value); setError('') }} onExport={() => open('export')} close={close}/>}
     {panel === 'export' && <ExportPanel chat={chat} close={close}/>}
     {panel === 'account' && db && <AccountPanel db={db} account={account} close={close} refresh={()=>void refresh()} syncing={syncing} status={syncState}/>}
-    {panel==='mask' && files[maskIndex] && <MaskEditor file={files[maskIndex]} close={close}
-      apply={file=>{
-        setFiles(old=>old.map((f,i)=>i===maskIndex?file:f))
-        if(file.mask) open('image')
-        else close()
-      }}/>}
-    {(panel==='studio'||panel==='image') && <Studio current={s} images={panel==='image'} access={access}
-      masked={files.some(f=>!!f.mask)} defaultId={defaults.model} favorite={m=>saveDefaults(withModel(m,defaults))}
-      apply={selectEngine} close={close}/>}
+    <Suspense fallback={<Dialog heading={t('Abrindo…','Opening…','Abriendo…')} close={close}>{null}</Dialog>}>
+      {panel==='mask' && files[maskIndex] && <MaskEditor file={files[maskIndex]} close={close}
+        apply={file=>{
+          setFiles(old=>old.map((f,i)=>i===maskIndex?file:f))
+          if(file.mask) open('image')
+          else close()
+        }}/>}
+      {(panel==='studio'||panel==='image') && <Studio current={s} images={panel==='image'} access={access}
+        masked={files.some(f=>!!f.mask)} defaultId={defaults.model} favorite={m=>saveDefaults(withModel(m,defaults))}
+        apply={selectEngine} close={close}/>}
+    </Suspense>
     {panel === 'keys' && <KeyPanel selected={s.provider==='studio'?'openai':s.provider} state={access} update={a => { keyCheck.current++; setAccess(a); setError('') }} close={close}/>}
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
     {panel === 'settings' && <SettingsPanel access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
@@ -1101,7 +1122,7 @@ function App({ initial }: { initial: Initial }) {
       compare={showReference} close={close} branch={() => activate(fork(chat,chat.turns.length-1,t('Ramo','Branch','Rama')))}/>}
     {panel === 'revision' && target && <Revision chat={chat} target={target} close={close} connected={ready}
       submit={(prompt,fresh) => resend(target.index,prompt,fresh)}
-      apply={(text,partial) => activate(editAnswer(chat,target.index,text,partial))}/>}
+      apply={(text,partial,revisions) => activate(editAnswer(chat,target.index,text,partial,revisions))}/>}
     <span className="sr" role="status">{responseStatus}</span>
   </div>
 }

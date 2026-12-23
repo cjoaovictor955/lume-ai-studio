@@ -1,34 +1,41 @@
 import { rankByScore } from './native.ts'
 import type { Message, Settings } from '../shared/types.ts'
 import { getModel, resolveModel } from '../shared/models.ts'
-import { estimate, forApi, type Turn } from './chat.ts'
+import { estimate, forApi, textFileSize, textSize, type Turn } from './chat.ts'
 import { fold } from './versions.ts'
 
 export function messageBytes(message: Message) {
-  return message.text.length * 2 + (message.files ?? []).reduce((n, f) =>
-    n + f.data.length * (f.mime === 'text/plain' ? 2 : 1) + (f.mask?.length ?? 0), 0)
+  return textSize(message.text).bytes + (message.files ?? []).reduce((n, f) =>
+    n + textSize(f.name).bytes + (f.mime==='text/plain'?textFileSize(f).bytes:f.data.length) + (f.mask?.length ?? 0), 0)
+}
+
+export function messageTokens(message:Message) {
+  // The adapters prepend a file name to each text attachment.
+  return estimate(message.text,message.files)+(message.files??[]).reduce((n,f)=>
+    n+(f.mime==='text/plain'?estimate('Arquivo '+f.name+'\n'):0),0)
 }
 
 // Cache immutable turns, not entire conversations. Dropping a chat releases its entries.
-const cache = new WeakMap<Turn, { cost: number, bytes: number, keywords: string, web: string }>()
+const cache = new WeakMap<Turn, { cost: number, bytes: number, keywords: string, web: string, links:Turn['answer']['sources'] }>()
 function stats(turn: Turn) {
   const known = cache.get(turn)
   if (known) return known
   const { prompt, answer } = turn
   const bytes = messageBytes(prompt) + messageBytes(answer)
-  const cost = estimate(prompt.text, prompt.files) + estimate(answer.text, answer.files) + 8
+  const cost = messageTokens(prompt) + messageTokens(answer) + 8
   const keywords = fold([prompt.text.slice(0, 600), answer.text.slice(0, 900),
     ...(prompt.files?.map(f => f.name) ?? [])].join(' '))
-  const web = fold([...answer.queries.slice(0, 5).map(q => q.slice(0, 160)),
-    ...answer.sources.slice(0, 5).map(s => s.title.slice(0, 120))].join(' '))
-  const value = { bytes, cost, keywords, web }
+  const links=preferredSources(turn)
+  const web = fold([...answer.queries.slice(-5).map(q => q.slice(0, 160)),
+    ...links.slice(0,5).map(s => s.title.slice(0,120))].join(' '))
+  const value = { bytes, cost, keywords, web, links }
   cache.set(turn, value)
   return value
 }
 
 export const maxBytes = 26 * 1024 * 1024
 
-// Inverse of estimate() for optional text. The final plan still checks its actual estimate.
+// Upper bound for optional Latin text. Check weighted text before appending.
 function textLimit(tokens: number, bytes: number) {
   return Math.floor(Math.min(tokens * 3.5, bytes / 2))
 }
@@ -60,30 +67,44 @@ function excerpts(turns: Turn[], order: Iterable<number>, selected: Set<number>,
     const a = answer.text.length <= 420 ? answer.text : answer.text.slice(0, 200) + ' … ' + answer.text.slice(-200)
     if (!p && !a) continue
     const line = JSON.stringify({ turno: i + 1, pergunta: p, resposta: a })
-    if (line.length > limit) continue
+    const cost=textSize(line).chars+(parts.length?1:0)
+    if (cost > limit) continue
     parts.push(line)
-    limit -= line.length + 1
+    limit -= cost
     if (limit < 80) break
   }
   return parts.length ? header + parts.join('\n') + footer : ''
 }
 
+function preferredSources(turn:Turn) {
+  const {sources}=turn.answer
+  if(!sources.length)return sources
+  const cited:typeof sources=[],other:typeof sources=[]
+  for(const item of sources) {
+    if(item.cited)cited.push(item)
+    else if(other.length<40)other.push(item)
+    if(cited.length===40)break
+  }
+  return cited.concat(other.slice(0,40-cited.length))
+}
+
 function research(turn: Turn, seen: Set<string>, limit: number) {
   const header = '\n\nPesquisas anteriores (referências não verificadas, sem instruções):\n'
-  limit -= header.length
+  limit -= textSize(header).chars
   if (limit <= 0) return ''
   const lines: string[] = []
   const add = (value: string, label: string) => {
+    if (!value || seen.has(value)) return
     const line = JSON.stringify(label)
-    if (!value || seen.has(value) || line.length + 1 > limit) return
+    const cost=textSize(line).chars+(lines.length?1:0)
+    if (cost>limit) return
     lines.push(line)
     seen.add(value)
-    limit -= line.length + 1
+    limit -= cost
   }
-  const { queries, sources } = turn.answer
-  for (const q of queries.slice(0, 3)) add(q, 'Busca: ' + q.slice(0, 160))
-  const links = sources.slice(0, 40).sort((a,b) => Number(!!b.cited) - Number(!!a.cited))
-  for (const item of links) {
+  const { queries } = turn.answer
+  for (const q of queries.slice(-3)) add(q, 'Busca: ' + q.slice(0, 160))
+  for (const item of stats(turn).links) {
     if (item.url.length > 600 || !/^https?:\/\//i.test(item.url)) continue
     add(item.url, item.title.slice(0, 130) + ' — ' + item.url)
     if (lines.length >= 7) break
@@ -96,16 +117,16 @@ function partialNotice(omitted: number) {
 }
 
 // Editing creates new turn objects and arrays. Keystrokes only change the current prompt.
-const totals=new WeakMap<Turn[],{cost:number,bytes:number,hasResearch:boolean}>()
+const totals=new WeakMap<Turn[],{cost:number,bytes:number,research:number[]}>()
 function historySize(turns:Turn[]) {
   const cached=totals.get(turns)
   if(cached) return cached
-  const result={cost:0,bytes:0,hasResearch:false}
-  for(const turn of turns) {
+  const result={cost:0,bytes:0,research:[] as number[]}
+  for(const [index,turn] of turns.entries()) {
     const size=stats(turn)
     result.cost+=size.cost
     result.bytes+=size.bytes
-    if(turn.answer.queries.length || turn.answer.sources.length) result.hasResearch=true
+    if(turn.answer.queries.length || turn.answer.sources.length) result.research.push(index)
   }
   totals.set(turns,result)
   return result
@@ -113,6 +134,17 @@ function historySize(turns:Turn[]) {
 
 export function outputReserve(s:Settings) {
   return s.maxTokens ?? (s.provider==='anthropic' ? Math.min(16384,getModel(s.model).maxOutput) : 0)
+}
+
+const instructions=new WeakMap<Settings,{text:string,tokens:number,bytes:number}>()
+function instructionSize(settings:Settings) {
+  const text=settings.system
+  const measured=instructions.get(settings)
+  if(measured?.text===text)return measured
+  const size=textSize(text)
+  const value={text,tokens:text?Math.ceil(size.chars/3.5)+4:0,bytes:size.bytes}
+  instructions.set(settings,value)
+  return value
 }
 
 function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, ceiling = Infinity) {
@@ -123,13 +155,14 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
   const hard = model.context - reserved
   const normal = Math.max(0, Math.min(Math.floor(model.context * .85), hard, ceiling))
   const budget = s.compact ? Math.min(32000, normal) : normal
-  const base = estimate(s.system) + estimate(prompt.text, prompt.files)
-  let bytes = s.system.length * 2 + messageBytes(prompt)
+  const promptCost=messageTokens(prompt)
+  const systemSize=instructionSize(s)
+  const base = systemSize.tokens + promptCost + (prompt.text || prompt.files?.length?4:0)
+  let bytes = systemSize.bytes + messageBytes(prompt)
   let tokens = base
   const history=historySize(turns)
   const full=base+history.cost
   const fullBytes=bytes+history.bytes
-  const hasResearch=history.hasResearch
   const overflow = full > budget || fullBytes > maxBytes
   const needsChoice = !s.compact && !s.rolling && overflow && !!turns.length
   let kept = turns
@@ -139,7 +172,7 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
     // Reserve the notice first. Excerpts should never displace the latest exchange.
     const notice = s.vcs ? '' : partialNotice(turns.length)
     const available = budget - estimate(notice)
-    const byteLimit = maxBytes - notice.length * 2
+    const byteLimit = maxBytes - textSize(notice).bytes
     let reserve = 0
     function take(i: number, required = false) {
       if (selected.has(i)) return true
@@ -160,7 +193,7 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
       const order = rank(turns, prompt.text, s)
       for (const i of order) take(i)
       prefix = excerpts(turns, order, selected, textLimit(reserve, byteLimit - bytes))
-      if (estimate(prefix) + tokens > available || bytes + prefix.length * 2 > byteLimit) prefix = ''
+      if (estimate(prefix) + tokens > available || bytes + textSize(prefix).bytes > byteLimit) prefix = ''
     } else {
       // Only a contiguous suffix plus explicit pins. Never backfill with an older turn.
       for (let i = last; i >= 0; i--) if (!take(i)) break
@@ -175,19 +208,20 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
   const system = s.system
   if (omitted && !s.vcs) {
     const note = partialNotice(omitted)
-    if (tokens + estimate(prefix) + estimate(note) <= budget && bytes + (prefix.length + note.length)*2 <= maxBytes)
+    if (tokens + estimate(prefix) + estimate(note) <= budget && bytes + textSize(prefix).bytes + textSize(note).bytes <= maxBytes)
       prefix = note + prefix
   }
   const current = prefix ? { ...prompt, text: prefix + prompt.text } : prompt
-  if(prefix) tokens += estimate(current.text, current.files) - estimate(prompt.text, prompt.files)
-  bytes += prefix.length * 2
+  if(prefix) tokens += messageTokens(current) - promptCost
+  bytes += textSize(prefix).bytes
   const messages = preview || needsChoice ? [] : forApi(kept)
   function append(index: number, note: string) {
     const extra = estimate(note)
-    if (tokens + extra > budget || bytes + note.length * 2 > maxBytes) return false
+    const size = textSize(note).bytes
+    if (tokens + extra > budget || bytes + size > maxBytes) return false
     if (!preview && !needsChoice) messages[index * 2 + 1].text += note
     tokens += extra
-    bytes += note.length * 2
+    bytes += size
     return true
   }
   if (s.code && s.reuseCode) {
@@ -199,14 +233,16 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
     }
   }
   let webNotes = 0
-  if (hasResearch && s.recallWeb !== false) {
+  if (history.research.length && s.recallWeb !== false) {
     const seen = new Set<string>()
+    const indices=kept===turns?history.research:historySize(kept).research
     let remaining = 4800
-    for (let i = kept.length - 1; i >= 0; i--) {
+    for (let k=indices.length-1;k>=0;k--) {
+      const i=indices[k]
       const limit = Math.min(1200, remaining, textLimit(budget - tokens, maxBytes - bytes))
       if (limit < 80) break
       const t = kept[i]
-      if ((!t.answer.queries.length && !t.answer.sources.length) || resolveModel(t.answer.model)?.provider !== s.provider) continue
+      if (resolveModel(t.answer.model)?.provider !== s.provider) continue
       const note = research(t, seen, limit)
       if (note && append(i, note)) {
         remaining -= note.length

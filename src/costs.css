@@ -1,0 +1,48 @@
+.app .context .spending {
+  width:100%;text-align:left;margin:13px 0 0;padding:10px;gap:8px;
+  background:var(--hover);border-radius:12px;font-size:12px;white-space:normal;
+  color:var(--body);font-variant-numeric:tabular-nums
+}
+.app .context .spending:hover { background:var(--touch) }
+.context .spending span { margin-right:auto }
+.context .spending small { margin-top:3px }
+.context .spending strong { color:var(--accent);font-weight:560;overflow-wrap:anywhere }
+.context .spending svg { margin:0;color:var(--muted);flex-shrink:0 }
+dialog.costs { width:min(490px,calc(100% - 26px));font-variant-numeric:tabular-nums }
+.cost-overview,.cost-models button { display:flex;align-items:baseline;justify-content:space-between;gap:6px 14px }
+.cost-overview { flex-wrap:wrap;margin-bottom:16px;color:var(--muted);font-size:12px }
+.cost-overview strong { font-size:clamp(22px,6vw,30px);letter-spacing:-.045em;color:var(--ink);overflow-wrap:anywhere;font-weight:530 }
+.cost-overview small { display:inline;color:var(--muted);letter-spacing:normal;font-size:12px }
+.costs p { font-size:12px;margin:10px 0 0;color:var(--muted) }
+.costs .cost-warning { color:var(--warning) }
+.costs .receipt { margin:10px 0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);gap:8px;font-size:13px;overflow-wrap:anywhere }
+.receipt:empty { display:none }
+.receipt dt { color:var(--soft) }
+.receipt dd { text-align:right;margin:0 }
+.cost-models { display:grid;gap:4px;padding:13px 0 0;margin:16px 0 12px;border-top:1px solid var(--border) }
+.cost-models button { min-width:0;padding:11px 12px;font-size:13px;text-align:left;overflow-wrap:anywhere;border-radius:12px }
+.cost-models button[aria-pressed=true] { color:var(--accent);background:var(--tint) }
+.cost-models strong { font-weight:560;text-align:right }
+.cost-models small { display:inline;margin-left:7px;font-size:11px }
+.rate-editor { border-block:1px solid var(--border);margin-top:14px;padding:2px 0 }
+.costs summary { color:var(--soft);font-size:13px;cursor:pointer;padding:12px 0 }
+.costs summary:hover,.costs details[open] summary { color:var(--accent) }
+.turn-costs ol { padding:0;margin:0;list-style:none }
+.turn-costs li { display:flex;align-items:baseline;gap:10px;font-size:12px;padding:8px 0 }
+.turn-costs li span { color:var(--muted) }
+.turn-costs strong { font-weight:530 }
+.turn-costs bdi { color:var(--soft);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.turn-costs .buttons { margin-top:6px }
+.rate-editor p:first-child { margin-top:0 }
+.rate-fields { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0 }
+.rate-fields label { display:grid;gap:6px;color:var(--soft);font-size:12px }
+.rate-fields input { width:100%;min-width:0;background:var(--field);padding:10px;border-radius:9px;border:1px solid var(--outline) }
+.rate-editor .buttons { margin:12px 0;flex-wrap:wrap;gap:5px;font-size:12px }
+.rate-editor .buttons button { padding-inline:10px }
+.rate-editor small:not(:empty) { display:block;color:var(--soft);margin-bottom:10px }
+@media (prefers-reduced-motion:no-preference) {
+  .cost-models button,.app .context .spending { transition:background-color .16s,color .16s }
+  .rate-editor[open] form { animation:rate-entry .16s ease-out }
+  @keyframes rate-entry { from { opacity:0;translate:0 -3px } }
+}
+.costs .cache-savings { color:var(--accent) }

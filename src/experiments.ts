@@ -1,11 +1,13 @@
 import {t} from './i18n.ts'
 import {resolveModel,withModel} from '../shared/models.ts'
-import {estimate,reply} from './chat.ts'
+import {estimate,newAnswer,reply,validUsage,type Generation} from './chat.ts'
+import {conversationCost,incomplete,type Overrides} from './pricing.ts'
 import type {Attachment,ChatRequest} from '../shared/types.ts'
 import {vision} from '../server/compatible.ts'
 
 export type Sample={text:string,files?:Attachment[],audioWav?:string,expected?:string,span?:string}
-export type Trial={alias?:string,vote?:boolean,batch?:number,title:string,model:string,span?:string,response:string,expected?:string,match?:boolean,
+export type Trial=Pick<Generation,'model'|'usage'|'finishedAt'|'partialUsage'> & {
+  alias?:string,vote?:boolean,batch?:number,title:string,span?:string,response:string,expected?:string,match?:boolean,
   elapsed:number,first?:number,input?:number,output?:number,warning?:string}
 export const exercises={
   Texto:['Memória longa','Conta encadeada','Ordenação','Regras concorrentes','JSON exato','Palavra inversa','Rastreamento','Leitura crítica','Personalizado'],
@@ -162,16 +164,40 @@ async function measure(request:ChatRequest,title:string,sample:Sample,signal:Abo
       trial.first??=performance.now()-start
       trial.response+=event.delta
       progress(trial.response)
-    }else if(event.type==='usage'){trial.input=event.input;trial.output=event.output}
+    }else if(event.type==='usage' && validUsage(event)){
+      trial.usage=event
+      trial.input=event.input
+      trial.output=event.output
+    }
     else if(event.type==='warning')trial.warning=event.message
     else if(event.type==='error')throw Error(event.message)
-    else if(event.type==='done'){done=true;break}
+    else if(event.type==='done'){trial.partialUsage=event.partialUsage;done=true;break}
   }
   signal.throwIfAborted()
   if(!done || !trial.response.trim())throw Error(t('Teste interrompido ou sem resposta.','Test interrupted or no response received.','Prueba interrumpida o sin respuesta.'))
   trial.elapsed=performance.now()-start
+  trial.finishedAt=Date.now()
   if(sample.expected?.trim())trial.match=sample.expected.trim()===trial.response.trim()
   return trial
+}
+
+export function trialCosts(rows:readonly Trial[],custom:Overrides){
+  return conversationCost(rows.map(({model,usage,partialUsage,finishedAt})=>({
+    prompt:{role:'user',text:''},answer:{...newAnswer(model),usage,partialUsage,finishedAt}
+  })),custom)
+}
+
+export function trialReport(rows:readonly Trial[],custom:Overrides,revealed:boolean){
+  return rows.map(row=>{
+    if(row.alias && !revealed){
+      // Keep the blind export independent of provider-specific metadata.
+      const {alias,batch,vote,title,span,response,expected,match,elapsed,first,input,output}=row
+      return {alias,model:alias,batch,vote,title,span,response,expected,match,elapsed,first,input,output}
+    }
+    const {total}=trialCosts([row],custom)
+    return {...row,costUsd:total.priced?total.total:null,estimatedCost:total.priced>total.reportedCount,
+      partialCost:incomplete(total),unknownCache:total.unknownCache}
+  })
 }
 
 export function resultsByModel(rows:readonly Trial[]) {

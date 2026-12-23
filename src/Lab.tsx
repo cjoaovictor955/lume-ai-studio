@@ -5,12 +5,13 @@ import {Dialog,Switch} from './common.tsx'
 import {estimate,modelTitle,type Keys} from './chat.ts'
 import {resolveModel,models} from '../shared/models.ts'
 import {profiles} from './connections.ts'
-import {exerciseLabel,challenge,exercises,compareSample,resultsByModel,supportsVision,type Mode,type Trial} from './experiments.ts'
+import {exerciseLabel,challenge,exercises,compareSample,resultsByModel,supportsVision,trialCosts,trialReport,type Mode,type Trial} from './experiments.ts'
+import {costLabel,incomplete,overrides} from './pricing.ts'
 import {LabMedia,type Capture} from './LabMedia.tsx'
 import './lab.css'
 
 const tabs={Texto:Text,Imagem:Image,Áudio:AudioLines,Vídeo:Video}
-function report(rows:Trial[]){
+function report(rows:ReturnType<typeof trialReport>){
   const link=document.createElement('a')
   link.href=URL.createObjectURL(new Blob([JSON.stringify(rows,null,2)],{type:'text/plain;charset=utf-8'}))
   link.download='lume-testes.txt'
@@ -19,13 +20,14 @@ function report(rows:Trial[]){
   setTimeout(()=>URL.revokeObjectURL(link.href),2000)
 }
 
-export default function Lab({initial,access,close}:{initial:string,access:Keys,close:()=>void}){
+export default function Lab({initial,access,close,suffix}:{initial:string,access:Keys,close:()=>void,suffix:string}){
   const [mode,change]=useState<Mode>('Texto'),[title,pick]=useState(exercises.Texto[0])
   const [level,scale]=useState(1),[seed,roll]=useState(0)
   const [probe,edit]=useState(()=>challenge(title,level))
   const [id,select]=useState(initial),[other,compare]=useState('')
   const [running,state]=useState(''),[count,repeat]=useState(1),[live,follow]=useState(false)
   const [error,fail]=useState(''),[partial,stream]=useState('')
+  const [blindFailure,hideFailure]=useState(false)
   const [results,save]=useState<Trial[]>([])
   const capture=useRef<Capture|null>(null),stop=useRef<AbortController|null>(null)
   const [blind,hide]=useState(false),[revealed,reveal]=useState(false)
@@ -51,7 +53,13 @@ export default function Lab({initial,access,close}:{initial:string,access:Keys,c
   const tests=[...stats.values()].reduce((sum,group)=>({
     hits:sum.hits+group.hits,graded:sum.graded+group.graded,elapsed:sum.elapsed+group.elapsed
   }),{hits:0,graded:0,elapsed:0})
-  const hiddenModels=results.some(r=>r.alias) && !revealed
+  const hiddenModels=(results.some(r=>r.alias) || !!error && blindFailure) && !revealed
+  const custom=useMemo(()=>{
+    try{return overrides(localStorage.getItem('lume.rates.1'+suffix))}
+    catch{return {}}
+  },[suffix])
+  const costs=useMemo(()=>trialCosts(results,custom),[results,custom])
+  const download=()=>report(trialReport(results,custom,revealed))
   const seconds=(ms:number)=>(ms/1000).toLocaleString(locale(),{minimumFractionDigits:2,maximumFractionDigits:2})+' s'
   useEffect(()=>()=>stop.current?.abort(),[])
   function choose(next:Mode,name:string,difficulty=level){
@@ -70,6 +78,8 @@ export default function Lab({initial,access,close}:{initial:string,access:Keys,c
     fail('')
     ask(false)
     const pair=other && blind
+    let sending=false
+    hideFailure(false)
     const order=pair && Math.random()<.5?[other,id]:targets
     if(pair)reveal(false)
     state(t('Preparando amostra…','Preparing sample…','Preparando muestra…'))
@@ -82,16 +92,19 @@ export default function Lab({initial,access,close}:{initial:string,access:Keys,c
         const batch=++sequence.current
         const aliasFor=(key:string)=>pair?(key===order[0]?'A':'B'):undefined
         const started=(key:string)=>{
+          sending=true
           const alias=aliasFor(key)
           state((index+1)+'/'+count+' · '+(alias?t('Resposta ','Response ','Respuesta ')+alias:modelTitle(key)))
         }
         const task={...sample,text,expected:probe.expected?.trim()||sample.expected}
         for await(const result of compareSample(order,title,task,signal,started,stream)){
+          sending=false
           save(old=>[{...result,batch,alias:aliasFor(result.model)},...old])
           stream('')
         }
       }
     } catch(e){
+      hideFailure(!!pair && sending && !signal.aborted)
       fail(signal.aborted?t('Teste interrompido. As respostas concluídas foram mantidas.','Test interrupted. Completed responses were kept.','Prueba interrumpida. Se conservaron las respuestas completas.'):e instanceof Error?e.message:t('Não foi possível concluir.','Could not finish.','No se pudo completar.'))
     } finally {
       stop.current=null
@@ -150,24 +163,31 @@ export default function Lab({initial,access,close}:{initial:string,access:Keys,c
               <Play size={15}/>{t('Executar teste','Run test','Ejecutar prueba')}</button>}
           <small aria-live="polite">{running||((count*targets.length)+' '+(count*targets.length===1?t('envio','request','envío'):t('envios','requests','envíos')))}</small>
         </div>
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert">{hiddenModels && blindFailure?
+          t('Um envio falhou. Revele os modelos para ver o erro.','A request failed. Reveal models to see the error.','Un envío falló. Revela los modelos para ver el error.'):error}</p>}
         {partial && <pre>{partial}</pre>}
         {!!results.length && <div className="lab-stats">
           <strong>{results.length} {results.length===1?t('resultado','result','resultado'):t('resultados','results','resultados')}</strong>
           <small>{tests.graded?tests.hits+'/'+tests.graded+t(' acertos · ',' correct · ',' aciertos · '):''}{seconds(tests.elapsed/results.length)} {t('em média','on average','de media')}</small>
-          <button onClick={()=>report(results)}>{t('Exportar','Export','Exportar')}</button>
+          {!hiddenModels && <span className="lab-cost">USD {costLabel(costs.total)}</span>}
+          <button onClick={download}>{hiddenModels?t('Exportar às cegas','Blind export','Exportar a ciegas'):t('Exportar','Export','Exportar')}</button>
         </div>}
+        {!hiddenModels && incomplete(costs.total) && <small>{costs.total.priced?
+          t('* Parcial. Há custos sem dados.','* Partial. Some costs are unavailable.','* Parcial. Faltan datos de coste.'):
+          t('Sem tarifa ou consumo informado.','Rate or usage unavailable.','Sin tarifa o consumo informado.')}</small>}
+        {!hiddenModels && costs.total.unknownCache && <small>{t('Cache desconhecido calculado como entrada comum.','Unknown cache priced as regular input.','Caché desconocida calculada como entrada normal.')}</small>}
         {hiddenModels && <button disabled={locked} onClick={()=>reveal(true)}>{t('Revelar modelos','Reveal models','Revelar modelos')}</button>}
         {!hiddenModels && stats.size>1 && <details className="lab-comparison">
           <summary>{t('Por modelo','By model','Por modelo')}</summary>
-          <table>
-            <thead><tr><th scope="col">{t('Modelo','Model','Modelo')}</th><th scope="col">{t('Acertos','Correct','Aciertos')}</th><th scope="col">{t('Tempo médio','Avg. time','Tiempo medio')}</th></tr></thead>
+          <div className="lab-cost-table" tabIndex={0}><table>
+            <thead><tr><th scope="col">{t('Modelo','Model','Modelo')}</th><th scope="col">{t('Acertos','Correct','Aciertos')}</th><th scope="col">{t('Tempo médio','Avg. time','Tiempo medio')}</th><th scope="col">USD</th></tr></thead>
             <tbody>{[...stats].map(([key,g])=><tr key={key}>
               <th scope="row">{modelTitle(key)} ({g.count})</th>
               <td>{g.graded?g.hits+'/'+g.graded:'—'}</td>
               <td>{seconds(g.elapsed/g.count)}</td>
+              <td>{costLabel(costs.models.get(key)!)}</td>
             </tr>)}</tbody>
-          </table>
+          </table></div>
         </details>}
         <div className="lab-trials">
           {!results.length && !running && <div className="lab-empty"><FlaskConical size={24}/><strong>{t('Resultados da sessão','Session results','Resultados de la sesión')}</strong><small>{t('Compare respostas, tempo e tokens.','Compare responses, time and tokens.','Compara respuestas, tiempo y tokens.')}</small></div>}
@@ -179,13 +199,13 @@ export default function Lab({initial,access,close}:{initial:string,access:Keys,c
             {r.expected && <small>{t('Esperado ·','Expected ·','Esperado ·')} {r.expected}</small>}
             {r.alias && <button className="lab-vote" aria-pressed={!!r.vote} onClick={()=>save(old=>old.map(item=>item.batch===r.batch?{...item,vote:item===r && !r.vote}:item))}>
               {r.vote?t('Minha escolha','My choice','Mi elección'):t('Prefiro esta resposta','I prefer this response','Prefiero esta respuesta')}</button>}
-            {r.warning && <p role="alert">{r.warning}</p>}
+            {r.warning && (!r.alias || revealed) && <p role="alert">{r.warning}</p>}
           </details>)}
         </div>
       </div>
     </div>
     {confirm && <div className="lab-leave"><span>{t('Os resultados desta sessão serão descartados.','Results from this session will be discarded.','Se descartarán los resultados de esta sesión.')}</span>
-      <button onClick={()=>ask(false)}>{t('Ficar','Stay','Quedarme')}</button><button onClick={()=>{report(results);close()}}>{t('Exportar e sair','Export and exit','Exportar y salir')}</button>
+      <button onClick={()=>ask(false)}>{t('Ficar','Stay','Quedarme')}</button><button onClick={()=>{download();close()}}>{hiddenModels?t('Exportar às cegas e sair','Blind export and exit','Exportar a ciegas y salir'):t('Exportar e sair','Export and exit','Exportar y salir')}</button>
       <button className="discard" onClick={close}>{t('Sair','Exit','Salir')}</button></div>}
   </Dialog>
 }

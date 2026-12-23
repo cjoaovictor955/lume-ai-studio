@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeftRight, ArrowUpLeft, ChevronLeft, ChevronRight, Sparkles, X } from 'lucide-react'
 import { getModel } from '../shared/models.ts'
 import type { Message } from '../shared/types.ts'
-import { applyEvent, newAnswer, pageSize, reply, title, visibleTurns, type Conversation } from './chat.ts'
+import { applyEvent, generation, type Generation, newAnswer, pageSize, reply, title, visibleTurns, type Conversation } from './chat.ts'
 import { Dialog, Files, IconButton } from './common.tsx'
 import { prepare } from './context.ts'
 import { rewritePrompt, spliceText, type Location } from './versions.ts'
@@ -11,7 +11,7 @@ import { rewritePrompt, spliceText, type Location } from './versions.ts'
 export function Revision({ chat, target, close, submit, apply, connected }: {
   chat: Conversation, target: Location, close: () => void, connected: boolean
   submit: (prompt: Message, fresh: boolean) => void
-  apply: (text: string, partial: boolean) => void
+  apply: (text: string, partial: boolean, revisions:Generation[]) => void
 }) {
   const turn = chat.turns[target.index]
   const user = target.side === 'prompt'
@@ -21,6 +21,7 @@ export function Revision({ chat, target, close, submit, apply, connected }: {
   const [instruction, setInstruction] = useState('')
   const [range, setRange] = useState<[number,number]>([0,0])
   const [proposal, propose] = useState('')
+  const revisions=useRef<Generation[]>([])
   const [partial, setPartial] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -44,6 +45,7 @@ export function Revision({ chat, target, close, submit, apply, connected }: {
       for await (const event of reply({ ...settings, system: plan.system, messages: [...plan.messages,plan.prompt] }, abort.signal)) {
         answer = applyEvent(answer,event,Date.now()-time)
       }
+      revisions.current.push({...generation(answer),finishedAt:Date.now()})
       if (!answer.text.trim() || answer.warnings.length) throw new Error(t("O modelo não concluiu o trecho. Tente uma seleção menor.", "The model did not finish the passage. Try a shorter selection.", "El modelo no terminó el fragmento. Prueba con una selección más corta."))
       propose(answer.text)
     } catch (e) {
@@ -86,7 +88,7 @@ export function Revision({ chat, target, close, submit, apply, connected }: {
         <button disabled={busy || !text.trim()} data-hint={t("Começar sem histórico com o texto editado", "Start without history using the edited text", "Empezar sin historial con el texto editado")}
           onClick={() => submit({ role: 'user', text },true)}>{t("Enviar como pergunta", "Send as a question", "Enviar como pregunta")}</button>}
       <button className="primary" disabled={busy || (!text.trim() && !original.files?.length) || (!user && text === original.text)}
-        onClick={() => user ? submit({ ...turn.prompt, text },fresh) : apply(text,partial)}>
+        onClick={() => user ? submit({ ...turn.prompt, text },fresh) : apply(text,partial,revisions.current)}>
         {user ? t("Enviar em nova versão", "Send in a new version", "Enviar en una versión nueva") : t("Salvar nova versão", "Save new version", "Guardar nueva versión")}</button>
     </div>}
   </Dialog>

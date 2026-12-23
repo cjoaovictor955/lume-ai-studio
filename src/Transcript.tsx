@@ -3,12 +3,13 @@ import { locale, t } from './i18n.ts'
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import { Ellipsis, Brain, Check, ChevronRight, Code2, Copy, Download, TextQuote, GitBranch, Globe, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
+import { Ellipsis, Brain, Check, ChevronRight, Code2, Copy, Download, TextQuote, GitBranch, Globe, Image, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
 import type { Attachment } from '../shared/types.ts'
-import { Files, data } from './common.tsx'
+import { Files, data, IconButton } from './common.tsx'
 import { modelTitle, type Answer, type Source, type Turn } from './chat.ts'
 import { duration } from './timing.ts'
-import { IconButton } from './common.tsx'
+import { markdownInterval, researchLinks } from './streamActivity.ts'
+import './activity.css'
 
 function CodeBlock({ children }: { children?: ReactNode }) {
   const ref = useRef<HTMLPreElement>(null)
@@ -34,16 +35,37 @@ const stages = {
   image: () => t("Criando imagem", "Creating image", "Creando imagen"),
   answer: () => t("Respondendo", "Responding", "Respondiendo")
 }
-function Sources({ list }: { list: Source[] }) {
-  if (!list.length) return null
-  return <div className="sources">{list.map(s => {
-    if (!URL.canParse(s.url)) return null
-    const link = new URL(s.url)
-    if (link.protocol !== 'http:' && link.protocol !== 'https:') return null
-    return <a key={s.url} target="_blank" rel="noreferrer" data-hint={s.title} href={link.href}>
-      <Globe size={13}/>{link.hostname.replace(/^www\./, '')}</a>
-  })}</div>
-}
+const Research=memo(function Research({queries,sources,searching}:{
+  queries:string[],sources:Source[],searching:boolean,language:string
+}) {
+  const links=researchLinks(sources)
+  const searches=queries.flatMap(q=>typeof q==='string' && q.trim()?[q.trim()]:[])
+  if (!searches.length && !links.length) return null
+  const counts=[
+    searches.length && searches.length+' '+(searches.length===1?t('consulta','query','consulta'):t('consultas','queries','consultas')),
+    links.length && links.length+' '+(links.length===1?t('fonte','source','fuente'):t('fontes','sources','fuentes'))
+  ].filter(Boolean).join(' · ')
+  return <details className="activity research web-research">
+    <summary data-hint={t('Pesquisas e fontes','Searches and sources','Búsquedas y fuentes')}>
+      <Globe size={15} aria-hidden/>
+      <span>{counts}</span>
+      {searching && !!searches.length && <bdi className="current-query">{searches.at(-1)}</bdi>}
+      <ChevronRight size={14} aria-hidden/>
+    </summary>
+    <div className="search-history" tabIndex={0} role="region" aria-label={t('Pesquisas e fontes','Searches and sources','Búsquedas y fuentes')}>
+      {!!searches.length && <ol>{searches.map((q,i)=><li key={i}><bdi>{q}</bdi></li>)}</ol>}
+      {!!links.length && <ul>{links.map(link=><li key={link.url}>
+        <a target="_blank" rel="noreferrer" href={link.url}>
+          <span>
+            {link.title && <bdi>{link.title}</bdi>}
+            <small dir="ltr">{link.title?link.host:link.url}</small>
+          </span>
+          {link.cited && <span className="source-mark"><Check size={13} aria-hidden/>{t('Citada','Cited','Citada')}</span>}
+        </a>
+      </li>)}</ul>}
+    </div>
+  </details>
+})
 
 const stamp = (ms: number) => new Date(ms).toLocaleString(locale(), {dateStyle:'short',timeStyle:'short'})
 const rate = (n: number) => n.toLocaleString(locale(),{maximumFractionDigits:1})
@@ -89,7 +111,7 @@ function Reasoning({ a, live }: { a:Answer, live:boolean }) {
         {a.summary ? t("Texto fornecido pelo modelo", "Text provided by the model", "Texto proporcionado por el modelo") : t("O provedor não enviou um resumo.", "The provider did not send a summary.", "El proveedor no envió un resumen.")}
         {a.summary && <CopyText label={t("Copiar raciocínio", "Copy reasoning", "Copiar razonamiento")} value={a.summary}/>}
       </div>
-      {a.summary && <div className="reasoning-text" ref={body} onScroll={e => {
+      {a.summary && <div className="reasoning-text" tabIndex={0} ref={body} onScroll={e => {
         const box = e.currentTarget
         follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 24
       }}>{a.summary}</div>}
@@ -97,26 +119,27 @@ function Reasoning({ a, live }: { a:Answer, live:boolean }) {
   </div>
 }
 
+function Signal({stage}:{stage:Answer['stage']}) {
+  if(stage==='web')return <span className="stage-icon scan" aria-hidden><Globe size={17}/></span>
+  if(stage==='code')return <span className="stage-icon compile" aria-hidden><Code2 size={17}/></span>
+  if(stage==='image')return <span className="stage-icon paint" aria-hidden><Image size={17}/></span>
+  return <span className="signal" aria-hidden><i/><i/><i/></span>
+}
+
 function Activity({ a, start }: { a: Answer, start?: number }) {
   const live = start !== undefined
   return <>
     {live && <div className="progress" data-stage={a.stage ?? 'waiting'}>
-      <span className="signal" aria-hidden="true"><i/><i/><i/></span>
+      <Signal stage={a.stage}/>
       <span role="status"><span key={a.stage} className="stage-label">{a.stage ? stages[a.stage]() : t("Aguardando", "Waiting", "Esperando")}</span></span>
       <LiveClock start={start}/>
     </div>}
+    <Research queries={a.queries} sources={a.sources} searching={live && a.stage==='web'} language={locale()}/>
     {!!a.activities?.length && <details className="activity vcs-report">
       <summary>{t("Oficina · ", "Workshop · ", "Taller · ")}{a.activities.length} <ChevronRight size={14}/></summary>
       {a.activities.map((text,i)=><small key={i}>{text}</small>)}
     </details>}
     <Reasoning a={a} live={live}/>
-    {(a.queries.length > 0 || a.sources.length > 0) && <details className="activity research">
-      <summary><Globe size={14}/>{t("Pesquisas e fontes", "Searches and sources", "Búsquedas y fuentes")} <ChevronRight size={14}/></summary>
-      <div>
-        {!!a.queries.length && <ol>{a.queries.map((q, i) => <li key={i}>{q}</li>)}</ol>}
-        <Sources list={a.sources}/>
-      </div>
-    </details>}
     {!!a.scripts.length && <details className="activity research">
       <summary><Code2 size={15}/>{t("Código executado", "Executed code", "Código ejecutado")} <ChevronRight size={14}/></summary>
       <div>{a.scripts.map((s, i) => <div key={i}><CodeBlock>{s.code}</CodeBlock>{s.output && <pre>{s.output}</pre>}</div>)}</div>
@@ -177,11 +200,12 @@ function LiveMarkdown({text,language,live}:{text:string,language:string,live:boo
   useEffect(()=>{
     if(!live && shown) { show(''); return }
     if(!pending)return
-    const delay=Math.min(450,60+Math.floor(shown.length/100))
+    if(!shown) { show(latest.current); return }
+    const delay=markdownInterval(shown.length)
     const timer=window.setTimeout(()=>show(latest.current),delay)
     return ()=>window.clearTimeout(timer)
   },[pending,shown,live])
-  return <Formatted locale={language} text={live ? shown : text}/>
+  return <Formatted locale={language} text={live && shown ? shown : text}/>
 }
 export default memo(function Exchange({ turn, start, act, pin, jump, reuse, preview, quote }: {
   locale?: string
@@ -230,7 +254,6 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
           <a download={f.name} href={data(f)}><Download size={16}/> {t("Baixar imagem", "Download image", "Descargar imagen")}</a>
           {reuse && <button className="reuse" data-hint={t("Usar como referência em uma edição", "Use as a reference for editing", "Usar como referencia para editar")} onClick={()=>reuse(f)}><Pencil size={14}/> {t("Editar imagem", "Edit image", "Editar imagen")}</button>}
         </div>)}
-        <Sources list={a.sources.filter(s => s.cited)}/>
       </div>
       {a.warnings.map((s, i) => <p className="warning" key={i}>{s}</p>)}
       {start === undefined && <div className="answer-foot">

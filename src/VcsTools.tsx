@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Play, Plus, Square } from 'lucide-react'
 import type { Settings } from '../shared/types.ts'
-import { modelTitle, number, type Keys } from './chat.ts'
+import { modelTitle, newAnswer, number, type Answer, type Keys } from './chat.ts'
 import { profiles } from './connections.ts'
 import { useTemplate } from './drafts.ts'
 import { t } from './i18n.ts'
 import { duration } from './timing.ts'
-import { appendGuide, guideLabels, previewPlan, testInstructions, type GuideFields, type PreviewResult } from './vcsPreview.ts'
+import { appendGuide, firstDifference, guideLabels, previewPlan, previewStats, testInstructions, type GuideFields, type PreviewResult } from './vcsPreview.ts'
 import './vcsTools.css'
 
 export function Guide({system, apply}: {system: string, apply: (text: string) => void}) {
@@ -32,7 +32,9 @@ export function Guide({system, apply}: {system: string, apply: (text: string) =>
         </label>)}
     </div>
     {next !== system && <>
-      <small>{t('Instruções após inserir', 'Instructions after insertion', 'Instrucciones tras insertar')}</small>
+      <small>{t('Prévia do guia · Clique em “Adicionar às instruções” antes de salvar.',
+        'Guide preview · Click “Append to instructions” before saving.',
+        'Vista previa · Pulsa «Añadir a las instrucciones» antes de guardar.')}</small>
       <pre className="vcs-readout" tabIndex={0}>{next}</pre>
       <button type="button" className="vcs-insert" onClick={() => {apply(next); set({})}}>
         <Plus size={16} aria-hidden/>{t('Adicionar às instruções', 'Append to instructions', 'Añadir a las instrucciones')}
@@ -41,19 +43,46 @@ export function Guide({system, apply}: {system: string, apply: (text: string) =>
   </details>
 }
 
-type Run = PreviewResult & { title: string, prompt: string, system: string, expected: string }
+type Run = PreviewResult & {
+  title: string, prompt: string, system: string, expected: string, stats: ReturnType<typeof previewStats>
+}
+
+function Reasoning({answer}: {answer: Answer}) {
+  if (!answer.summary) return null
+  return <details>
+    <summary>{t('Resumo do raciocínio', 'Reasoning summary', 'Resumen del razonamiento')}
+      {answer.reasoningMs > 0 && !answer.stage && ' · ≈ ' + duration(answer.reasoningMs)}</summary>
+    <div className="vcs-readout" tabIndex={0}>{answer.summary}</div>
+  </details>
+}
 
 function Result({run}: {run: Run}) {
-  const { usage, text, warning, expected } = run
+  const { text, warning, expected, stats } = run
+  const { tokens } = stats
+  const difference = useMemo(() => expected && firstDifference(text, expected), [text, expected])
   return <div className="vcs-output">
-    <small>{run.title}{run.servedModel && ' → ' + run.servedModel} · {duration(run.elapsed)}
-      {usage && ' · ' + number(usage.input) + t(' de entrada · ', ' input · ', ' de entrada · ') +
-        number(usage.output) + t(' de saída', ' output', ' de salida')}</small>
+    <small>{run.title}{run.servedModel && run.servedModel !== run.model && ' → ' + run.servedModel} · {duration(run.elapsed)}</small>
+    <small className="vcs-usage">
+      <span>{t('Entrada', 'Input', 'Entrada')} {tokens.input}</span>
+      {tokens.cached !== '—' && <span>{t('Cache', 'Cache', 'Caché')} {tokens.cached}</span>}
+      <span>{t('Saída', 'Output', 'Salida')} {tokens.output}</span>
+      {tokens.reasoning !== '—' && <span>{t('Raciocínio', 'Reasoning', 'Razonamiento')} {tokens.reasoning}</span>}
+      <b>USD {stats.cost}</b>
+    </small>
+    {stats.partial && <small>{t('* Dados parciais', '* Partial data', '* Datos parciales')}</small>}
+    {stats.unknownCache && <small>{t('Cache não informado. Estimativa sem desconto.', 'Cache unknown. Estimated without discount.', 'Caché sin informar. Estimación sin descuento.')}</small>}
+    {stats.ratesUnavailable && <small>{t('Tarifas locais indisponíveis.', 'Local rates unavailable.', 'Tarifas locales no disponibles.')}</small>}
+    <Reasoning answer={run}/>
     <div className="vcs-readout" tabIndex={0}>{text}</div>
     {warning && <small role="alert">{warning}</small>}
-    {expected.trim() && <strong>{text === expected
-      ? t('Igual ao gabarito', 'Matches the answer key', 'Coincide con la respuesta esperada')
-      : t('Diferente do gabarito', 'Differs from the answer key', 'Difiere de la respuesta esperada')}</strong>}
+    {expected && <details>
+      <summary>{difference
+        ? t('Primeira diferença', 'First difference', 'Primera diferencia') + ' · ' +
+          t('linha ', 'line ', 'línea ') + difference.line + t(', coluna ', ', column ', ', columna ') + difference.column
+        : t('Igual ao gabarito', 'Matches the answer key', 'Coincide con la respuesta esperada')}</summary>
+      <small>{t('Gabarito deste teste', 'Answer key for this run', 'Respuesta esperada en esta prueba')}</small>
+      <pre className="vcs-readout" tabIndex={0}>{expected}</pre>
+    </details>}
     <details>
       <summary>{t('Texto enviado', 'Sent text', 'Texto enviado')}</summary>
       {run.system && <pre className="vcs-readout" tabIndex={0}>{run.system}</pre>}
@@ -62,17 +91,17 @@ function Result({run}: {run: Run}) {
   </div>
 }
 
-export function Preview({settings, access, starters, active = true}: {
-  settings: Settings, access: Keys, starters: string[], active?: boolean
+export function Preview({settings, access, starters, suffix, active = true}: {
+  settings: Settings, access: Keys, starters: string[], suffix: string, active?: boolean
 }) {
   const [prompt, write] = useState('')
   const [expected, expect] = useState('')
   const [results, setResults] = useState<Run[]>([])
-  const [live, stream] = useState<string>()
+  const [live, stream] = useState<Answer>()
   const [error, fail] = useState('')
   const controller = useRef<AbortController | null>(null)
   const running = live !== undefined
-  const {request, input, error: blocked} = previewPlan(settings, access, prompt)
+  const {request, input, error: blocked} = useMemo(() => previewPlan(settings, access, prompt), [settings, access, prompt])
   const profile = settings.provider === 'studio' && profiles().find(p => p.id === settings.model)
   const title = profile ? [profile.name, profile.model, profile.base].join(' · ') : modelTitle(settings.model)
   const choices = [...new Set(starters.filter(s => typeof s === 'string' && s.trim()))]
@@ -89,20 +118,20 @@ export function Preview({settings, access, starters, active = true}: {
     if (!active || controller.current || !request) return
     const control = new AbortController()
     controller.current = control
-    stream('')
+    stream(newAnswer(request.model))
     fail('')
     let frame = 0
-    let latest = ''
+    let latest: Answer
     try {
-      const response = await testInstructions(settings, access, prompt, control.signal, text => {
-        latest = text
+      const response = await testInstructions(settings, access, prompt, control.signal, {update(answer) {
+        latest = answer
         if (!frame) frame = requestAnimationFrame(() => {
           frame = 0
           if (!control.signal.aborted) stream(latest)
         })
-      })
+      }})
       control.signal.throwIfAborted()
-      const result = {...response, title, prompt, system: settings.system, expected}
+      const result = {...response, title, prompt, system: settings.system, expected, stats: previewStats(response, suffix)}
       setResults(old => [result, ...old.slice(0, 1)])
     } catch (e) {
       if (controller.current === control) fail(control.signal.aborted
@@ -135,10 +164,11 @@ export function Preview({settings, access, starters, active = true}: {
       <textarea rows={3} value={prompt} readOnly={running} onChange={e => write(e.target.value)}/>
     </label>
     <details>
-      <summary>{t('Gabarito opcional', 'Optional answer key', 'Respuesta esperada opcional')}</summary>
-      <label className="field">{t('Comparação exata no dispositivo. O modelo não recebe este texto.',
-        'Exact comparison on this device. This text stays private.',
-        'Comparación exacta en este dispositivo. El modelo no recibe este texto.')}
+      <summary>{expected ? t('Gabarito ativo', 'Answer key enabled', 'Respuesta esperada activa')
+        : t('Gabarito opcional', 'Optional answer key', 'Respuesta esperada opcional')}</summary>
+      <label className="field">{t('A comparação local distingue espaços e maiúsculas. O modelo não recebe o gabarito.',
+        'Local comparison checks spaces and case. The answer key stays private.',
+        'La comparación local distingue espacios y mayúsculas. El modelo no recibe la respuesta esperada.')}
         <textarea rows={2} value={expected} readOnly={running} onChange={e => expect(e.target.value)}/>
       </label>
     </details>
@@ -152,9 +182,14 @@ export function Preview({settings, access, starters, active = true}: {
     </div>
     {blocked && <small>{blocked}</small>}
     {error && <small role="alert">{error}</small>}
-    {running && <div className="vcs-output">
-      <small role="status">{t('Testando…', 'Testing…', 'Probando…')}</small>
-      {live && <div className="vcs-readout" tabIndex={0}>{live}</div>}
+    {live && <div className="vcs-output">
+      <small className="vcs-stage" data-stage={live.stage} role="status">
+        {live.stage === 'reasoning' ? t('Raciocinando', 'Reasoning', 'Razonando')
+          : live.stage === 'answer' ? t('Respondendo', 'Responding', 'Respondiendo')
+          : t('Testando…', 'Testing…', 'Probando…')}
+      </small>
+      <Reasoning answer={live}/>
+      {live.text && <div className="vcs-readout" tabIndex={0}>{live.text}</div>}
     </div>}
     {!!results.length && <>
       <div className="row vcs-control">
@@ -162,8 +197,8 @@ export function Preview({settings, access, starters, active = true}: {
         <button type="button" disabled={running} onClick={() => setResults([])}>
           {t('Limpar resultados', 'Clear results', 'Borrar resultados')}</button>
       </div>
-      <Result run={results[0]}/>
-      {results[1] && <details>
+      <Result key={results[0].finishedAt} run={results[0]}/>
+      {results[1] && <details key={results[1].finishedAt}>
         <summary>{t('Comparar com a anterior', 'Compare with previous', 'Comparar con la anterior')}</summary>
         <Result run={results[1]}/>
       </details>}

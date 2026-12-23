@@ -1,7 +1,7 @@
 import {t} from './i18n.ts'
 import type {Attachment,Capability,ChatEvent,ChatRequest,Settings} from '../shared/types.ts'
-import {estimate,readFile,reply,validUsage} from './chat.ts'
-import {maxBytes,messageBytes,outputReserve} from './context.ts'
+import {estimate,readFile,reply,textSize,validUsage} from './chat.ts'
+import {maxBytes,messageBytes,messageTokens,outputReserve} from './context.ts'
 import {fold} from './versions.ts'
 import {getModel} from '../shared/models.ts'
 import {vision} from '../server/compatible.ts'
@@ -212,19 +212,23 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
   const rounds=bound(agent,'roundLimit')
   const enabled=limit && rounds?await actions(suffix,input,signal,agent):new Map<string,Action>()
   const results:Attachment[]=[]
+  const extra={role:'user' as const,text:'',files:results}
+  const originalTokens=estimate(input.system)+(input.system?4:0)+input.messages.reduce((n,m)=>n+messageTokens(m)+4,0)
+  const originalBytes=textSize(input.system).bytes+input.messages.reduce((n,m)=>n+messageBytes(m),0)
   const seen=new Set<string>()
   let used=0,prior=0,measured=0
+  let partial=false
   for(let round=0;round<=rounds;round++) {
     signal.throwIfAborted()
     const available=round<rounds && used<limit?[...enabled.values()].map(t=>t.spec):[]
     if(available.length && input.provider==='gemini' && input.code)
       throw Error(t('Desative Código no Gemini para usar as ações do VCS.','Disable Code in Gemini to use VCS actions.','Desactiva Código en Gemini para usar las acciones del VCS.'))
     const last=input.messages.at(-1)!
-    const base=estimate(input.system)+input.messages.reduce((n,m)=>n+estimate(m.text,m.files)+4,0)+estimate(JSON.stringify(available))
-    const room=getModel(input.model).context-outputReserve(input)-base
-    const bytes=maxBytes-input.system.length*2-input.messages.reduce((n,m)=>n+messageBytes(m),0)
+    const schema=available.length ? JSON.stringify(available) : ''
+    const room=getModel(input.model).context-outputReserve(input)-originalTokens-estimate(schema)
+    const bytes=maxBytes-originalBytes-textSize(schema).bytes
     // Roll over tool results only. The original prompt and history are immutable.
-    const excess=()=>estimate('',results)>room || messageBytes({role:'user',text:'',files:results})>bytes
+    const excess=()=>messageTokens(extra)>room || messageBytes(extra)>bytes
     let dropped=0
     while(results.length>1 && excess()){results.shift();dropped++}
     if((available.length || results.length) && excess())throw Error(t('Limite de contexto das ferramentas. Reduza os anexos.','Tool context limit reached. Reduce attachments.','Se alcanzó el límite de contexto de las herramientas. Reduce los adjuntos.'))
@@ -238,7 +242,7 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
         if(!enabled.has(event.name) || !available.length || typeof event.args!=='string' || event.args.length>65536 || calls.length>=8)
           throw Error(t('Chamada não autorizada ou extensa demais.','Unauthorized or oversized call.','Llamada no autorizada o demasiado extensa.'))
         calls.push(event)
-      } else if(event.type==='done') {finished=true;break}
+      } else if(event.type==='done') {finished=true;partial ||= !!event.partialUsage;break}
       else if(event.type==='error') throw Error(event.message)
       else {
         if(event.type==='warning')warning=true
@@ -251,9 +255,9 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
     }
     if(!finished || (warning && calls.length))throw Error(t('A transmissão da ferramenta foi interrompida.','Tool stream interrupted.','Se interrumpió la transmisión de la herramienta.'))
     if(reported)measured++
-    const incomplete=measured<round+1
+    const incomplete=partial || measured<round+1
     if(!calls.length){
-      yield measured && incomplete?{type:'done',partialUsage:true}:{type:'done'}
+      yield partial || (measured && incomplete)?{type:'done',partialUsage:true}:{type:'done'}
       return
     }
     const validated=calls.map(call=>{

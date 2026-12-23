@@ -38,7 +38,23 @@ export function contextWindow(tokens:number,limit:number) {
   return {remaining:Math.max(0,limit-tokens),percent}
 }
 
+export type Generation=Pick<Answer,'model'|'usage'|'priorUsage'|'partialUsage'|'finishedAt'> & {unpricedTools?:boolean}
+export function generation(answer:Answer):Generation {
+  const {model,usage,priorUsage,partialUsage,finishedAt}=answer
+  const hasSearchCount=validTokens(usage?.webCalls) &&
+    (!Array.isArray(priorUsage) || priorUsage.every(item=>validTokens(item?.webCalls)))
+  const unpricedTools=!!(answer.files?.length || answer.scripts?.length ||
+    ((answer.queries?.length || answer.sources?.length) && !hasSearchCount))
+  return {model:typeof model==='string'?model:'',usage,priorUsage,partialUsage,finishedAt,unpricedTools}
+}
+export function generations(turn:Turn):Generation[] {
+  return turn.edited && Array.isArray(turn.generations) && turn.generations.length &&
+    turn.generations.every(g=>typeof g?.model==='string') ? turn.generations : [generation(turn.answer)]
+}
+
 export interface Turn {
+  // Edited answers keep accounting separate from the replacement's metadata.
+  generations?: Generation[]
   quoteSize?: number
   prompt: Message
   answer: Answer
@@ -59,25 +75,27 @@ export function validUsage(item: Answer['usage']): item is NonNullable<Answer['u
 export function sessionUsage(turns:Turn[]) {
   let input=0,output=0,reasoning=0,partial=false,known=0,requests=0,lastInput:number|undefined
   let cached=0,reported=0,lastCached:number|undefined
-  for(const {answer} of turns){
+  for(const turn of turns){
     lastCached=undefined
     lastInput=undefined
-    let turnCache=0,complete=!answer.partialUsage
-    if(answer.partialUsage)partial=true
-    const prior = Array.isArray(answer.priorUsage) ? answer.priorUsage : []
-    for(const item of [...prior,answer.usage]){
-      if(!validUsage(item) || !Number.isSafeInteger(input+item.input) || !Number.isSafeInteger(output+item.output)){
-        complete=false
-        partial=true
-        continue
+    let turnCache=0,complete=true
+    for(const answer of generations(turn)){
+      if(answer.partialUsage){partial=true;complete=false}
+      const prior = Array.isArray(answer.priorUsage) ? answer.priorUsage : []
+      for(const item of [...prior,answer.usage]){
+        if(!validUsage(item) || !Number.isSafeInteger(input+item.input) || !Number.isSafeInteger(output+item.output)){
+          complete=false
+          partial=true
+          continue
+        }
+        if(!validTokens(item.cached,item.input))complete=false
+        else {turnCache+=item.cached;cached+=item.cached;reported++}
+        requests++
+        lastInput=(lastInput??0)+item.input
+        input+=item.input
+        output+=item.output
+        if(validTokens(item.reasoning,item.output)){reasoning+=item.reasoning;known++}
       }
-      if(!validTokens(item.cached,item.input))complete=false
-      else {turnCache+=item.cached;cached+=item.cached;reported++}
-      requests++
-      lastInput=(lastInput??0)+item.input
-      input+=item.input
-      output+=item.output
-      if(validTokens(item.reasoning,item.output)){reasoning+=item.reasoning;known++}
     }
     if(complete)lastCached=turnCache
   }
@@ -174,13 +192,47 @@ export function short(n: number) {
   return thousands >= 1000 ? number(Math.round(n / 10000) / 100) + 'M' : number(thousands) + 'k'
 }
 
-// Deliberately an estimate until a provider returns usage. Reasoning is not
-// included in future messages and previous tool calls are never replayed.
+// Approximate text in Latin-equivalent units. Keep the original 3.5 ratio
+// for Latin text, but allow ~1 token per CJK character and ~2 per emoji.
+// The byte budget is separate and also covers JSON escapes and UTF-8.
+export function textSize(text:string) {
+  let chars=text.length,bytes=text.length*2
+  for(let i=text.search(/[\u0000-\u0007\u000b\u000e-\u001f\u0300-\uffff]/);i>=0 && i<text.length;i++){
+    const code=text.charCodeAt(i)
+    if(code<32 && ![8,9,10,12,13].includes(code))bytes+=4
+    if(code<0x300)continue
+    if(code>=0xd800 && code<=0xdfff){
+      const low=text.charCodeAt(i+1)
+      if(code<0xdc00 && low>=0xdc00 && low<=0xdfff){i++;chars+=5}
+      else {bytes+=4;chars+=2.5}
+      continue
+    }
+    if(code>=0x800)bytes++
+    if(code>=0x2000 && code<=0x206f)continue
+    chars+=code<0x800 ? .75 : 2.5
+  }
+  return {chars,bytes}
+}
+
+// Reuse the scan of a long attachment across draft edits and context previews.
+const measuredFiles=new WeakMap<Attachment,{data:string,chars:number,bytes:number}>()
+export function textFileSize(file:Attachment) {
+  const saved=measuredFiles.get(file)
+  if(saved && saved.data===file.data)return saved
+  const value={data:file.data,...textSize(file.data)}
+  measuredFiles.set(file,value)
+  return value
+}
+
 export function estimate(text: string, files: Attachment[] = []) {
-  const chars = text.length + files.reduce((n, f) => n + (f.mime === 'text/plain' ? f.data.length : 0), 0)
-  return Math.ceil(chars / 3.5) + files.reduce((n, f) =>
-    n + (f.mime === 'application/pdf' ? Math.max(1000, Math.ceil(f.data.length / 140)) :
-      f.mime.startsWith('image/') ? 1024 : 0), 0)
+  let {chars}=textSize(text)
+  let binary=0
+  for(const file of files){
+    if(file.mime==='text/plain')chars+=textFileSize(file).chars
+    else if(file.mime==='application/pdf')binary+=Math.max(1000,Math.ceil(file.data.length/140))
+    else if(file.mime.startsWith('image/'))binary+=1024
+  }
+  return Math.ceil(chars/3.5)+binary
 }
 
 export function contextCount(chat: Conversation) {
@@ -193,14 +245,20 @@ export function textMeter() {
   let firstTextMs: number | undefined
   let lastMs = 0
   const bins: number[] = []
+  let chars=0
   return {
+    tokens:()=>Math.ceil(chars/3.5),
     add(delta: string, ms: number) {
       if (!delta) return
       firstTextMs ??= ms
       lastMs = ms
       const index = Math.min(3600,Math.max(0,Math.floor((ms-firstTextMs)/1000)))
       while (bins.length <= index) bins.push(0)
-      bins[index] += delta.length
+      // Each delta is measured once. A split surrogate pair has the same
+      // combined weight as a complete emoji in textSize.
+      const weight=textSize(delta).chars
+      bins[index]+=weight
+      chars+=weight
     },
     finish() {
       const finishedAt = Date.now()

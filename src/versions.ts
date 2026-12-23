@@ -1,5 +1,5 @@
 import type { Message } from '../shared/types.ts'
-import { conversation, newAnswer, title, type Conversation, type HistoryEntry, type ListedMessage, type Turn } from './chat.ts'
+import { conversation, generations, newAnswer, title, type Generation, type Conversation, type HistoryEntry, type ListedMessage, type Turn } from './chat.ts'
 
 export type Side = 'prompt' | 'answer'
 export type Location = { index: number, side: Side }
@@ -17,12 +17,12 @@ export function fork(chat: Conversation, at: number, kind: string, keep = at + 1
   }
 }
 
-export function editAnswer(chat: Conversation, at: number, text: string, partial: boolean) {
+export function editAnswer(chat: Conversation, at: number, text: string, partial: boolean, revisions:Generation[]=[]) {
   const version = fork(chat, at, partial ? 'Trecho regenerado' : 'Resposta editada')
   const previous = version.turns[at]
   // Old searches, logs and usage describe the original generation only.
   const answer = { ...newAnswer(previous.answer.model), text, finishedAt: Date.now(), files: previous.answer.files }
-  version.turns[at] = { ...previous, answer, edited: true }
+  version.turns[at] = { ...previous, answer, edited: true, generations:[...generations(previous),...revisions] }
   return version
 }
 

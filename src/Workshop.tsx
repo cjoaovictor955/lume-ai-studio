@@ -223,7 +223,7 @@ export default function Workshop(p:Props) {
         </section>
         {tested && <section data-step="4" hidden={section!==4}>
           <fieldset className="vcs-test" disabled={section!==4}>
-            <Preview settings={s} access={p.access} starters={agent.starters??[]} active={section===4}/>
+            <Preview suffix={p.suffix} settings={s} access={p.access} starters={agent.starters??[]} active={section===4}/>
           </fieldset>
         </section>}
         {error && <p role="alert">{error}</p>}

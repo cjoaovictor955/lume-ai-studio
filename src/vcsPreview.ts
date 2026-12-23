@@ -1,6 +1,7 @@
 import { resolveModel, sampling } from '../shared/models.ts'
 import type { ChatRequest, Settings } from '../shared/types.ts'
-import { estimate, reply, validUsage, type Answer, type Keys } from './chat.ts'
+import { applyEvent, estimate, newAnswer, reply, usageTable, type Answer, type Keys } from './chat.ts'
+import { conversationCost, costLabel, incomplete, overrides } from './pricing.ts'
 import { t } from './i18n.ts'
 import { outputReserve } from './context.ts'
 
@@ -53,38 +54,56 @@ export function previewPlan(s: Settings, access: Keys, text: string) {
   return { input, request }
 }
 
-export interface PreviewResult {
-  text: string
-  elapsed: number
-  servedModel?: string
-  usage?: Answer['usage']
+export interface PreviewResult extends Answer {
   warning?: string
 }
 
+// HTML textareas always expose LF line endings, even on Windows.
+export function firstDifference(text: string, expected: string) {
+  const actual = text.replace(/\r\n?/g,'\n')[Symbol.iterator]()
+  let line = 1, column = 1
+  for (const char of expected.replace(/\r\n?/g,'\n')) {
+    if (actual.next().value !== char) return {line, column}
+    if (char === '\n') { line++; column = 1 }
+    else column++
+  }
+  if (!actual.next().done) return {line, column}
+}
+
+export function previewStats(answer: Answer, suffix: string, read = (key: string) => localStorage.getItem(key)) {
+  let raw: string | null = null
+  let unavailable = false
+  try { raw = read('lume.rates.1' + suffix) }
+  catch { unavailable = true }
+  const turns = [{prompt: {role:'user' as const, text:''}, answer}]
+  const usage = usageTable(turns)
+  const {total} = conversationCost(turns, overrides(raw))
+  return {
+    tokens: usage.total, cost: costLabel(total), partial: usage.partial || (!!total.priced && incomplete(total)),
+    unknownCache: total.unknownCache, ratesUnavailable: unavailable && total.reportedCount < total.requests,
+  }
+}
+
 export async function testInstructions(settings: Settings, access: Keys, text: string, signal: AbortSignal,
-  progress: (text: string) => void, send = reply): Promise<PreviewResult> {
+  progress: ((text: string) => void) | {update: (answer: Answer) => void}, send = reply): Promise<PreviewResult> {
   signal.throwIfAborted()
   const { request, error } = previewPlan(settings, access, text)
   if (!request) throw Error(error ?? t('Escreva uma pergunta.', 'Enter a question.', 'Escribe una pregunta.'))
   const start = performance.now()
-  const result: PreviewResult = { text: '', elapsed: 0 }
+  let result = newAnswer(request.model)
   for await (const event of send(request, signal)) {
     signal.throwIfAborted()
-    switch (event.type) {
-      case 'text':
-        result.text += event.delta
-        progress(result.text)
-        break
-      case 'model': result.servedModel = event.id; break
-      case 'usage': if (validUsage(event)) result.usage = event; break
-      case 'warning': result.warning = event.message; break
-      case 'error': throw Error(event.message)
-      case 'invoke':
-      case 'image': throw Error(t('A prévia aceita apenas texto.', 'The preview accepts text only.', 'La vista previa solo admite texto.'))
-      case 'done':
-        if (!result.text.trim()) throw Error(t('O modelo não retornou texto.', 'The model returned no text.', 'El modelo no devolvió texto.'))
-        result.elapsed = performance.now() - start
-        return result
+    if (event.type === 'invoke' || event.type === 'image' || event.type === 'code')
+      throw Error(t('A prévia aceita apenas texto.', 'The preview accepts text only.', 'La vista previa solo admite texto.'))
+    result = applyEvent(result, event, performance.now() - start)
+    if (event.type === 'done') {
+      if (!result.text.trim()) throw Error(t('O modelo não retornou texto.', 'The model returned no text.', 'El modelo no devolvió texto.'))
+      return {...result, finishedAt: Date.now(), warning: result.warnings.join('\n') || undefined}
+    }
+    if (typeof progress === 'function') {
+      if (event.type === 'text') progress(result.text)
+    } else if (event.type === 'text' || event.type === 'summary' || event.type === 'status') {
+      progress.update(result)
     }
   }
   signal.throwIfAborted()

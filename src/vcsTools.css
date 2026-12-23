@@ -16,5 +16,14 @@
   max-height:30dvh;margin:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;
   line-height:1.55;padding:13px 15px;background:var(--field);border-radius:13px;resize:none
 }
-.workshop .vcs-output strong { color:var(--accent);font-size:13px }
+.workshop .vcs-usage { display:flex;flex-wrap:wrap;gap:4px 13px;font-variant-numeric:tabular-nums }
+.workshop .vcs-usage b { color:var(--accent);font-weight:550 }
+.workshop .vcs-stage { display:flex;align-items:center;gap:8px;color:var(--accent) }
+.workshop .vcs-stage::before { content:"";width:7px;height:7px;border-radius:50%;background:currentColor }
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes vcs-pulse { 50% { transform:scale(.65);opacity:.55 } }
+  .app[data-motion=true] .vcs-stage::before { animation:vcs-pulse 1.4s ease-in-out infinite }
+  .app[data-motion=true] .vcs-stage[data-stage=answer]::before { animation-duration:.85s }
+  .app[data-motion=true] .workshop .vcs-output { animation:fade-in .18s ease-out }
+}
 .workshop .vcs-preview :is(details,summary) { font-size:13px }

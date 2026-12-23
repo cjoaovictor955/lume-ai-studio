@@ -1,0 +1,134 @@
+import {resolveModel} from '../shared/models.ts'
+import {generations,validUsage,type Turn} from './chat.ts'
+import {locale} from './i18n.ts'
+
+// USD per million tokens, standard service, 2026-12-23. Sources in guides/recursos.md.
+// Keep providers separate, even if the API identifiers match.
+export type Rates={input:number,cached:number,output:number,web:number}
+type Listed=Rates & {long?:boolean,peak?:boolean}
+export type Overrides=Record<string,Rates>
+const price=(input:number,cached:number,output:number,web=0,long=false):Listed=>({input,cached,output,web,long})
+const standard=new Map<string,Listed>([
+  ['gpt-5.4-mini',price(.75,.075,4.5,.01)],
+  ['gpt-5.4-nano',price(.2,.02,1.25,.01)],
+  ['gpt-5.4',price(2.5,.25,15,.01,true)],
+  ['gpt-5.5',price(5,.5,30,.01,true)],
+  ['gpt-5.6-sol',price(5,.5,30,.01,true)],
+  ['gpt-5.6-terra',price(2,.2,12,.01,true)],
+  ['gpt-5.6-luna',price(.2,.02,1.2,.01,true)],
+  ['gpt-6.3-astra',price(8,.4,40,.01,true)],
+  ['gpt-6.2-sol',price(2,.1,10,.01,true)],
+  ['gpt-6.1-terra',price(1,.05,5,.01,true)],
+  ['gpt-6-luna',price(.1,.01,.5,.01,true)],
+  ['claude-sonnet-5-6',price(2,.1,10,.01)],
+  ['claude-opus-5-6',price(4,.2,20,.01)],
+  ['gemini-4-neon',price(3,.15,15)],
+  ['gemini-helium',price(1.5,.075,7.5)],
+  ['openai/gpt-oss-20b',price(.17,.085,.36)],
+  ['openai/gpt-oss-120b',price(.33,.165,.71)],
+  ['qwen/qwen3.8-27b',price(.8,.8,4)],
+  ['@deepseek:deepseek-flash',{...price(.15,.003,.6),peak:true}],
+  ['@deepseek:deepseek-v4-pro',{...price(.66,.022,1.98),peak:true}],
+  ['@openrouter:openrouter/free',price(0,0,0)]
+])
+
+export function listedRates(model:string) {
+  return standard.get(resolveModel(model)?.id??model)
+}
+export function validRates(value:unknown):value is Rates {
+  return !!value && typeof value==='object' && ['input','cached','output','web'].every(k=>{
+    const n=(value as Record<string,unknown>)[k]
+    return typeof n==='number' && Number.isFinite(n) && n>=0 && n<=1e6
+  })
+}
+export function overrides(raw:string|null):Overrides {
+  try {
+    const value=JSON.parse(raw??'{}')
+    if(!value || Array.isArray(value) || typeof value!=='object')return {}
+    return Object.fromEntries(Object.entries(value).filter(([id,v])=>resolveModel(id) && validRates(v))) as Overrides
+  } catch {return {}}
+}
+
+export function rateFor(id:string,input:number,custom:Overrides,time?:number) {
+  if(Object.hasOwn(custom,id) && validRates(custom[id])) return custom[id]
+  const rate=listedRates(id)
+  if(!rate)return
+  // Long-context prices apply to all tokens in the individual request.
+  const long=rate.long && input>272000
+  const date=new Date(time??0),hour=date.getUTCHours()
+  const peak=rate.peak && date.getUTCDay()>0 && date.getUTCDay()<6 &&
+    ((hour>=1 && hour<4) || (hour>=6 && hour<10))
+  const factor=peak || long ? 2 : 1
+  return {input:rate.input*factor,cached:rate.cached*factor,output:rate.output*(long?1.5:factor),web:rate.web}
+}
+
+function emptyCost(){
+  return {input:0,cached:0,output:0,web:0,reported:0,total:0,requests:0,priced:0,
+    saved:0,calls:0,missing:0,unknownCache:false,unpricedTools:false,byok:false,unknownRate:false,reportedCount:0}
+}
+export type Cost=ReturnType<typeof emptyCost>
+export function incomplete(row:Cost) {
+  return row.missing>0 || row.unknownRate || row.unpricedTools || row.byok
+}
+
+export function conversationCost(turns:Turn[],custom:Overrides={}) {
+  const models=new Map<string,Cost>()
+  const total=emptyCost(),last=emptyCost()
+  for(const [i,turn] of turns.entries()) for(const a of generations(turn)){
+    const model=models.get(a.model)??emptyCost()
+    models.set(a.model,model)
+    const groups=i===turns.length-1?[model,total,last]:[model,total]
+    for(const g of groups){
+      if(a.partialUsage) g.missing++
+      if(a.unpricedTools) g.unpricedTools=true
+    }
+    for(const item of [...Array.isArray(a.priorUsage)?a.priorUsage:[],a.usage]){
+      if(!validUsage(item)){
+        for(const g of groups)g.missing++
+        continue
+      }
+      const rates=rateFor(a.model,item.input,custom,a.finishedAt)
+      const calls=Number.isSafeInteger(item.webCalls) && item.webCalls!>=0 ? item.webCalls! : 0
+      const hit=item.cached
+      const valid=hit!==undefined && Number.isSafeInteger(hit) && hit>=0 && hit<=item.input
+      const cached=valid?hit:0
+      for(const g of groups) {
+        g.requests++
+        g.calls+=calls
+        // OpenRouter reports the charge for this entire request. Do not add
+        // token or search fees again. A zero charge is still a reported amount.
+        if(a.model?.startsWith('@openrouter:') && typeof item.costUsd==='number' &&
+            Number.isFinite(item.costUsd) && item.costUsd>=0 && item.costUsd<=Number.MAX_SAFE_INTEGER){
+          g.reported+=item.costUsd
+          g.reportedCount++
+          if(item.byok)g.byok=true
+        } else if(rates){
+          if(item.input>0 && !valid && rates.input!==rates.cached)g.unknownCache=true
+          g.input+=(item.input-cached)*rates.input/1e6
+          g.cached+=cached*rates.cached/1e6
+          g.saved+=cached*(rates.input-rates.cached)/1e6
+          // Reasoning tokens already belong to output.
+          g.output+=item.output*rates.output/1e6
+          g.web+=calls*rates.web
+        } else {
+          g.unknownRate=true
+          continue
+        }
+        g.priced++
+        g.total=g.input+g.cached+g.output+g.web+g.reported
+      }
+    }
+  }
+  return {total,last,models}
+}
+
+export function dollars(amount:number):string {
+  if(amount>0 && amount<.000001)return '< '+dollars(.000001)
+  return new Intl.NumberFormat(locale(),{style:'currency',currency:'USD',currencyDisplay:'narrowSymbol',
+    minimumFractionDigits:2,maximumFractionDigits:amount<.01?6:4}).format(amount)
+}
+export function costLabel(row:Cost) {
+  if(!row.priced)return '—'
+  const estimate=row.reportedCount<row.priced
+  return (estimate?'≈ ':'')+dollars(row.total)+(incomplete(row)?'*':'')
+}

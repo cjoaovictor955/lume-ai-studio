@@ -1,0 +1,60 @@
+/* Keep search controls outside selectable Markdown and make each result reachable by keyboard. */
+.activity.web-research summary { max-width:100%;min-height:38px }
+.web-research summary svg,.web-research summary span { flex-shrink:0 }
+.web-research .current-query {
+  color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+  min-width:0;max-width:min(35ch,36vw);font-weight:420
+}
+.web-research[open] .current-query { display:none }
+.web-research > .search-history {
+  max-width:680px;max-height:min(42dvh,355px);overflow:auto;overscroll-behavior:contain;
+  background:var(--rail);border:1px solid var(--border);border-radius:16px;
+  margin:2px 0 14px;padding:7px 9px;scrollbar-width:thin;line-height:1.55
+}
+.web-research ol { margin:4px 0;padding:0 8px 0 28px;font-size:13px }
+.web-research ol li { padding:3px 0 3px 3px }
+.web-research li::marker { color:var(--muted);font-size:12px }
+.web-research ul { list-style:none;padding:0;margin:0 }
+.web-research ol+ul { margin-top:9px;padding-top:6px;border-top:1px solid var(--border) }
+.web-research a {
+  display:flex;align-items:center;justify-content:space-between;gap:9px;
+  min-height:42px;padding:8px 10px;border-radius:11px;font-size:13px;color:var(--body);text-decoration:none
+}
+.web-research a:hover { background:var(--hover) }
+.web-research a > span:first-child { min-width:0 }
+.web-research small { display:block;color:var(--muted);font-size:12px }
+.web-research .source-mark { display:flex;align-items:center;gap:3px;font-size:11px;color:var(--accent);flex-shrink:0 }
+.web-research :is(summary,a,.search-history):focus-visible,.reasoning-text:focus-visible {
+  outline:2px solid var(--accent);outline-offset:-2px
+}
+.progress .stage-icon { display:inline-grid;place-items:center;position:relative;width:18px;height:18px }
+.progress .signal { justify-content:center;min-width:18px }
+@media (max-width:375px) {
+  .web-research a { flex-wrap:wrap;gap:4px }
+  .web-research summary span { flex-shrink:1 }
+}
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes orbit-light { 0%,100% { opacity:.45 } 46% { opacity:1 } }
+  @keyframes orbit-search { to { transform:rotate(360deg) } }
+  @keyframes compile-pulse { 0%,100% { opacity:.65;transform:scaleX(.84) } 50% { opacity:1;transform:scaleX(1) } }
+  @keyframes paint-in { 0%,100% { opacity:.6;transform:translateY(1px) } 50% { opacity:1;transform:translateY(-1px) } }
+  @keyframes stream-tail { 0%,100% { opacity:.25 } 50% { opacity:.95 } }
+  .app[data-motion=true] .progress[data-stage=reasoning] .signal i {
+    animation:orbit-light 1.65s ease-in-out var(--offset,0s) infinite
+  }
+  .app[data-motion=true] .progress[data-stage=answer] .signal i { height:10px;animation-duration:.85s }
+  .app[data-motion=true] .progress[data-stage=answer] .signal i:nth-child(2) { height:15px;animation-delay:-.59s }
+  .app[data-motion=true] .progress .scan::after {
+    content:'';position:absolute;left:7px;top:-2px;width:4px;height:4px;
+    border-radius:50%;background:var(--ink);box-shadow:0 0 0 1px var(--base);
+    transform-origin:2px 11px;animation:orbit-search 1.85s linear infinite
+  }
+  .app[data-motion=true] .progress .compile svg { animation:compile-pulse 1.3s ease-in-out infinite }
+  .app[data-motion=true] .progress .paint svg { animation:paint-in 1.65s ease-in-out infinite }
+  .app[data-motion=true] .answer:has(>.progress[data-stage=answer]) .markdown>p:last-child::after {
+    content:'';display:inline-block;vertical-align:middle;width:.35em;height:.35em;
+    border-radius:50%;background:var(--accent);margin-inline:.25em -.6em;animation:stream-tail 1.1s ease-in-out infinite
+  }
+  .app[data-motion=true] .answer:has(>.progress) .web-research { animation:fade-in .18s ease-out }
+  .app[data-motion=true] .web-research a { transition:background-color .15s }
+}
