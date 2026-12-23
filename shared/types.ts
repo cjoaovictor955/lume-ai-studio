@@ -71,7 +71,7 @@ export type ChatEvent =
   | { type: 'source', url: string, title: string, cited?: boolean }
   | { type: 'code', code: string, output?: string }
   | { type: 'image', file: Attachment }
-  | { type: 'usage', input: number, output: number, reasoning?: number }
+  | { type: 'usage', input: number, output: number, reasoning?: number, cached?: number }
   | { type: 'warning', message: string }
   | { type: 'error', message: string }
   | { type: 'done' }

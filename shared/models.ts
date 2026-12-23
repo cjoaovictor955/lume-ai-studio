@@ -158,6 +158,14 @@ export function resolveModel(id: unknown): Model | undefined {
   const match = /^@([a-z]+):(.+)$/.exec(id)
   if (match && Object.hasOwn(providers, match[1]) && isModelId(match[2])) return catalogModel(match[1] as Provider, match[2])
 }
+// A provider may omit an earlier selection. Preserve it without mixing providers.
+export function catalogWithFavorite(catalog:readonly Model[],favorite:Model,brand?:Provider){
+  const entries=catalog.filter(m=>!brand || m.provider===brand)
+  if(brand && favorite.provider!==brand)return entries
+  const selected=entries.find(m=>m.id===favorite.id) ?? favorite
+  return [selected,...entries.filter(m=>m.id!==favorite.id)]
+}
+
 export function getModel(id?: string) {
   return resolveModel(id) ?? models[0]
 }
