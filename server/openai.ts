@@ -102,9 +102,26 @@ export const openai: Adapter = async function* (request, key, signal) {
   const stream = streamJSON('https://api.openai.com/v1/responses', headers, requestBody(request), signal)
   const sources = new Map<string, Source>()
   const finished = new Set<string>()
-  const streamed = new Map<string, string>()
-  const channels = new Set<'text' | 'summary'>()
+  const streamed = { text: new Map<string, string>(), summary: new Map<string, string>() }
+  const itemIds = new Map<number, string>()
+  const aliases = new Map<string, string>()
+  let hasAnswer = false
   let imageCount = 0
+
+  // A delta can identify its item by position before a later event supplies the id.
+  function itemKey(id: unknown, index: unknown) {
+    let name = typeof id === 'string' ? id : ''
+    if (typeof index === 'number') {
+      const previous = itemIds.get(index)
+      const position = 'index:' + index
+      // Only bind an anonymous position. Distinct ids can never be merged.
+      if (name && previous === '' && !aliases.has(name)) aliases.set(name, position)
+      name ||= previous ?? ''
+      itemIds.set(index, name)
+      if (!name) return position
+    }
+    return aliases.get(name) ?? 'id:' + name
+  }
 
   function source({ url, title }: Item, cited = false) {
     if (typeof url !== 'string' || !URL.canParse(url)) return
@@ -116,14 +133,14 @@ export const openai: Adapter = async function* (request, key, signal) {
 
   function* write(type: 'text' | 'summary', part: string, value: unknown, final = false): Generator<ChatEvent> {
     if (typeof value !== 'string' || !value) return
-    const key = type + ':' + part
-    const previous = streamed.get(key) ?? ''
+    const channel = streamed[type]
+    const previous = channel.get(part) ?? ''
     // Final snapshots can repeat several times or complete a partial delta.
     const delta = final ? (value.startsWith(previous) ? value.slice(previous.length) : '') : value
     if (!delta) return
-    const separate = channels.has(type) && !previous
-    channels.add(type)
-    streamed.set(key, previous + delta)
+    const separate = channel.size > 0 && !previous
+    if (type === 'text' && delta.trim()) hasAnswer = true
+    channel.set(part, previous + delta)
     yield { type, delta: separate ? '\n\n' + delta : delta }
   }
 
@@ -139,7 +156,7 @@ export const openai: Adapter = async function* (request, key, signal) {
         for (const a of records(part.annotations)) if (a.type === 'url_citation') source(a, true)
       }
     }
-    const id = String(item.id ?? index)
+    const id = itemKey(item.id, index)
     if (item.type === 'message' || item.type === 'reasoning') {
       const summary = item.type === 'reasoning'
       for (const [i, part] of records(summary ? item.summary : item.content).entries()) {
@@ -172,6 +189,7 @@ export const openai: Adapter = async function* (request, key, signal) {
       throw new PublicError('A OpenAI interrompeu a resposta. Confira o modelo e as ferramentas ativadas.')
     }
     if (event.type === 'response.output_item.added' && isRecord(event.item)) {
+      itemKey(event.item.id, event.output_index)
       const active = stage(event.item.type)
       if (active) yield { type: 'status', stage: active }
     } else if (event.type === 'response.output_item.done' && isRecord(event.item)) {
@@ -180,17 +198,17 @@ export const openai: Adapter = async function* (request, key, signal) {
                event.type === 'response.reasoning_summary_text.delta') {
       const summary = event.type === 'response.reasoning_summary_text.delta'
       const index = summary ? event.summary_index : event.content_index
-      const part = String(event.item_id ?? event.output_index) + ':' + String(index ?? 0)
+      const part = itemKey(event.item_id, event.output_index) + ':' + String(index ?? 0)
       yield* write(summary ? 'summary' : 'text', part, event.delta)
     } else if (event.type === 'response.reasoning_summary_part.done' && isRecord(event.part) &&
                event.part.type === 'summary_text') {
-      const part = String(event.item_id ?? event.output_index) + ':' + String(event.summary_index ?? 0)
+      const part = itemKey(event.item_id, event.output_index) + ':' + String(event.summary_index ?? 0)
       yield* write('summary', part, event.part.text, true)
     } else if (event.type === 'response.output_text.done' || event.type === 'response.refusal.done' ||
                event.type === 'response.reasoning_summary_text.done' || event.type === 'response.content_part.done') {
       const summary = event.type === 'response.reasoning_summary_text.done'
       const index = summary ? event.summary_index : event.content_index
-      const part = String(event.item_id ?? event.output_index) + ':' + String(index ?? 0)
+      const part = itemKey(event.item_id, event.output_index) + ':' + String(index ?? 0)
       if (event.type === 'response.content_part.done') {
         if (!isRecord(event.part)) continue
         if (event.part.type === 'output_text') yield* write('text', part, event.part.text, true)
@@ -203,7 +221,11 @@ export const openai: Adapter = async function* (request, key, signal) {
       if (!isRecord(event.response)) throw new PublicError('Formato de resposta inesperado da OpenAI.')
       const { output, usage, incomplete_details: details } = event.response
       for (const [i, item] of records(output).entries()) yield* finish(item, i)
-      if (!channels.has('text')) yield* write('text', 'aggregate', event.response.output_text, true)
+      // Only a single part can be matched unambiguously to aggregate text.
+      if (streamed.text.size <= 1) {
+        const part = streamed.text.keys().next().value ?? 'aggregate'
+        yield* write('text', part, event.response.output_text, true)
+      }
       yield* sources.values()
       if (isRecord(usage)) {
         const input = count(usage.input_tokens)
@@ -216,15 +238,15 @@ export const openai: Adapter = async function* (request, key, signal) {
         const message = isRecord(details) && details.reason === 'max_output_tokens'
           ? 'O limite de saída foi atingido. Aumente o limite de tokens ou reduza o raciocínio.'
           : 'A OpenAI encerrou a resposta antes de concluir.'
-        if (!channels.has('text') && !imageCount) throw new PublicError(message)
+        if (!hasAnswer && !imageCount) throw new PublicError(message)
         yield { type: 'warning', message }
       }
-      if (!channels.has('text') && !imageCount) {
+      if (!hasAnswer && !imageCount) {
         const items = records(output)
         if (items.some(item => stage(item.type) && String(item.type).endsWith('_call'))) {
           throw new PublicError('A OpenAI tentou usar ferramentas sem concluir a resposta. Confira o limite de chamadas ou desative as ferramentas.')
         }
-        if (channels.has('summary') || items.some(item => item.type === 'reasoning')) {
+        if (streamed.summary.size || items.some(item => item.type === 'reasoning')) {
           throw new PublicError('A OpenAI encerrou após o raciocínio. Reduza o esforço ou aumente os tokens de saída.')
         }
         throw new PublicError('A OpenAI concluiu sem conteúdo visível. Tente outro modelo. O pedido não foi reenviado.')

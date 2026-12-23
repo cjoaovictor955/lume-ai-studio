@@ -51,21 +51,28 @@ export async function* streamJSON(
   // SSE events may span chunks and contain more than one data line.
   let pending = ''
   let data = ''
+  let skipLF = false
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   try {
     for (;;) {
       const { done, value } = await reader.read()
-      pending += done ? '\n\n' : value
-      const lines = pending.split('\n')
+      // A CR terminates the line immediately, even when its optional LF arrives later.
+      let chunk = done ? '\n\n' : value
+      if (skipLF && chunk.startsWith('\n')) chunk = chunk.slice(1)
+      skipLF = chunk.endsWith('\r')
+      const lines = chunk.split(/\r\n?|\n/)
+      lines[0] = pending + lines[0]
       pending = lines.pop() ?? ''
-      for (const raw of lines) {
-        const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
+      for (const line of lines) {
         if (line.startsWith('data:')) data += line.slice(5).trimStart() + '\n'
         else if (!line && data) {
           if (data.length > 40 * 1024 * 1024) throw new PublicError('Um evento do provedor excedeu o limite de transporte.')
           if (data.trim() === '[DONE]') return
-          yield JSON.parse(data)
+          let event: unknown
+          try { event = JSON.parse(data) }
+          catch { throw new PublicError('O provedor enviou uma resposta inválida ou incompleta.') }
           data = ''
+          yield event
         }
       }
       if (done) return

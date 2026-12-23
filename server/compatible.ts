@@ -129,7 +129,6 @@ export function chatCompletions(provider: Provider, options: (request: ChatReque
       }
     } catch (error) {
       signal.throwIfAborted()
-      if (error instanceof SyntaxError) throw new PublicError('O provedor enviou uma resposta inválida.')
       throw error
     }
   }

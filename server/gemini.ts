@@ -72,7 +72,7 @@ export const gemini: Adapter = async function* (request, key, signal) {
         const next = thinking ? 'reasoning' : 'answer'
         if (stage !== next) yield { type: 'status', stage: next }
         stage = next
-        if (!thinking) hasAnswer = true
+        if (!thinking && part.text.trim()) hasAnswer = true
         yield { type: thinking ? 'summary' : 'text', delta: part.text }
       }
       if (isRecord(part.executableCode) && typeof part.executableCode.code === 'string') {

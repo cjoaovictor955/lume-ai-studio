@@ -132,7 +132,7 @@ export const anthropic: Adapter = async function* (request, key, signal) {
     } else if (type === 'content_block_delta' && isRecord(delta)) {
       if (delta.type === 'text_delta' && typeof delta.text === 'string' && delta.text) {
         yield { type: 'text', delta: (afterTool && hasAnswer ? '\n\n' : '') + delta.text }
-        hasAnswer = true
+        hasAnswer ||= !!delta.text.trim()
         afterTool = false
       } else if (delta.type === 'thinking_delta' && typeof delta.thinking === 'string' && delta.thinking) {
         yield { type: 'summary', delta: delta.thinking }
