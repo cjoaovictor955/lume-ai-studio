@@ -1,5 +1,10 @@
 export class PublicError extends Error {}
 
+// Cache reads are part of total input. Missing telemetry is not a zero hit count.
+export function cacheRead(value:unknown,input:number):{cached?:number} {
+  return typeof value==='number' && Number.isSafeInteger(value) && value>=0 && value<=input ? {cached:value} : {}
+}
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

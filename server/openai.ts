@@ -1,6 +1,6 @@
 import { resolveModel } from '../shared/models.ts'
 import type { Adapter, Attachment, ChatEvent, ChatRequest, Message } from '../shared/types.ts'
-import { isRecord, PublicError, streamJSON } from './transport.ts'
+import { cacheRead, isRecord, PublicError, streamJSON } from './transport.ts'
 
 type InputPart =
   | { type: 'input_text', text: string }
@@ -240,7 +240,7 @@ export const openai: Adapter = async function* (request, key, signal) {
         const output = count(usage.output_tokens)
         const breakdown = usage.output_tokens_details
         const reasoning = isRecord(breakdown) ? count(breakdown.reasoning_tokens) : undefined
-        if (input !== undefined && output !== undefined) yield { type: 'usage', input, output, reasoning }
+        if (input !== undefined && output !== undefined) yield { type: 'usage', input, ...cacheRead(isRecord(usage.input_tokens_details) ? usage.input_tokens_details.cached_tokens : undefined,input), output, reasoning }
       }
       if (event.type === 'response.incomplete') {
         const message = isRecord(details) && details.reason === 'max_output_tokens'

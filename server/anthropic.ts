@@ -1,6 +1,6 @@
 import { resolveModel } from '../shared/models.ts'
 import type { Adapter, Attachment, ChatEvent } from '../shared/types.ts'
-import { isRecord, PublicError, streamJSON } from './transport.ts'
+import { cacheRead, isRecord, PublicError, streamJSON } from './transport.ts'
 
 // Enabling adaptive thinking on older models can change cost. Only opt in where
 // it is the default: https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration
@@ -162,7 +162,7 @@ export const anthropic: Adapter = async function* (request, key, signal) {
         const input = prompt + (count(usage.cache_creation_input_tokens) ?? 0) + (count(usage.cache_read_input_tokens) ?? 0)
         const details = usage.output_tokens_details
         const reasoning = isRecord(details) ? count(details.thinking_tokens) : undefined
-        yield { type: 'usage', input, output, reasoning }
+        yield { type: 'usage', input, ...cacheRead(usage.cache_read_input_tokens,input), output, reasoning }
       }
       for (const code of commands.values()) yield { type: 'code', code }
       if (stop === 'max_tokens' || stop === 'model_context_window_exceeded') {

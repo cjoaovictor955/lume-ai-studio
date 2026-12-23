@@ -1,6 +1,6 @@
 import { resolveModel } from '../shared/models.ts'
 import type { Adapter, Attachment, ChatEvent } from '../shared/types.ts'
-import { isRecord, PublicError, streamJSON } from './transport.ts'
+import { cacheRead, isRecord, PublicError, streamJSON } from './transport.ts'
 
 // Unknown catalog models can reject thinkingConfig. Only opt in on chat models
 // with default thinking documented at https://ai.google.dev/gemini-api/docs/thinking#thinking-levels
@@ -61,7 +61,7 @@ export const gemini: Adapter = async function* (request, key, signal) {
       if (prompt !== undefined && tokens !== undefined) {
         // Cached tokens are already included in promptTokenCount.
         const input = prompt + (count(meta.toolUsePromptTokenCount) ?? 0)
-        usage = { type: 'usage', input, output: tokens + (reasoning ?? 0), reasoning }
+        usage = { type: 'usage', input, ...cacheRead(meta.cachedContentTokenCount,input), output: tokens + (reasoning ?? 0), reasoning }
       }
     }
     const candidate = Array.isArray(chunk.candidates) ? chunk.candidates[0] : undefined

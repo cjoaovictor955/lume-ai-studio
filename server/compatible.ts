@@ -1,6 +1,6 @@
 import { isModelId, providers, resolveModel } from '../shared/models.ts'
 import type { Adapter, ChatEvent, ChatRequest, Message } from '../shared/types.ts'
-import { isRecord, PublicError, streamJSON } from './transport.ts'
+import { cacheRead, isRecord, PublicError, streamJSON } from './transport.ts'
 
 const endpoints = {
   groq: 'https://api.groq.com/openai/v1/chat/completions',
@@ -109,7 +109,7 @@ export async function* completion(
       const reasoning = isRecord(details) && details.reasoning_tokens
       if (tokens(input) && tokens(output)) {
         reportedUsage = true
-        yield { type: 'usage', input, output, reasoning: tokens(reasoning) ? reasoning : undefined }
+        yield { type: 'usage', input, ...cacheRead((isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details.cached_tokens : undefined) ?? usage.prompt_cache_hit_tokens,input), output, reasoning: tokens(reasoning) ? reasoning : undefined }
       }
     }
   }
