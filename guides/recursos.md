@@ -35,7 +35,7 @@ Use apenas mídia que você tenha permissão de compartilhar com os provedores s
 
 - **Prompts** abre pela tela inicial, pelo menu **Ferramentas** ou com **Ctrl + /** (**⌘ + /** no Mac). **Novo** começa com o texto do editor. Você pode editar, pesquisar e excluir seus prompts. Eles ficam no perfil ativo. Com login, os prompts salvos explicitamente também vão para o Drive, inclusive os criados em conversa temporária. Não inclua chaves ou senhas.
 - Escreva, por exemplo, `Revise o texto a seguir sem alterar meu tom. {{rascunho}}`. Ao selecionar o prompt, o Lume coloca o conteúdo do editor no lugar de `{{rascunho}}`. Sem o campo, acrescenta o prompt ao final. Você pode revisar tudo antes de enviar.
-- Selecione um trecho de uma resposta ou pergunta e use **Citar trecho**. Para citar tudo, use **Citar resposta** nas ações da mensagem. O texto aparece no rascunho como citação Markdown. A pergunta também tem seu próprio botão de cópia.
+- Selecione um trecho de uma resposta ou pergunta e use **Citar trecho**. Para citar tudo, use **Citar resposta** nas ações da mensagem. A referência fica acima do editor, separada do seu texto. Clique para expandir ou use o × para removê-la. Uma nova citação substitui a anterior. O rascunho guarda ambas as partes. Ao enviar, o provedor recebe o trecho em formato de citação seguido da sua mensagem. A pergunta também tem seu próprio botão de cópia.
 - Toque em uma imagem anexada ou gerada para ampliar e baixar. **Ajustar** volta à visão completa e **Esc** fecha a visualização. O clipe ao lado da mensagem continua disponível para anexar arquivos.
 
 ## Histórico, versões e comparação
