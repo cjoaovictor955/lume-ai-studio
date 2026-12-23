@@ -9,6 +9,17 @@ export function quoteText(text:string) {
   return text.trim().split(/\r\n?|\n/).map(line => '> ' + line).join('\n') + '\n\n'
 }
 
+// Keep a single copy of sent quotes in the message for export, search and older clients.
+export function splitCitation(text:string,size?:number) {
+  if(size && Number.isSafeInteger(size) && size>0 && size<=text.length){
+    const prefix=text.slice(0,size)
+    if(prefix.endsWith('\n\n') && prefix.slice(0,-2).split('\n').every(line=>line.startsWith('> '))){
+      return {citation:prefix.slice(0,-2).replace(/^> /gm,''),text:text.slice(size)}
+    }
+  }
+  return {citation:'',text}
+}
+
 export function useTemplate(text:string, draft:string) {
   const slot = '{{rascunho}}'
   if (!text.includes(slot)) return joinDraft(draft,text)

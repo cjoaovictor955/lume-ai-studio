@@ -91,7 +91,46 @@ header .profile-btn { background:transparent;border-color:var(--border) }
 }
 .app .toast { top:calc(env(safe-area-inset-top) + 68px); bottom:auto; text-align:center; font-size:12px; padding:10px 16px }
 @media(max-height:440px) { .app .toast { top:calc(env(safe-area-inset-top) + 44px) } }
-.composer textarea { padding-left:12px }
+.composer { display:flex;flex-direction:column;align-items:stretch;gap:5px;min-width:0 }
+.composer textarea {
+  display:block;min-width:0;padding:7px 10px;font-size:16px;line-height:1.5;
+  max-height:min(34dvh,300px);color:var(--ink);overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--outline) transparent;
+  overscroll-behavior:contain
+}
+@supports selector(::-webkit-scrollbar) {
+  .composer textarea { scrollbar-width:auto;scrollbar-color:auto }
+  .composer textarea::-webkit-scrollbar { width:5px }
+  .composer textarea::-webkit-scrollbar-thumb { background:var(--outline);border-radius:6px }
+  .composer textarea::-webkit-scrollbar-button { display:none }
+}
+.composer-actions { display:flex;align-items:center;gap:3px }
+.composer-actions .send { margin-left:auto }
+.composer .draft-citation {
+  display:flex;align-items:flex-start;gap:10px;padding:5px 4px 5px 12px;
+  background:var(--hover);border-radius:14px;color:var(--soft);margin:2px 2px 0;
+}
+.draft-citation>svg { margin-top:9px;flex:none;color:var(--accent) }
+.draft-citation details { flex:1;min-width:0 }
+.draft-citation .icon { width:34px;height:34px;min-height:34px;flex:none }
+.draft-citation summary,.sent-citation summary {
+  display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;
+  font-size:13px;line-height:1.55;padding:7px 0;list-style:none;color:var(--soft)
+}
+.draft-citation summary::-webkit-details-marker,.sent-citation summary::-webkit-details-marker { display:none }
+.draft-citation summary:hover,.sent-citation summary:hover { color:var(--ink) }
+.draft-citation blockquote,.sent-citation blockquote {
+  margin:0 0 6px;max-height:min(16dvh,140px);overflow:auto;overscroll-behavior:contain;
+  font-size:14px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;scrollbar-width:thin
+}
+.sent-citation { max-width:min(480px,60vw);border-left:2px solid var(--accent);padding-left:10px;margin:2px 0 6px }
+.sent-citation summary { padding:2px 0 }
+:is(.sent-citation,.draft-citation details)[open] summary { font-size:0;padding-block:4px }
+:is(.sent-citation,.draft-citation details)[open] summary::after { content:'⌃';font-size:16px }
+@media(max-height:510px) {
+  .composer { gap:2px;padding-block:5px }
+  .composer textarea { max-height:max(38px,17dvh) }
+  .draft-citation blockquote { max-height:11dvh }
+}
 .composer .icon.on { background:var(--tint) }
 .composer:focus-within { box-shadow:none }
 .composer .send { background:var(--button); color:#111937 }

@@ -1,3 +1,4 @@
+import {splitCitation} from './drafts.ts'
 import { locale, t } from './i18n.ts'
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
@@ -164,12 +165,13 @@ const Formatted = memo(Text)
 export default memo(function Exchange({ turn, start, act, pin, jump, reuse, preview, quote }: {
   locale?: string
   preview:(file:Attachment)=>void
-  quote:(text:string)=>void
+  quote?:(text:string)=>void
   reuse?:(file:Attachment)=>void
   turn: Turn, start?: number, act?: (turn: Turn, action: Action) => void, pin?: (turn: Turn) => void
   jump?: { side: 'answer' | 'prompt' }
 }) {
   const { prompt, answer: a } = turn
+  const parts=splitCitation(prompt.text,turn.quoteSize)
   const [more,expand]=useState(false)
   const ref = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -187,7 +189,7 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
       <Star size={15} fill={turn[field] ? 'currentColor' : 'none'}/></IconButton>
   }
   return <section className="exchange" ref={ref}>
-    <div className="question" tabIndex={-1}><Files files={prompt.files} preview={preview}/>{prompt.text && <div>{prompt.text}</div>}</div>
+    <div className="question" tabIndex={-1}><Files files={prompt.files} preview={preview}/>{prompt.text && <div>{parts.citation && <details className="sent-citation"><summary>{parts.citation}</summary><blockquote>{parts.citation}</blockquote></details>}{parts.text}</div>}</div>
     <div className="actions prompt-actions">{act && <>
       {prompt.text && <CopyText label={t("Copiar pergunta", "Copy question", "Copiar pregunta")} value={prompt.text}/>}
       {favorite(true)}
@@ -219,7 +221,7 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
         {act && <IconButton label={t("Gerar novamente em nova versão", "Regenerate in a new version", "Regenerar en una nueva versión")} onClick={() => act(turn,'retry')}><RotateCcw size={15}/></IconButton>}
         <IconButton className="action-toggle" label={more?t("Recolher ações", "Collapse actions", "Contraer acciones"):t("Mais ações da resposta", "More response actions", "Más acciones de la respuesta")} aria-expanded={more} onClick={()=>expand(!more)}><Ellipsis size={18}/></IconButton>
         <span className="extra-actions">
-        {a.text && <IconButton label={t("Citar resposta", "Quote response", "Citar respuesta")} onClick={()=>quote(a.text)}><TextQuote size={16}/></IconButton>}
+        {a.text && quote && <IconButton label={t("Citar resposta", "Quote response", "Citar respuesta")} onClick={()=>{expand(false);quote(a.text)}}><TextQuote size={16}/></IconButton>}
         {pin && <IconButton label={turn.pinned ? t("Desafixar do contexto", "Unpin from context", "Desfijar del contexto") : t("Fixar no contexto", "Pin to context", "Fijar en el contexto")} aria-pressed={!!turn.pinned}
           onClick={() => pin(turn)}><Pin size={16} fill={turn.pinned ? 'currentColor' : 'none'}/></IconButton>}
         {act && <>

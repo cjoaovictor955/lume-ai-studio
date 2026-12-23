@@ -33,6 +33,7 @@ export interface Answer extends Message {
   reasoningMs: number
 }
 export interface Turn {
+  quoteSize?: number
   prompt: Message
   answer: Answer
   pinned?: boolean

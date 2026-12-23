@@ -1,13 +1,13 @@
 import type { Attachment, Settings } from '../shared/types.ts'
 import { conversation, restoreSettings, storedSettings, title, type Conversation, type HistoryEntry, type ListedMessage } from './chat.ts'
 
-export type Snapshot = { chat: Conversation, text: string, files: Attachment[], partial?: string, pending: boolean }
+export type Snapshot = { citation?:string, chat: Conversation, text: string, files: Attachment[], partial?: string, pending: boolean }
 export type Recent = { id: string, updated: number, label: string, branch: boolean, draft: boolean, pending: boolean }
 export const empty = (chat: Conversation): Snapshot => ({ chat, text:'', files:[], pending:false })
-export function summarize({chat,text,files,pending,partial}: Snapshot): Recent | undefined {
-  if (chat.temporary || !(chat.turns.length || text || files.length || chat.branch || partial)) return
+export function summarize({chat,text,files,pending,partial,citation}: Snapshot): Recent | undefined {
+  if (chat.temporary || !(chat.turns.length || text || citation || files.length || chat.branch || partial)) return
   return { id:chat.id, updated:chat.updated, label:chat.turns.length || chat.name ? title(chat) :
-    text.slice(0,80).trim() || files[0]?.name || 'Rascunho', branch:!!chat.branch, draft:!!(text || files.length || partial), pending }
+    text.slice(0,80).trim() || files[0]?.name || 'Rascunho', branch:!!chat.branch, draft:!!(text || citation || files.length || partial), pending }
 }
 const pointer = 'lume.active.1'
 export function activeId(suffix = '') {
@@ -167,7 +167,7 @@ export class Workspace {
         const settings = restoreSettings(value.settings)
         if (settings.provider !== value.settings.provider) throw new Error('Modelo indisponível.')
         return { chat:{ ...value, settings }, text:draft.result?.text ?? '', pending:!!draft.result?.pending,
-          partial:draft.result?.partial, files:files.result ?? [] }
+          ...(draft.result?.citation ? {citation:draft.result.citation} : {}), partial:draft.result?.partial, files:files.result ?? [] }
       }
     })
   }
@@ -217,7 +217,7 @@ export class Workspace {
           chats.put({ ...chat, settings:storedSettings(chat.settings) })
         }
         recent.put({ ...row, updated:Date.now(), version })
-        if (row.draft) drafts.put({text,pending,partial},id)
+        if (row.draft) drafts.put({text,pending,partial,citation:state.citation},id)
         else drafts.delete(id)
       }
       if (files !== previous?.files) {

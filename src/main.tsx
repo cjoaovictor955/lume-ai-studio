@@ -18,7 +18,7 @@ import { Dialog, Files, IconButton } from './common.tsx'
 import { ContextPanel, ExportPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './Panels.tsx'
 import { Prompts } from './Prompts.tsx'
 import { Picture, SelectionQuote } from './Details.tsx'
-import { joinDraft, quoteText } from './drafts.ts'
+import { joinDraft, quoteText, splitCitation } from './drafts.ts'
 import { Outline } from './Outline.tsx'
 import { Library, Tree } from './Library.tsx'
 import { Reference, Revision } from './Revision.tsx'
@@ -52,7 +52,7 @@ const Exchange = lazy(() => import('./Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
 type Panel = 'lab' | 'references' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
-type Live = { turn: Turn, start: number, tokens: number, omitted: number }
+type Live = { original:string, citation:string, turn: Turn, start: number, tokens: number, omitted: number }
 
 function preference(key: string) {
   try { return localStorage.getItem('lume.' + key) }
@@ -128,6 +128,9 @@ function App({ initial }: { initial: Initial }) {
   const [access, setAccess] = useState<Keys>({ openai: false, anthropic: false, gemini: false, groq: false, openrouter: false, deepseek: false })
   const [partial, setPartial] = useState(initial.state.partial)
   const [draft, setDraft] = useState(initial.state.text)
+  const [citation,setCitation]=useState(initial.state.citation??'')
+  const prefix=useMemo(()=>citation?quoteText(citation):'',[citation])
+  const composed=prefix+draft
   const [files, setFiles] = useState<Attachment[]>(initial.state.files)
   const [maskIndex,chooseMask]=useState(0)
   const [reading, setReading] = useState(false)
@@ -177,8 +180,9 @@ function App({ initial }: { initial: Initial }) {
     })
   }
   const quote = useCallback((text:string)=>{
-    setDraft(old=>joinDraft(old,quoteText(text)))
-    focusEnd()
+    if(controller.current || !text.trim())return
+    setCitation(text.trim())
+    requestAnimationFrame(()=>textarea.current?.focus())
   },[])
   const [away, setAway] = useState(false)
   const follow = useRef(true)
@@ -200,11 +204,11 @@ function App({ initial }: { initial: Initial }) {
   const visible = visibleTurns(history, page)
   if (live) visible.push(live.turn)
   const ceiling = rejected?.chat === chat.id && rejected.model === s.model ? rejected.ceiling : undefined
-  const previewText = useDeferredValue(live ? '' : draft)
+  const previewText = useDeferredValue(live ? '' : composed)
   const preview = useMemo(() => previewContext(history, s, { role: 'user', text: previewText, files }, ceiling),
     [history, s, files, ceiling, previewText])
   const needsChoice = preview.needsChoice
-  const measured = usage && !draft && !files.length && !live ? usage.input + usage.output : null
+  const measured = usage && !composed && !files.length && !live ? usage.input + usage.output : null
   const tokens = measured ?? (live ? live.tokens + estimate(live.turn.answer.text, live.turn.answer.files)
     : preview.tokens)
   const omitted = live?.omitted ?? preview.omitted
@@ -226,7 +230,7 @@ function App({ initial }: { initial: Initial }) {
   function saveDefaults(value: Settings) {
     if (!remember('defaults.1', JSON.stringify(storedSettings(value)))) return false
     setDefaults(value)
-    if (!chat.turns.length && !draft && !files.length && !chat.temporary && !live && !s.system && !s.vcs) {
+    if (!chat.turns.length && !composed && !files.length && !chat.temporary && !live && !s.system && !s.vcs) {
       setChat({ ...chat,settings:withModel(getModel(value.model),s) })
     }
     setNotice(getModel(value.model).label + t(' definido para novas conversas.',' set for new chats.',' seleccionado para nuevos chats.'))
@@ -234,18 +238,20 @@ function App({ initial }: { initial: Initial }) {
   }
   // A live prompt remains recoverable until its answer commits in the same transaction.
   const sending = live?.turn.prompt
+  const originalText=live?.original
+  const retainedCitation=live?.citation??citation
   useLayoutEffect(() => {
     if (db) try { pointTo(chat,db.suffix) } catch { setNotice(t('Não foi possível lembrar a conversa ativa.','Could not remember the active chat.','No se pudo recordar el chat activo.')) }
   },[chat.id])
   useLayoutEffect(() => {
     const previous = last.current
-    const current = { chat, text:sending ? joinDraft(sending.text,draft) : draft, files:sending?.files ?? files, partial, pending:!!sending }
+    const current = { chat, citation:retainedCitation || undefined, text:originalText!==undefined ? joinDraft(originalText,draft) : draft, files:sending?.files ?? files, partial, pending:!!sending }
     last.current = current
     if (chat.temporary) {
       tempDrafts.current.set(chat.id,current)
       return
     }
-    if (!db || (previous.chat === chat && previous.text === current.text &&
+    if (!db || (previous.chat === chat && previous.text === current.text && previous.citation===current.citation &&
         previous.files === current.files && previous.pending === current.pending && previous.partial === partial)) return
     const row = summarize(current)
     const id = ++revision.current
@@ -272,7 +278,7 @@ function App({ initial }: { initial: Initial }) {
     void transaction.then(()=>{
       if (pendingWrite.current === transaction) pendingWrite.current = undefined
     })
-  },[db,chat,draft,files,sending,partial])
+  },[db,chat,draft,files,sending,partial,originalText,retainedCitation])
   function save(value: Conversation) {
     setChat(value)
     if (value.temporary && value.turns.length) setTemporary(old => [value, ...old.filter(c => c.id !== value.id)])
@@ -339,7 +345,7 @@ function App({ initial }: { initial: Initial }) {
       revision.current++
       setWriting(false); setFailed(!db); setConflict(false)
       last.current = {...state,pending:false}
-      setDraft(state.text); setFiles(state.files); setPartial(state.partial); setChat(value)
+      setDraft(state.text); setCitation(state.citation??''); setFiles(state.files); setPartial(state.partial); setChat(value)
       compare(swapping && chat.temporary === value.temporary ? chat : undefined)
       if (state.pending) setNotice(t('Envio interrompido. Pergunta recuperada sem reenviar.','Interrupted. Your question was recovered without resending.','Envío interrumpido. Pregunta recuperada sin reenviar.'))
     }
@@ -373,9 +379,9 @@ function App({ initial }: { initial: Initial }) {
     }
     const direct = 'settings' in value && (fresh || value.temporary)
     const leavingTemp = chat.temporary && !('temporary' in value && value.temporary)
-    if (leavingTemp && (temporary.length || draft || files.length || partial) &&
+    if (leavingTemp && (temporary.length || composed || files.length || partial) &&
         !await ask(t('Esta conversa temporária e seu rascunho serão perdidos.','This temporary chat and draft will be lost.','Se perderán el chat temporal y el borrador.'),t('Descartar e sair','Discard and leave','Descartar y salir'),t('Sair da conversa?','Leave chat?','¿Salir del chat?'))) return
-    if (failed && !chat.temporary && (draft || files.length || partial || chat.turns.length) &&
+    if (failed && !chat.temporary && (composed || files.length || partial || chat.turns.length) &&
         !await ask(t('A gravação falhou. Sair pode perder alterações. Continuar?','Could not save. Leaving may lose changes. Continue?','Error al guardar. Si sales, puedes perder cambios. ¿Continuar?'))) return
     if (direct) {
       switchChat(tempDrafts.current.get(value.id) ?? empty(value),location,swapping)
@@ -421,10 +427,13 @@ function App({ initial }: { initial: Initial }) {
     const version = fork(chat,index,retry ? t('Nova resposta','New response','Nueva respuesta') : t('Pergunta editada','Edited question','Pregunta editada'),fresh ? 0 : index)
     if (!retry) version.name = t('Edição · ','Edit · ','Edición · ') + (prompt.text.trim().slice(0,60) || t('Anexo','Attachment','Adjunto'))
     close(); compare(undefined); setJump(undefined); setPage(0)
-    setPartial(undefined); setDraft(prompt.text); setFiles(prompt.files ?? []); setError('')
+    const prior=chat.turns[index]
+    const size=prior.quoteSize && prompt.text.startsWith(prior.prompt.text.slice(0,prior.quoteSize))?prior.quoteSize:undefined
+    const parts=splitCitation(prompt.text,size)
+    setPartial(undefined); setCitation(parts.citation); setDraft(parts.text); setFiles(prompt.files ?? []); setError('')
     follow.current = true
     setChat(version)
-    void send({ version, prompt })
+    void send({ version, prompt, size })
   }
   function action(turn: Turn, kind: Action) {
     const index = chat.turns.indexOf(turn)
@@ -479,10 +488,10 @@ function App({ initial }: { initial: Initial }) {
     finally { setReading(false); textarea.current?.focus() }
   }
 
-  async function send(change?: { version: Conversation, prompt: Message },references?:Attachment[]) {
+  async function send(change?: { version: Conversation, prompt: Message, size?:number },references?:Attachment[]) {
     if (controller.current || reading) return
     const base = change?.version ?? chat
-    const prompt: Message = change?.prompt ?? { role: 'user', text: draft, files:references?.length?[...files,...references]:files }
+    const prompt: Message = change?.prompt ?? { role: 'user', text: composed, files:references?.length?[...files,...references]:files }
     if (!prompt.text.trim() && !prompt.files?.length) { textarea.current?.focus(); return }
     if(!change && references===undefined && s.vcs?.retrieve && !s.vcs.automatic && prompt.text.trim() && !model.picture) {
       open('references')
@@ -505,9 +514,12 @@ function App({ initial }: { initial: Initial }) {
     const start = performance.now()
     const meter = textMeter()
     let answer = newAnswer(s.model)
-    const show = () => setLive({ start, turn: { prompt, answer }, tokens: plan.tokens, omitted: plan.omitted })
+    const quoteSize=change?change.size:prefix.length
+    const parts=splitCitation(prompt.text,quoteSize)
+    const makeTurn=():Turn=>({prompt,answer,...(parts.citation?{quoteSize}:{})})
+    const show = () => setLive({ start, original:parts.text, citation:parts.citation, turn: makeTurn(), tokens: plan.tokens, omitted: plan.omitted })
     setError(''); setPopup(undefined); announce(t('Gerando resposta','Generating response','Generando respuesta')); show()
-    setDraft(''); setFiles([])
+    setCitation(''); setDraft(''); setFiles([])
     let savedAt = -Infinity
     let frame = 0
     try {
@@ -541,11 +553,11 @@ function App({ initial }: { initial: Initial }) {
       answer = { ...answer, ...meter.finish(), elapsed: performance.now() - start }
       announce(t('Resposta concluída','Response complete','Respuesta completada'))
       setPartial(change ? undefined : partial)
-      save({ ...base, updated: Date.now(), turns: [...turns, { prompt, answer }], usageValid: true })
+      save({ ...base, updated: Date.now(), turns: [...turns, makeTurn()], usageValid: true })
     } catch (e) {
       announce('')
       setPartial(joinDraft(change ? '' : partial ?? '',answer.text) || undefined)
-      setDraft(next=>joinDraft(prompt.text,next)); setFiles(prompt.files ?? [])
+      setCitation(parts.citation); setDraft(next=>joinDraft(parts.text,next)); setFiles(prompt.files ?? [])
       const msg = e instanceof TypeError ? t('Conexão interrompida. Verifique sua rede.','Connection interrupted. Check your network.','Conexión interrumpida. Comprueba tu red.') : (e as Error).message
       if (abort.signal.aborted) setNotice(t('Resposta cancelada.','Response canceled.','Respuesta cancelada.'))
       else {
@@ -624,7 +636,11 @@ function App({ initial }: { initial: Initial }) {
   }, [])
   useLayoutEffect(()=>{
     if (textarea.current) resizeEditor(textarea.current)
-  }, [draft])
+  }, [draft,citation])
+  // Keep a newly submitted question in view as a tall composer collapses.
+  useLayoutEffect(()=>{
+    if(sending && follow.current && log.current) log.current.scrollTop=log.current.scrollHeight
+  },[sending])
   useEffect(() => {
     const view = log.current
     if (!view) return
@@ -660,7 +676,7 @@ function App({ initial }: { initial: Initial }) {
         previewLook(appearance(preference('appearance.1'+suffix)))
         const restored=readDefaults(suffix)
         setDefaults(restored)
-        if(atStart===revision.current && !chat.turns.length && !draft && !files.length && !s.system && !s.vcs && s===defaults)
+        if(atStart===revision.current && !chat.turns.length && !composed && !files.length && !s.system && !s.vcs && s===defaults)
           setChat({...chat,settings:restored})
       }
       const fresh = await db.recent()
@@ -675,7 +691,7 @@ function App({ initial }: { initial: Initial }) {
             const state = await db.read(chat.id)
             if (state && atStart === revision.current) {
               last.current = {...state,pending:false}
-              setChat(state.chat); setDraft(state.text); setFiles(state.files); setPartial(state.partial)
+              setChat(state.chat); setCitation(state.citation??''); setDraft(state.text); setFiles(state.files); setPartial(state.partial)
               setJump(undefined); setPage(0)
             }
             setMoving(false)
@@ -857,7 +873,7 @@ function App({ initial }: { initial: Initial }) {
                   <button disabled={!page} onClick={() => { follow.current = false; setJump(undefined); setPage(page-1) }}>{t('Recentes','Recent','Recientes')}</button>
                 </div>}
                 {visible.map((turn, i) =>
-                  <Exchange locale={language} turn={turn} quote={quote} preview={previewImage} start={live?.turn === turn ? live.start : undefined} reuse={blocked?undefined:reuse} key={chat.id + '-' + (Math.max(0,history.length-(page+1)*pageSize)+i)}
+                  <Exchange locale={language} turn={turn} quote={live?undefined:quote} preview={previewImage} start={live?.turn === turn ? live.start : undefined} reuse={blocked?undefined:reuse} key={chat.id + '-' + (Math.max(0,history.length-(page+1)*pageSize)+i)}
                     jump={jump && history[jump.index] === turn ? jump : undefined}
                     pin={blocked ? undefined : pin} act={blocked ? undefined : act}/>)}
               </Suspense>
@@ -870,7 +886,7 @@ function App({ initial }: { initial: Initial }) {
           <button disabled={!!live} onClick={() => open(s.provider==='studio'?'studio':'keys')}><KeyRound size={15}/>{s.provider==='studio'?t('Conectar modelo','Connect model','Conectar modelo'):t('Configurar chave de API','Set up API key','Configurar clave de API')}<ArrowUpRight size={14}/></button>
         </footer>}
         <div className="limit compose-area">
-          {!blank && !panel && !drawer && !popup && !model.picture &&
+          {!blank && !live && !panel && !drawer && !popup && !model.picture &&
             <SelectionQuote key={chat.id+'-'+page} log={log} quote={quote}/>}
           {!live && (needsChoice || preview.tooLarge || omitted > 0) &&
             <button className="limit-hint" onClick={() => manageContext(needsChoice ? t('O próximo envio pode ultrapassar a margem de entrada.','Your next message may exceed the input budget.','El próximo envío podría superar el límite de entrada.') : '')}>
@@ -902,13 +918,14 @@ function App({ initial }: { initial: Initial }) {
             <input ref={upload} type="file" accept={acceptFiles} multiple hidden onChange={e => {
               void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''
             }}/>
-            <IconButton label={t('Anexar imagens e arquivos','Attach images and files','Adjuntar imágenes y archivos')} disabled={blocked} onClick={() => upload.current?.click()}><Paperclip size={18}/></IconButton>
-            <div data-popup className="anchor tool-anchor">
-              <IconButton className={activeTools || popup === 'tools' ? 'on' : ''} label={t('Ferramentas','Tools','Herramientas')}
-                aria-expanded={popup === 'tools'} aria-controls={popup === 'tools' ? 'tools' : undefined}
-                disabled={!!live} onClick={() => toggle('tools')}><SlidersHorizontal size={18}/></IconButton>
-              {popup === 'tools' && <ToolsPanel lab={()=>open('lab')} workshop={()=>open('workshop')} images={()=>open('image')} prompts={()=>open('prompts')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
-            </div>
+            {citation && <div className="draft-citation">
+              <TextQuote size={17} aria-hidden="true"/>
+              <details key={citation}>
+                <summary>{citation}</summary>
+                <blockquote>{citation}</blockquote>
+              </details>
+              <IconButton label={t('Remover citação','Remove quote','Quitar cita')} onClick={()=>{setCitation('');textarea.current?.focus()}}><X size={16}/></IconButton>
+            </div>}
             <textarea ref={textarea} rows={1} value={draft} aria-label={t('Mensagem','Message','Mensaje')}
               placeholder={live ? t('Escreva a próxima mensagem…','Write the next message…','Escribe el siguiente mensaje…') : reading ? t('Lendo arquivos…','Reading files…','Leyendo archivos…') : model.picture ? files.length?t('Descreva a edição…','Describe the edit…','Describe la edición…'):t('Descreva a imagem…','Describe the image…','Describe la imagen…'):look.placeholder==='Mensagem…'?t('Mensagem…','Message…','Mensaje…'):look.placeholder}
               onChange={e => setDraft(e.target.value)}
@@ -924,10 +941,19 @@ function App({ initial }: { initial: Initial }) {
                   e.preventDefault(); void send()
                 }
               }}/>
+            <div className="composer-actions">
+            <IconButton label={t('Anexar imagens e arquivos','Attach images and files','Adjuntar imágenes y archivos')} disabled={blocked} onClick={() => upload.current?.click()}><Paperclip size={18}/></IconButton>
+            <div data-popup className="anchor tool-anchor">
+              <IconButton className={activeTools || popup === 'tools' ? 'on' : ''} label={t('Ferramentas','Tools','Herramientas')}
+                aria-expanded={popup === 'tools'} aria-controls={popup === 'tools' ? 'tools' : undefined}
+                disabled={!!live} onClick={() => toggle('tools')}><SlidersHorizontal size={18}/></IconButton>
+              {popup === 'tools' && <ToolsPanel lab={()=>open('lab')} workshop={()=>open('workshop')} images={()=>open('image')} prompts={()=>open('prompts')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
+            </div>
             {live ? <IconButton key="stop" label={t('Parar resposta','Stop response','Detener respuesta')} className="send" onClick={() => controller.current?.abort()}><Square size={16} fill="currentColor"/></IconButton> :
               <IconButton key="submit" className="send" label={t('Enviar mensagem','Send message','Enviar mensaje')} disabled={reading} onClick={() => void send()}><ArrowUp/></IconButton>}
+            </div>
           </div>
-          {!chat.temporary && !failed && (!!draft || !!files.length) &&
+          {!chat.temporary && !failed && (!!composed || !!files.length) &&
             <DraftStatus key={chat.id} writing={writing} live={!!live}/>}
         </div>
       </div>
@@ -950,7 +976,7 @@ function App({ initial }: { initial: Initial }) {
       <Lab initial={model.picture?getModel().id:s.model} access={access} close={close}/>
     </Suspense>}
     {panel==='references' && s.vcs && <Suspense fallback={<Dialog heading={t('Referências','References','Referencias')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
-      <References suffix={suffix} settings={s} query={draft} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
+      <References suffix={suffix} settings={s} query={composed} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
     </Suspense>}
     {panel==='workshop' && <Suspense fallback={<Dialog heading={t('Oficina','Workshop','Taller')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       <Workshop suffix={suffix} chat={chat} draft={draft} access={access} close={close}
