@@ -42,6 +42,9 @@ function validChat(input: unknown, list: Map<string,Model>): input is ChatReques
     if (typeof input[flag] !== 'boolean' || (input[flag] && !model[flag])) return false
   }
   if (input.provider==='studio' || (input.picture!==undefined && (!model.picture || !validPicture(input.picture)))) return false
+  if(input.lab!==undefined && typeof input.lab!=='boolean')return false
+  if(input.audioWav!==undefined && (!input.lab || input.provider!=='gemini' || typeof input.audioWav!=='string' ||
+     !/^UklGR[a-zA-Z0-9+/]+={0,2}$/.test(input.audioWav)))return false
   const caps=input.capabilities
   if(caps!==undefined && (!Array.isArray(caps)||caps.length>64||caps.some(c=>!isRecord(c)||
     typeof c.name!=='string'||!/^lume_[a-z]+_\d+$/.test(c.name)||typeof c.description!=='string'||

@@ -21,7 +21,7 @@ const server = createServer({ requestTimeout: 45_000, headersTimeout: 12_000 }, 
   res.setHeader('X-Frame-Options', 'DENY')
   if (req.url?.startsWith('/api/')) return api(req, res)
   if (vite) return vite.middlewares(req, res)
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
   const name = req.url?.split('?')[0] ?? ''
   if (!/^\/(?:index\.html|lume\.svg|assets\/[\w.-]+)?$/.test(name) || req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(404).end()

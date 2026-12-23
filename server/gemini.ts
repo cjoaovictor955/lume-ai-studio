@@ -26,9 +26,10 @@ export const gemini: Adapter = async function* (request, key, signal) {
   const url = endpoint + encodeURIComponent(apiId) + ':streamGenerateContent?alt=sse'
   const body = {
     systemInstruction: request.system ? { parts: [{ text: request.system }] } : undefined,
-    contents: request.messages.map(({ role, text, files }) => ({
+    contents: request.messages.map(({ role, text, files },i) => ({
       role: role === 'assistant' ? 'model' : 'user',
-      parts: [...(files ?? []).map(partForFile), ...(text ? [{ text }] : [])],
+      parts: [...(files ?? []).map(partForFile),
+        ...(request.audioWav && i===request.messages.length-1?[{inlineData:{mimeType:'audio/wav',data:request.audioWav}}]:[]), ...(text ? [{ text }] : [])],
     })),
     tools: request.capabilities?.length ? [{functionDeclarations:request.capabilities.map(fn=>({
       name:fn.name,description:fn.description,parametersJsonSchema:fn.parameters

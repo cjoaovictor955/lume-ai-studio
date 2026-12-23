@@ -140,7 +140,7 @@ export function chatCompletions(provider: Provider, options: (request: ChatReque
       throw new PublicError('Este modelo no Lume aceita apenas texto. Desative as ferramentas.')
     }
     const model = selected.apiId ?? selected.id
-    const messages = request.messages.map(m=>message(m,!!request.vcs && vision(model,provider)))
+    const messages = request.messages.map(m=>message(m,(!!request.vcs || !!request.lab) && vision(model,provider)))
     const body = {
       model, stream: true,
       messages: request.system ? [{ role: 'system', content: request.system }, ...messages] : messages,
