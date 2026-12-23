@@ -5,7 +5,7 @@ import { conversation, newAnswer } from '../src/chat.ts'
 import { getModel, withModel } from '../shared/models.ts'
 import { empty, openWorkspace } from '../src/workspace.ts'
 import { login, renew } from '../src/oauth.ts'
-import { connect, copyLocalHistory, mergeHistory, sync } from '../src/sync.ts'
+import { connect, copyLocalHistory, mergeHistory, remoteChanged, sync } from '../src/sync.ts'
 
 const credentials=()=>({expires:Date.now()+600000,token:'fixture-only-token',pass:'senha de teste isolada',id:''})
 async function device() {
@@ -21,13 +21,14 @@ function sample() {
 function simulate(t:TestContext) {
   const exports=new Map<string,{text:string,hash:string,chat:string}>()
   const profile={version:0,content:new Blob()}
-  const state={user:'42',content:new Blob(),puts:0,conflict:false,folder:false,shared:false,exports,edits:0}
+  const state={user:'42',fileId:'doc',content:new Blob(),puts:0,conflict:false,folder:false,shared:false,exports,edits:0,mediaReads:0}
   t.mock.method(globalThis,'fetch',async (url:string,init:RequestInit)=>{
     assert.equal(init.redirect,'error')
     assert.equal(init.credentials,'omit')
     const headers=new Headers(init.headers)
     assert.equal(headers.get('Authorization'),'Bearer fixture-only-token')
     const root='https://www.googleapis.com/drive/v3'
+    if(url.endsWith('?alt=media')) state.mediaReads++
     if(url===root+'/about?fields=user(permissionId,emailAddress)') return Response.json({user:{permissionId:state.user}})
     if(url.startsWith(root+'/files?') && new URL(url).searchParams.get('spaces')==='drive') {
       const q=new URL(url).searchParams.get('q')!
@@ -74,9 +75,9 @@ function simulate(t:TestContext) {
     }
     if(url.startsWith(root+'/files?')) {
       assert.equal(new URL(url).searchParams.get('spaces'),'appDataFolder')
-      return Response.json({files:state.puts?[{id:'doc',version:String(state.puts),size:state.content.size}]:[]})
+      return Response.json({files:state.puts?[{id:state.fileId,version:String(state.puts),size:state.content.size}]:[]})
     }
-    if(url===root+'/files/doc?alt=media') return new Response(state.content,{headers:{ETag:'v'+state.puts}})
+    if(url===root+'/files/'+state.fileId+'?alt=media') return new Response(state.content,{headers:{ETag:'v'+state.puts}})
     assert.ok(init.body instanceof Blob)
     assert.ok(!(await init.body.text()).includes('confidencial'))
     if(init.method==='POST') {
@@ -87,7 +88,7 @@ function simulate(t:TestContext) {
       state.content=init.body.slice(data.indexOf('application/octet-stream\r\n\r\n')+28,data.indexOf('\r\n--'+boundary+'--'))
     } else {
       assert.equal(init.method,'PATCH')
-      assert.equal(url,'https://www.googleapis.com/upload/drive/v3/files/doc?uploadType=media')
+      assert.equal(url,'https://www.googleapis.com/upload/drive/v3/files/'+state.fileId+'?uploadType=media')
       assert.equal(headers.get('If-Match'),'v'+state.puts)
       if(state.conflict) return new Response('',{status:412})
       state.content=init.body
@@ -121,6 +122,62 @@ test('PC e celular compartilham respostas concluídas e favoritos, sem rascunhos
   assert.equal(remote.puts,3)
 })
 
+test('Reconexão a outro arquivo privado preserva chats locais e novos chats do Drive',async t=>{
+  const remote=simulate(t)
+  const a=await device(),b=await device()
+  const account=await connect({...credentials(),pass:''})
+  const local=sample().chat
+  await a.save(empty(local))
+  await sync(a,account)
+  remote.puts=0
+  remote.fileId='recreated'
+  await assert.rejects(sync(a,account),/removido/)
+  await connect(account)
+  const phone=sample().chat
+  await b.save(empty(phone))
+  await sync(b,account)
+  await sync(a,account)
+  assert.deepEqual((await a.read(local.id))?.chat,local)
+  assert.deepEqual((await a.read(phone.id))?.chat,phone)
+  await sync(b,account)
+  assert.deepEqual((await b.read(local.id))?.chat,local)
+  await b.remove(local.id)
+  await sync(b,account)
+  await sync(a,account)
+  assert.equal(await a.read(local.id),undefined)
+})
+
+test('Verificação leve consulta apenas metadados e detecta mudanças de perfil e de histórico',async t=>{
+  const remote=simulate(t)
+  const account=await connect({...credentials(),pass:''})
+  const a=await device(),b=await device()
+  const phone=await connect({...credentials(),pass:''})
+  const storage=()=>{
+    const map=new Map<string,string>()
+    return {getItem:(k:string)=>map.get(k)??null,setItem:(k:string,v:string)=>map.set(k,v)}
+  }
+  const first=storage(),second=storage()
+  assert.equal(await remoteChanged(account),true)
+  await sync(a,account,first)
+  const calls=remote.mediaReads
+  assert.equal(await remoteChanged(account),false)
+  assert.equal(remote.mediaReads,calls)
+  second.setItem('lume.theme.42','light')
+  await sync(b,phone,second)
+  assert.equal(await remoteChanged(account),true)
+  await sync(a,account,first)
+  assert.equal(first.getItem('lume.theme.42'),'light')
+  assert.equal(await remoteChanged(account),false)
+  await b.save(sample())
+  await sync(b,phone,second)
+  assert.equal(await remoteChanged(phone),true)
+  assert.equal(await remoteChanged(account),true)
+  await sync(a,account,first)
+  assert.equal(await remoteChanged(account),false)
+  account.expires=0
+  assert.equal(await remoteChanged(account),true)
+})
+
 test('Perfil do Drive sincroniza pastas aninhadas, conversa, favoritos, padrões, prompts e exclusões',async t=>{
   simulate(t)
   const account=await connect(credentials())
@@ -137,7 +194,7 @@ test('Perfil do Drive sincroniza pastas aninhadas, conversa, favoritos, padrões
   pc.setItem('lume.defaults.1.42',JSON.stringify(original.chat.settings))
   pc.setItem('lume.theme.42','light')
   pc.setItem('lume.appearance.1.42',JSON.stringify({title:'Olá',size:20}))
-  pc.setItem('lume.vcs.1.42',JSON.stringify([{id:'v',name:'Teste',docs:[],settings:original.chat.settings}]))
+  pc.setItem('lume.vcs.1.42',JSON.stringify([{id:'v',name:'Teste',starters:['Revise {{rascunho}}','Simule uma entrevista'],docs:[],settings:original.chat.settings}]))
   pc.setItem('lume.skills.1.42',JSON.stringify([{id:'s',name:'S',text:'Skill'}]))
   pc.setItem('lume.plugins.1.42',JSON.stringify([{id:'p',name:'P',text:'{}'}]))
   pc.setItem('lume.vault.42','local')

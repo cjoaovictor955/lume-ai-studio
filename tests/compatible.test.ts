@@ -77,6 +77,44 @@ test('Pages separa chaves, opções e raciocínios publicados em conversas simul
   }
 })
 
+test('OpenRouter usa o último total cumulativo após stop uma única vez e mantém detalhes do mesmo total', async t => {
+  t.mock.method(globalThis, 'fetch', async () => sse(
+    { ...answer, usage: { prompt_tokens: 45, completion_tokens: 1 } },
+    { ...stop, usage: { prompt_tokens: 45, completion_tokens: 8 } },
+    { choices: [], usage },
+    { choices: [], usage: { prompt_tokens: 45, completion_tokens: 21 } },
+    { choices: [], usage: { prompt_tokens: -1, completion_tokens: 99 } }))
+  assert.deepEqual(await collect(openrouter(router, fixture, signal)), [
+    { type: 'text', delta: 'OK' },
+    { type: 'usage', input: 45, cached: 0, output: 21, reasoning: 17 },
+    { type: 'done' },
+  ])
+})
+
+test('DeepSeek aceita contagens e detalhes em eventos separados', async t => {
+  t.mock.method(globalThis, 'fetch', async () => sse(
+    { ...answer, usage: { prompt_tokens: 34, prompt_cache_hit_tokens: 22 } },
+    { ...stop, usage: { completion_tokens: 12 } },
+    { choices: [], usage: { completion_tokens_details: { reasoning_tokens: 8 } } }))
+  assert.deepEqual(await collect(deepseek(seek, other, signal)), [
+    { type: 'text', delta: 'OK' },
+    { type: 'usage', input: 34, cached: 22, output: 12, reasoning: 8 },
+    { type: 'done' },
+  ])
+})
+
+test('Uso de ferramentas mantém o último total e descarta parcelas inválidas ou desatualizadas', async t => {
+  const tool = { function: { name: 'consulta', arguments: '{}' } }
+  t.mock.method(globalThis, 'fetch', async () => sse(
+    { choices: [{ delta: { tool_calls: [tool] }, finish_reason: 'tool_calls' }], usage },
+    { choices: [], usage: { prompt_tokens: 46, prompt_cache_hit_tokens: 47, completion_tokens: 25,
+      completion_tokens_details: { reasoning_tokens: 26 } } }))
+  assert.deepEqual(await collect(deepseek(seek, other, signal)), [
+    { type: 'usage', input: 46, output: 25, reasoning: undefined },
+    { type: 'invoke', name: 'consulta', args: '{}' }, { type: 'done' },
+  ])
+})
+
 test('OpenRouter valida o modelo efetivo e só anuncia uma mudança, inclusive no delta', async t => {
   const id = 'openai/gpt-oss-20b'
   const fetch = t.mock.method(globalThis, 'fetch', async () => sse(

@@ -1,9 +1,82 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {challenge,envelope,experiment,movement,wav} from '../src/experiments.ts'
+import {challenge,compareSample,envelope,experiment,movement,resultsByModel,wav} from '../src/experiments.ts'
 import {gemini} from '../server/gemini.ts'
 import {groq} from '../server/groq.ts'
 import type {ChatRequest,ChatEvent} from '../shared/types.ts'
+import {registerStudio,forgetStudio,studioModel} from '../shared/models.ts'
+
+test('Um ID inválido nunca redireciona a amostra para o modelo padrão',async()=>{
+  let requests=0
+  const send=async function*():AsyncGenerator<ChatEvent>{
+    requests++
+    yield {type:'done'}
+  }
+  await assert.rejects(experiment('desconhecido','Teste',{text:'Privado'},new AbortController().signal,()=>{},send),/modelo de conversa/)
+  assert.equal(requests,0)
+})
+
+test('Janelas locais curtas aceitam amostras pequenas e recusam excesso antes do envio',async()=>{
+  const id='@studio:chat-00000000-0000-0000-0000-000000000001'
+  registerStudio(studioModel(id,'Local',256))
+  let requests=0
+  const send=async function*(req:ChatRequest):AsyncGenerator<ChatEvent>{
+    requests++
+    assert.equal(req.model,id)
+    yield {type:'text',delta:'ok'}
+    yield {type:'done'}
+  }
+  try {
+    const run=(text:string)=>experiment(id,'Teste',{text},new AbortController().signal,()=>{},send)
+    assert.equal((await run('Olá')).response,'ok')
+    await assert.rejects(run('x'.repeat(1000)),/janela/)
+    assert.equal(requests,1)
+  } finally {forgetStudio(id)}
+})
+
+test('A comparação valida ambos os modelos antes de qualquer envio e mede apenas respostas avaliadas',async()=>{
+  const a='gemini-4-neon',b='qwen/qwen3.8-27b'
+  const requests:ChatRequest[]=[]
+  const send=async function*(req:ChatRequest):AsyncGenerator<ChatEvent>{
+    requests.push(req)
+    yield {type:'text',delta:req.model===a?'acerto':'outro'}
+    yield {type:'done'}
+  }
+  const sample={text:'teste',expected:'acerto'}
+  const run=async(audioWav?:string)=>{
+    const rows=[]
+    for await(const result of compareSample([a,b],'Teste',{...sample,audioWav},
+      new AbortController().signal,()=>{},()=>{},send))rows.push(result)
+    return rows
+  }
+  await assert.rejects(run('RIFF'),/Gemini/)
+  assert.equal(requests.length,0)
+  const [first,second]=await run()
+  assert.ok(first && second)
+  assert.deepEqual(requests.map(r=>r.model),[a,b])
+  assert.deepEqual(requests[0]?.messages,requests[1]?.messages)
+  assert.ok(requests.every(r=>!JSON.stringify(r).includes(sample.expected)))
+  const stats=resultsByModel([{...first,elapsed:40},{...second,elapsed:10},{...first,match:undefined,elapsed:30}])
+  assert.deepEqual(stats.get(a),{count:2,graded:1,hits:1,elapsed:70})
+  assert.deepEqual(stats.get(b),{count:1,graded:1,hits:0,elapsed:10})
+})
+
+test('Cancelar entre A e B preserva o primeiro resultado e impede a próxima chamada',async()=>{
+  const control=new AbortController()
+  const started:string[]=[]
+  const send=async function*():AsyncGenerator<ChatEvent>{
+    yield {type:'text',delta:'ok'}
+    yield {type:'done'}
+  }
+  const iter=compareSample(['gemini-4-neon','qwen/qwen3.8-27b'],'Teste',{text:'teste'},control.signal,
+    key=>started.push(key),()=>{},send)
+  const result=await iter.next()
+  assert.ok(!result.done)
+  assert.equal(result.value.response,'ok')
+  control.abort()
+  await assert.rejects(iter.next(),/aborted/i)
+  assert.deepEqual(started,['gemini-4-neon'])
+})
 
 test('Experimentos produzem tarefas verificáveis em cinco dificuldades',()=>{
   for(let i=1;i<=5;i++){

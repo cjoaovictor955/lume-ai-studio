@@ -7,6 +7,7 @@ import {generate, images, validPicture} from '../server/images.ts'
 import {addConnection,address,discoverModels,loadConnections,profiles,removeConnection,runConnection} from '../src/connections.ts'
 import {newAnswer,restoreSettings,storedSettings} from '../src/chat.ts'
 import {prepare} from '../src/context.ts'
+import {persist,unlock} from '../src/vault.ts'
 
 const signal=new AbortController().signal
 const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
@@ -148,6 +149,91 @@ test('Chat local sem streaming descarta conteúdo de respostas com erro',async t
     const input={...withModel(getModel(model)),messages:[prompt]}
     for(let i=0;i<2;i++) await assert.rejects(runConnection(input,signal).next(),{message:'O modelo interrompeu a geração.'})
   } finally { await removeConnection(model) }
+})
+
+for(const fallback of [false,true]) test('Inclusão e remoção simultâneas preservam o catálogo '+(fallback?'sem Web Locks':'com a trava do navegador'),async t=>{
+  Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true})
+  t.after(()=>Reflect.deleteProperty(globalThis,'indexedDB'))
+  if(fallback){
+    Object.defineProperty(navigator,'locks',{value:undefined,configurable:true})
+    t.after(()=>Reflect.deleteProperty(navigator,'locks'))
+  }
+  const add=(model:string)=>addConnection({kind:'chat',base,key:'',name:model,model})
+  const old=await add('antigo')
+  const [a,,b]=await Promise.all([add('novo'),removeConnection(old),add('outro')])
+  await loadConnections()
+  assert.deepEqual(new Set(profiles().map(p=>p.id)),new Set([a,b]))
+  await Promise.all([removeConnection(a),removeConnection(b)])
+  assert.equal(await unlock('connections'),undefined)
+})
+
+test('A chave removida em outra aba não é reutilizada e o cofre inválido não é sobrescrito',async t=>{
+  Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true})
+  t.after(()=>Reflect.deleteProperty(globalThis,'indexedDB'))
+  const mock=t.mock.method(globalThis,'fetch',async()=>Response.json({}))
+  const entry={kind:'chat' as const,name:'local',model:'modelo',base,key:'fixture-local'}
+  const model=await addConnection(entry)
+  const input={...withModel(getModel(model)),messages:[prompt]}
+  await persist('connections',undefined)
+  await assert.rejects(runConnection(input,signal).next(),/Conecte/)
+  assert.equal(mock.mock.callCount(),0)
+  assert.equal(profiles().length,0)
+  const broken='{"fixture-private":'
+  await persist('connections',broken)
+  await assert.rejects(addConnection(entry),/cofre/)
+  assert.equal(await unlock('connections'),broken)
+  await persist('connections',undefined)
+  await removeConnection(await addConnection(entry))
+})
+
+test('Uma alteração feita por outra aba sobrevive a uma edição com catálogo local desatualizado',async t=>{
+  Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true})
+  t.after(()=>Reflect.deleteProperty(globalThis,'indexedDB'))
+  const entry={kind:'chat' as const,name:'local',model:'modelo',base,key:''}
+  const old=await addConnection(entry)
+  const other='@studio:chat-'+crypto.randomUUID()
+  await persist('connections',JSON.stringify([{...entry,id:other}]))
+  const added=await addConnection({...entry,name:'novo'})
+  assert.deepEqual(profiles().map(p=>p.id),[other,added])
+  await persist('connections',JSON.stringify([{...entry,id:old},{...entry,id:other}]))
+  await removeConnection(other)
+  assert.deepEqual(profiles().map(p=>p.id),[old])
+  await removeConnection(old)
+})
+
+test('Busca filtra identificadores, protege a chave e aceita nomes de checkpoints com espaços',async t=>{
+  const secret='fixture-private'
+  const rows=[{id:'v1/m:4'},{id:'v1/m:4',context_length:8192},{id:'model\n1'},{id:'  '},{id:'a'.repeat(513)},{id:secret},null,{}]
+  const replies=[Response.json({data:rows}),Response.json([{title:'Modelo SD [ab12]'},{title:'Modelo SD [ab12]'}]),
+    new Response(secret),Response.json(null)]
+  const mock=t.mock.method(globalThis,'fetch',async()=>replies.shift()!)
+  assert.deepEqual(await discoverModels(base,secret,false,signal),[{id:'v1/m:4',context:8192}])
+  assert.deepEqual(await discoverModels(base,'',true,signal),[{id:'Modelo SD [ab12]',context:undefined}])
+  for(let i=0;i<2;i++) await assert.rejects(discoverModels(base,secret,false,signal),{message:'Catálogo inválido.'})
+  await assert.rejects(discoverModels(base+'/'+secret,secret,false,signal),/credencial/)
+  assert.equal(mock.mock.callCount(),4)
+})
+
+test('A busca respeita cancelamento e não exibe erros brutos da rede ou da API',async t=>{
+  const marker='fixture-private'
+  const replies=[401,429,503]
+  const mock=t.mock.method(globalThis,'fetch',async()=>{
+    const status=replies.shift()
+    if(!status) throw Error(marker)
+    return new Response(marker,{status,headers:{'Retry-After':'14'}})
+  })
+  const controller=new AbortController()
+  controller.abort()
+  await assert.rejects(discoverModels(base,marker,false,controller.signal),{name:'AbortError'})
+  assert.equal(mock.mock.callCount(),0)
+  for(const reason of [/recusou a chave/,/14 s/,/temporariamente/,/servidor/]) {
+    await assert.rejects(discoverModels(base,marker,false,signal),(error:Error)=>{
+      assert.doesNotMatch(error.message,/fixture-private/)
+      assert.match(error.message,reason)
+      return true
+    })
+  }
+  assert.equal(mock.mock.callCount(),4)
 })
 
 test('Conexões locais ficam no aparelho e isolam as chaves do catálogo e do chat',async t=>{

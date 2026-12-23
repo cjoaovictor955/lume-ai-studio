@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { latestRelease,newerRelease,version } from '../src/updates.ts'
+import { checkDue,latestRelease,minute,newerRelease,siteUpdate,version } from '../src/updates.ts'
 
 function release(tag='v1.10.0',name='Lume.apk') {
   return {draft:false,prerelease:false,tag_name:tag,assets:[{name,size:123,digest:'sha256:'+'a'.repeat(64),
@@ -17,11 +17,37 @@ test('Atualização só aceita versões estáveis posteriores para a plataforma 
   assert.throws(()=>newerRelease(release('v2.0.0/../foo'),false))
 })
 test('Rejeita URL externa, tamanho acima do limite e digest inválido',()=>{
-  for(const change of [{browser_download_url:'https://example.org/Lume.apk'},{size:999999999},{digest:'sha256:bad'}]){
+  for(const change of [{browser_download_url:'https://example.org/Lume.apk'},{size:999999999},{size:'1'},{size:1.1},{digest:'sha256:bad'}]){
     const value=release()
     Object.assign(value.assets[0],change)
     assert.throws(()=>newerRelease(value,false))
   }
+})
+test('Verificação periódica, retorno ao app, relógio alterado e primeiro uso',()=>{
+  const start=10*minute
+  assert.equal(checkDue(0,start,false),true)
+  assert.equal(checkDue(start,start-1,false),true)
+  assert.equal(checkDue(start,start+minute-1,true),false)
+  assert.equal(checkDue(start,start+minute,true),true)
+  assert.equal(checkDue(start,start+4*minute,false),false)
+  assert.equal(checkDue(start,start+5*minute,false),true)
+})
+test('Site só recarrega a origem atual e ignora URLs remotas do manifesto',async t=>{
+  let next='2.0.0'
+  t.mock.method(globalThis,'fetch',async(url:string,init:RequestInit)=>{
+    assert.equal(url,'./version.json')
+    assert.equal(init.credentials,'omit')
+    assert.equal(init.cache,'no-store')
+    return Response.json({version:next,url:'https://example.org/'})
+  })
+  Object.defineProperty(globalThis,'location',{configurable:true,value:{href:'https://localhost/site/?v=1.0.0#chat'}})
+  try {
+    assert.equal((await siteUpdate())?.url,'https://localhost/site/?v=2.0.0#chat')
+    next=version
+    assert.equal(await siteUpdate(),undefined)
+    next='2.0.1?bad'
+    await assert.rejects(siteUpdate(),/inválida/)
+  } finally {Reflect.deleteProperty(globalThis,'location')}
 })
 test('A consulta pública ao GitHub não usa tokens ou cookies e trata indisponibilidade',async t=>{
   const mock=t.mock.method(globalThis,'fetch',async(url:string,init:RequestInit)=>{

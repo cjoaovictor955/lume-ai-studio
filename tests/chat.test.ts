@@ -3,10 +3,20 @@ import { test } from 'node:test'
 import { getModel, withModel } from '../shared/models.ts'
 import type { Attachment, ChatEvent, ChatRequest, Message } from '../shared/types.ts'
 import {
-  applyEvent, contextCount, conversation, estimate, forApi, keys, newAnswer, readDefaults, readFile, reply, title,
+  applyEvent, contextCount, conversation, estimate, forApi, keys, newAnswer, readDefaults, readFile, reply, short, title, usageTable,
 } from '../src/chat.ts'
 
 import { duration } from '../src/timing.ts'
+
+test('Contador compacto muda de milhar para milhão ao arredondar a fronteira', () => {
+  assert.equal(short(999), '999')
+  assert.equal(short(1000), '1k')
+  assert.equal(short(999949), '999,9k')
+  assert.equal(short(999950), '1M')
+  assert.equal(short(999999), '1M')
+  assert.equal(short(1000000), '1M')
+  assert.equal(short(1050000), '1,05M')
+})
 
 test('O relógio muda entre eventos e mantém a precisão na troca de minuto', () => {
   assert.equal(duration(-1), '0,00 s')
@@ -37,6 +47,13 @@ const settings = withModel(getModel())
 const prompt: Message = { role: 'user', text: 'Olá' }
 const request: ChatRequest = { ...settings, messages: [prompt] }
 const image: Attachment = { mime: 'image/png', name: 'foto.png', data: 'QUJD' }
+
+test('Histórico ignora contagens inválidas e parcelas impossíveis sem perder a parte válida', () => {
+  const answer = newAnswer(settings.model)
+  answer.usage = { type: 'usage', input: 15, output: 4, cached: 16, reasoning: 5 }
+  answer.priorUsage = [-2, 1.2, NaN, Infinity].map(output => ({ type: 'usage', input: 1, output }))
+  assert.deepEqual(usageTable([{prompt, answer}]).last, { input: '15*', output: '4*', cached: '—', reasoning: '—' })
+})
 
 test('Atividade soma apenas intervalos de raciocínio, inclusive ao retomar depois da busca', () => {
   const initial = newAnswer(settings.model)

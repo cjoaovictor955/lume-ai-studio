@@ -4,6 +4,7 @@ import {IDBFactory} from 'fake-indexeddb'
 import {getModel,withModel} from '../shared/models.ts'
 import type {ChatEvent,ChatRequest} from '../shared/types.ts'
 import {permission,permissionKey,runVcs,references} from '../src/automation.ts'
+import {applyEvent,newAnswer,usageTable} from '../src/chat.ts'
 import {documentFile} from '../src/extensions.ts'
 import {syncDocuments} from '../src/sync.ts'
 import {groq} from '../server/groq.ts'
@@ -79,6 +80,73 @@ test('VCS separa trechos do texto, arquivos ausentes e cancelamento',async()=>{
   assert.match(result.files[0].data,/semente azul/)
   assert.match(result.notes[0],/b.pdf.*pendente/)
   await assert.rejects(references('',request,'azul',AbortSignal.abort()),/aborted/i)
+})
+test('Uma referência grande demais não descarta trechos menores que já cabiam',async()=>{
+  const store=device()
+  const docs=[{id:'1',name:'curto.txt'},{id:'2',name:'azul.txt'}]
+  await documentFile('','1',new File(['céu azul'],'curto.txt'))
+  await documentFile('','2',new File(['azul ','x'.repeat(2000)],'azul.txt'))
+  for(const order of [docs,docs.slice().reverse()]){
+    store.setItem('lume.vcs.1',JSON.stringify([{id:'a',docs:order}]))
+    for(const [tokens,bytes] of [[100,5000],[5000,60]]){
+      const r=await references('',request,'azul',new AbortController().signal,tokens,bytes)
+      assert.deepEqual(r.files.map(f=>f.data),['céu azul'])
+      assert.equal(r.notes.length,1)
+      assert.match(r.notes[0],/azul.txt/)
+    }
+  }
+})
+test('Uma conversa antiga não pode enviar automaticamente documentos após revogação',async()=>{
+  const store=device()
+  const input={...request,vcs:{...request.vcs!,automatic:true,retrieve:true}}
+  const docs=[{id:'1',name:'arquivo.txt'}]
+  await documentFile('','1',new File(['conteúdo privado'],'arquivo.txt'))
+  const save=(automatic:boolean,retrieve:boolean)=>store.setItem('lume.vcs.1',JSON.stringify([{id:'a',docs,automatic,retrieve}]))
+  const query=()=>references('',input,'privado',new AbortController().signal)
+  save(true,true)
+  assert.equal((await query()).files.length,1)
+  save(false,true)
+  await assert.rejects(query(),/Reaplique/)
+  save(false,false)
+  await assert.rejects(query(),/Reaplique/)
+  save(true,true)
+  const reading=query()
+  save(false,true)
+  await assert.rejects(reading,/Reaplique/)
+})
+test('A autorização de uma Skill é verificada novamente após a transmissão do modelo',async()=>{
+  const store=device()
+  const save=(automate:boolean)=>store.setItem('lume.vcs.1',JSON.stringify([{id:'a',docs:[],automate,skills:['s']}]))
+  save(true)
+  store.setItem('lume.skills.1',JSON.stringify([{id:'s',name:'Revisão',text:'regra privada'}]))
+  let sends=0
+  await assert.rejects(events(async function*(input){
+    sends++
+    if(input.capabilities)yield {type:'invoke',name:input.capabilities[0].name,args:'{}'}
+    save(false)
+    yield {type:'done'}
+  }),/revogada/)
+  assert.equal(sends,1)
+})
+test('VCS marca totais parciais se faltar o uso da primeira ou da última rodada',async()=>{
+  const store=device()
+  store.setItem('lume.vcs.1',JSON.stringify([{id:'a',docs:[],automate:true,skills:['s']}]))
+  store.setItem('lume.skills.1',JSON.stringify([{id:'s',name:'Revisão',text:'Revise.'}]))
+  for(const missing of [0,1,-1]){
+    const result=await events(async function*(input){
+      const round=input.capabilities?0:1
+      if(round!==missing)yield {type:'usage',input:10,output:5,cached:2,reasoning:1}
+      if(input.capabilities)yield {type:'invoke',name:input.capabilities[0].name,args:'{}'}
+      else yield {type:'text',delta:'OK'}
+      yield {type:'done'}
+    })
+    const answer=result.reduce((a,event)=>applyEvent(a,event,1),newAnswer(request.model))
+    const table=usageTable([{prompt:request.messages[0],answer}])
+    assert.equal(table.partial,missing!==-1)
+    assert.deepEqual(table.last,missing===-1
+      ? {input:'20',output:'10',cached:'4',reasoning:'2'}
+      : {input:'10*',output:'5*',cached:'2*',reasoning:'1*'})
+  }
 })
 test('Groq em fluxo usa uma Skill e um plugin, sem alterar histórico ou sistema',async t=>{
   const store=device()

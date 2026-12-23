@@ -5,6 +5,19 @@ import { conversation, exportParts, newAnswer, visibleTurns, type Turn } from '.
 import { prepare, previewContext } from '../src/context.ts'
 
 const config = withModel(getModel('gpt-5.6-sol'))
+test('A margem de entrada desconta histórico, teto, compactação e saída reservada sem números negativos',()=>{
+  const s=withModel(getModel('llama-3.1-8b-instant'))
+  const preview=previewContext(sample(1),{...s,compact:true},prompt)
+  assert.equal(preview.inputRoom,32000-preview.tokens)
+  const exact=prepare([],s,prompt,50)
+  assert.equal(exact.inputRoom,50-exact.tokens)
+  const small=prepare([],{...s,maxTokens:getModel(s.model).context-100},prompt)
+  assert.equal(small.inputRoom,100-small.tokens)
+  const full=prepare([],{...s,maxTokens:getModel(s.model).context+1},prompt)
+  assert.equal(full.budget,0)
+  assert.equal(full.inputRoom,0)
+  assert.equal(full.tooLarge,true)
+})
 const prompt = { role: 'user' as const, text: 'Onde definimos o banco SQLite?' }
 function sample(n: number): Turn[] {
   return Array.from({ length: n }, (_, i) => ({
