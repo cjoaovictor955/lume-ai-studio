@@ -22,7 +22,7 @@ try {
   compile(zig, [...cpp, '-std=c++20', '-Oz', '-Wall', '-Wextra', '-Wpedantic', '-Werror',
     '-fno-exceptions', '-fno-rtti', '-c', 'speed.cpp', '-o', object])
   compile(zig, [...cpp, '-nostdlib', '-Wl,--no-entry', '-Wl,--strip-all', '-Wl,-z,stack-size=16384',
-    '-Wl,--export=INPUT', '-Wl,--export=OUTPUT', '-Wl,--export=capacity', '-Wl,--export=run',
+    '-Wl,--export=RGBA', '-Wl,--export=painted', '-Wl,--export=INPUT', '-Wl,--export=OUTPUT', '-Wl,--export=capacity', '-Wl,--export=run',
     object, '-o', join(dir, 'speed.wasm')])
   compile(rustc, ['--edition=2024', '--target=wasm32-unknown-unknown', '--crate-type=cdylib',
     '-Dwarnings', '-Copt-level=s', '-Clto=fat', '-Cpanic=abort', '-Cstrip=symbols', '-Clink-arg=-zstack-size=16384',

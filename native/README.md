@@ -4,6 +4,10 @@ O build usual do Vite usa `modules.ts` e `search.wasm` versionados. Só exige as
 ferramentas JavaScript do projeto. A política de conteúdo do site permite
 `'wasm-unsafe-eval'` em `script-src`.
 
+## Máscaras
+
+O módulo C++ de estatísticas também expõe `painted(bytes)` e um buffer RGBA estático de 65.536 bytes. O consumidor copia blocos de pixels em ordem RGBA, quatro bytes por pixel, e chama a função de forma síncrona. O resultado indica se algum alfa é inferior a 255. Comprimentos inválidos devolvem −1. Sem WebAssembly, o mesmo teste roda em TypeScript. A leitura do canvas é feita em faixas antes de codificar o PNG.
+
 ## Busca local
 
 `search.rs` usa [Tantivy 0.27.0](https://docs.rs/tantivy/0.27.0/tantivy/)

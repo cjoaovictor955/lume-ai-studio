@@ -7,6 +7,16 @@ extern "C" {
 std::array<double, 3601> INPUT{};
 std::array<double, 2> OUTPUT{};
 
+// Input is copied synchronously from a row of RGBA pixels, four bytes per pixel.
+std::array<unsigned char, 65536> RGBA{};
+int painted(unsigned bytes) noexcept {
+    if (bytes > RGBA.size() || bytes % 4) return -1;
+    for (unsigned i=3; i<bytes; i+=4) {
+        if (RGBA[i] != 255) return 1;
+    }
+    return 0;
+}
+
 unsigned capacity() noexcept { return INPUT.size(); }
 
 bool run(unsigned count) noexcept {
