@@ -20,7 +20,7 @@ Modelos reconhecidos como incompatíveis aparecem com **Fora do chat**. A listag
 
 O cronômetro acompanha a atualização da tela e mede o tempo desde o envio até a conclusão no aparelho. Em respostas longas, o relógio acompanha o texto. Se subir para reler uma mensagem, use a seta **Ir para o fim** para voltar a acompanhar a geração.
 
-Na barra lateral, **Nesta conversa** filtra perguntas do chat atual por texto, favoritos, raciocínio disponível, web ou código. Selecione uma pergunta para ir até ela, inclusive em páginas anteriores. Para copiar apenas um bloco de código, use o ícone no canto do bloco.
+Na barra lateral, **Índice** (Nesta conversa) filtra perguntas do chat atual por texto, favoritos, raciocínio disponível, web ou código. Selecione uma pergunta para ir até ela, inclusive em páginas anteriores. Para copiar apenas um bloco de código, use o ícone no canto do bloco.
 
 No fim da resposta, clique no horário para ver a duração, o tempo até o primeiro texto, a mediana e o pico de tokens por segundo. O cálculo agrupa o texto recebido em intervalos de um segundo a partir do primeiro bloco, incluindo pausas e o último intervalo incompleto. A aproximação usa 3,5 caracteres por token. O agrupamento da rede pode alterar os resultados. Respostas em um único instante não exibem velocidade. Os totais de uso enviados pelo provedor aparecem separados. Versões editadas mostram a data da edição e os registros antigos conservam apenas os dados disponíveis.
 
@@ -43,15 +43,24 @@ Abra [127.0.0.1:4317](http://127.0.0.1:4317). Mantenha o processo ativo enquanto
 3. Abra **Prompt do sistema** para definir as instruções da conversa. O editor não impõe limite de caracteres. Em **Configurações**, você pode salvar instruções, ferramentas e parâmetros como padrão neste navegador.
 4. Envie com Enter e quebre a linha com Shift+Enter. Se desativar o envio com Enter, use Ctrl+Enter. Para buscar conversas, use Ctrl+K.
 
+## Escrever e reutilizar
+
+- **Prompts** abre pela tela inicial, pelo menu **Ferramentas** ou com **Ctrl + /** (**⌘ + /** no Mac). **Novo** começa com o texto do editor. Você pode editar, pesquisar e excluir seus prompts. Eles ficam no armazenamento local do perfil ativo neste dispositivo, inclusive se você salvar um prompt explicitamente durante uma conversa temporária. Não inclua chaves ou senhas.
+- Escreva, por exemplo, `Revise o texto a seguir sem alterar meu tom. {{rascunho}}`. Ao selecionar o prompt, o Lume coloca o conteúdo do editor no lugar de `{{rascunho}}`. Sem o campo, acrescenta o prompt ao final. Você pode revisar tudo antes de enviar.
+- Selecione um trecho de uma resposta ou pergunta e use **Citar trecho**. Para citar tudo, use **Citar resposta** nas ações da mensagem. O texto aparece no rascunho como citação Markdown. A pergunta também tem seu próprio botão de cópia.
+- Toque em uma imagem anexada ou gerada para ampliar e baixar. **Ajustar** volta à visão completa e **Esc** fecha a visualização. O clipe ao lado da mensagem continua disponível para anexar arquivos.
+
 ## Continuar de onde parou
 
 A barra lateral mostra até 40 conversas recentes e identifica rascunhos. No celular, toque no menu para abrir a lista. No computador, você pode recolher a barra e o Lume lembra a preferência. A estrela do seletor deixa o modelo padrão no topo e vale para novas conversas. Ao reabrir um chat, ele mantém o próprio modelo.
 
-Cada aba lembra a conversa selecionada. Uma nova aba usa a última seleção. O rascunho, os anexos e os ajustes ficam no IndexedDB deste navegador. O aviso **Rascunho salvo neste navegador** indica que a gravação terminou. Se duas abas editarem a mesma conversa, use **Salvar cópia** para preservar as duas versões. Ao atualizar de uma versão anterior, pode ser preciso fechar as abas antigas do Lume para liberar a migração do histórico.
+Cada aba lembra a conversa selecionada. Uma nova aba usa a última seleção. O rascunho, os anexos e os ajustes ficam no IndexedDB deste navegador. O aviso **Rascunho salvo neste dispositivo** indica que a gravação terminou. Se duas abas editarem a mesma conversa, use **Salvar cópia** para preservar as duas versões. Ao atualizar de uma versão anterior, pode ser preciso fechar as abas antigas do Lume para liberar a migração do histórico.
 
-Se um envio for interrompido, o Lume recupera a pergunta sem fazer uma nova chamada. Durante a geração, salva trechos do texto recebido com intervalo mínimo de 1,5 segundo. Os últimos trechos podem se perder. Uma **Resposta parcial** fica fora do contexto e da exportação até você decidir como usar o texto. Você pode descartá-la ou trazê-la para o rascunho.
+Enquanto o modelo responde, você pode escrever o texto da próxima mensagem. Ele permanece no editor e o envio é manual. Durante a geração, Enter insere uma nova linha. Para anexar outro arquivo, aguarde a conclusão.
 
-Conversas, rascunhos e anexos são dados locais sem criptografia adicional. Sem login, cada aparelho usa seu próprio histórico. A conversa temporária fica fora do salvamento e da busca. Limpar os dados do site apaga o histórico. Exporte o que quiser conservar antes disso.
+Se um envio for interrompido, o Lume recupera a pergunta e o texto digitado durante a geração no mesmo rascunho, separados por uma linha em branco, sem fazer uma nova chamada. Durante a geração, salva trechos do texto recebido com intervalo mínimo de 1,5 segundo. Os últimos trechos podem se perder. Uma **Resposta parcial** fica fora do contexto e da exportação até você decidir como usar o texto. Você pode descartá-la ou trazê-la para o rascunho.
+
+Conversas, rascunhos e anexos são dados locais sem criptografia adicional. Sem login, cada aparelho usa seu próprio histórico. A conversa temporária fica fora do salvamento e da busca. Os rascunhos de cada ramo temporário ficam separados em memória até sair do modo temporário ou recarregar. Limpar os dados do site apaga o histórico. Exporte o que quiser conservar antes disso.
 
 ## Histórico, versões e comparação
 
@@ -61,7 +70,7 @@ Conversas, rascunhos e anexos são dados locais sem criptografia adicional. Sem 
 - A estrela marca cada pergunta ou resposta separadamente. Use **Favoritos** para filtrá-las. O alfinete continua reservando espaço no contexto do modelo.
 - Clique no lápis para editar. O reenvio e a geração de outra resposta criam uma versão com o histórico anterior à pergunta. Marque **Enviar sem as mensagens anteriores** para começar só com a nova pergunta e seus anexos. O modelo e o prompt do sistema continuam valendo.
 - Na resposta, edite o texto manualmente ou selecione um trecho e peça uma alteração. Revise a proposta, aplique o trecho e salve a versão. **Enviar como pergunta** usa o texto da resposta como uma nova pergunta sem histórico. As mensagens posteriores permanecem no original.
-- **Ramificar daqui** cria uma cópia até aquela resposta. Abra **Ramificações** para navegar entre versões. Use o ícone de duas colunas na árvore ou no histórico para comparar. A referência é somente leitura e fica acima do chat em telas pequenas. Troque os lados ou traga uma resposta para o rascunho antes de decidir o que enviar.
+- **Ramificar daqui** cria uma cópia até aquela resposta. Abra **Ramos** (Ramificações) para navegar entre versões. Use o ícone de duas colunas na árvore ou no histórico para comparar. A referência é somente leitura e fica acima do chat em telas pequenas. Troque os lados ou traga uma resposta para o rascunho antes de decidir o que enviar.
 
 A busca, as edições manuais e a criação de ramos são locais. Cada ramo salvo ocupa espaço no navegador, incluindo os anexos copiados. Versões temporárias ficam em memória até sair da conversa temporária ou recarregar. Reenvios e regenerações usam a API selecionada e podem gerar cobrança. A regeneração de trecho envia a pergunta com seus anexos, o texto completo da resposta com a seleção indicada, a orientação e o contexto anterior que couber. As ferramentas de busca, código e geração de imagens ficam desligadas nessa operação.
 
