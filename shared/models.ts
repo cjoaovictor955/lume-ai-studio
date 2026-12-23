@@ -162,6 +162,13 @@ export function getModel(id?: string) {
   return resolveModel(id) ?? models[0]
 }
 
+export function sampling(model:Model, effort:Effort) {
+  return {
+    adjustable: !model.picture && (['openrouter','studio','groq'].includes(model.provider) || (model.temperature && effort==='none')),
+    repetition: model.provider==='openrouter' && !model.picture,
+  }
+}
+
 export function withModel(model: Model, initial?: Settings): Settings {
   const effort = initial && model.efforts.includes(initial.effort) ? initial.effort : 'auto'
   return {
@@ -177,6 +184,9 @@ export function withModel(model: Model, initial?: Settings): Settings {
     ...(model.picture && {picture:initial?.model===model.id && initial.picture ? initial.picture : imageDefaults}),
     web: model.web && !!initial?.web,
     maxTokens: initial?.maxTokens && Math.min(initial.maxTokens, model.maxOutput),
-    temperature: model.temperature && effort === 'none' ? initial?.temperature : undefined,
+    ...(initial?.vcs && {vcs:initial.vcs}),
+    temperature: sampling(model,effort).adjustable ? initial?.temperature : undefined,
+    ...(sampling(model,effort).adjustable && initial?.topP!==undefined && {topP:initial.topP}),
+    ...(sampling(model,effort).repetition && initial?.repetition!==undefined && {repetition:initial.repetition}),
   }
 }

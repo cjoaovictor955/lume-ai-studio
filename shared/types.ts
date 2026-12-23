@@ -28,6 +28,9 @@ export interface Settings {
   image: boolean
   maxTokens?: number
   temperature?: number
+  topP?: number
+  repetition?: number
+  vcs?: {id:string,name:string,locked:boolean,retrieve?:boolean}
   memory?: '1g' | '4g' | '16g' | '64g'
   toolLimit?: number
   compact?: boolean
