@@ -2,6 +2,12 @@
 
 [Início](../README.md) · [Uso](README.md) · [Recursos](recursos.md) · [Desenvolvimento](desenvolvimento.md)
 
+## Conversa e prompt do sistema
+
+- A caixa de mensagem começa em uma linha. Quando o texto quebra, os controles descem e a mensagem ganha a largura inteira. Use **Shift + Enter** para inserir uma nova linha.
+- Abra **Prompt do sistema** no topo e clique em **Aplicar** ou use **Ctrl + Enter** (**⌘ + Enter** no Mac). Um ponto indica que há instruções ativas. Para removê-las, use **Limpar → Aplicar**. As alterações valem para os próximos envios desta conversa.
+- O editor mostra o campo usado pelo modelo de chat. O Lume envia as instruções em cada chamada e mantém o texto intacto mesmo ao reduzir o histórico. Em chats comuns, se houver espaço, o aviso de histórico parcial acompanha a pergunta como informação de contexto. Ele não altera a mensagem salva. Os modelos de imagem dedicados recebem as instruções no início do pedido. O provedor e o modelo determinam como seguem as instruções.
+
 ## Oficina e personalização
 
 Abra **VCS e extensões** na barra lateral. No celular use **Abrir menu**. Em **Criar VCS**, escolha o modelo, configure o raciocínio, os limites de saída e as ferramentas, depois use **Salvar VCS → Usar neste chat**. Para uma conversa com mensagens, o Lume cria um ramo com o histórico e os favoritos. Cada chat recebe uma cópia dos parâmetros. Reaplique o VCS após editar. A trava mantém modelo e esforço enquanto estiver ativa.
