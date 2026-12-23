@@ -44,6 +44,7 @@ function requestBody(request: ChatRequest) {
   const supportsSummary = (preset?.provider === 'openai' && preset.efforts.includes('low')) ||
     base === 'o3' || base === 'o4-mini'
   const tools = []
+  for(const fn of request.capabilities??[])tools.push({type:'function',name:fn.name,description:fn.description,parameters:fn.parameters,strict:false})
   const include = []
   if (web) {
     tools.push({ type: 'web_search' })
@@ -106,7 +107,7 @@ export const openai: Adapter = async function* (request, key, signal) {
   const streamed = { text: new Map<string, string>(), summary: new Map<string, string>() }
   const itemIds = new Map<number, string>()
   const aliases = new Map<string, string>()
-  let hasAnswer = false
+  let hasAnswer = false, hasCall=false
   let imageCount = 0
 
   // A delta can identify its item by position before a later event supplies the id.
@@ -169,6 +170,12 @@ export const openai: Adapter = async function* (request, key, signal) {
       return
     }
     if (finished.has(id)) return
+    if(item.type==='function_call' && typeof item.name==='string' && typeof item.arguments==='string') {
+      finished.add(id)
+      hasCall=true
+      yield {type:'invoke',name:item.name,args:item.arguments}
+      return
+    }
     if (item.type === 'web_search_call' && isRecord(item.action)) {
       finished.add(id)
       yield* searches(item.action)
@@ -242,7 +249,7 @@ export const openai: Adapter = async function* (request, key, signal) {
         if (!hasAnswer && !imageCount) throw new PublicError(message)
         yield { type: 'warning', message }
       }
-      if (!hasAnswer && !imageCount) {
+      if (!hasAnswer && !imageCount && !hasCall) {
         const items = records(output)
         if (items.some(item => stage(item.type) && String(item.type).endsWith('_call'))) {
           throw new PublicError('A OpenAI tentou usar ferramentas sem concluir a resposta. Confira o limite de chamadas ou desative as ferramentas.')

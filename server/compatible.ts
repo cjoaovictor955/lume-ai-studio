@@ -9,7 +9,17 @@ const endpoints = {
 }
 type Provider = keyof typeof endpoints
 
-function message({ role, text, files = [] }: Message) {
+export function vision(model:string,provider:string) {
+  return provider==='openrouter' || (provider==='groq' && /^(qwen\/qwen3\.8-27b|meta-llama\/llama-4-|moonshotai\/kimi-k2\.5)/.test(model))
+}
+
+function message({ role, text, files = [] }: Message,images:boolean) {
+  if(images && role==='user' && files.some(f=>f.mime.startsWith('image/')) && files.every(f=>f.mime!=='application/pdf')) {
+    const content=[...(text?[{type:'text',text}]:[]),...files.map(f=>f.mime==='text/plain'
+      ? {type:'text',text:f.name+'\n'+f.data}
+      : {type:'image_url',image_url:{url:'data:'+f.mime+';base64,'+f.data}})]
+    return {role,content}
+  }
   const parts = files.map(file => {
     if (file.mime !== 'text/plain') {
       throw new PublicError('Este modelo no Lume aceita apenas texto. Remova imagens ou PDFs do contexto ou abra outra conversa.')
@@ -48,6 +58,7 @@ export async function* completion(
   stream: AsyncIterable<unknown>, provider: Provider | 'studio', model: string, key: string,
 ): AsyncGenerator<ChatEvent> {
   const service = provider==='studio' ? 'O modelo' : (provider === 'groq' ? 'A ' : 'O ') + providers[provider]
+  const calls=new Map<number,{name:string,args:string}>()
   let text = false
   let reasoningActive = false
   let finish: string | undefined
@@ -70,6 +81,15 @@ export async function* completion(
         reportedModel = true
         yield { type: 'model', id }
       }
+    }
+    if(Array.isArray(delta?.tool_calls)) for(const [pos,call] of delta.tool_calls.entries()) {
+      if(!isRecord(call) || !isRecord(call.function)) throw new PublicError('Chamada inválida.')
+      const i=typeof call.index==='number'?call.index:pos
+      const entry=calls.get(i)??{name:'',args:''}
+      if(typeof call.function.name==='string')entry.name+=call.function.name
+      if(typeof call.function.arguments==='string')entry.args+=call.function.arguments
+      if(entry.args.length>65536 || entry.name.length>128 || i<0 || i>=8) throw new PublicError('Chamada de ferramenta extensa demais.')
+      calls.set(i,entry)
     }
     const summary = delta && reasoningDelta(provider, delta)
     if (summary && (reasoningActive || summary.trim())) {
@@ -94,6 +114,11 @@ export async function* completion(
     }
   }
   if (!finish) throw new PublicError('A transmissão foi interrompida antes da conclusão.')
+  if(finish==='tool_calls' && calls.size) {
+    for(const call of calls.values()) yield {type:'invoke',...call}
+    yield {type:'done'}
+    return
+  }
   if (finish === 'length') {
     const limit = 'Limite de saída atingido. Aumente os tokens de saída ou reduza o raciocínio.'
     if (!text) throw new PublicError(limit)
@@ -115,10 +140,11 @@ export function chatCompletions(provider: Provider, options: (request: ChatReque
       throw new PublicError('Este modelo no Lume aceita apenas texto. Desative as ferramentas.')
     }
     const model = selected.apiId ?? selected.id
-    const messages = request.messages.map(message)
+    const messages = request.messages.map(m=>message(m,!!request.vcs && vision(model,provider)))
     const body = {
       model, stream: true,
       messages: request.system ? [{ role: 'system', content: request.system }, ...messages] : messages,
+      tools:request.capabilities?.map(fn=>({type:'function',function:fn})),
       top_p:request.topP,
       temperature:request.temperature,
       ...(provider==='openrouter' && {repetition_penalty:request.repetition}),

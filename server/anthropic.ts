@@ -81,6 +81,7 @@ export const anthropic: Adapter = async function* (request, key, signal) {
   const apiId = model?.apiId ?? request.model
   // Direct search keeps code opt-in. Dynamic filtering would run code automatically.
   const tools = []
+  for(const fn of request.capabilities??[]) tools.push({name:fn.name,description:fn.description,input_schema:fn.parameters})
   if (request.web) tools.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 })
   if (request.code) tools.push({ type: 'code_execution_20250825', name: 'code_execution' })
   const body = {
@@ -104,7 +105,7 @@ export const anthropic: Adapter = async function* (request, key, signal) {
   let usage: Record<string, unknown> = {}
   let stop: string | undefined
   let hasAnswer = false
-  let afterTool = false
+  let afterTool = false,hasCall=false
   for await (const event of streamJSON('https://api.anthropic.com/v1/messages', headers, body, signal)) {
     if (!isRecord(event) || event.type === 'error') throw new PublicError('O Claude interrompeu a resposta.')
     const { type, index, content_block: block, delta } = event
@@ -113,7 +114,7 @@ export const anthropic: Adapter = async function* (request, key, signal) {
     } else if (type === 'content_block_start' && isRecord(block)) {
       if (block.type === 'thinking') yield { type: 'status', stage: 'reasoning' }
       if (block.type === 'text') yield { type: 'status', stage: 'answer' }
-      if (block.type === 'server_tool_use' && typeof index === 'number' &&
+      if ((block.type === 'server_tool_use' || block.type==='tool_use') && typeof index === 'number' &&
           typeof block.name === 'string' && typeof block.id === 'string') {
         pending.set(index, { name: block.name, id: block.id, partial: '', input: block.input })
         afterTool = true
@@ -144,7 +145,10 @@ export const anthropic: Adapter = async function* (request, key, signal) {
       }
     } else if (type === 'content_block_stop' && typeof index === 'number') {
       const call = pending.get(index)
-      if (call) yield* toolRequest(call, commands)
+      if(call && call.name.startsWith('lume_')) {
+        hasCall=true
+        yield {type:'invoke',name:call.name,args:call.partial || JSON.stringify(call.input??{})}
+      } else if (call) yield* toolRequest(call, commands)
       pending.delete(index)
     } else if (type === 'message_delta') {
       // The final counts are cumulative and can include additional tool inputs.
@@ -167,6 +171,9 @@ export const anthropic: Adapter = async function* (request, key, signal) {
           : 'A janela de contexto do Claude está cheia. Inicie outra conversa.'
         if (!hasAnswer) throw new PublicError(message)
         yield { type: 'warning', message }
+      } else if (stop==='tool_use' && hasCall) {
+        yield {type:'done'}
+        return
       } else if (stop === 'pause_turn') {
         throw new PublicError('O Claude pausou o uso de ferramentas. Tente um pedido mais curto.')
       } else if (stop === 'refusal') {

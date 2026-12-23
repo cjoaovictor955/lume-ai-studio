@@ -30,7 +30,9 @@ export const gemini: Adapter = async function* (request, key, signal) {
       role: role === 'assistant' ? 'model' : 'user',
       parts: [...(files ?? []).map(partForFile), ...(text ? [{ text }] : [])],
     })),
-    tools: request.code ? [{ codeExecution: {} }] : undefined,
+    tools: request.capabilities?.length ? [{functionDeclarations:request.capabilities.map(fn=>({
+      name:fn.name,description:fn.description,parametersJsonSchema:fn.parameters
+    }))}] : request.code ? [{ codeExecution: {} }] : undefined,
     generationConfig: {
       maxOutputTokens: request.maxTokens,
       thinkingConfig: thinkingModels.has(apiId) ? {
@@ -44,7 +46,7 @@ export const gemini: Adapter = async function* (request, key, signal) {
   let code = ''
   let finish: string | undefined
   let usage: ChatEvent | undefined
-  let hasAnswer = false
+  let hasAnswer = false,hasCall=false
   for await (const chunk of streamJSON(url, { 'x-goog-api-key': key }, body, signal)) {
     if (!isRecord(chunk) || chunk.error) throw new PublicError('O Gemini interrompeu a resposta.')
     if (isRecord(chunk.promptFeedback) && chunk.promptFeedback.blockReason) {
@@ -67,6 +69,10 @@ export const gemini: Adapter = async function* (request, key, signal) {
     if (!isRecord(candidate.content) || !Array.isArray(candidate.content.parts)) continue
     for (const part of candidate.content.parts) {
       if (!isRecord(part)) continue
+      if(isRecord(part.functionCall) && typeof part.functionCall.name==='string') {
+        hasCall=true
+        yield {type:'invoke',name:part.functionCall.name,args:JSON.stringify(part.functionCall.args??{})}
+      }
       if (typeof part.text === 'string' && part.text) {
         const thinking = part.thought === true
         const next = thinking ? 'reasoning' : 'answer'
@@ -98,7 +104,7 @@ export const gemini: Adapter = async function* (request, key, signal) {
     const message = 'O Gemini atingiu o limite de saída. Aumente o limite ou reduza o raciocínio.'
     if (!hasAnswer) throw new PublicError(message)
     yield { type: 'warning', message }
-  } else if (finish !== 'STOP' || !hasAnswer) {
+  } else if (finish !== 'STOP' || (!hasAnswer && !hasCall)) {
     throw new PublicError('O Gemini não concluiu a resposta. Revise o pedido.')
   }
   yield { type: 'done' }

@@ -42,6 +42,10 @@ function validChat(input: unknown, list: Map<string,Model>): input is ChatReques
     if (typeof input[flag] !== 'boolean' || (input[flag] && !model[flag])) return false
   }
   if (input.provider==='studio' || (input.picture!==undefined && (!model.picture || !validPicture(input.picture)))) return false
+  const caps=input.capabilities
+  if(caps!==undefined && (!Array.isArray(caps)||caps.length>64||caps.some(c=>!isRecord(c)||
+    typeof c.name!=='string'||!/^lume_[a-z]+_\d+$/.test(c.name)||typeof c.description!=='string'||
+    !isRecord(c.parameters)||c.parameters.type!=='object')))return false
   const { maxTokens, temperature, messages,topP,repetition } = input
   const adjustable=model.provider==='groq' || model.provider==='openrouter' || (model.temperature && input.effort==='none')
   if(topP!==undefined && (!adjustable || model.picture || typeof topP!=='number' || !(topP>0 && topP<=1))) return false
