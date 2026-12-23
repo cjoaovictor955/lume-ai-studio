@@ -1,5 +1,7 @@
 # Lume 1.8 para Windows e Android
 
+[↓ Windows x64 · EXE](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.exe) · [↓ Android · APK](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.apk) · [Abrir o site](https://cjoaovictor955.github.io/lume-ai-studio/)
+
 ## Começar
 
 - No Windows 10 ou 11 x64, abra **Lume.exe**. Ele é portátil e não possui assinatura Authenticode. O aplicativo usa o [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Se necessário, instale a edição Evergreen. Não é preciso iniciar um servidor.
@@ -9,11 +11,11 @@
 
 ## Modo Teste
 
-Na barra lateral ou em Ferramentas, abra **Modo Teste**. Escolha texto, imagem, áudio ou vídeo. A seleção usa arquivos do aparelho e os formatos dependem do WebView. As respostas ficam na sessão até você exportar. Consulte o [guia dos experimentos](../README.md#modo-teste) antes de enviar mídia para um provedor.
+Na barra lateral ou em Ferramentas, abra **Modo Teste**. Escolha texto, imagem, áudio ou vídeo. A seleção usa arquivos do aparelho e os formatos dependem do WebView. As respostas ficam na sessão até você exportar. Consulte o [guia dos experimentos](../guides/recursos.md#modo-teste) antes de enviar mídia para um provedor.
 
 ## Imagens e servidores locais
 
-Abra **Ferramentas → Criar ou editar imagem** para configurar a geração. Anexe uma imagem e toque em **Marcar área** para pintar uma seleção. Para usar um servidor pessoal, abra **Modelos locais e APIs** no seletor de modelos. Consulte o [guia de conexões e edição](../README.md#criar-e-editar-imagens). No Android, localhost aponta para o próprio aparelho. Use HTTPS para acessar o PC e permita a origem `https://lume.invalid` no servidor.
+Abra **Ferramentas → Criar ou editar imagem** para configurar a geração. Anexe uma imagem e toque em **Marcar área** para pintar uma seleção. Para usar um servidor pessoal, abra **Modelos locais e APIs** no seletor de modelos. Consulte o [guia de conexões e edição](../guides/recursos.md#criar-e-editar-imagens). No Android, localhost aponta para o próprio aparelho. Use HTTPS para acessar o PC e permita a origem `https://lume.invalid` no servidor.
 
 ## Atualizações
 
