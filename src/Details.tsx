@@ -1,3 +1,4 @@
+import { t } from './i18n.ts'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Download, TextQuote } from 'lucide-react'
 import type { Attachment } from '../shared/types.ts'
@@ -26,7 +27,7 @@ export function SelectionQuote({ log, quote }: { log:RefObject<HTMLElement|null>
       quote(selected)
       set('')
       document.getSelection()?.removeAllRanges()
-    }}><TextQuote size={16}/>Citar trecho</button>
+    }}><TextQuote size={16}/>{t("Citar trecho", "Quote selection", "Citar selección")}</button>
   </div>
 }
 
@@ -36,16 +37,16 @@ export function Picture({ file, close }: { file:Attachment, close:()=>void }) {
   const [failed, fail] = useState(false)
   const src = data(file)
   return <Dialog className="picture" heading={file.name} close={close}>
-    <div className="picture-area" tabIndex={0} aria-label="Visualização da imagem">
-      {failed ? <p role="alert">Não foi possível exibir a imagem.</p> :
+    <div className="picture-area" tabIndex={0} aria-label={t("Visualização da imagem", "Image preview", "Vista previa de la imagen")}>
+      {failed ? <p role="alert">{t("Não foi possível exibir a imagem.", "Unable to display the image.", "No se pudo mostrar la imagen.")}</p> :
         <img className={zoom?'zoomed':'fit'} src={src} alt={file.name} style={zoom ? {width:zoom+'%'} : undefined} onError={()=>fail(true)}
           onLoad={e=>setSize(e.currentTarget.naturalWidth+' × '+e.currentTarget.naturalHeight+' px')}/>}
     </div>
     <div className="row picture-actions">
       <small>{size}</small>
-      <button aria-pressed={!zoom} onClick={()=>setZoom(0)}>Ajustar</button>
+      <button aria-pressed={!zoom} onClick={()=>setZoom(0)}>{t("Ajustar", "Fit", "Ajustar")}</button>
       {[150,250].map(n=><button key={n} aria-pressed={zoom===n} onClick={()=>setZoom(n)}>{n}%</button>)}
-      <a href={src} aria-label="Baixar imagem" data-hint="Baixar imagem" download={file.name}><Download size={17}/></a>
+      <a href={src} aria-label={t("Baixar imagem", "Download image", "Descargar imagen")} data-hint={t("Baixar imagem", "Download image", "Descargar imagen")} download={file.name}><Download size={17}/></a>
     </div>
   </Dialog>
 }

@@ -1,5 +1,7 @@
+import {t} from './i18n.ts'
+
 // Use text nodes for all messages, including untrusted MCP descriptions and arguments.
-export function ask(message:string,action='Continuar',heading='Confirmar alteração'):Promise<boolean>{
+export function ask(message:string,action=t('Continuar','Continue','Continuar'),heading=t('Confirmar alteração','Confirm change','Confirmar cambio')):Promise<boolean>{
   const root=document.querySelector('.app')
   if(!root || root.querySelector('.lume-question'))return Promise.resolve(false)
   return new Promise(resolve=>{
@@ -30,9 +32,9 @@ export function ask(message:string,action='Continuar',heading='Confirmar altera�
       buttons.appendChild(b)
       return b
     }
-    const cancel=action?button('Cancelar',false):undefined
-    const accept=button(action||'Entendi',true)
-    accept.className=/^(Excluir|Descartar|Remover)/.test(action)?'discard':'primary'
+    const cancel=action?button(t('Cancelar','Cancel','Cancelar'),false):undefined
+    const accept=button(action||t('Entendi','Got it','Entendido'),true)
+    accept.className=/^(Excluir|Descartar|Remover|Delete|Discard|Remove|Eliminar|Quitar)/.test(action)?'discard':'primary'
     dialog.addEventListener('cancel',e=>{e.preventDefault();finish(false)})
     dialog.addEventListener('click',e=>{if(e.target===dialog)finish(false)})
     body.append(title,text,buttons)

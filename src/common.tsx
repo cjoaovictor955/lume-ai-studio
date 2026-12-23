@@ -1,3 +1,4 @@
+import { t } from './i18n.ts'
 import { useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { FileText, Server, X } from 'lucide-react'
 import openai from '@lobehub/icons-static-svg/icons/openai.svg'
@@ -37,7 +38,7 @@ export function Dialog({ heading, close, children, className = '' }: {
     onClick={event => { if (event.target === ref.current) close() }}>
     <div className="dialog-body">
       <div className="row dialog-title"><h2 id="dialog-title">{heading}</h2>
-        <IconButton label="Fechar" onClick={close}><X /></IconButton></div>
+        <IconButton label={t("Fechar", "Close", "Cerrar")} onClick={close}><X /></IconButton></div>
       {children}
     </div>
   </dialog>
@@ -69,11 +70,11 @@ export function Files({ files, remove, edit, preview }: {
   return <div className="files">
     {files.map((f, i) => <div className="attachment" key={i}>
       {f.mime.startsWith('image/') ? preview ?
-        <button type="button" className="thumb" aria-label={'Ampliar ' + f.name} onClick={()=>preview(f)}>
+        <button type="button" className="thumb" aria-label={t("Ampliar ", "Enlarge ", "Ampliar ") + f.name} onClick={()=>preview(f)}>
           <img src={data(f)} alt=""/>
         </button> : <img src={data(f)} alt={f.name}/> : <FileText size={18}/>}
-      {edit && f.mime.startsWith('image/') ? <button type="button" className="mark-file" data-hint="Pintar a região para editar" onClick={()=>edit(i)}>{f.mask?'Editar seleção':'Marcar área'}</button> : <span data-hint={f.name}>{f.name}</span>}
-      {remove && <IconButton label={'Remover ' + f.name} onClick={() => remove(i)}><X size={14}/></IconButton>}
+      {edit && f.mime.startsWith('image/') ? <button type="button" className="mark-file" data-hint={t("Pintar a região para editar", "Paint over the area to edit", "Pinta la zona que quieras editar")} onClick={()=>edit(i)}>{f.mask?t("Editar seleção", "Edit selection", "Editar selección"):t("Marcar área", "Mark area", "Marcar zona")}</button> : <span data-hint={f.name}>{f.name}</span>}
+      {remove && <IconButton label={t("Remover ", "Remove ", "Quitar ") + f.name} onClick={() => remove(i)}><X size={14}/></IconButton>}
     </div>)}
   </div>
 }

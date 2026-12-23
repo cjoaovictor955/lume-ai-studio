@@ -1,3 +1,4 @@
+import {t} from './i18n.ts'
 import {hasSelection} from './native.ts'
 import {useEffect,useRef,useState,type PointerEvent} from 'react'
 import {Brush,Eraser,Undo2,Redo2,Trash2,ZoomIn,ZoomOut,Contrast,Move} from 'lucide-react'
@@ -54,7 +55,7 @@ export function MaskEditor({file,apply,close}:{file:Attachment,apply:(file:Attac
       c.width=img.naturalWidth;c.height=img.naturalHeight
       if(!c.getContext('2d')) throw Error()
       loaded(true)
-    }).catch(()=>fail('Não foi possível abrir a imagem.'))
+    }).catch(()=>fail(t('Não foi possível abrir a imagem.', 'Could not open the image.', 'No se pudo abrir la imagen.')))
     return ()=>{cancelled=true}
   },[file])
   useEffect(()=>{
@@ -95,25 +96,25 @@ export function MaskEditor({file,apply,close}:{file:Attachment,apply:(file:Attac
       let selected=false
       for(let y=0;y<c.height && !selected;y+=rows)
         selected=hasSelection(ctx.getImageData(0,y,c.width,Math.min(rows,c.height-y)).data)
-      if(!selected) {fail('Pinte a região que deseja alterar.');return}
+      if(!selected) {fail(t('Pinte a região que deseja alterar.', 'Paint over the area you want to change.', 'Pinta el área que quieras cambiar.'));return}
       const mask=png(ctx)
       apply({name:file.name.replace(/\.[^.]+$/,'')+'.png',mime:'image/png',data:source,mask})
-    } catch {fail('Não foi possível salvar a máscara. Reduza a imagem e tente novamente.')}
+    } catch {fail(t('Não foi possível salvar a máscara. Reduza a imagem e tente novamente.', 'Could not save the mask. Reduce the image size and try again.', 'No se pudo guardar la máscara. Reduce el tamaño de la imagen e inténtalo de nuevo.'))}
   }
-  return <Dialog heading="Marcar área" className="mask-editor" close={close}>
+  return <Dialog heading={t('Marcar área', 'Mark area', 'Marcar área')} className="mask-editor" close={close}>
     <div className="painting-tools row">
-      <IconButton label="Pincel" aria-pressed={mode==='paint'} onClick={()=>tool('paint')}><Brush/></IconButton>
-      <IconButton label="Borracha" aria-pressed={mode==='erase'} onClick={()=>tool('erase')}><Eraser/></IconButton>
-      <IconButton label="Mover imagem" aria-pressed={mode==='pan'} onClick={()=>tool('pan')}><Move/></IconButton>
-      <IconButton label="Desfazer" disabled={!index} onClick={()=>seek(index-1)}><Undo2/></IconButton>
-      <IconButton label="Refazer" disabled={index===ops.length} onClick={()=>seek(index+1)}><Redo2/></IconButton>
-      <IconButton label="Inverter seleção" onClick={()=>commit({mode:'invert',points:[],size:0})}><Contrast/></IconButton>
-      <IconButton label="Limpar seleção" onClick={()=>commit({mode:'clear',points:[],size:0})}><Trash2/></IconButton>
+      <IconButton label={t('Pincel', 'Brush', 'Pincel')} aria-pressed={mode==='paint'} onClick={()=>tool('paint')}><Brush/></IconButton>
+      <IconButton label={t('Borracha', 'Eraser', 'Borrador')} aria-pressed={mode==='erase'} onClick={()=>tool('erase')}><Eraser/></IconButton>
+      <IconButton label={t('Mover imagem', 'Move image', 'Mover imagen')} aria-pressed={mode==='pan'} onClick={()=>tool('pan')}><Move/></IconButton>
+      <IconButton label={t('Desfazer', 'Undo', 'Deshacer')} disabled={!index} onClick={()=>seek(index-1)}><Undo2/></IconButton>
+      <IconButton label={t('Refazer', 'Redo', 'Rehacer')} disabled={index===ops.length} onClick={()=>seek(index+1)}><Redo2/></IconButton>
+      <IconButton label={t('Inverter seleção', 'Invert selection', 'Invertir selección')} onClick={()=>commit({mode:'invert',points:[],size:0})}><Contrast/></IconButton>
+      <IconButton label={t('Limpar seleção', 'Clear selection', 'Borrar selección')} onClick={()=>commit({mode:'clear',points:[],size:0})}><Trash2/></IconButton>
     </div>
     <div className="paint-scroll" ref={viewport}>
       <div className="paint-space" style={{width:zoom*100+'%'}}>
-        <img ref={image} alt="Imagem para edição" draggable={false} src={data(file)}/>
-        <canvas ref={canvas} aria-label="Pinte a região para editar" style={{touchAction:'none',cursor:mode==='pan'?'grab':'none'}}
+        <img ref={image} alt={t('Imagem para edição', 'Image to edit', 'Imagen para editar')} draggable={false} src={data(file)}/>
+        <canvas ref={canvas} aria-label={t('Pinte a região para editar', 'Paint over the area to edit', 'Pinta el área que quieras editar')} style={{touchAction:'none',cursor:mode==='pan'?'grab':'none'}}
           onPointerDown={e=>{
             if(!ready || e.button!==0 || !e.isPrimary) return
             const c=e.currentTarget
@@ -140,16 +141,16 @@ export function MaskEditor({file,apply,close}:{file:Attachment,apply:(file:Attac
       </div>
     </div>
     <div className="row zoom-tools">
-      <label className="row">Pincel <input type="range" aria-label="Tamanho do pincel" min={2} max={140} value={size} onChange={e=>brush(+e.target.value)}/>{size}</label>
-      <IconButton label="Reduzir zoom" disabled={zoom<=1} onClick={()=>scale(zoom-.5)}><ZoomOut/></IconButton>
+      <label className="row">{t('Pincel', 'Brush', 'Pincel')} <input type="range" aria-label={t('Tamanho do pincel', 'Brush size', 'Tamaño del pincel')} min={2} max={140} value={size} onChange={e=>brush(+e.target.value)}/>{size}</label>
+      <IconButton label={t('Reduzir zoom', 'Zoom out', 'Alejar')} disabled={zoom<=1} onClick={()=>scale(zoom-.5)}><ZoomOut/></IconButton>
       <small>{zoom*100}%</small>
-      <IconButton label="Ampliar" disabled={zoom>=5} onClick={()=>scale(zoom+.5)}><ZoomIn/></IconButton>
+      <IconButton label={t('Ampliar', 'Zoom in', 'Acercar')} disabled={zoom>=5} onClick={()=>scale(zoom+.5)}><ZoomIn/></IconButton>
     </div>
-    <p>{ready && image.current?.naturalWidth+' × '+image.current?.naturalHeight+' px · '}Em azul, a área que será editada. Descreva a mudança na mensagem.</p>
+    <p>{ready && image.current?.naturalWidth+' × '+image.current?.naturalHeight+' px · '}{t('Em azul, a área que será editada. Descreva a mudança na mensagem.', 'The blue area will be edited. Describe the change in your message.', 'Se editará el área azul. Describe el cambio en tu mensaje.')}</p>
     {error && <p role="alert" className="error">{error}</p>}
     <div className="buttons">
-      {file.mask && <button onClick={()=>apply({...file,mask:undefined})}>Remover máscara</button>}
-      <button className="primary" disabled={!ready} onClick={save}>Aplicar seleção</button>
+      {file.mask && <button onClick={()=>apply({...file,mask:undefined})}>{t('Remover máscara', 'Remove mask', 'Eliminar máscara')}</button>}
+      <button className="primary" disabled={!ready} onClick={save}>{t('Aplicar seleção', 'Apply selection', 'Aplicar selección')}</button>
     </div>
   </Dialog>
 }

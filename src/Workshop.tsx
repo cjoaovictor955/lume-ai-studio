@@ -1,3 +1,4 @@
+import {t,locale} from './i18n.ts'
 import {ask} from './interface.ts'
 import {useEffect,useState,useMemo} from 'react'
 import {Documents,PickFiles} from './Documents.tsx'
@@ -18,8 +19,10 @@ type Props={suffix:string,chat:Conversation,draft:string,access:Keys,close:()=>v
 const tabs=['VCS','Documentos','Skills','Plugins','MCP','Artefatos'] as const
 type Tab=typeof tabs[number]
 const icons=[Blocks,FolderOpen,BookOpen,Plug,Network,PanelsTopLeft]
-const sections=['Perfil','Modelo','Documentos','Ações']
-const message=(e:unknown)=>e instanceof Error?e.message:'Falha ao salvar. Confira o espaço disponível.'
+function tabLabel(name:Tab){
+  return name==='Documentos'?t(name,'Documents','Documentos'):name==='Artefatos'?t(name,'Artifacts','Artefactos'):name
+}
+const message=(e:unknown)=>e instanceof Error?e.message:t('Falha ao salvar. Confira o espaço disponível.','Could not save. Check available space.','No se pudo guardar. Revisa el espacio disponible.')
 export default function Workshop(p:Props) {
   const key='lume.vcs.1'+p.suffix
   const [agents,set]=useState(()=>list<Agent>(key))
@@ -61,18 +64,19 @@ export default function Workshop(p:Props) {
   }
   useEffect(()=>{if(!edit)move(0)},[edit])
   if(edit) {
+    const sections=[t('Perfil','Profile','Perfil'),t('Modelo','Model','Modelo'),tabLabel('Documentos'),t('Ações','Actions','Acciones')]
     const agent=edit
     const s=agent.settings, model=getModel(s.model)
     const caps=sampling(model,s.effort)
     const update=(patch:Partial<Agent>)=>select({...agent,...patch})
     const change=(patch:Partial<Settings>)=>update({settings:withModel(model,{...s,...patch})})
     const old=agents.find(a=>a.id===agent.id)
-    if(discard)return <Dialog key="discard" heading="Descartar alterações?" className="discard-editor" close={()=>askDiscard(false)}>
-      <p>As alterações em <strong>{agent.name.trim()||'Novo VCS'}</strong> ainda não foram salvas.{pending.size>0?' Os novos anexos também serão descartados.':''}</p>
-      <div className="buttons"><button className="discard" onClick={exitEditor}>Descartar</button>
-        <button className="primary" data-focus onClick={()=>askDiscard(false)}>Continuar editando</button></div>
+    if(discard)return <Dialog key="discard" heading={t('Descartar alterações?','Discard changes?','¿Descartar cambios?')} className="discard-editor" close={()=>askDiscard(false)}>
+      <p>{t('As alterações em','Changes to','Los cambios en')} <strong>{agent.name.trim()||t('Novo VCS','New VCS','Nuevo VCS')}</strong> {t('ainda não foram salvas.','have not been saved yet.','aún no se han guardado.')}{pending.size>0?t(' Os novos anexos também serão descartados.',' New attachments will also be discarded.',' También se descartarán los archivos adjuntos nuevos.'):''}</p>
+      <div className="buttons"><button className="discard" onClick={exitEditor}>{t('Descartar','Discard','Descartar')}</button>
+        <button className="primary" data-focus onClick={()=>askDiscard(false)}>{t('Continuar editando','Keep editing','Seguir editando')}</button></div>
     </Dialog>
-    if(choosing) return <Dialog key="model" heading="Modelo do VCS" close={()=>choose(false)}>
+    if(choosing) return <Dialog key="model" heading={t('Modelo do VCS','VCS model','Modelo del VCS')} close={()=>choose(false)}>
       {profiles().filter(m=>m.kind==='chat').map(m=><button key={m.id} className="brand-option" onClick={()=>{
         update({settings:withModel(getModel(m.id),s)}); choose(false)
       }}>{m.name} · {m.model}</button>)}
@@ -92,91 +96,91 @@ export default function Workshop(p:Props) {
         await discardUnused(old?.docs??[],next)
       } catch(e){fail(message(e))} finally {busy(false)}
     }
-    return <Dialog key="editor" heading={old?'Editar VCS':'Criar VCS'} close={cancel} className="workshop">
+    return <Dialog key="editor" heading={old?t('Editar VCS','Edit VCS','Editar VCS'):t('Criar VCS','Create VCS','Crear VCS')} close={cancel} className="workshop">
       <form inert={saving} onInvalidCapture={e=>move(Number((e.target as HTMLElement).closest('section')?.dataset.step??0))} onSubmit={e=>{e.preventDefault();void finish()}}>
         <div className="step-tabs">{sections.map((name,i)=><button key={name} type="button" aria-pressed={i===section}
           onClick={e=>{move(i);e.currentTarget.closest('dialog')?.scrollTo(0,0)}}>{name}{i===2 && agent.docs.length>0?' ('+agent.docs.length+')':''}</button>)}</div>
         <section data-step="0" hidden={section!==0}>
         <div className="duo">
-          <label className="field">Nome<input data-focus required value={agent.name} onChange={e=>update({name:e.target.value})} placeholder="Meu assistente"/></label>
-          <label className="field">Descrição<input value={agent.description} onChange={e=>update({description:e.target.value})} placeholder="Para que serve?"/></label>
+          <label className="field">{t('Nome','Name','Nombre')}<input data-focus required value={agent.name} onChange={e=>update({name:e.target.value})} placeholder={t('Meu assistente','My assistant','Mi asistente')}/></label>
+          <label className="field">{t('Descrição','Description','Descripción')}<input value={agent.description} onChange={e=>update({description:e.target.value})} placeholder={t('Para que serve?','What does it do?','¿Para qué sirve?')}/></label>
         </div>
-        <label className="field">Instruções do sistema<textarea rows={7} value={s.system} onChange={e=>change({system:e.target.value})}/></label>
-        <small>{s.system.length.toLocaleString('pt-BR')} caracteres · Somente este texto vai no campo de sistema. Em branco, o campo é omitido.</small>
+        <label className="field">{t('Instruções do sistema','System instructions','Instrucciones del sistema')}<textarea rows={7} value={s.system} onChange={e=>change({system:e.target.value})}/></label>
+        <small>{s.system.length.toLocaleString(locale())} {t('caracteres · Somente este texto vai no campo de sistema. Em branco, o campo é omitido.','characters · Only this text goes in the system field. If blank, the field is omitted.','caracteres · Solo este texto se incluye en el campo del sistema. Si está vacío, se omite.')}</small>
         </section>
         <section data-step="1" hidden={section!==1}>
         <button type="button" className="brand-option" onClick={()=>choose(true)}>{engines[s.provider]} · {model.label}<ChevronRight size={16}/></button>
         <EffortSlider model={model} value={s.effort} change={effort=>change({effort})}/>
-        {model.efforts.length>1 && <Switch title="Travar raciocínio" on={agent.locked} change={locked=>update({locked})}/>}
-        <details open><summary>Geração</summary>
+        {model.efforts.length>1 && <Switch title={t('Travar raciocínio','Lock reasoning','Bloquear razonamiento')} on={agent.locked} change={locked=>update({locked})}/>}
+        <details open><summary>{t('Geração','Generation','Generación')}</summary>
           <div className="duo">
-          {([['maxTokens','Tokens de saída',16,model.maxOutput,1,true],['temperature','Temperatura',0,2,0.01,caps.adjustable],
-            ['topP','Top-P',0.01,1,0.01,caps.adjustable],['repetition','Penalidade de repetição',0.01,2,0.01,caps.repetition]] as const)
+          {([['maxTokens',t('Tokens de saída','Output tokens','Tokens de salida'),16,model.maxOutput,1,true],['temperature',t('Temperatura','Temperature','Temperatura'),0,2,0.01,caps.adjustable],
+            ['topP','Top-P',0.01,1,0.01,caps.adjustable],['repetition',t('Penalidade de repetição','Repetition penalty','Penalización por repetición'),0.01,2,0.01,caps.repetition]] as const)
             .map(([k,name,min,max,step,visible])=>visible && <label className="field" key={k}>{name}
-              <input type="number" min={min} max={max} step={step} placeholder="Automático" value={s[k]??''}
+              <input type="number" min={min} max={max} step={step} placeholder={t('Automático','Automatic','Automático')} value={s[k]??''}
                 onChange={e=>change({[k]:e.target.value?Number(e.target.value):undefined})}/></label>)}
-          <label className="field">Contexto<select value={s.compact?'compact':s.rolling?'rolling':'ask'}
+          <label className="field">{t('Contexto','Context','Contexto')}<select value={s.compact?'compact':s.rolling?'rolling':'ask'}
             onChange={e=>change({compact:e.target.value==='compact',rolling:e.target.value==='rolling'})}>
-            <option value="ask">Perguntar</option><option value="rolling">Rolagem infinita</option><option value="compact">Compactar</option></select></label>
+            <option value="ask">{t('Perguntar','Ask','Preguntar')}</option><option value="rolling">{t('Rolagem infinita','Infinite scrolling','Desplazamiento infinito')}</option><option value="compact">{t('Compactar','Compact','Compactar')}</option></select></label>
           </div>
-          <small>Os limites e parâmetros aceitos dependem do modelo e do servidor. Deixe em branco para usar os padrões.</small>
-          {([['web','Busca web'],['code','Código'],['image','Imagens']] as const).map(([k,name])=>model[k] &&
+          <small>{t('Os limites e parâmetros aceitos dependem do modelo e do servidor. Deixe em branco para usar os padrões.','Limits and supported parameters depend on the model and server. Leave blank to use defaults.','Los límites y parámetros admitidos dependen del modelo y del servidor. Deja los campos vacíos para usar los valores predeterminados.')}</small>
+          {([['web',t('Busca web','Web search','Búsqueda web')],['code',t('Código','Code','Código')],['image',t('Imagens','Images','Imágenes')]] as const).map(([k,name])=>model[k] &&
             <Switch key={k} title={name} on={s[k]} change={v=>change({[k]:v})}/>)}
         </details>
         </section>
         <section data-step="2" hidden={section!==2}>
-          <label className="field">Consulta ao enviar<select value={!agent.retrieve?'off':agent.automatic?'auto':'review'}
+          <label className="field">{t('Consulta ao enviar','Lookup on send','Consulta al enviar')}<select value={!agent.retrieve?'off':agent.automatic?'auto':'review'}
             onChange={e=>update({retrieve:e.target.value!=='off',automatic:e.target.value==='auto'})}>
-            <option value="auto">Automática</option><option value="review">Revisar antes de enviar</option><option value="off">Desligada</option>
+            <option value="auto">{t('Automática','Automatic','Automática')}</option><option value="review">{t('Revisar antes de enviar','Review before sending','Revisar antes de enviar')}</option><option value="off">{t('Desligada','Off','Desactivada')}</option>
           </select></label>
-          {agent.retrieve && <small>{agent.automatic?'O Lume seleciona trechos, páginas ou imagens sem enviar o PDF inteiro.':'Escolha os anexos antes de enviar.'} A leitura de imagens exige um modelo com visão.</small>}
-          {agent.retrieve && agent.automatic && <Switch title="Aprofundar consulta" text="Permite ao modelo pedir novos trechos ou páginas. Usa ações e rodadas. Exige chamadas de função." on={!!agent.deep} change={deep=>update({deep})}/>}
+          {agent.retrieve && <small>{agent.automatic?t('O Lume seleciona trechos, páginas ou imagens sem enviar o PDF inteiro.','Lume selects excerpts, pages or images without sending the whole PDF.','Lume selecciona fragmentos, páginas o imágenes sin enviar el PDF completo.'):t('Escolha os anexos antes de enviar.','Choose attachments before sending.','Elige los archivos adjuntos antes de enviar.')} {t('A leitura de imagens exige um modelo com visão.','Reading images requires a vision model.','Para leer imágenes se necesita un modelo con visión.')}</small>}
+          {agent.retrieve && agent.automatic && <Switch title={t('Aprofundar consulta','Deeper search','Profundizar en la consulta')} text={t('Permite ao modelo pedir novos trechos ou páginas. Usa ações e rodadas. Exige chamadas de função.','Lets the model request more excerpts or pages. Uses actions and rounds. Requires function calling.','Permite al modelo solicitar más fragmentos o páginas. Usa acciones y rondas. Requiere llamadas a funciones.')} on={!!agent.deep} change={deep=>update({deep})}/>}
           <Documents suffix={p.suffix} docs={agent.docs} pending={pending} change={(docs,next)=>{stage(next);update({docs})}} fail={fail}/>
         </section>
         <section data-step="3" hidden={section!==3}>
-          <Switch title="Uso automático" text="O modelo pode chamar as Skills e os plugins selecionados. Cada rodada adicional pode consumir tokens." on={!!agent.automate} change={automate=>update({automate})}/>
+          <Switch title={t('Uso automático','Automatic use','Uso automático')} text={t('O modelo pode chamar as Skills e os plugins selecionados. Cada rodada adicional pode consumir tokens.','The model can call selected Skills and plugins. Each additional round may use tokens.','El modelo puede llamar a las Skills y los plugins seleccionados. Cada ronda adicional puede consumir tokens.')} on={!!agent.automate} change={automate=>update({automate})}/>
           <div className="duo">{(['actionLimit','roundLimit'] as const).map(k=>{
             const rule=actionBounds[k]
-            return <label className="field" key={k}>{rule.label}
+            return <label className="field" key={k}>{k==='actionLimit'?t(rule.label,'Actions per question','Acciones por pregunta'):t(rule.label,'Extra rounds','Rondas adicionales')}
               <input type="number" min={0} max={rule.max} step={1} placeholder={String(rule.initial)} value={agent[k]??''}
                 onChange={e=>update({[k]:e.target.value===''?undefined:e.target.valueAsNumber})}/></label>
           })}</div>
-          <small>Por pergunta, até 100 ações e 50 rodadas extras. Zero em qualquer campo desliga as ações automáticas, inclusive MCP e consultas adicionais. Vazio usa os valores sugeridos.</small>
-          <small>Importe os itens na Oficina e selecione-os abaixo. A autorização automática de ferramentas MCP fica na aba MCP deste aparelho.</small>
+          <small>{t('Por pergunta, até 100 ações e 50 rodadas extras. Zero em qualquer campo desliga as ações automáticas, inclusive MCP e consultas adicionais. Vazio usa os valores sugeridos.','Up to 100 actions and 50 extra rounds per question. Zero in either field disables automatic actions, including MCP and extra lookups. Leave blank to use suggested values.','Hasta 100 acciones y 50 rondas adicionales por pregunta. Un cero en cualquier campo desactiva las acciones automáticas, incluidas las de MCP y las consultas adicionales. Deja los campos vacíos para usar los valores sugeridos.')}</small>
+          <small>{t('Importe os itens na Oficina e selecione-os abaixo. A autorização automática de ferramentas MCP fica na aba MCP deste aparelho.','Import items in the Workshop and select them below. Manage automatic MCP permissions in the MCP tab on this device.','Importa los elementos en el Taller y selecciónalos abajo. Los permisos automáticos de las herramientas MCP se gestionan en la pestaña MCP de este dispositivo.')}</small>
           {(['skills','plugins'] as const).map(k=><div key={k}><h3>{k}</h3>
-            {!list<Extension>('lume.'+k+'.1'+p.suffix).length && <small>Nenhum item importado.</small>}
+            {!list<Extension>('lume.'+k+'.1'+p.suffix).length && <small>{t('Nenhum item importado.','No items imported.','No hay elementos importados.')}</small>}
             {list<Extension>('lume.'+k+'.1'+p.suffix).map(x=><Switch key={x.id} title={x.name} on={!!agent[k]?.includes(x.id)}
               change={on=>update({[k]:on?[...agent[k]??[],x.id]:agent[k]?.filter(id=>id!==x.id)})}/>)}</div>)}
         </section>
         {error && <p role="alert">{error}</p>}
-        <div className="buttons sticky-actions"><button type="button" onClick={cancel}>Cancelar</button>
-          <button className="primary" disabled={!agent.name.trim() || model.picture || model.unavailable}>Salvar VCS</button></div>
+        <div className="buttons sticky-actions"><button type="button" onClick={cancel}>{t('Cancelar','Cancel','Cancelar')}</button>
+          <button className="primary" disabled={!agent.name.trim() || model.picture || model.unavailable}>{t('Salvar VCS','Save VCS','Guardar VCS')}</button></div>
       </form>
     </Dialog>
   }
   function useAgent(a:Agent) {
     p.apply({...restoreSettings(a.settings),vcs:{id:a.id,name:a.name,locked:a.locked,automatic:a.automatic===true,retrieve:!!a.retrieve && !!a.docs.length}})
   }
-  return <Dialog key="home" heading="Oficina" close={p.close} className="workshop">
+  return <Dialog key="home" heading={t('Oficina','Workshop','Taller')} close={p.close} className="workshop">
     <div className="work-tabs office-nav">{tabs.map((name,i)=>{
       const Icon=icons[i]
-      return <button key={name} aria-pressed={tab===name} onClick={()=>{go(name);fail('')}}><Icon size={17}/>{name}</button>
+      return <button key={name} aria-pressed={tab===name} onClick={()=>{go(name);fail('')}}><Icon size={17}/>{tabLabel(name)}</button>
     })}</div>
     {error && <p role="alert">{error}</p>}
     {tab==='VCS' && <>
-      <div className="row"><h3>{active?'Em uso · '+active.name:'Assistentes personalizados'}</h3><div className="space"/>
+      <div className="row"><h3>{active?t('Em uso · ','In use · ','En uso · ')+active.name:t('Assistentes personalizados','Custom assistants','Asistentes personalizados')}</h3><div className="space"/>
         <button className="primary" onClick={()=>begin({id:crypto.randomUUID(),name:'',description:'',docs:[],locked:false,retrieve:true,automatic:true,
-          settings:withModel(getModel(p.chat.settings.picture?undefined:p.chat.settings.model))})}><Plus size={16}/>Criar VCS</button></div>
-      <small>Usar aplica uma cópia das instruções e dos parâmetros. O histórico continua no chat. Reaplique para receber mudanças.</small>
-      {active && <button onClick={()=>p.apply(withModel(getModel(p.chat.settings.model)))}>Voltar ao chat normal e restaurar parâmetros</button>}
-      {!agents.length && <button className="office-empty" onClick={()=>go('Documentos')}><FolderOpen size={19}/><span>Explore a Oficina<small>Documentos, Skills e ferramentas do seu assistente</small></span><ChevronRight size={15}/></button>}
+          settings:withModel(getModel(p.chat.settings.picture?undefined:p.chat.settings.model))})}><Plus size={16}/>{t('Criar VCS','Create VCS','Crear VCS')}</button></div>
+      <small>{t('Usar aplica uma cópia das instruções e dos parâmetros. O histórico continua no chat. Reaplique para receber mudanças.','Using a VCS applies a copy of its instructions and settings. Chat history stays in place. Apply again to get updates.','Al usar un VCS se aplica una copia de sus instrucciones y ajustes. El historial se conserva en el chat. Vuelve a aplicarlo para recibir cambios.')}</small>
+      {active && <button onClick={()=>p.apply(withModel(getModel(p.chat.settings.model)))}>{t('Voltar ao chat normal e restaurar parâmetros','Return to regular chat and restore settings','Volver al chat normal y restaurar los ajustes')}</button>}
+      {!agents.length && <button className="office-empty" onClick={()=>go('Documentos')}><FolderOpen size={19}/><span>{t('Explore a Oficina','Explore the Workshop','Explorar el Taller')}<small>{t('Documentos, Skills e ferramentas do seu assistente','Documents, Skills and tools for your assistant','Documentos, Skills y herramientas de tu asistente')}</small></span><ChevronRight size={15}/></button>}
       {agents.map(a=><div key={a.id} className="work-card">
-        <strong>{a.name}</strong><small>{a.description}</small><small>{getModel(a.settings.model).label} · {a.docs.length} {a.docs.length===1?'documento':'documentos'}</small>
+        <strong>{a.name}</strong><small>{a.description}</small><small>{getModel(a.settings.model).label} · {a.docs.length} {a.docs.length===1?t('documento','document','documento'):t('documentos','documents','documentos')}</small>
         <div className="row">
-          <button onClick={()=>useAgent(a)} disabled={getModel(a.settings.model).unavailable}>Usar neste chat</button>
-          <IconButton label={'Editar '+a.name} onClick={()=>begin({...a,settings:restoreSettings(a.settings)})}><Pencil size={16}/></IconButton>
-          <IconButton label={'Excluir '+a.name} onClick={async()=>{
-            if(!await ask('Excluir o VCS dos aparelhos sincronizados? Os arquivos locais deste VCS serão removidos. As conversas e as partes já gravadas no Drive serão mantidas.','Excluir','Excluir VCS?'))return
+          <button onClick={()=>useAgent(a)} disabled={getModel(a.settings.model).unavailable}>{t('Usar neste chat','Use in this chat','Usar en este chat')}</button>
+          <IconButton label={t('Editar ','Edit ','Editar ')+a.name} onClick={()=>begin({...a,settings:restoreSettings(a.settings)})}><Pencil size={16}/></IconButton>
+          <IconButton label={t('Excluir ','Delete ','Eliminar ')+a.name} onClick={async()=>{
+            if(!await ask(t('Excluir o VCS dos aparelhos sincronizados? Os arquivos locais deste VCS serão removidos. As conversas e as partes já gravadas no Drive serão mantidas.','Delete this VCS from synced devices? Its local files will be removed. Chats and parts already saved to Drive will be kept.','¿Eliminar el VCS de los dispositivos sincronizados? Se eliminarán sus archivos locales. Se conservarán los chats y las partes ya guardadas en Drive.'),t('Excluir','Delete','Eliminar'),t('Excluir VCS?','Delete VCS?','¿Eliminar VCS?')))return
             try{
               const next=agents.filter(v=>v!==a)
               save(next)
@@ -186,8 +190,8 @@ export default function Workshop(p:Props) {
         </div>
       </div>)}
     </>}
-    {tab!=='VCS' && tab!=='Artefatos' && agents.length>0 && <label className="field">VCS para consultar
-      <select value={target?.id??''} onChange={e=>pick(e.target.value)}><option value="">Geral</option>{agents.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select>
+    {tab!=='VCS' && tab!=='Artefatos' && agents.length>0 && <label className="field">{t('VCS para consultar','VCS to query','VCS para consultar')}
+      <select value={target?.id??''} onChange={e=>pick(e.target.value)}><option value="">{t('Geral','General','General')}</option>{agents.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select>
     </label>}
     {tab!=='VCS' && <Bench key={tab+selected} {...p} tab={tab} target={target}/>}
   </Dialog>
@@ -211,7 +215,7 @@ function Bench({suffix,chat,tab,target,draft,insert,attach}:Props & {tab:Tab,tar
   const selected=client?.tools[which]
   const [grants,grant]=useState(()=>list<string>(permissionKey(serverKey)))
   const [args,write]=useState('{}')
-  const [manifest,edit]=useState(tab==='Plugins'?'{"name":"Ordenar e remover duplicatas","steps":["trim","unique","sort"]}':'')
+  const [manifest,edit]=useState(tab==='Plugins'?JSON.stringify({name:t('Ordenar e remover duplicatas','Sort and remove duplicates','Ordenar y eliminar duplicados'),steps:['trim','unique','sort']}):'')
   const pins=target?.[kind]??[]
   async function run(fn:()=>Promise<void>) {
     if(busy)return
@@ -221,83 +225,85 @@ function Bench({suffix,chat,tab,target,draft,insert,attach}:Props & {tab:Tab,tar
   function save(next:Extension[]) {replace(key,items,next);setItems(next)}
   async function file(d:Doc) {
     const value=await documentFile(suffix,d.id)
-    if(!value) throw Error('Documento ausente neste aparelho. Adicione a cópia local no editor do VCS.')
+    if(!value) throw Error(t('Documento ausente neste aparelho. Adicione a cópia local no editor do VCS.','Document missing on this device. Add a local copy in the VCS editor.','Falta el documento en este dispositivo. Añade la copia local en el editor del VCS.'))
     return value
   }
   return <>
     {tab==='Documentos' && <>
-      <label className="field">Encontrar trechos<input value={query} onChange={e=>search(e.target.value)} placeholder="Palavras ou pergunta"/></label>
-      <small>Busque em textos e PDFs com texto selecionável. Para imagens, use Anexar com um modelo com visão.</small>
-      {!target?.docs.length && <p>Adicione arquivos no editor de um VCS.</p>}
+      <label className="field">{t('Encontrar trechos','Find excerpts','Encontrar fragmentos')}<input value={query} onChange={e=>search(e.target.value)} placeholder={t('Palavras ou pergunta','Keywords or question','Palabras o pregunta')}/></label>
+      <small>{t('Busque em textos e PDFs com texto selecionável. Para imagens, use Anexar com um modelo com visão.','Search text files and PDFs with selectable text. For images, use Attach with a vision model.','Busca en textos y PDF con texto seleccionable. Para imágenes, usa Adjuntar con un modelo con visión.')}</small>
+      {!target?.docs.length && <p>{t('Adicione arquivos no editor de um VCS.','Add files in the VCS editor.','Añade archivos en el editor de un VCS.')}</p>}
       {target?.docs.map(d=><div key={d.id} className="work-card"><strong>{d.name}</strong><div className="row">
         <button disabled={busy || /\.(png|webp|jpe?g)$/i.test(d.name)} onClick={()=>run(async()=>{
           const f=await file(d)
           const found=f.type==='application/pdf' || /\.pdf$/i.test(d.name)?
             await (await import('./pdf.ts')).pdfPassages(f,query,abort.signal,false):await passages(f,query,abort.signal)
-          if(!found.length)throw Error('Nenhum trecho encontrado.')
+          if(!found.length)throw Error(t('Nenhum trecho encontrado.','No excerpts found.','No se encontraron fragmentos.'))
           show(d.name+'\n\n'+found.join('\n\n…\n\n'))
-        })}>Buscar trechos</button>
-        <button disabled={busy} onClick={()=>run(async()=>{const f=await file(d);abort.signal.throwIfAborted();attach([f])})}>Anexar</button></div></div>)}
+        })}>{t('Buscar trechos','Search excerpts','Buscar fragmentos')}</button>
+        <button disabled={busy} onClick={()=>run(async()=>{const f=await file(d);abort.signal.throwIfAborted();attach([f])})}>{t('Anexar','Attach','Adjuntar')}</button></div></div>)}
     </>}
     {tab==='Artefatos' && <>
-      <small>Abra, edite, baixe ou reutilize um bloco. A resposta original fica intacta.</small>
-      {!chat.turns.length && <p>Os textos e blocos de código aparecem aqui após a primeira resposta.</p>}
-      <select aria-label="Abrir artefato" value="" onChange={e=>show(outputs[Number(e.target.value)].text)}><option value="">Abrir resposta ou código…</option>
-        {outputs.map((a,i)=><option key={a.name} value={i}>{a.name}</option>)}</select>
+      <small>{t('Abra, edite, baixe ou reutilize um bloco. A resposta original fica intacta.','Open, edit, download or reuse a block. The original response stays intact.','Abre, edita, descarga o reutiliza un bloque. La respuesta original se conserva intacta.')}</small>
+      {!chat.turns.length && <p>{t('Os textos e blocos de código aparecem aqui após a primeira resposta.','Text and code blocks appear here after the first response.','Los textos y bloques de código aparecen aquí tras la primera respuesta.')}</p>}
+      <select aria-label={t('Abrir artefato','Open artifact','Abrir artefacto')} value="" onChange={e=>show(outputs[Number(e.target.value)].text)}><option value="">{t('Abrir resposta ou código…','Open response or code…','Abrir respuesta o código…')}</option>
+        {outputs.map((a,i)=><option key={a.name} value={i}>{a.name.replace(/^Resposta (?=\d+$)/,t('Resposta ','Response ','Respuesta ')).replace(/^Código · /,t('Código · ','Code · ','Código · '))}</option>)}</select>
     </>}
     {(tab==='Plugins'||tab==='Skills') && <>
-      <small>{tab==='Skills'?'Importe um SKILL.md. As instruções entram no rascunho quando você escolher.':'Plugins locais em JSON. Etapas disponíveis — trim, sort, unique, uppercase, lowercase e template com {{rascunho}}.'}</small>
+      <small>{tab==='Skills'?t('Importe um SKILL.md. As instruções entram no rascunho quando você escolher.','Import a SKILL.md file. Its instructions go into the draft when you choose.','Importa un archivo SKILL.md. Las instrucciones se añaden al borrador cuando tú lo decidas.'):t('Plugins locais em JSON. Etapas disponíveis — trim, sort, unique, uppercase, lowercase e template com {{rascunho}}.','Local JSON plugins. Available steps — trim, sort, unique, uppercase, lowercase and template with {{rascunho}}.','Plugins locales en JSON. Pasos disponibles — trim, sort, unique, uppercase, lowercase y template con {{rascunho}}.')}</small>
 
-      <PickFiles label={'Importar '+tab} accept={tab==='Skills'?'.md,.txt':'.json'} more={tab==='Skills'?'Markdown ou texto':'Manifesto JSON'} add={files=>void run(async()=>edit((await readFile(files[0])).data))}/>
+      <PickFiles label={t('Importar ','Import ','Importar ')+tab} accept={tab==='Skills'?'.md,.txt':'.json'} more={tab==='Skills'?t('Markdown ou texto','Markdown or text','Markdown o texto'):t('Manifesto JSON','JSON manifest','Manifiesto JSON')} add={files=>void run(async()=>edit((await readFile(files[0])).data))}/>
       <textarea rows={4} aria-label={tab} value={manifest} onChange={e=>edit(e.target.value)}/>
       <button disabled={busy||!manifest.trim()} onClick={()=>run(async()=>{
         const name=tab==='Plugins'?tool(manifest,'').name:manifest.match(/^name:\s*(.+)$/m)?.[1]??manifest.split('\n')[0].slice(0,70)
-        if(!name.trim())throw Error('Dê um título à Skill na primeira linha.')
+        if(!name.trim())throw Error(t('Dê um título à Skill na primeira linha.','Give the Skill a title on the first line.','Escribe el título de la Skill en la primera línea.'))
         save([{id:crypto.randomUUID(),name,text:manifest},...items]);edit('')
-      })}>Adicionar à biblioteca</button>
+      })}>{t('Adicionar à biblioteca','Add to library','Añadir a la biblioteca')}</button>
       {[...items].sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))).map(x=><div className="row" key={x.id}>
         <button onClick={()=>run(async()=>show(tab==='Skills'?useTemplate(x.text,draft):tool(x.text,draft).output))}>{pins.includes(x.id)?'★ ':''}{x.name}</button>
-        <IconButton label={'Remover '+x.name} onClick={()=>run(async()=>{if(await ask('Remover “'+x.name+'” da biblioteca?','Remover','Remover item?'))save(items.filter(i=>i!==x))})}><Trash2 size={15}/></IconButton>
+        <IconButton label={t('Remover ','Remove ','Quitar ')+x.name} onClick={()=>run(async()=>{if(await ask(t('Remover “','Remove “','¿Quitar “')+x.name+t('” da biblioteca?','” from the library?','” de la biblioteca?'),t('Remover','Remove','Quitar'),t('Remover item?','Remove item?','¿Quitar elemento?')))save(items.filter(i=>i!==x))})}><Trash2 size={15}/></IconButton>
       </div>)}
     </>}
     {tab==='MCP' && <>
-      <label className="field">Servidor HTTP<input disabled={busy} type="url" value={url} onChange={e=>{change(e.target.value);connect(undefined)}} placeholder="https://servidor/mcp"/></label>
-      <small>URL local ao aparelho. Use um endereço sem segredos e com CORS. Somente os argumentos informados serão enviados ao executar.</small>
+      <label className="field">{t('Servidor HTTP','HTTP server','Servidor HTTP')}<input disabled={busy} type="url" value={url} onChange={e=>{change(e.target.value);connect(undefined)}} placeholder={t('https://servidor/mcp','https://server/mcp','https://servidor/mcp')}/></label>
+      <small>{t('URL local ao aparelho. Use um endereço sem segredos e com CORS. Somente os argumentos informados serão enviados ao executar.','The URL stays on this device. Use an address with CORS and no secrets. Only the provided arguments are sent when you run the tool.','La URL se guarda en este dispositivo. Usa una dirección con CORS y sin secretos. Al ejecutar la herramienta solo se envían los argumentos indicados.')}</small>
       <button disabled={busy || !url} onClick={()=>run(async()=>{
         const client=await connectMcp(url,abort.signal)
         localStorage.setItem(serverKey,url);connect(client);pick(0)
-      })}>Conectar e listar ferramentas</button>
-      {!!grants.length && <button disabled={busy} onClick={()=>run(async()=>{localStorage.removeItem(permissionKey(serverKey));grant([])})}>Revogar permissões automáticas ({grants.length})</button>}
-      {client && !selected && <small>Nenhuma ferramenta disponível.</small>}
+      })}>{t('Conectar e listar ferramentas','Connect and list tools','Conectar y listar herramientas')}</button>
+      {!!grants.length && <button disabled={busy} onClick={()=>run(async()=>{localStorage.removeItem(permissionKey(serverKey));grant([])})}>{t('Revogar permissões automáticas (','Revoke automatic permissions (','Revocar permisos automáticos (')}{grants.length})</button>}
+      {client && !selected && <small>{t('Nenhuma ferramenta disponível.','No tools available.','No hay herramientas disponibles.')}</small>}
       {client && selected && <>
-        <select aria-label="Ferramenta" value={which} onChange={e=>{pick(Number(e.target.value));write('{}')}}>{client.tools.map((t,i)=><option key={i} value={i}>{t.name}</option>)}</select>
-        <small>{selected.description}</small><details><summary>Esquema</summary><pre>{JSON.stringify(selected.inputSchema,null,2)}</pre></details>
-        {target && readOnly(selected)?<Switch title="Permitir consultas automáticas" text="Neste aparelho e VCS. O servidor deve ser confiável. Argumentos podem conter dados da conversa."
+        <select aria-label={t('Ferramenta','Tool','Herramienta')} value={which} onChange={e=>{pick(Number(e.target.value));write('{}')}}>{client.tools.map((t,i)=><option key={i} value={i}>{t.name}</option>)}</select>
+        <small>{selected.description}</small><details><summary>{t('Esquema','Schema','Esquema')}</summary><pre>{JSON.stringify(selected.inputSchema,null,2)}</pre></details>
+        {target && readOnly(selected)?<Switch title={t('Permitir consultas automáticas','Allow automatic queries','Permitir consultas automáticas')} text={t('Neste aparelho e VCS. O servidor deve ser confiável. Argumentos podem conter dados da conversa.','On this device and VCS. Only use trusted servers. Arguments may contain chat data.','En este dispositivo y VCS. El servidor debe ser de confianza. Los argumentos pueden contener datos del chat.')}
           on={grants.includes(permission(url,selected))} disabled={busy} change={on=>void run(async()=>{
-            if(on && !await ask('Permitir ao VCS '+target.name+' consultar '+selected.name+' em '+url+' durante as respostas? O modelo define os argumentos e recebe os resultados. Autorize apenas leituras em servidores confiáveis.','Permitir','Autorizar ferramenta MCP?'))return
+            if(on && !await ask(t('Permitir ao VCS '+target.name+' consultar '+selected.name+' em '+url+' durante as respostas? O modelo define os argumentos e recebe os resultados. Autorize apenas leituras em servidores confiáveis.',
+              'Allow VCS '+target.name+' to query '+selected.name+' at '+url+' while responding? The model sets the arguments and receives the results. Only authorize reads on trusted servers.',
+              '¿Permitir que el VCS '+target.name+' consulte '+selected.name+' en '+url+' durante las respuestas? El modelo define los argumentos y recibe los resultados. Autoriza solo lecturas en servidores de confianza.'),t('Permitir','Allow','Permitir'),t('Autorizar ferramenta MCP?','Authorize MCP tool?','¿Autorizar herramienta MCP?')))return
             const value=permission(url,selected)
             const next=on?[...grants,value]:grants.filter(x=>x!==value)
             localStorage.setItem(permissionKey(serverKey),JSON.stringify(next))
             grant(next)
-          })}/>:<small>{target?'A execução automática exige uma ferramenta declarada somente leitura.':'Selecione um VCS para configurar o uso automático.'}</small>}
-        <label className="field">Argumentos JSON<textarea value={args} rows={4} onChange={e=>write(e.target.value)}/></label>
+          })}/>:<small>{target?t('A execução automática exige uma ferramenta declarada somente leitura.','Automatic execution requires a tool declared as read-only.','La ejecución automática requiere una herramienta declarada de solo lectura.'):t('Selecione um VCS para configurar o uso automático.','Select a VCS to configure automatic use.','Selecciona un VCS para configurar el uso automático.')}</small>}
+        <label className="field">{t('Argumentos JSON','JSON arguments','Argumentos JSON')}<textarea value={args} rows={4} onChange={e=>write(e.target.value)}/></label>
         <button disabled={busy} onClick={()=>run(async()=>{
-          if(await ask('Executar '+selected.name+' em '+url+' com estes argumentos?\n'+args,'Executar','Confirmar chamada MCP')) show(await client.call(selected.name,args))
-        })}>Executar ferramenta</button>
+          if(await ask(t('Executar '+selected.name+' em '+url+' com estes argumentos?\n','Run '+selected.name+' at '+url+' with these arguments?\n','¿Ejecutar '+selected.name+' en '+url+' con estos argumentos?\n')+args,t('Executar','Run','Ejecutar'),t('Confirmar chamada MCP','Confirm MCP call','Confirmar llamada MCP'))) show(await client.call(selected.name,args))
+        })}>{t('Executar ferramenta','Run tool','Ejecutar herramienta')}</button>
       </>}
     </>}
-    {busy && <small role="status">Processando…</small>}
+    {busy && <small role="status">{t('Processando…','Processing…','Procesando…')}</small>}
     {error && <p role="alert">{error}</p>}
     {out!=='' && <>
-      <label className="field">Resultado editável<textarea rows={9} value={out} onChange={e=>show(e.target.value)}/></label>
+      <label className="field">{t('Resultado editável','Editable result','Resultado editable')}<textarea rows={9} value={out} onChange={e=>show(e.target.value)}/></label>
       <div className="row">
         <button onClick={()=>{
           const link=document.createElement('a')
           link.href=URL.createObjectURL(new Blob([out],{type:'text/plain'}));link.download='lume-artefato.txt'
           document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),1000)
-        }}><FileText size={15}/>Baixar</button>
+        }}><FileText size={15}/>{t('Baixar','Download','Descargar')}</button>
         <button className="primary" onClick={()=>insert(tab==='Skills'||tab==='Plugins'?out:joinDraft(draft,out))}>
-          {tab==='Plugins'?'Aplicar no editor':'Inserir no editor'}</button>
+          {tab==='Plugins'?t('Aplicar no editor','Apply in editor','Aplicar en el editor'):t('Inserir no editor','Insert in editor','Insertar en el editor')}</button>
       </div>
     </>}
   </>

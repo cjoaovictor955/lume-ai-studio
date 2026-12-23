@@ -1,3 +1,4 @@
+import { locale, t } from './i18n.ts'
 import {ask} from './interface.ts'
 import { useDeferredValue, useMemo, useState } from 'react'
 import { ChevronRight, Columns2, Ellipsis, Folder as FolderIcon, FolderPlus, GitBranch, MessageSquare, Pencil, Search, Star, Trash2 } from 'lucide-react'
@@ -16,21 +17,21 @@ interface Navigation {
 
 export function Tree({ active, list, select, compare, close, branch }: Navigation & { branch: () => void }) {
   const rows = lineage(active, list)
-  return <Dialog heading="Ramificações" close={close} className="tree">
-    <p>Escolha uma versão para continuar ou abra duas lado a lado. Cada caminho tem seu próprio contexto.</p>
+  return <Dialog heading={t("Ramificações", "Branches", "Ramas")} close={close} className="tree">
+    <p>{t("Escolha uma versão para continuar ou abra duas lado a lado. Cada caminho tem seu próprio contexto.", "Choose a version to continue or open two side by side. Each branch has its own context.", "Elige una versión para continuar o abre dos en paralelo. Cada rama tiene su propio contexto.")}</p>
     <div className="nodes">
       {rows.map(({chat,level,rails},index) => <div key={chat.id} className="node row" style={{marginLeft: rails.length * 18}}>
         {rails.map((more,i) => <i key={i} aria-hidden="true" style={{left: (i - rails.length) * 18}}
           className={'tree-rail' + (more ? ' more' : '') + (i === rails.length - 1 ? ' elbow' : '')}/>)}
         {rows[index+1]?.level > level && <i className="stem" aria-hidden="true"/>}
         <button className="go" aria-current={active.id === chat.id} onClick={() => active.id === chat.id ? close() : select(chat)}>
-          <span>{title(chat)}<small>{chat.branch ? chat.branch.kind + ' · mensagem ' + (chat.branch.at + 1) : 'Original'}
-            {active.id === chat.id ? ' · atual' : ''} · {chat.turns.length} {chat.turns.length === 1 ? 'interação' : 'interações'}</small></span>
+          <span>{title(chat)}<small>{chat.branch ? chat.branch.kind + t(" · mensagem ", " · message ", " · mensaje ") + (chat.branch.at + 1) : 'Original'}
+            {active.id === chat.id ? t(" · atual", " · current", " · actual") : ''} · {chat.turns.length} {chat.turns.length === 1 ? t("interação", "exchange", "interacción") : t("interações", "exchanges", "interacciones")}</small></span>
         </button>
-        {chat.id !== active.id && <IconButton label={'Comparar com ' + title(chat)} onClick={() => compare(chat)}><Columns2 size={17}/></IconButton>}
+        {chat.id !== active.id && <IconButton label={t("Comparar com ", "Compare with ", "Comparar con ") + title(chat)} onClick={() => compare(chat)}><Columns2 size={17}/></IconButton>}
       </div>)}
     </div>
-    <div className="buttons"><button className="primary" disabled={!active.turns.length} onClick={branch}><GitBranch size={16}/>Ramificar daqui</button></div>
+    <div className="buttons"><button className="primary" disabled={!active.turns.length} onClick={branch}><GitBranch size={16}/>{t("Ramificar daqui", "Branch from here", "Crear rama desde aquí")}</button></div>
   </Dialog>
 }
 
@@ -66,7 +67,7 @@ export function Library({ initialFavorites, active, list, select, compare, close
   }
   function store(next: Folder[]) {
     if (changeFolders(next)) { reset(); return true }
-    setError('Não foi possível salvar as pastas neste navegador.')
+    setError(t("Não foi possível salvar as pastas neste navegador.", "Unable to save folders in this browser.", "No se pudieron guardar las carpetas en este navegador."))
     return false
   }
   function submit() {
@@ -79,37 +80,37 @@ export function Library({ initialFavorites, active, list, select, compare, close
     }
     const parent = action === 'rename' ? current?.parent : folder
     if (folders.some(f => f.parent === parent && (action !== 'rename' || f.id !== folder) && fold(f.name) === fold(value))) {
-      setError('Já existe uma pasta com esse nome aqui.')
+      setError(t("Já existe uma pasta com esse nome aqui.", "A folder with this name already exists here.", "Ya hay una carpeta con ese nombre aquí."))
       return
     }
     if (action === 'rename') store(folders.map(f => f.id === folder ? { ...f, name: value } : f))
     else store([...folders, {id: crypto.randomUUID(), parent, name: value}])
   }
-  return <Dialog heading="Histórico" close={close} className="library">
+  return <Dialog heading={t("Histórico", "History", "Historial")} close={close} className="library">
     <div className="row library-search">
-      <label className="searchbox"><Search size={17}/><input type="search" data-focus aria-label="Buscar" placeholder="Buscar em todas as mensagens"
+      <label className="searchbox"><Search size={17}/><input type="search" data-focus aria-label={t("Buscar", "Search", "Buscar")} placeholder={t("Buscar em todas as mensagens", "Search all messages", "Buscar en todos los mensajes")}
         value={query} onChange={e => { setQuery(e.target.value); setCount(40); reset() }}/></label>
-      <IconButton label="Favoritos" aria-pressed={fav} onClick={() => { reset(); setFav(!fav); setCount(40) }}>
+      <IconButton label={t("Favoritos", "Favorites", "Favoritos")} aria-pressed={fav} onClick={() => { reset(); setFav(!fav); setCount(40) }}>
         <Star size={18} fill={fav ? 'currentColor' : 'none'}/></IconButton>
     </div>
     <div className="row crumbs">
-      <button onClick={() => navigate()}>Tudo</button>
+      <button onClick={() => navigate()}>{t("Tudo", "All", "Todo")}</button>
       {path.map(f => <span key={f.id}><ChevronRight size={12}/><button onClick={() => navigate(f.id)}>{f.name}</button></span>)}
       <div className="space"/>
-      {current && <IconButton label="Renomear pasta" onClick={() => { reset(); setName(current.name); setAction('rename') }}><Pencil size={15}/></IconButton>}
-      {current && !sub.length && !chats.length && <IconButton label="Excluir pasta vazia" onClick={async () => {
-        if (await ask('A pasta “'+current.name+'” será removida.','Excluir','Excluir pasta vazia?') && store(folders.filter(f => f !== current))) navigate(current.parent)
+      {current && <IconButton label={t("Renomear pasta", "Rename folder", "Cambiar nombre de carpeta")} onClick={() => { reset(); setName(current.name); setAction('rename') }}><Pencil size={15}/></IconButton>}
+      {current && !sub.length && !chats.length && <IconButton label={t("Excluir pasta vazia", "Delete empty folder", "Eliminar carpeta vacía")} onClick={async () => {
+        if (await ask(t("A pasta “", "The folder “", "Se eliminará la carpeta «")+current.name+t("” será removida.", "” will be deleted.", "»."),t("Excluir", "Delete", "Eliminar"),t("Excluir pasta vazia?", "Delete empty folder?", "¿Eliminar carpeta vacía?")) && store(folders.filter(f => f !== current))) navigate(current.parent)
       }}><Trash2 size={15}/></IconButton>}
-      <IconButton label="Nova pasta" onClick={() => { reset(); setQuery(''); setFav(false); setAction('new') }}><FolderPlus size={17}/></IconButton>
+      <IconButton label={t("Nova pasta", "New folder", "Nueva carpeta")} onClick={() => { reset(); setQuery(''); setFav(false); setAction('new') }}><FolderPlus size={17}/></IconButton>
     </div>
     {term && !!list.length && !action && !edit && <small className="engine" role="status">
-      {pendingQuery ? 'Buscando…' : engine === 'ready' ? (indexable ? 'Busca local · Tantivy' : 'Busca local · literal') : engine === 'loading' ? 'Preparando o índice local…' : 'Busca local básica · índice indisponível'}
+      {pendingQuery ? t("Buscando…", "Searching…", "Buscando…") : engine === 'ready' ? (indexable ? t("Busca local · Tantivy", "Local search · Tantivy", "Búsqueda local · Tantivy") : t("Busca local · literal", "Local search · literal", "Búsqueda local · literal")) : engine === 'loading' ? t("Preparando o índice local…", "Preparing local index…", "Preparando el índice local…") : t("Busca local básica · índice indisponível", "Basic local search · index unavailable", "Búsqueda local básica · índice no disponible")}
     </small>}
     {(action || edit) && <form className="organize" onSubmit={e => { e.preventDefault(); submit() }}>
-      <label className="field">{edit ? 'Nome da conversa' : action === 'new' ? 'Nova pasta' : 'Nome da pasta'}
+      <label className="field">{edit ? t("Nome da conversa", "Chat name", "Nombre de la conversación") : action === 'new' ? t("Nova pasta", "New folder", "Nueva carpeta") : t("Nome da pasta", "Folder name", "Nombre de carpeta")}
         <input autoFocus required value={name} onChange={e => setName(e.target.value)}/></label>
-      {edit && <label className="field">Mover para<select value={dest} onChange={e => setDest(e.target.value)}>
-        <option value="">Sem pasta</option>
+      {edit && <label className="field">{t("Mover para", "Move to", "Mover a")}<select value={dest} onChange={e => setDest(e.target.value)}>
+        <option value="">{t("Sem pasta", "No folder", "Sin carpeta")}</option>
         {folders.map(f => <option key={f.id} value={f.id}>{folderPath(folders, f.id).map(p => p.name).join(' / ')}</option>)}
       </select></label>}
       {error && <small role="alert">{error}</small>}
@@ -117,9 +118,9 @@ export function Library({ initialFavorites, active, list, select, compare, close
         {edit && <button className="danger" type="button" onClick={() => {
           if (!confirm) setConfirm(true)
           else { remove(edit); reset() }
-        }}>{confirm ? 'Confirmar exclusão' : 'Excluir'}</button>}
-        <button type="button" onClick={reset}>Cancelar</button>
-        <button className="primary" disabled={!name.trim()}>Salvar</button>
+        }}>{confirm ? t("Confirmar exclusão", "Confirm deletion", "Confirmar eliminación") : t("Excluir", "Delete", "Eliminar")}</button>}
+        <button type="button" onClick={reset}>{t("Cancelar", "Cancel", "Cancelar")}</button>
+        <button className="primary" disabled={!name.trim()}>{t("Salvar", "Save", "Guardar")}</button>
       </div>
     </form>}
     {!action && !edit && <div className="library-list">
@@ -127,18 +128,18 @@ export function Library({ initialFavorites, active, list, select, compare, close
         <FolderIcon size={17}/><span>{f.name}</span><ChevronRight size={14}/></button>)}
       {searching ? hits.slice(0,count).map(h =>
         <button className="hit" key={h.chat.id + h.index + h.side} onClick={() => select(h.chat,h.index < 0 ? undefined : h)}>
-          <small>{h.index < 0 ? 'Rascunho' : (h.side === 'answer' ? 'IA' : 'Você') + ' · ' + title(h.chat) + ' · ' + (h.index + 1)}</small>{h.snippet}
+          <small>{h.index < 0 ? t("Rascunho", "Draft", "Borrador") : (h.side === 'answer' ? t("IA", "AI", "IA") : t("Você", "You", "Tú")) + ' · ' + title(h.chat) + ' · ' + (h.index + 1)}</small>{h.snippet}
         </button>) :
         chats.slice(0,count).map(c => <div className="row history-item" key={c.id}>
           <button className="go" onClick={() => select(c)}>
             {c.branch ? <GitBranch size={16}/> : <MessageSquare size={16}/>}
-            <span>{title(c)}<small>{[...folderPath(folders,c.folder).map(f => f.name), new Date(c.updated).toLocaleDateString('pt-BR')].join(' / ')}</small></span>
+            <span>{title(c)}<small>{[...folderPath(folders,c.folder).map(f => f.name), new Date(c.updated).toLocaleDateString(locale())].join(' / ')}</small></span>
           </button>
-          {!!active.turns.length && !!c.turns.length && active.id !== c.id && <IconButton label={'Comparar com ' + title(c)} onClick={() => compare(c)}><Columns2 size={16}/></IconButton>}
-          <IconButton label={'Organizar ' + title(c)} onClick={() => { reset(); setEdit(c); setName(title(c)); setDest(c.folder ?? '') }}><Ellipsis size={17}/></IconButton>
+          {!!active.turns.length && !!c.turns.length && active.id !== c.id && <IconButton label={t("Comparar com ", "Compare with ", "Comparar con ") + title(c)} onClick={() => compare(c)}><Columns2 size={16}/></IconButton>}
+          <IconButton label={t("Organizar ", "Organize ", "Organizar ") + title(c)} onClick={() => { reset(); setEdit(c); setName(title(c)); setDest(c.folder ?? '') }}><Ellipsis size={17}/></IconButton>
         </div>)}
-      {!pendingQuery && !(searching ? hits.length : chats.length || sub.length) && <p>{fav ? 'Nenhuma mensagem favorita aqui.' : 'Nenhuma conversa encontrada.'}</p>}
-      {(searching ? hits.length : chats.length) > count && <button onClick={() => setCount(count + 40)}>Mostrar mais</button>}
+      {!pendingQuery && !(searching ? hits.length : chats.length || sub.length) && <p>{fav ? t("Nenhuma mensagem favorita aqui.", "No favorite messages here.", "Aquí no hay mensajes favoritos.") : t("Nenhuma conversa encontrada.", "No chats found.", "No se encontraron conversaciones.")}</p>}
+      {(searching ? hits.length : chats.length) > count && <button onClick={() => setCount(count + 40)}>{t("Mostrar mais", "Show more", "Mostrar más")}</button>}
     </div>}
   </Dialog>
 }

@@ -1,3 +1,4 @@
+import {locale,t} from './i18n.ts'
 import { runConnection } from './connections.ts'
 import { speedStats } from './native.ts'
 import type { Attachment, ChatEvent, ChatRequest, Message, Provider, Settings } from '../shared/types.ts'
@@ -86,7 +87,7 @@ export type HistoryEntry = Omit<Conversation,'settings' | 'turns'> & {
 export function title(chat: HistoryEntry) {
   if (chat.name) return chat.name
   const first = chat.turns[0]?.prompt
-  return first?.text.trim().slice(0, 80) || first?.files?.[0]?.name || chat.draftTitle || 'Nova conversa'
+  return first?.text.trim().slice(0, 80) || first?.files?.[0]?.name || chat.draftTitle || t('Nova conversa','New chat','Nuevo chat')
 }
 interface StoredSettings extends Settings {
   limits?: { context?: number, maxOutput: number, efforts?: unknown }
@@ -124,7 +125,7 @@ export function forApi(turns: Turn[]): Message[] {
     [{ role: 'user', text: prompt.text, files: prompt.files }, { role: 'assistant', text: answer.text, files: answer.files }])
 }
 
-export const number = (n: number) => n.toLocaleString('pt-BR')
+export const number = (n: number) => n.toLocaleString(locale())
 export const short = (n: number) => n >= 1e6 ? number(Number((n / 1e6).toFixed(2))) + 'M' :
   n >= 1000 ? number(Number((n / 1000).toFixed(1))) + 'k' : String(n)
 
@@ -174,7 +175,7 @@ export function applyEvent(answer: Answer, e: ChatEvent, elapsed: number): Answe
   if (answer.stage === 'reasoning') a.reasoningMs += elapsed - answer.elapsed
   switch (e.type) {
     case 'activity': a.activities=[...a.activities??[],e.label]; break
-    case 'invoke': throw Error('O modelo pediu uma ferramenta fora da Oficina.')
+    case 'invoke': throw Error(t('O modelo pediu uma ferramenta fora da Oficina.','The model requested a tool outside the Workshop.','El modelo solicitó una herramienta fuera del Taller.'))
     case 'model': a.servedModel = e.id; break
     case 'status': a.stage = e.stage; break
     case 'text': a.text += e.delta; a.stage = 'answer'; break
@@ -216,7 +217,7 @@ export async function* reply(request: ChatRequest, signal: AbortSignal): AsyncGe
     try {
       yield* runConnection(request,AbortSignal.any([signal,timeout]))
     } catch (error) {
-      if (timeout.aborted) throw new Error('O servidor não respondeu em 15 minutos.')
+      if (timeout.aborted) throw new Error(t('O servidor não respondeu em 15 minutos.','The server did not respond within 15 minutes.','El servidor no respondió en 15 minutos.'))
       throw error
     }
     return
@@ -230,9 +231,9 @@ export async function* reply(request: ChatRequest, signal: AbortSignal): AsyncGe
     const result = await response.json().catch(() => undefined)
     signal.throwIfAborted()
     throw new Error(typeof result?.message === 'string' && result.message ? result.message :
-      'Falha no servidor local (HTTP ' + response.status + ').')
+      t('Falha no servidor local (HTTP ','Local server error (HTTP ','Error del servidor local (HTTP ') + response.status + ').')
   }
-  if (!response.body) throw new Error('O navegador não recebeu a resposta.')
+  if (!response.body) throw new Error(t('O navegador não recebeu a resposta.','The browser did not receive the response.','El navegador no recibió la respuesta.'))
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let pending = ''
   try {
@@ -249,12 +250,12 @@ export async function* reply(request: ChatRequest, signal: AbortSignal): AsyncGe
         if (!line.trim()) continue
         let event:ChatEvent
         try { event = JSON.parse(line) }
-        catch { throw new Error('O servidor enviou uma resposta inválida ou incompleta.') }
-        if (!event || typeof event.type !== 'string') throw new Error('Evento do servidor inválido.')
+        catch { throw new Error(t('O servidor enviou uma resposta inválida ou incompleta.','The server returned an incomplete or invalid response.','El servidor envió una respuesta incompleta o no válida.')) }
+        if (!event || typeof event.type !== 'string') throw new Error(t('Evento do servidor inválido.','Invalid server event.','Evento del servidor no válido.'))
         yield event
         if (event.type === 'done') return
       }
-      if (part.done) throw new Error('A resposta foi interrompida. Tente novamente.')
+      if (part.done) throw new Error(t('A resposta foi interrompida. Tente novamente.','Response interrupted. Try again.','Respuesta interrumpida. Inténtalo de nuevo.'))
     }
   } finally {
     await reader.cancel()
@@ -263,14 +264,14 @@ export async function* reply(request: ChatRequest, signal: AbortSignal): AsyncGe
 
 export const acceptFiles = 'image/png,image/jpeg,image/webp,application/pdf,text/plain,.txt,.md,.csv,.tsv,.json,.js,.ts,.jsx,.tsx,.html,.css,.sql,.py,.xml,.yaml,.yml,.log,.toml,.java,.cpp,.c,.rs,.go,.lua,.luau,.mjs,.cjs,.kt,.hpp,.cs,.swift,.vue,.svelte,.sh,.ps1,.ini,.graphql,.rb,.php,.dart,.tex,.rst,.jsonl,.ndjson'
 export async function readFile(file: File): Promise<Attachment> {
-  if (!file.size) throw new Error('O arquivo ' + file.name + ' está vazio.')
+  if (!file.size) throw new Error(t('O arquivo ','The file ','El archivo ') + file.name + t(' está vazio.',' is empty.',' está vacío.'))
   const name = file.name
   const mime = file.type
   if (mime === 'image/png' || mime === 'image/webp' || mime === 'image/jpeg' || mime === 'application/pdf') {
     const data = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader()
       reader.onload = () => resolve(String(reader.result).split(',')[1])
-      reader.onerror = () => reject(new Error('Falha ao ler ' + name))
+      reader.onerror = () => reject(new Error(t('Falha ao ler ','Failed to read ','Error al leer ') + name))
       reader.readAsDataURL(file)
     })
     return { name, data, mime }
@@ -279,12 +280,12 @@ export async function readFile(file: File): Promise<Attachment> {
     const bytes = await file.arrayBuffer()
     let data: string
     try { data = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
-    catch { throw new Error('Salve ' + name + ' como texto em UTF-8 antes de anexar.') }
-    if (data.includes('\0')) throw new Error(name + ' parece ser binário. Anexe um arquivo de texto em UTF-8.')
-    if (!data.trim()) throw new Error('O arquivo ' + name + ' está vazio.')
+    catch { throw new Error(t('Salve ','Save ','Guarda ') + name + t(' como texto em UTF-8 antes de anexar.',' as UTF-8 text before attaching.',' como texto UTF-8 antes de adjuntarlo.')) }
+    if (data.includes('\0')) throw new Error(name + t(' parece ser binário. Anexe um arquivo de texto em UTF-8.',' appears to be binary. Attach a UTF-8 text file.',' parece ser binario. Adjunta un archivo de texto UTF-8.'))
+    if (!data.trim()) throw new Error(t('O arquivo ','The file ','El archivo ') + name + t(' está vazio.',' is empty.',' está vacío.'))
     return { name, data, mime: 'text/plain' }
   }
-  throw new Error('Use PNG, JPEG, WebP, PDF ou um arquivo de texto em UTF-8.')
+  throw new Error(t('Use PNG, JPEG, WebP, PDF ou um arquivo de texto em UTF-8.','Use PNG, JPEG, WebP, PDF or UTF-8 text.','Usa PNG, JPEG, WebP, PDF o texto UTF-8.'))
 }
 
 export const exportFields = {
@@ -303,19 +304,19 @@ export function exportParts(chat: Conversation, options: ExportOptions = plainOp
     if (parts.length) parts.push('\n\n')
     parts.push(markdown ? '## ' + label + '\n\n' : label + ': ', text)
   }
-  if (options.system) add('Sistema', chat.settings.system)
+  if (options.system) add(t('Sistema','System','Sistema'), chat.settings.system)
   for (const { prompt, answer } of chat.turns) {
-    if (options.prompts) add('Você', prompt.text)
-    if (options.attachments) for (const f of prompt.files ?? []) add('Anexo', f.name)
-    if (options.thinking) add('Resumo do raciocínio', answer.summary)
-    if (options.queries) for (const q of answer.queries) add('Pesquisa', q)
-    if (options.sources) for (const source of answer.sources) add('Fonte', source.title + ' — ' + source.url)
+    if (options.prompts) add(t('Você','You','Tú'), prompt.text)
+    if (options.attachments) for (const f of prompt.files ?? []) add(t('Anexo','Attachment','Adjunto'), f.name)
+    if (options.thinking) add(t('Resumo do raciocínio','Reasoning summary','Resumen del razonamiento'), answer.summary)
+    if (options.queries) for (const q of answer.queries) add(t('Pesquisa','Search','Búsqueda'), q)
+    if (options.sources) for (const source of answer.sources) add(t('Fonte','Source','Fuente'), source.title + ' — ' + source.url)
     if (options.scripts || options.outputs) for (const s of answer.scripts) {
-      if (options.scripts) add('Código executado', s.code)
-      if (options.outputs) add('Saída', s.output)
+      if (options.scripts) add(t('Código executado','Executed code','Código ejecutado'), s.code)
+      if (options.outputs) add(t('Saída','Output','Salida'), s.output)
     }
-    if (options.replies) add(markdown ? getModel(answer.model).label : 'Assistente', answer.text)
-    if (options.attachments) for (const f of answer.files ?? []) add('Imagem gerada', f.name)
+    if (options.replies) add(markdown ? getModel(answer.model).label : t('Assistente','Assistant','Asistente'), answer.text)
+    if (options.attachments) for (const f of answer.files ?? []) add(t('Imagem gerada','Generated image','Imagen generada'), f.name)
   }
   return parts
 }

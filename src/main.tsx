@@ -1,3 +1,4 @@
+import {locale,t} from './i18n.ts'
 import {preserveOutside} from './pixels.ts'
 import { lazy, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { prepare, previewContext } from './context.ts'
@@ -68,6 +69,12 @@ const narrow = matchMedia('(max-width: 539px)')
 type Initial = { account?:Account, state: Snapshot, db?: Workspace, recent: Recent[], defaults: Settings }
 
 function App({ initial }: { initial: Initial }) {
+  const [language,setLanguage]=useState(locale)
+  useEffect(()=>{
+    const refreshLanguage=()=>setLanguage(locale())
+    window.addEventListener('lume-language',refreshLanguage)
+    return ()=>window.removeEventListener('lume-language',refreshLanguage)
+  },[])
   useEffect(bindHints,[])
   const suffix=initial.db?.suffix??''
   const [look,previewLook]=useState(()=>appearance(preference('appearance.1'+suffix)))
@@ -78,7 +85,7 @@ function App({ initial }: { initial: Initial }) {
   const db = initial.db
   const account = initial.account
   const folderKey = 'folders.1' + (db?.suffix ?? '')
-  const [syncState,setSyncState] = useState('Aguardando sincronização.')
+  const [syncState,setSyncState] = useState(t('Aguardando sincronização.','Waiting to sync.','Esperando sincronización.'))
   const [syncing,setSyncing] = useState(false)
   const running = useRef(false)
   const queued = useRef(false)
@@ -144,7 +151,7 @@ function App({ initial }: { initial: Initial }) {
   const [error, setError] = useState('')
   const [rejected, setRejected] = useState<{ chat: string, model: string, ceiling: number }>()
   const [reason, setReason] = useState('')
-  const [notice, setNotice] = useState(initial.state.pending ? 'Envio interrompido. Pergunta recuperada sem reenviar.' : '')
+  const [notice, setNotice] = useState(initial.state.pending ? t('Envio interrompido. Pergunta recuperada sem reenviar.','Interrupted. Your question was recovered without resending.','Envío interrumpido. Pregunta recuperada sin reenviar.') : '')
   const textarea = useRef<HTMLTextAreaElement>(null)
   const upload = useRef<HTMLInputElement>(null)
   const log = useRef<HTMLDivElement>(null)
@@ -202,7 +209,7 @@ function App({ initial }: { initial: Initial }) {
       if(account) tick(n=>n+1)
       return true
     }
-    catch { setNotice('Não foi possível salvar a preferência neste navegador.'); return false }
+    catch { setNotice(t('Não foi possível salvar a preferência neste navegador.','Could not save this preference in this browser.','No se pudo guardar la preferencia en este navegador.')); return false }
   }
   function saveDefaults(value: Settings) {
     if (!remember('defaults.1', JSON.stringify(storedSettings(value)))) return false
@@ -210,13 +217,13 @@ function App({ initial }: { initial: Initial }) {
     if (!chat.turns.length && !draft && !files.length && !chat.temporary && !live && !s.system && !s.vcs) {
       setChat({ ...chat,settings:withModel(getModel(value.model),s) })
     }
-    setNotice(getModel(value.model).label + ' definido para novas conversas.')
+    setNotice(getModel(value.model).label + t(' definido para novas conversas.',' set for new chats.',' seleccionado para nuevos chats.'))
     return true
   }
   // A live prompt remains recoverable until its answer commits in the same transaction.
   const sending = live?.turn.prompt
   useLayoutEffect(() => {
-    if (db) try { pointTo(chat,db.suffix) } catch { setNotice('Não foi possível lembrar a conversa ativa.') }
+    if (db) try { pointTo(chat,db.suffix) } catch { setNotice(t('Não foi possível lembrar a conversa ativa.','Could not remember the active chat.','No se pudo recordar el chat activo.')) }
   },[chat.id])
   useLayoutEffect(() => {
     const previous = last.current
@@ -268,15 +275,15 @@ function App({ initial }: { initial: Initial }) {
         if (account) tick(n=>n+1)
         setRecent(old => old.map(c => c.id === value.id ? {...c,label:title(value)} : c))
       }).catch(error => {
-        setError(error instanceof WorkspaceConflict ? 'Outra aba alterou a conversa. Reabra o histórico antes de organizar.' :
-          'Não foi possível organizar a conversa.')
+        setError(error instanceof WorkspaceConflict ? t('Outra aba alterou a conversa. Reabra o histórico antes de organizar.','Another tab changed this chat. Reopen history before organizing.','Otra pestaña modificó el chat. Abre el historial de nuevo antes de organizar.') :
+          t('Não foi possível organizar a conversa.','Could not organize this chat.','No se pudo organizar el chat.'))
         close()
       })
     }
   }
   function configure(value: Settings, keepOpen = false) {
     if(s.vcs?.locked && panel!=='workshop' && (s.effort!==value.effort || s.model!==value.model)) {
-      setNotice('Raciocínio travado. Edite ou desative o VCS para alterar o modelo.')
+      setNotice(t('Raciocínio travado. Edite ou desative o VCS para alterar o modelo.','Reasoning locked. Edit or disable the VCS to change models.','Razonamiento bloqueado. Edita o desactiva el VCS para cambiar de modelo.'))
       return
     }
     save({ ...chat, settings: value, usageValid: false })
@@ -292,8 +299,8 @@ function App({ initial }: { initial: Initial }) {
     const m=getModel(value.model)
     if((m.provider!==s.provider || (m.provider==='studio' && m.id!==s.model)) && (chat.turns.length || files.length || s.system)) {
       const destination=m.provider==='studio'?profiles().find(p=>p.id===m.id)?.base:providers[m.provider]
-      const scope=m.picture?'o pedido, as referências atuais e as instruções':'o histórico, as instruções e os anexos'
-      if(!await ask('Ao enviar, '+scope+' irão para '+destination+'. Continuar?')) return
+      const scope=m.picture?t('o pedido, as referências atuais e as instruções','the request, current references and instructions','la solicitud, las referencias actuales y las instrucciones'):t('o histórico, as instruções e os anexos','the history, instructions and attachments','el historial, las instrucciones y los archivos adjuntos')
+      if(!await ask(t('Ao enviar, ','When you send, ','Al enviar, ')+scope+t(' irão para ',' will go to ',' se enviarán a ')+destination+t('. Continuar?','. Continue?','. ¿Continuar?'))) return
     }
     close()
     configure(value)
@@ -322,7 +329,7 @@ function App({ initial }: { initial: Initial }) {
       last.current = {...state,pending:false}
       setDraft(state.text); setFiles(state.files); setPartial(state.partial); setChat(value)
       compare(swapping && chat.temporary === value.temporary ? chat : undefined)
-      if (state.pending) setNotice('Envio interrompido. Pergunta recuperada sem reenviar.')
+      if (state.pending) setNotice(t('Envio interrompido. Pergunta recuperada sem reenviar.','Interrupted. Your question was recovered without resending.','Envío interrumpido. Pregunta recuperada sin reenviar.'))
     }
     announce('')
     setPopup(undefined); setError(''); setDrawer(false); close()
@@ -348,16 +355,16 @@ function App({ initial }: { initial: Initial }) {
       if (!saved || pendingWrite.current) {
         close()
         setDrawer(false)
-        setError('Aguarde a gravação ou preserve o rascunho antes de trocar de conversa.')
+        setError(t('Aguarde a gravação ou preserve o rascunho antes de trocar de conversa.','Wait for saving to finish or keep a copy of the draft before switching chats.','Espera a que se guarde o conserva el borrador antes de cambiar de chat.'))
         return
       }
     }
     const direct = 'settings' in value && (fresh || value.temporary)
     const leavingTemp = chat.temporary && !('temporary' in value && value.temporary)
     if (leavingTemp && (temporary.length || draft || files.length || partial) &&
-        !await ask('Esta conversa temporária e seu rascunho serão perdidos.','Descartar e sair','Sair da conversa?')) return
+        !await ask(t('Esta conversa temporária e seu rascunho serão perdidos.','This temporary chat and draft will be lost.','Se perderán el chat temporal y el borrador.'),t('Descartar e sair','Discard and leave','Descartar y salir'),t('Sair da conversa?','Leave chat?','¿Salir del chat?'))) return
     if (failed && !chat.temporary && (draft || files.length || partial || chat.turns.length) &&
-        !await ask('A gravação falhou. Sair pode perder alterações. Continuar?')) return
+        !await ask(t('A gravação falhou. Sair pode perder alterações. Continuar?','Could not save. Leaving may lose changes. Continue?','Error al guardar. Si sales, puedes perder cambios. ¿Continuar?'))) return
     if (direct) {
       switchChat(tempDrafts.current.get(value.id) ?? empty(value),location,swapping)
       return
@@ -366,8 +373,8 @@ function App({ initial }: { initial: Initial }) {
     try {
       const state = await db?.read(value.id)
       if (state) switchChat(state,location,swapping)
-      else { close(); setError('Conversa indisponível. Atualize o histórico.') }
-    } catch { close(); setError('Não foi possível abrir esta conversa.') }
+      else { close(); setError(t('Conversa indisponível. Atualize o histórico.','Chat unavailable. Refresh history.','Chat no disponible. Actualiza el historial.')) }
+    } catch { close(); setError(t('Não foi possível abrir esta conversa.','Could not open this chat.','No se pudo abrir este chat.')) }
     finally { setMoving(false) }
   }
   async function showReference(value: HistoryEntry) {
@@ -375,17 +382,17 @@ function App({ initial }: { initial: Initial }) {
     setMoving(true)
     try {
       const full = value.temporary ? temporary.find(c => c.id === value.id) : (await db?.read(value.id))?.chat
-      if (!full) throw new Error('Conversa indisponível.')
+      if (!full) throw new Error(t('Conversa indisponível.','Chat unavailable.','Chat no disponible.'))
       compare(full)
-    } catch { setError('Não foi possível abrir a comparação.') }
+    } catch { setError(t('Não foi possível abrir a comparação.','Could not open the comparison.','No se pudo abrir la comparación.')) }
     finally { close(); setDrawer(false); setMoving(false) }
   }
   async function canBranch() {
     if (pendingWrite.current) {
-      setNotice('Aguarde o salvamento antes de criar uma versão.')
+      setNotice(t('Aguarde o salvamento antes de criar uma versão.','Wait until saving finishes to create a version.','Espera a que se guarde antes de crear una versión.'))
       return false
     }
-    return !failed || chat.temporary || ask('O original pode ter alterações sem salvar. Criar outra versão mesmo assim?')
+    return !failed || chat.temporary || ask(t('O original pode ter alterações sem salvar. Criar outra versão mesmo assim?','The original may have unsaved changes. Create another version anyway?','El original puede tener cambios sin guardar. ¿Crear otra versión de todas formas?'))
   }
   async function activate(version: Conversation) {
     if (!await canBranch()) return
@@ -394,13 +401,13 @@ function App({ initial }: { initial: Initial }) {
     compare(undefined)
     setPartial(undefined)
     save(version)
-    setNotice('Nova versão criada. Veja a original em Ramificações.')
+    setNotice(t('Nova versão criada. Veja a original em Ramificações.','New version created. Find the original in Branches.','Nueva versión creada. Encontrarás la original en Ramificaciones.'))
     requestAnimationFrame(() => textarea.current?.focus())
   }
   async function resend(index: number, prompt: Message, fresh = false, retry = false) {
     if (!await canBranch()) return
-    const version = fork(chat,index,retry ? 'Nova resposta' : 'Pergunta editada',fresh ? 0 : index)
-    if (!retry) version.name = 'Edição · ' + (prompt.text.trim().slice(0,60) || 'Anexo')
+    const version = fork(chat,index,retry ? t('Nova resposta','New response','Nueva respuesta') : t('Pergunta editada','Edited question','Pregunta editada'),fresh ? 0 : index)
+    if (!retry) version.name = t('Edição · ','Edit · ','Edición · ') + (prompt.text.trim().slice(0,60) || t('Anexo','Attachment','Adjunto'))
     close(); compare(undefined); setJump(undefined); setPage(0)
     setPartial(undefined); setDraft(prompt.text); setFiles(prompt.files ?? []); setError('')
     follow.current = true
@@ -414,7 +421,7 @@ function App({ initial }: { initial: Initial }) {
       const turns = chat.turns.slice()
       turns[index] = { ...turn, [kind]: !turn[kind] }
       save({ ...chat, turns })
-    } else if (kind === 'fork') activate(fork(chat,index,'Ramo'))
+    } else if (kind === 'fork') activate(fork(chat,index,t('Ramo','Branch','Rama')))
     else if (kind === 'retry') resend(index,turn.prompt,false,true)
     else {
       setTarget({ index, side: kind === 'editPrompt' ? 'prompt' : 'answer' })
@@ -439,8 +446,8 @@ function App({ initial }: { initial: Initial }) {
       if (c.id === reference?.id) compare(undefined)
       if (c.id === chat.id) switchChat(empty(conversation(defaults)))
     } catch (error) {
-      setError(error instanceof WorkspaceConflict ? 'Outra aba mudou esta conversa. Reabra o histórico antes de excluir.' :
-        'Não foi possível excluir a conversa.')
+      setError(error instanceof WorkspaceConflict ? t('Outra aba mudou esta conversa. Reabra o histórico antes de excluir.','Another tab changed this chat. Reopen history before deleting.','Otra pestaña modificó el chat. Abre el historial de nuevo antes de eliminarlo.') :
+        t('Não foi possível excluir a conversa.','Could not delete the chat.','No se pudo eliminar el chat.'))
       close()
     }
     finally { setMoving(false) }
@@ -449,14 +456,14 @@ function App({ initial }: { initial: Initial }) {
     if (reading || live || !input.length) return
     setError('')
     if (input.reduce((sum, f) => sum + f.size, 0) > 16 * 1024 * 1024) {
-      setError('Selecione até 16 MB por vez.'); return
+      setError(t('Selecione até 16 MB por vez.','Select up to 16 MB at a time.','Selecciona hasta 16 MB a la vez.')); return
     }
     setReading(true)
     try {
       const added = await Promise.all(input.map(readFile))
       setFiles(previous => [...previous, ...added])
     }
-    catch (e) { setError(e instanceof TypeError ? 'Salve o texto em UTF-8 e tente novamente.' : (e as Error).message) }
+    catch (e) { setError(e instanceof TypeError ? t('Salve o texto em UTF-8 e tente novamente.','Save the text as UTF-8 and try again.','Guarda el texto en UTF-8 e inténtalo de nuevo.') : (e as Error).message) }
     finally { setReading(false); textarea.current?.focus() }
   }
 
@@ -473,8 +480,8 @@ function App({ initial }: { initial: Initial }) {
     let plan = prepare(turns, s, prompt, ceiling)
     if (plan.needsChoice || plan.tooLarge) {
       manageContext(plan.needsChoice
-        ? 'O próximo envio excede a margem de entrada. Escolha como continuar e envie de novo. Seu rascunho foi mantido.'
-        : 'O pedido e os itens obrigatórios não cabem. Reduza o texto ou os anexos, ou desafixe mensagens antes de enviar.')
+        ? t('O próximo envio excede a margem de entrada. Escolha como continuar e envie de novo. Seu rascunho foi mantido.','The next message exceeds the input budget. Choose how to continue and send again. Your draft was kept.','El envío supera el límite de entrada. Elige cómo continuar y vuelve a enviar. Se conservó el borrador.')
+        : t('O pedido e os itens obrigatórios não cabem. Reduza o texto ou os anexos, ou desafixe mensagens antes de enviar.','The request and required items do not fit. Shorten the text, reduce attachments or unpin messages before sending.','La solicitud y los elementos obligatorios no caben. Reduce el texto o los adjuntos, o desfija mensajes antes de enviar.'))
       return
     }
     if(prompt.files?.some(f=>f.mask) && !model.picture) {open('image'); return}
@@ -487,7 +494,7 @@ function App({ initial }: { initial: Initial }) {
     const meter = textMeter()
     let answer = newAnswer(s.model)
     const show = () => setLive({ start, turn: { prompt, answer }, tokens: plan.tokens, omitted: plan.omitted })
-    setError(''); setPopup(undefined); announce('Gerando resposta'); show()
+    setError(''); setPopup(undefined); announce(t('Gerando resposta','Generating response','Generando respuesta')); show()
     setDraft(''); setFiles([])
     let savedAt = -Infinity
     let frame = 0
@@ -496,9 +503,9 @@ function App({ initial }: { initial: Initial }) {
       if(workshop && s.vcs?.automatic && s.vcs.retrieve && references===undefined) {
         const found=await workshop.references(suffix,s,prompt.text,abort.signal,plan.budget-plan.tokens,plan.remainingBytes)
         abort.signal.throwIfAborted()
-        answer={...answer,activities:[...new Set(found.files.map(f=>'Referência · '+f.name)),...found.notes]}
+        answer={...answer,activities:[...new Set(found.files.map(f=>t('Referência · ','Reference · ','Referencia · ')+f.name)),...found.notes]}
         plan=prepare(turns,s,{...prompt,files:[...prompt.files??[],...found.files]},ceiling)
-        if(plan.tooLarge || plan.needsChoice)throw Error('Limite de contexto. Reduza os documentos ou use Revisar no VCS.')
+        if(plan.tooLarge || plan.needsChoice)throw Error(t('Limite de contexto. Reduza os documentos ou use Revisar no VCS.','Context limit. Reduce documents or use Review in the VCS.','Límite de contexto. Reduce los documentos o usa Revisar en el VCS.'))
         show()
       }
       const request={...s,system:plan.system,messages:[...plan.messages,plan.prompt]}
@@ -520,22 +527,22 @@ function App({ initial }: { initial: Initial }) {
       }
       abort.signal.throwIfAborted()
       answer = { ...answer, ...meter.finish(), elapsed: performance.now() - start }
-      announce('Resposta concluída')
+      announce(t('Resposta concluída','Response complete','Respuesta completada'))
       setPartial(change ? undefined : partial)
       save({ ...base, updated: Date.now(), turns: [...turns, { prompt, answer }], usageValid: true })
     } catch (e) {
       announce('')
       setPartial(joinDraft(change ? '' : partial ?? '',answer.text) || undefined)
       setDraft(next=>joinDraft(prompt.text,next)); setFiles(prompt.files ?? [])
-      const msg = e instanceof TypeError ? 'Conexão interrompida. Verifique sua rede.' : (e as Error).message
-      if (abort.signal.aborted) setNotice('Resposta cancelada.')
+      const msg = e instanceof TypeError ? t('Conexão interrompida. Verifique sua rede.','Connection interrupted. Check your network.','Conexión interrumpida. Comprueba tu red.') : (e as Error).message
+      if (abort.signal.aborted) setNotice(t('Resposta cancelada.','Response canceled.','Respuesta cancelada.'))
       else {
         setError(msg)
         if (/limite de contexto|recusou o tamanho|pedido muito grande/i.test(msg)) {
           if (turns.length) setRejected({ chat: base.id, model: s.model, ceiling: Math.max(1, Math.floor(plan.tokens * .75)) })
-          manageContext('O provedor recusou o tamanho do pedido. Reduza o histórico ou os anexos antes de reenviar.')
+          manageContext(t('O provedor recusou o tamanho do pedido. Reduza o histórico ou os anexos antes de reenviar.','Request too large for the provider. Reduce history or attachments and try again.','Solicitud demasiado grande para el proveedor. Reduce el historial o los archivos adjuntos e inténtalo de nuevo.'))
         } else if (/chave/i.test(msg)) {
-          void keys().then(setAccess).catch(() => setNotice('Servidor indisponível.'))
+          void keys().then(setAccess).catch(() => setNotice(t('Servidor indisponível.','Server unavailable.','Servidor no disponible.')))
           open(s.provider==='studio'?'studio':'keys')
         }
       }
@@ -547,7 +554,7 @@ function App({ initial }: { initial: Initial }) {
     }
   }
   useEffect(() => {
-    void keys().then(setAccess).catch(() => setError('Não foi possível verificar as chaves. Recarregue a página.'))
+    void keys().then(setAccess).catch(() => setError(t('Não foi possível verificar as chaves. Recarregue a página.','Could not check keys. Reload the page.','No se pudieron verificar las claves. Recarga la página.')))
   }, [])
   useEffect(() => {
     if (!db || (panel !== 'history' && panel !== 'tree') || (panel === 'tree' && chat.temporary)) return
@@ -555,7 +562,7 @@ function App({ initial }: { initial: Initial }) {
     void db.list().then(chats => {
       if (!cancelled) setList(chats)
     }).catch(() => {
-      if (!cancelled) { setError('Histórico indisponível neste navegador.'); close() }
+      if (!cancelled) { setError(t('Histórico indisponível neste navegador.','History unavailable in this browser.','Historial no disponible en este navegador.')); close() }
     })
     return () => { cancelled = true }
   }, [db,panel,chat.temporary])
@@ -663,11 +670,11 @@ function App({ initial }: { initial: Initial }) {
           }
         }
       } else tick(n=>n+1)
-      setSyncState(result.warning || 'Sincronizado às ' + new Date().toLocaleTimeString('pt-BR') +
-        (result.copies ? ' · Outra versão preservada' : ''))
+      setSyncState(result.warning || t('Sincronizado às ','Synced at ','Sincronizado a las ') + new Date().toLocaleTimeString(locale()) +
+        (result.copies ? t(' · Outra versão preservada',' · Another version preserved',' · Otra versión conservada') : ''))
     } catch(error) {
       setMoving(false)
-      setSyncState(error instanceof Error && error.constructor===Error ? error.message : 'Não foi possível sincronizar. Tente de novo.')
+      setSyncState(error instanceof Error && error.constructor===Error ? error.message : t('Não foi possível sincronizar. Tente de novo.','Could not sync. Try again.','No se pudo sincronizar. Inténtalo de nuevo.'))
     } finally { running.current=false; setSyncing(false) }
   }
   const refreshRef = useRef(refresh)
@@ -698,7 +705,7 @@ function App({ initial }: { initial: Initial }) {
   const openAccount = () => {
     if(!db || failed || writing || chat.temporary) {
       setDrawer(false)
-      setError(chat.temporary?'Saia da conversa temporária para abrir sua conta.':writing?'Aguarde o fim do salvamento.':'Ative o armazenamento local para conectar sua conta.')
+      setError(chat.temporary?t('Saia da conversa temporária para abrir sua conta.','Leave the temporary chat to access your account.','Sal del chat temporal para acceder a tu cuenta.'):writing?t('Aguarde o fim do salvamento.','Wait until saving finishes.','Espera a que termine el guardado.'):t('Ative o armazenamento local para conectar sua conta.','Enable local storage to connect your account.','Activa el almacenamiento local para conectar tu cuenta.'))
       return
     }
     open('account')
@@ -710,51 +717,51 @@ function App({ initial }: { initial: Initial }) {
     data-tools={look.tools} data-motion={look.motion} data-dense={look.dense} className={'app' + (light ? ' light' : '') + (side ? ' expanded' : '') + (reference ? ' split' : '')}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!panel && !blocked) setDrag(true) } }}
     onDrop={e => { e.preventDefault(); setDrag(false); if (!panel) void attach([...e.dataTransfer.files]) }}>
-    {drawer && <button className="shade" aria-label="Recolher menu" onClick={closeSide}/>}
-    <aside className="rail" aria-label="Barra lateral">
-      <IconButton className="rail-toggle" label={side ? 'Recolher barra lateral' : 'Expandir barra lateral'} aria-expanded={side} onClick={toggleSide}>
+    {drawer && <button className="shade" aria-label={t('Recolher menu','Close menu','Cerrar menú')} onClick={closeSide}/>}
+    <aside className="rail" aria-label={t('Barra lateral','Sidebar','Barra lateral')}>
+      <IconButton className="rail-toggle" label={side ? t('Recolher barra lateral','Collapse sidebar','Contraer barra lateral') : t('Expandir barra lateral','Expand sidebar','Expandir barra lateral')} aria-expanded={side} onClick={toggleSide}>
         <span><img src="./lume.svg" alt="" width="24" height="24"/>Lume</span>{side ? <PanelLeft/> : <Menu/>}
       </IconButton>
-      <IconButton className="new" disabled={blocked} label="Nova conversa" onClick={newChat}><Plus/><span>Nova conversa</span></IconButton>
-      <IconButton label="Histórico (Ctrl + K)" disabled={blocked} onClick={() => open('history')}><Search/><span>Buscar conversas</span><kbd>Ctrl K</kbd></IconButton>
-      <IconButton label="VCS e extensões" disabled={blocked} onClick={()=>open('workshop')}><Blocks/><span>VCS e extensões</span></IconButton>
-      <IconButton label="Modo Teste" disabled={blocked} onClick={()=>open('lab')}><FlaskConical/><span>Modo Teste</span></IconButton>
-      <IconButton label="Conversa temporária" disabled={blocked} aria-pressed={chat.temporary} onClick={toggleTemporary}>
-        <MessageCircleDashed/><span>Temporária</span>
+      <IconButton className="new" disabled={blocked} label={t('Nova conversa','New chat','Nuevo chat')} onClick={newChat}><Plus/><span>{t('Nova conversa','New chat','Nuevo chat')}</span></IconButton>
+      <IconButton label={t('Histórico (Ctrl + K)','History (Ctrl + K)','Historial (Ctrl + K)')} disabled={blocked} onClick={() => open('history')}><Search/><span>{t('Buscar conversas','Search chats','Buscar chats')}</span><kbd>Ctrl K</kbd></IconButton>
+      <IconButton label={t('VCS e extensões','VCS & extensions','VCS y extensiones')} disabled={blocked} onClick={()=>open('workshop')}><Blocks/><span>{t('VCS e extensões','VCS & extensions','VCS y extensiones')}</span></IconButton>
+      <IconButton label={t('Modo Teste','Test Mode','Modo de prueba')} disabled={blocked} onClick={()=>open('lab')}><FlaskConical/><span>{t('Modo Teste','Test Mode','Modo de prueba')}</span></IconButton>
+      <IconButton label={t('Conversa temporária','Temporary chat','Chat temporal')} disabled={blocked} aria-pressed={chat.temporary} onClick={toggleTemporary}>
+        <MessageCircleDashed/><span>{t('Temporária','Temporary','Temporal')}</span>
       </IconButton>
-      {(!!history.length || chat.branch) && <div className="chat-nav" role="group" aria-label="Ações da conversa">
-        {!!history.length && <IconButton label="Nesta conversa" disabled={blocked} onClick={() => open('outline')}><ListTree/><span>Índice</span></IconButton>}
-        <IconButton label="Ramificações" disabled={blocked} onClick={() => open('tree')}><GitBranch/><span>Ramos</span></IconButton>
-        {!!history.length && <IconButton label="Exportar conversa" onClick={() => open('export')}><Download/><span>Exportar</span></IconButton>}
+      {(!!history.length || chat.branch) && <div className="chat-nav" role="group" aria-label={t('Ações da conversa','Chat actions','Acciones del chat')}>
+        {!!history.length && <IconButton label={t('Nesta conversa','In this chat','En este chat')} disabled={blocked} onClick={() => open('outline')}><ListTree/><span>{t('Índice','Outline','Índice')}</span></IconButton>}
+        <IconButton label={t('Ramificações','Branches','Ramificaciones')} disabled={blocked} onClick={() => open('tree')}><GitBranch/><span>{t('Ramos','Branches','Ramas')}</span></IconButton>
+        {!!history.length && <IconButton label={t('Exportar conversa','Export chat','Exportar chat')} onClick={() => open('export')}><Download/><span>{t('Exportar','Export','Exportar')}</span></IconButton>}
       </div>}
       <div className="recents">
         {side && <>
           <div className="recent-head">
-            <h3>Conversas</h3>
-            <IconButton label="Mensagens favoritas" disabled={blocked} onClick={() => {
+            <h3>{t('Conversas','Chats','Chats')}</h3>
+            <IconButton label={t('Mensagens favoritas','Starred messages','Mensajes favoritos')} disabled={blocked} onClick={() => {
               setOnlyStars(true); open('history')
             }}><Star size={15}/></IconButton>
           </div>
-          {!recent.length && <small>Seus chats aparecerão aqui.</small>}
+          {!recent.length && <small>{t('Seus chats aparecerão aqui.','Your chats will appear here.','Tus chats aparecerán aquí.')}</small>}
           {recent.slice(0,40).map(c =>
             <button key={c.id} disabled={blocked} aria-current={c.id === chat.id} data-hint={c.label} onClick={() => void visit(c)}>
-              {c.draft ? <FilePenLine size={14} aria-label="Rascunho"/> : c.branch && <GitBranch size={14} aria-label="Ramo"/>}
+              {c.draft ? <FilePenLine size={14} aria-label={t('Rascunho','Draft','Borrador')}/> : c.branch && <GitBranch size={14} aria-label={t('Ramo','Branch','Rama')}/>}
               <span>{c.label}</span>
             </button>)}
-          {recent.length > 40 && <button onClick={() => open('history')} disabled={blocked}>Ver todas</button>}
+          {recent.length > 40 && <button onClick={() => open('history')} disabled={blocked}>{t('Ver todas','View all','Ver todos')}</button>}
         </>}
       </div>
-      <button type="button" className="icon rail-account" aria-label="Conta e histórico" data-hint="Conta e histórico" disabled={blocked}
-        onClick={openAccount}>{account?<Cloud/>:<img src={google} width="17" height="17" alt=""/>}<span>{account?'Minha conta':'Entrar com Google'}</span></button>
-      <IconButton label="Chaves de API" className={access[s.provider] ? 'connected' : ''} disabled={!!live} onClick={() => open('keys')}><KeyRound/><span>Chaves de API</span></IconButton>
-      {!nativeApp && <IconButton label="Baixar Lume" className="get-lume" onClick={()=>open('download')}><Download size={16}/><span>Baixar Lume</span></IconButton>}
-      <IconButton label="Personalizar" onClick={()=>open('personal')}><Palette/><span>Personalizar</span></IconButton>
-      <IconButton label={light ? 'Tema escuro' : 'Tema claro'} onClick={theme}>{light ? <Moon/> : <Sun/>}<span>{light ? 'Tema escuro' : 'Tema claro'}</span></IconButton>
-      <IconButton label="Configurações" disabled={!!live} onClick={() => open('settings')}><Settings2/><span>Configurações</span></IconButton>
+      <button type="button" className="icon rail-account" aria-label={t('Conta e histórico','Account and history','Cuenta e historial')} data-hint={t('Conta e histórico','Account and history','Cuenta e historial')} disabled={blocked}
+        onClick={openAccount}>{account?<Cloud/>:<img src={google} width="17" height="17" alt=""/>}<span>{account?t('Minha conta','My account','Mi cuenta'):t('Entrar com Google','Sign in with Google','Acceder con Google')}</span></button>
+      <IconButton label={t('Chaves de API','API keys','Claves de API')} className={access[s.provider] ? 'connected' : ''} disabled={!!live} onClick={() => open('keys')}><KeyRound/><span>{t('Chaves de API','API keys','Claves de API')}</span></IconButton>
+      {!nativeApp && <IconButton label={t('Baixar Lume','Download Lume','Descargar Lume')} className="get-lume" onClick={()=>open('download')}><Download size={16}/><span>{t('Baixar Lume','Download Lume','Descargar Lume')}</span></IconButton>}
+      <IconButton label={t('Personalizar','Customize','Personalizar')} onClick={()=>open('personal')}><Palette/><span>{t('Personalizar','Customize','Personalizar')}</span></IconButton>
+      <IconButton label={light ? t('Tema escuro','Dark theme','Tema oscuro') : t('Tema claro','Light theme','Tema claro')} onClick={theme}>{light ? <Moon/> : <Sun/>}<span>{light ? t('Tema escuro','Dark theme','Tema oscuro') : t('Tema claro','Light theme','Tema claro')}</span></IconButton>
+      <IconButton label={t('Configurações','Settings','Configuración')} disabled={!!live} onClick={() => open('settings')}><Settings2/><span>{t('Configurações','Settings','Configuración')}</span></IconButton>
     </aside>
     <main inert={drawer}>
       <header>
-        <IconButton label="Abrir menu" className="mobile menu-btn" onClick={() => setDrawer(true)}><Menu/></IconButton>
+        <IconButton label={t('Abrir menu','Open menu','Abrir menú')} className="mobile menu-btn" onClick={() => setDrawer(true)}><Menu/></IconButton>
         {!side && <div className="brand">Lume</div>}
         <div data-popup className="anchor choose">
           <button className="model" data-hint={modelTitle(s.model)} aria-label={modelTitle(s.model)} disabled={!!live} onClick={() => toggle('models')} aria-expanded={popup === 'models'}>
@@ -767,7 +774,7 @@ function App({ initial }: { initial: Initial }) {
         </div>
         <div className="space"/>
         <div data-popup className="anchor meter">
-          <button aria-label={`Janela de contexto · ${measured===null && tokens>0?'aproximadamente ':''}${number(tokens)} de ${number(model.context)} tokens`} aria-expanded={popup === 'context'} data-hint="Janela de contexto" onClick={() => toggle('context')} className={fraction > .9 ? 'warning' : ''}>
+          <button aria-label={`${t('Janela de contexto','Context window','Ventana de contexto')} · ${measured===null && tokens>0?t('aproximadamente ','about ','aproximadamente '):''}${number(tokens)} ${t('de','of','de')} ${number(model.context)} tokens`} aria-expanded={popup === 'context'} data-hint={t('Janela de contexto','Context window','Ventana de contexto')} onClick={() => toggle('context')} className={fraction > .9 ? 'warning' : ''}>
             <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="10" cy="10" r="7.6" fill="none" stroke="currentColor" opacity=".35" strokeWidth="2.4"/>
               <circle cx="10" cy="10" r="7.6" fill="none" stroke="var(--accent)" strokeWidth="2.4" pathLength="100" strokeDasharray={fraction * 100 + ' 100'} transform="rotate(-90 10 10)"/>
@@ -776,48 +783,48 @@ function App({ initial }: { initial: Initial }) {
             <span className="token-word">tokens</span>
           </button>
           {totals && <div className="popup context">
-            <h3>Janela de contexto<span>{Math.round(fraction*100)}%</span></h3>
-            <progress aria-label="Contexto usado" max={model.context} value={tokens}/>
+            <h3>{t('Janela de contexto','Context window','Ventana de contexto')}<span>{Math.round(fraction*100)}%</span></h3>
+            <progress aria-label={t('Contexto usado','Context used','Contexto usado')} max={model.context} value={tokens}/>
             <dl>
-              <dt>Em uso</dt><dd>{measured===null && tokens>0?'≈ ':''}{number(tokens)} / {model.estimated?'≈ ':''}{number(model.context)}</dd>
-              <dt>Entrada do último turno</dt><dd>{totals.lastInput===undefined?'—':number(totals.lastInput)}</dd>
-              {omitted>0 && <><dt>Turnos no contexto</dt><dd>{history.length-omitted} / {history.length}</dd></>}
-              {!!preview.webNotes && <><dt>Turnos com buscas</dt><dd>{preview.webNotes}</dd></>}
+              <dt>{t('Em uso','In use','En uso')}</dt><dd>{measured===null && tokens>0?'≈ ':''}{number(tokens)} / {model.estimated?'≈ ':''}{number(model.context)}</dd>
+              <dt>{t('Entrada do último turno','Last turn input','Entrada del último turno')}</dt><dd>{totals.lastInput===undefined?'—':number(totals.lastInput)}</dd>
+              {omitted>0 && <><dt>{t('Turnos no contexto','Turns in context','Turnos en contexto')}</dt><dd>{history.length-omitted} / {history.length}</dd></>}
+              {!!preview.webNotes && <><dt>{t('Turnos com buscas','Turns with searches','Turnos con búsquedas')}</dt><dd>{preview.webNotes}</dd></>}
             </dl>
-            <h3 className="totals">Total da sessão ({history.length} {history.length===1?'turno':'turnos'})</h3>
+            <h3 className="totals">{t('Total da sessão (','Session total (','Total de la sesión (')}{history.length} {history.length===1?t('turno','turn','turno'):t('turnos','turns','turnos')})</h3>
             <dl>
-              <dt>Tokens de entrada</dt><dd>{totals.input===undefined?'—':number(totals.input)}</dd>
-              <dt>Tokens de saída</dt><dd>{totals.output===undefined?'—':number(totals.output)}</dd>
-              <dt>Tokens de raciocínio</dt><dd>{totals.reasoning===undefined?'—':number(totals.reasoning)}</dd>
+              <dt>{t('Tokens de entrada','Input tokens','Tokens de entrada')}</dt><dd>{totals.input===undefined?'—':number(totals.input)}</dd>
+              <dt>{t('Tokens de saída','Output tokens','Tokens de salida')}</dt><dd>{totals.output===undefined?'—':number(totals.output)}</dd>
+              <dt>{t('Tokens de raciocínio','Reasoning tokens','Tokens de razonamiento')}</dt><dd>{totals.reasoning===undefined?'—':number(totals.reasoning)}</dd>
             </dl>
-            {(totals.partial||totals.partialReasoning) && <small>Contagem parcial do provedor</small>}
-            <button className="context-link" disabled={!!live} onClick={() => manageContext()}>Gerenciar contexto<ArrowUpRight size={15}/></button>
+            {(totals.partial||totals.partialReasoning) && <small>{t('Contagem parcial do provedor','Partial provider count','Recuento parcial del proveedor')}</small>}
+            <button className="context-link" disabled={!!live} onClick={() => manageContext()}>{t('Gerenciar contexto','Manage context','Gestionar contexto')}<ArrowUpRight size={15}/></button>
           </div>}
         </div>
-        <button className={'system-btn' + (s.system ? ' on' : '')} disabled={!!live} data-hint="Prompt do sistema" aria-label="Prompt do sistema" onClick={() => open('system')}>
-          <TextQuote size={18}/><span>Prompt do sistema</span>
+        <button className={'system-btn' + (s.system ? ' on' : '')} disabled={!!live} data-hint={t('Prompt do sistema','System prompt','Prompt del sistema')} aria-label={t('Prompt do sistema','System prompt','Prompt del sistema')} onClick={() => open('system')}>
+          <TextQuote size={18}/><span>{t('Prompt do sistema','System prompt','Prompt del sistema')}</span>
         </button>
-        <IconButton label="Nova conversa" className="mobile fresh" disabled={blocked} onClick={newChat}><SquarePen/></IconButton>
+        <IconButton label={t('Nova conversa','New chat','Nuevo chat')} className="mobile fresh" disabled={blocked} onClick={newChat}><SquarePen/></IconButton>
         <button className="profile-btn" onClick={openAccount} disabled={blocked} aria-haspopup="dialog"
-          aria-label={account?'Minha conta Google':'Entrar com Google'} data-hint={account ? syncState : 'Entrar com Google'}>
+          aria-label={account?t('Minha conta Google','My Google account','Mi cuenta de Google'):t('Entrar com Google','Sign in with Google','Acceder con Google')} data-hint={account ? syncState : t('Entrar com Google','Sign in with Google','Acceder con Google')}>
           {account?<><span className="avatar">{account.email?.slice(0,1).toUpperCase() || <Cloud size={17}/>}</span>
-            <span className="account-name">{syncing?'Sincronizando…':account.expires<=Date.now() && account.web?'Reconectar':'Minha conta'}</span></>:
-            <><img alt="" src={google} width="16" height="16"/><span>Entrar<span className="long-login"> com Google</span></span></>}
+            <span className="account-name">{syncing?t('Sincronizando…','Syncing…','Sincronizando…'):account.expires<=Date.now() && account.web?t('Reconectar','Reconnect','Reconectar'):t('Minha conta','My account','Mi cuenta')}</span></>:
+            <><img alt="" src={google} width="16" height="16"/><span>{t('Entrar','Sign in','Acceder')}<span className="long-login">{t(' com Google',' with Google',' con Google')}</span></span></>}
         </button>
       </header>
       {nativeApp && <Updates disabled={blocked || writing || failed}/>}
       {s.vcs && <button className="vcs-active" disabled={blocked} onClick={()=>open('workshop')}><Blocks size={14}/><span>{s.vcs.name}</span></button>}
       {chat.branch && <button className="branch-title" disabled={blocked} onClick={() => open('tree')}><GitBranch size={14}/><span>{title(chat)}</span></button>}
-      {chat.temporary && <div className="temporary"><MessageCircleDashed size={15}/> Temporária · sem histórico</div>}
+      {chat.temporary && <div className="temporary"><MessageCircleDashed size={15}/>{t(' Temporária · sem histórico',' Temporary · no history',' Temporal · sin historial')}</div>}
       <div className={'stage ' + (blank ? 'welcome' : 'talking')}>
-        {blank ? <div className="intro">{look.wave && look.motion && <Wave light={light}/>}<h1>{look.title}</h1>
+        {blank ? <div className="intro">{look.wave && look.motion && <Wave light={light}/>}<h1>{look.title==='Como posso ajudar?'?t('Como posso ajudar?','How can I help?','¿Cómo puedo ayudarte?'):look.title}</h1>
           {look.quick && <div className="quick-start">
-            <button disabled={blocked} onClick={()=>open('image')}><ImagePlus size={16}/>Criar imagem</button>
+            <button disabled={blocked} onClick={()=>open('image')}><ImagePlus size={16}/>{t('Criar imagem','Create image','Crear imagen')}</button>
             <button disabled={blocked} onClick={()=>open('prompts')}><TextQuote size={16}/>Prompts</button>
-            <button disabled={blocked} onClick={()=>open('studio')}><Server size={16}/>Modelos locais</button>
+            <button disabled={blocked} onClick={()=>open('studio')}><Server size={16}/>{t('Modelos locais','Local models','Modelos locales')}</button>
           </div>}
         </div> :
-          <div className="log" role="region" aria-label="Mensagens" tabIndex={0} key={page} ref={log} onScroll={e => {
+          <div className="log" role="region" aria-label={t('Mensagens','Messages','Mensajes')} tabIndex={0} key={page} ref={log} onScroll={e => {
             const v = e.currentTarget
             const near = v.scrollHeight - v.clientHeight - v.scrollTop <= 90
             if (near !== follow.current) {
@@ -826,71 +833,71 @@ function App({ initial }: { initial: Initial }) {
             }
           }}>
             <div className="limit">
-              <Suspense fallback={<p>Carregando conversa…</p>}>
+              <Suspense fallback={<p>{t('Carregando conversa…','Loading chat…','Cargando chat…')}</p>}>
                 {history.length > pageSize && !live && <div className="paging">
-                  <button disabled={(page+1)*pageSize >= history.length} onClick={() => { follow.current = true; setJump(undefined); setPage(page+1) }}>Anteriores</button>
-                  <small>{Math.max(1, history.length - (page+1)*pageSize + 1)}–{history.length-page*pageSize} de {history.length}</small>
-                  <button disabled={!page} onClick={() => { follow.current = false; setJump(undefined); setPage(page-1) }}>Recentes</button>
+                  <button disabled={(page+1)*pageSize >= history.length} onClick={() => { follow.current = true; setJump(undefined); setPage(page+1) }}>{t('Anteriores','Older','Anteriores')}</button>
+                  <small>{Math.max(1, history.length - (page+1)*pageSize + 1)}–{history.length-page*pageSize}{t(' de ',' of ',' de ')}{history.length}</small>
+                  <button disabled={!page} onClick={() => { follow.current = false; setJump(undefined); setPage(page-1) }}>{t('Recentes','Recent','Recientes')}</button>
                 </div>}
                 {visible.map((turn, i) =>
-                  <Exchange turn={turn} quote={quote} preview={previewImage} start={live?.turn === turn ? live.start : undefined} reuse={blocked?undefined:reuse} key={chat.id + '-' + (Math.max(0,history.length-(page+1)*pageSize)+i)}
+                  <Exchange locale={language} turn={turn} quote={quote} preview={previewImage} start={live?.turn === turn ? live.start : undefined} reuse={blocked?undefined:reuse} key={chat.id + '-' + (Math.max(0,history.length-(page+1)*pageSize)+i)}
                     jump={jump && history[jump.index] === turn ? jump : undefined}
                     pin={blocked ? undefined : pin} act={blocked ? undefined : act}/>)}
               </Suspense>
             </div>
           </div>}
         {!blank && (page > 0 || away) && <div className="jump-end">
-          <IconButton label="Ir para o fim" onClick={toEnd}><ArrowDown size={17}/></IconButton>
+          <IconButton label={t('Ir para o fim','Jump to bottom','Ir al final')} onClick={toEnd}><ArrowDown size={17}/></IconButton>
         </div>}
         {!ready && <footer>
-          <button disabled={!!live} onClick={() => open(s.provider==='studio'?'studio':'keys')}><KeyRound size={15}/>{s.provider==='studio'?'Conectar modelo':'Configurar chave de API'}<ArrowUpRight size={14}/></button>
+          <button disabled={!!live} onClick={() => open(s.provider==='studio'?'studio':'keys')}><KeyRound size={15}/>{s.provider==='studio'?t('Conectar modelo','Connect model','Conectar modelo'):t('Configurar chave de API','Set up API key','Configurar clave de API')}<ArrowUpRight size={14}/></button>
         </footer>}
         <div className="limit compose-area">
           {!blank && !panel && !drawer && !popup && !model.picture &&
             <SelectionQuote key={chat.id+'-'+page} log={log} quote={quote}/>}
           {!live && (needsChoice || preview.tooLarge || omitted > 0) &&
-            <button className="limit-hint" onClick={() => manageContext(needsChoice ? 'O próximo envio pode ultrapassar a margem de entrada.' : '')}>
-              {needsChoice || preview.tooLarge ? 'Limite de contexto · Ver opções' :
-                (s.compact ? 'Compactação' : 'Rolagem infinita') + ' · ' + (history.length - omitted) + ' de ' + history.length + ' interações completas'}
+            <button className="limit-hint" onClick={() => manageContext(needsChoice ? t('O próximo envio pode ultrapassar a margem de entrada.','Your next message may exceed the input budget.','El próximo envío podría superar el límite de entrada.') : '')}>
+              {needsChoice || preview.tooLarge ? t('Limite de contexto · Ver opções','Context limit · View options','Límite de contexto · Ver opciones') :
+                (s.compact ? t('Compactação','Compaction','Compactación') : t('Rolagem infinita','Infinite scrolling','Desplazamiento infinito')) + ' · ' + (history.length - omitted) + t(' de ',' of ',' de ') + history.length + t(' interações completas',' full turns',' turnos completos')}
               <ChevronDown size={13}/>
             </button>}
-          {error && <div role="alert" className="alert">{error}<IconButton label="Fechar aviso" onClick={() => setError('')}><X size={16}/></IconButton></div>}
+          {error && <div role="alert" className="alert">{error}<IconButton label={t('Fechar aviso','Dismiss','Cerrar aviso')} onClick={() => setError('')}><X size={16}/></IconButton></div>}
           {!live && partial && <details className="partial">
-            <summary>Resposta parcial · fora do contexto</summary>
+            <summary>{t('Resposta parcial · fora do contexto','Partial response · outside context','Respuesta parcial · fuera del contexto')}</summary>
             <pre>{partial}</pre>
             <div className="buttons">
-              <button onClick={() => setPartial(undefined)}>Descartar</button>
+              <button onClick={() => setPartial(undefined)}>{t('Descartar','Discard','Descartar')}</button>
               <button onClick={() => {
                 setDraft(text => text ? text + '\n\n' + partial : partial)
                 setPartial(undefined); textarea.current?.focus()
-              }}>Trazer para o rascunho</button>
+              }}>{t('Trazer para o rascunho','Add to draft','Añadir al borrador')}</button>
             </div>
           </details>}
           {!chat.temporary && failed && <div className="alert" role="alert">{conflict ? <>
-            Outra aba alterou esta conversa.
+            {t('Outra aba alterou esta conversa.','Another tab changed this chat.','Otra pestaña modificó este chat.')}
             <button disabled={blocked} onClick={() => {
-              const name = "Cópia · " + (summarize(last.current)?.label ?? title(chat))
+              const name = t('Cópia · ','Copy · ','Copia · ') + (summarize(last.current)?.label ?? title(chat))
               save({...chat,id:crypto.randomUUID(),updated:Date.now(),name})
-            }}>Salvar cópia</button>
-          </> : "Salvamento local indisponível. Exporte antes de sair."}</div>}
+            }}>{t('Salvar cópia','Save copy','Guardar copia')}</button>
+          </> : t('Salvamento local indisponível. Exporte antes de sair.','Local saving unavailable. Export before leaving.','Guardado local no disponible. Exporta antes de salir.')}</div>}
           <div className="composer">
             <Files files={files} preview={previewImage} edit={blocked?undefined:i=>{chooseMask(i);open('mask')}} remove={i => setFiles(files.filter((_, idx) => i !== idx))}/>
             <input ref={upload} type="file" accept={acceptFiles} multiple hidden onChange={e => {
               void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''
             }}/>
-            <IconButton label="Anexar imagens e arquivos" disabled={blocked} onClick={() => upload.current?.click()}><Paperclip size={18}/></IconButton>
+            <IconButton label={t('Anexar imagens e arquivos','Attach images and files','Adjuntar imágenes y archivos')} disabled={blocked} onClick={() => upload.current?.click()}><Paperclip size={18}/></IconButton>
             <div data-popup className="anchor tool-anchor">
-              <IconButton className={activeTools || popup === 'tools' ? 'on' : ''} label="Ferramentas"
+              <IconButton className={activeTools || popup === 'tools' ? 'on' : ''} label={t('Ferramentas','Tools','Herramientas')}
                 aria-expanded={popup === 'tools'} aria-controls={popup === 'tools' ? 'tools' : undefined}
                 disabled={!!live} onClick={() => toggle('tools')}><SlidersHorizontal size={18}/></IconButton>
               {popup === 'tools' && <ToolsPanel lab={()=>open('lab')} workshop={()=>open('workshop')} images={()=>open('image')} prompts={()=>open('prompts')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
             </div>
-            <textarea ref={textarea} rows={1} value={draft} aria-label="Mensagem"
-              placeholder={live ? 'Escreva a próxima mensagem…' : reading ? 'Lendo arquivos…' : model.picture ? files.length?'Descreva a edição…':'Descreva a imagem…':look.placeholder}
+            <textarea ref={textarea} rows={1} value={draft} aria-label={t('Mensagem','Message','Mensaje')}
+              placeholder={live ? t('Escreva a próxima mensagem…','Write the next message…','Escribe el siguiente mensaje…') : reading ? t('Lendo arquivos…','Reading files…','Leyendo archivos…') : model.picture ? files.length?t('Descreva a edição…','Describe the edit…','Describe la edición…'):t('Descreva a imagem…','Describe the image…','Describe la imagen…'):look.placeholder==='Mensagem…'?t('Mensagem…','Message…','Mensaje…'):look.placeholder}
               onChange={e => setDraft(e.target.value)}
               onPaste={e => {
                 if (!e.clipboardData.files.length) return
-                if (blocked) { setNotice('Aguarde para anexar arquivos.'); return }
+                if (blocked) { setNotice(t('Aguarde para anexar arquivos.','Wait before attaching files.','Espera para adjuntar archivos.')); return }
                 e.preventDefault()
                 void attach([...e.clipboardData.files])
               }}
@@ -900,11 +907,11 @@ function App({ initial }: { initial: Initial }) {
                   e.preventDefault(); void send()
                 }
               }}/>
-            {live ? <IconButton key="stop" label="Parar resposta" className="send" onClick={() => controller.current?.abort()}><Square size={16} fill="currentColor"/></IconButton> :
-              <IconButton key="submit" className="send" label="Enviar mensagem" disabled={reading} onClick={() => void send()}><ArrowUp/></IconButton>}
+            {live ? <IconButton key="stop" label={t('Parar resposta','Stop response','Detener respuesta')} className="send" onClick={() => controller.current?.abort()}><Square size={16} fill="currentColor"/></IconButton> :
+              <IconButton key="submit" className="send" label={t('Enviar mensagem','Send message','Enviar mensaje')} disabled={reading} onClick={() => void send()}><ArrowUp/></IconButton>}
           </div>
           {!chat.temporary && !failed && (!!draft || !!files.length) &&
-            <small className="saved-draft">{writing ? 'Salvando…' : live ? 'Rascunho salvo · envio manual' : 'Rascunho salvo neste dispositivo'}</small>}
+            <small className="saved-draft">{writing ? t('Salvando…','Saving…','Guardando…') : live ? t('Rascunho salvo · envio manual','Draft saved · send manually','Borrador guardado · envío manual') : t('Rascunho salvo neste dispositivo','Draft saved on this device','Borrador guardado en este dispositivo')}</small>}
         </div>
       </div>
     </main>
@@ -912,32 +919,32 @@ function App({ initial }: { initial: Initial }) {
       swap={() => void visit(reference,undefined,true)}
       take={text => { setDraft(old => old ? old + '\n\n' + text : text); textarea.current?.focus() }}/>}
     {notice && <div className="toast" role="status">{notice}</div>}
-    {drag && <div className="drag" onDragLeave={() => setDrag(false)}>Solte os arquivos aqui</div>}
+    {drag && <div className="drag" onDragLeave={() => setDrag(false)}>{t('Solte os arquivos aqui','Drop files here','Suelta los archivos aquí')}</div>}
     {panel==='personal' && <Personal value={look} preview={previewLook} close={close} apply={value=>{
       if(remember('appearance.1',JSON.stringify(value))) close()
     }}/>}
-    {panel==='download' && <Dialog heading="Baixar Lume" className="workshop" close={close}>
-      <small>Última versão estável no GitHub</small>
+    {panel==='download' && <Dialog heading={t('Baixar Lume','Download Lume','Descargar Lume')} className="workshop" close={close}>
+      <small>{t('Última versão estável no GitHub','Latest stable version on GitHub','Última versión estable en GitHub')}</small>
       {['apk','exe'].map(ext=><a key={ext} className="work-card"
         href={'https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.'+ext}>
         {ext==='apk'?'Android · APK':'Windows x64 · EXE'}</a>)}
     </Dialog>}
-    {panel==='lab' && <Suspense fallback={<Dialog heading="Modo Teste" close={close}>Abrindo…</Dialog>}>
+    {panel==='lab' && <Suspense fallback={<Dialog heading={t('Modo Teste','Test Mode','Modo de prueba')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       <Lab initial={model.picture?getModel().id:s.model} access={access} close={close}/>
     </Suspense>}
-    {panel==='references' && s.vcs && <Suspense fallback={<Dialog heading="Referências" close={close}>Abrindo…</Dialog>}>
+    {panel==='references' && s.vcs && <Suspense fallback={<Dialog heading={t('Referências','References','Referencias')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       <References suffix={suffix} settings={s} query={draft} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
     </Suspense>}
-    {panel==='workshop' && <Suspense fallback={<Dialog heading="Oficina" close={close}>Abrindo…</Dialog>}>
+    {panel==='workshop' && <Suspense fallback={<Dialog heading={t('Oficina','Workshop','Taller')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       <Workshop suffix={suffix} chat={chat} draft={draft} access={access} close={close}
         insert={text=>{setDraft(text);close();focusEnd()}} attach={input=>{close();void attach(input)}}
         apply={async value=>{
           if(value.provider!==s.provider || (value.provider==='studio' && value.model!==s.model)) {
             const dest=value.provider==='studio'?profiles().find(m=>m.id===value.model)?.base:providers[value.provider]
-            if(!await ask('O próximo envio incluirá o histórico e anexos para '+dest+'. Continuar?')) return
+            if(!await ask(t('O próximo envio incluirá o histórico e anexos para ','The next message will send history and attachments to ','El próximo envío incluirá el historial y los archivos adjuntos para ')+dest+t('. Continuar?','. Continue?','. ¿Continuar?'))) return
           }
           if(chat.turns.length) {
-            const version=fork(chat,chat.turns.length-1,value.vcs?.name||'Chat normal')
+            const version=fork(chat,chat.turns.length-1,value.vcs?.name||t('Chat normal','Standard chat','Chat normal'))
             activate({...version,settings:value,turns:chat.turns,usageValid:false})
           } else {configure(value);close()}
         }}/>
@@ -969,7 +976,7 @@ function App({ initial }: { initial: Initial }) {
         setFolders(value); return true
       }}/>}
     {panel === 'tree' && <Tree active={chat} list={chat.temporary ? temporary : list} select={visit}
-      compare={showReference} close={close} branch={() => activate(fork(chat,chat.turns.length-1,'Ramo'))}/>}
+      compare={showReference} close={close} branch={() => activate(fork(chat,chat.turns.length-1,t('Ramo','Branch','Rama')))}/>}
     {panel === 'revision' && target && <Revision chat={chat} target={target} close={close} connected={ready}
       submit={(prompt,fresh) => resend(target.index,prompt,fresh)}
       apply={(text,partial) => activate(editAnswer(chat,target.index,text,partial))}/>}
@@ -977,6 +984,7 @@ function App({ initial }: { initial: Initial }) {
   </div>
 }
 
+document.documentElement.lang=locale()
 const root = createRoot(document.getElementById('root')!)
 let defaults = readDefaults()
 async function start() {
@@ -985,7 +993,7 @@ async function start() {
   const saved = nativeApp || webEnabled() ? await unlock('history-sync') : undefined
   const account:Account|undefined = saved && JSON.parse(saved)
   const db = await openWorkspace(() => {
-    root.render(<div className="restore-warning" role="alert">O histórico está aberto numa versão antiga. Feche as outras abas do Lume para continuar.</div>)
+    root.render(<div className="restore-warning" role="alert">{t('O histórico está aberto numa versão antiga. Feche as outras abas do Lume para continuar.','History is open in an older version. Close other Lume tabs to continue.','El historial está abierto en una versión anterior. Cierra las otras pestañas de Lume para continuar.')}</div>)
   },account ? '.'+account.id : '')
   if(account) defaults=readDefaults(db.suffix)
   const initial = await db.start(defaults)

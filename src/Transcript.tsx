@@ -1,3 +1,4 @@
+import { locale, t } from './i18n.ts'
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
@@ -11,21 +12,27 @@ import { IconButton } from './common.tsx'
 function CodeBlock({ children }: { children?: ReactNode }) {
   const ref = useRef<HTMLPreElement>(null)
   return <div className="code-block">
-    <CopyText label="Copiar código" value={() => ref.current?.textContent ?? ''}/>
+    <CopyText label={t("Copiar código", "Copy code", "Copiar código")} value={() => ref.current?.textContent ?? ''}/>
     <pre ref={ref}>{children}</pre>
   </div>
 }
 
 const plugins = [gfm]
-export function Text({ text }: { text: string }) {
+export function Text({ text }: { text: string, locale?: string }) {
   return <Markdown remarkPlugins={plugins} skipHtml components={{
     pre: CodeBlock,
-    img: ({ alt }) => <em>{alt || 'Imagem externa'}</em>,
+    img: ({ alt }) => <em>{alt || t("Imagem externa", "External image", "Imagen externa")}</em>,
     a: ({ href, children }) => href && /^https?:\/\//i.test(href) ?
       <a href={href} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>,
   }}>{text}</Markdown>
 }
-const stages = { reasoning: 'Raciocinando', web: 'Pesquisando', code: 'Executando código', image: 'Criando imagem', answer: 'Respondendo' }
+const stages = {
+  reasoning: () => t("Raciocinando", "Reasoning", "Razonando"),
+  web: () => t("Pesquisando", "Searching", "Buscando"),
+  code: () => t("Executando código", "Running code", "Ejecutando código"),
+  image: () => t("Criando imagem", "Creating image", "Creando imagen"),
+  answer: () => t("Respondendo", "Responding", "Respondiendo")
+}
 function Sources({ list }: { list: Source[] }) {
   if (!list.length) return null
   return <div className="sources">{list.map(s => {
@@ -37,8 +44,8 @@ function Sources({ list }: { list: Source[] }) {
   })}</div>
 }
 
-const stamp = (ms: number) => new Date(ms).toLocaleString('pt-BR', {dateStyle:'short',timeStyle:'short'})
-const rate = (n: number) => n.toLocaleString('pt-BR',{maximumFractionDigits:1})
+const stamp = (ms: number) => new Date(ms).toLocaleString(locale(), {dateStyle:'short',timeStyle:'short'})
+const rate = (n: number) => n.toLocaleString(locale(),{maximumFractionDigits:1})
 
 const LiveClock = memo(function LiveClock({ start }: { start:number }) {
   const ref = useRef<HTMLSpanElement>(null)
@@ -72,14 +79,14 @@ function Reasoning({ a, live }: { a:Answer, live:boolean }) {
   if (!a.summary && !a.usage?.reasoning && (!a.reasoningMs || live)) return null
   return <div className="reasoning">
     <button aria-expanded={open} onClick={() => choose(!open)}>
-      <Brain size={16}/>Raciocínio
+      <Brain size={16}/>{t("Raciocínio", "Reasoning", "Razonamiento")}
       {a.reasoningMs > 0 && a.stage !== 'reasoning' && <small>≈ {duration(a.reasoningMs)}</small>}
       <ChevronRight size={14}/>
     </button>
     {open && <div className="reasoning-body">
       <div className="reasoning-head">
-        {a.summary ? 'Texto fornecido pelo modelo' : 'O provedor não enviou um resumo.'}
-        {a.summary && <CopyText label="Copiar raciocínio" value={a.summary}/>}
+        {a.summary ? t("Texto fornecido pelo modelo", "Text provided by the model", "Texto proporcionado por el modelo") : t("O provedor não enviou um resumo.", "The provider did not send a summary.", "El proveedor no envió un resumen.")}
+        {a.summary && <CopyText label={t("Copiar raciocínio", "Copy reasoning", "Copiar razonamiento")} value={a.summary}/>}
       </div>
       {a.summary && <div className="reasoning-text" ref={body} onScroll={e => {
         const box = e.currentTarget
@@ -92,21 +99,21 @@ function Reasoning({ a, live }: { a:Answer, live:boolean }) {
 function Activity({ a, start }: { a: Answer, start?: number }) {
   const live = start !== undefined
   return <>
-    {live && <div className="progress"><span>{a.stage ? stages[a.stage] : 'Aguardando'}</span><LiveClock start={start}/></div>}
+    {live && <div className="progress"><span>{a.stage ? stages[a.stage]() : t("Aguardando", "Waiting", "Esperando")}</span><LiveClock start={start}/></div>}
     {!!a.activities?.length && <details className="activity vcs-report">
-      <summary>Oficina · {a.activities.length} <ChevronRight size={14}/></summary>
+      <summary>{t("Oficina · ", "Workshop · ", "Taller · ")}{a.activities.length} <ChevronRight size={14}/></summary>
       {a.activities.map((text,i)=><small key={i}>{text}</small>)}
     </details>}
     <Reasoning a={a} live={live}/>
     {(a.queries.length > 0 || a.sources.length > 0) && <details className="activity research">
-      <summary><Globe size={14}/>Pesquisas e fontes <ChevronRight size={14}/></summary>
+      <summary><Globe size={14}/>{t("Pesquisas e fontes", "Searches and sources", "Búsquedas y fuentes")} <ChevronRight size={14}/></summary>
       <div>
         {!!a.queries.length && <ol>{a.queries.map((q, i) => <li key={i}>{q}</li>)}</ol>}
         <Sources list={a.sources}/>
       </div>
     </details>}
     {!!a.scripts.length && <details className="activity research">
-      <summary><Code2 size={15}/>Código executado <ChevronRight size={14}/></summary>
+      <summary><Code2 size={15}/>{t("Código executado", "Executed code", "Código ejecutado")} <ChevronRight size={14}/></summary>
       <div>{a.scripts.map((s, i) => <div key={i}><CodeBlock>{s.code}</CodeBlock>{s.output && <pre>{s.output}</pre>}</div>)}</div>
     </details>}
   </>
@@ -115,7 +122,7 @@ function Activity({ a, start }: { a: Answer, start?: number }) {
 function Stats({ a }: { a:Answer }) {
   const first = a.firstTextMs
   return <details className="activity stats">
-    <summary data-hint="Detalhes da resposta">
+    <summary data-hint={t("Detalhes da resposta", "Response details", "Detalles de la respuesta")}>
       <ChevronRight size={14}/>
       {a.finishedAt && <span className="sent-at">{stamp(a.finishedAt)}</span>}
       <span>{duration(a.elapsed)}</span>
@@ -123,37 +130,39 @@ function Stats({ a }: { a:Answer }) {
     </summary>
     <div>
       <strong>{modelTitle(a.model)}</strong>
-      {a.servedModel && <p>Modelo informado · {a.servedModel}</p>}
+      {a.servedModel && <p>{t("Modelo informado · ", "Reported model · ", "Modelo indicado · ")}{a.servedModel}</p>}
       {first !== undefined && <>
         <div className="timeline" aria-hidden="true"><i style={{width:Math.min(100,100*first/Math.max(1,a.elapsed))+'%'}}/></div>
-        <p className="phase-labels"><span>Primeiro texto · {duration(first)}</span><span>Restante · {duration(a.elapsed-first)}</span></p>
+        <p className="phase-labels"><span>{t("Primeiro texto · ", "First text · ", "Primer texto · ")}{duration(first)}</span><span>{t("Restante · ", "Remaining · ", "Restante · ")}{duration(a.elapsed-first)}</span></p>
       </>}
-      <p>Tempo total · {duration(a.elapsed)}</p>
+      <p>{t("Tempo total · ", "Total time · ", "Tiempo total · ")}{duration(a.elapsed)}</p>
       {a.speed ? <>
-        <p>Mediana ≈ {rate(a.speed.median)} tok/s · Pico ≈ {rate(a.speed.peak)} tok/s</p>
-        <small>Estimativa por segundo de texto recebido, incluindo pausas. A rede pode afetar os valores.</small>
-      </> : a.finishedAt && <small>Sem amostras suficientes para medir a velocidade.</small>}
-      {!a.summary && !a.reasoningMs && !a.usage?.reasoning && <p>Sem resumo de raciocínio nesta resposta.</p>}
+        <p>{t("Mediana ≈ ", "Median ≈ ", "Mediana ≈ ")}{rate(a.speed.median)} tok/s · {t("Pico ≈ ", "Peak ≈ ", "Pico ≈ ")}{rate(a.speed.peak)} tok/s</p>
+        <small>{t("Estimativa por segundo de texto recebido, incluindo pausas. A rede pode afetar os valores.", "Estimate per second of text received, including pauses. Network conditions may affect these values.", "Estimación por segundo de texto recibido, incluidas las pausas. La red puede afectar los valores.")}</small>
+      </> : a.finishedAt && <small>{t("Sem amostras suficientes para medir a velocidade.", "Not enough samples to measure speed.", "No hay suficientes muestras para medir la velocidad.")}</small>}
+      {!a.summary && !a.reasoningMs && !a.usage?.reasoning && <p>{t("Sem resumo de raciocínio nesta resposta.", "No reasoning summary for this response.", "Esta respuesta no incluye un resumen del razonamiento.")}</p>}
     </div>
   </details>
 }
 
-function CopyText({ value, label = 'Copiar' }: { value: string | (()=>string), label?: string }) {
-  const [state, set] = useState(label)
+function CopyText({ value, label = t("Copiar", "Copy", "Copiar") }: { value: string | (()=>string), label?: string }) {
+  const [copied, set] = useState<boolean>()
+  const state = copied === undefined ? label : copied ? t("Copiado", "Copied", "Copiado") : t("Não foi possível copiar", "Unable to copy", "No se pudo copiar")
   const timeout = useRef<number>(undefined)
   useEffect(() => () => clearTimeout(timeout.current), [])
   return <IconButton label={state} onClick={async () => {
-    try { await navigator.clipboard.writeText(typeof value === 'string' ? value : value()); set('Copiado') }
-    catch { set('Não foi possível copiar') }
+    try { await navigator.clipboard.writeText(typeof value === 'string' ? value : value()); set(true) }
+    catch { set(false) }
     clearTimeout(timeout.current)
-    timeout.current = window.setTimeout(() => set(label), 1800)
-  }}>{state === 'Copiado' ? <Check size={16}/> : <Copy size={16}/>}
+    timeout.current = window.setTimeout(() => set(undefined), 1800)
+  }}>{copied ? <Check size={16}/> : <Copy size={16}/>}
     <span className="sr" role="status">{state}</span></IconButton>
 }
 
 export type Action = 'editPrompt' | 'editAnswer' | 'favoritePrompt' | 'favoriteAnswer' | 'fork' | 'retry'
 const Formatted = memo(Text)
 export default memo(function Exchange({ turn, start, act, pin, jump, reuse, preview, quote }: {
+  locale?: string
   preview:(file:Attachment)=>void
   quote:(text:string)=>void
   reuse?:(file:Attachment)=>void
@@ -172,49 +181,51 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
   function favorite(user: boolean) {
     const field = user ? 'favoritePrompt' : 'favoriteAnswer'
     return <IconButton aria-pressed={!!turn[field]} onClick={() => act?.(turn,field)}
-      label={(turn[field] ? 'Desfavoritar ' : 'Favoritar ') + (user ? 'pergunta' : 'resposta')}>
+      label={turn[field]
+        ? user ? t('Desfavoritar pergunta','Unfavorite question','Quitar pregunta de favoritos') : t('Desfavoritar resposta','Unfavorite response','Quitar respuesta de favoritos')
+        : user ? t('Favoritar pergunta','Favorite question','Añadir pregunta a favoritos') : t('Favoritar resposta','Favorite response','Añadir respuesta a favoritos')}>
       <Star size={15} fill={turn[field] ? 'currentColor' : 'none'}/></IconButton>
   }
   return <section className="exchange" ref={ref}>
     <div className="question" tabIndex={-1}><Files files={prompt.files} preview={preview}/>{prompt.text && <div>{prompt.text}</div>}</div>
     <div className="actions prompt-actions">{act && <>
-      {prompt.text && <CopyText label="Copiar pergunta" value={prompt.text}/>}
+      {prompt.text && <CopyText label={t("Copiar pergunta", "Copy question", "Copiar pregunta")} value={prompt.text}/>}
       {favorite(true)}
-      <IconButton label="Editar mensagem" onClick={() => act(turn,'editPrompt')}><Pencil size={15}/></IconButton>
+      <IconButton label={t("Editar mensagem", "Edit message", "Editar mensaje")} onClick={() => act(turn,'editPrompt')}><Pencil size={15}/></IconButton>
     </>}</div>
     <div className="answer" tabIndex={-1}>
       <Activity a={a} start={start}/>
       <div className="markdown">
-        {start !== undefined ? <div className="stream">{a.text}</div> : <Formatted text={a.text}/>}
+        {start !== undefined ? <div className="stream">{a.text}</div> : <Formatted locale={locale()} text={a.text}/>}
         {a.files?.map((f, i) => <div className="generated" key={i}>
-          <button className="image-open" aria-label={'Ampliar imagem gerada ' + (i+1)} onClick={()=>preview(f)}>
+          <button className="image-open" aria-label={t("Ampliar imagem gerada ", "Enlarge generated image ", "Ampliar imagen generada ") + (i+1)} onClick={()=>preview(f)}>
             <img loading="lazy" decoding="async" src={data(f)} onLoad={e=>{
             const image=e.currentTarget
             image.dataset.hint=image.naturalWidth+' × '+image.naturalHeight+' px · '+f.mime.slice(6).toUpperCase()
-          }} alt={'Imagem gerada ' + (i + 1)}/>
+          }} alt={t("Imagem gerada ", "Generated image ", "Imagen generada ") + (i + 1)}/>
           </button>
-          <a download={f.name} href={data(f)}><Download size={16}/> Baixar imagem</a>
-          {reuse && <button className="reuse" data-hint="Usar como referência em uma edição" onClick={()=>reuse(f)}><Pencil size={14}/> Editar imagem</button>}
+          <a download={f.name} href={data(f)}><Download size={16}/> {t("Baixar imagem", "Download image", "Descargar imagen")}</a>
+          {reuse && <button className="reuse" data-hint={t("Usar como referência em uma edição", "Use as a reference for editing", "Usar como referencia para editar")} onClick={()=>reuse(f)}><Pencil size={14}/> {t("Editar imagem", "Edit image", "Editar imagen")}</button>}
         </div>)}
         <Sources list={a.sources.filter(s => s.cited)}/>
       </div>
       {a.warnings.map((s, i) => <p className="warning" key={i}>{s}</p>)}
       {start === undefined && <div className="answer-foot">
-        {turn.edited ? <small>Resposta editada{a.finishedAt && ' · ' + stamp(a.finishedAt)}</small> : <Stats a={a}/>}
+        {turn.edited ? <small>{t("Resposta editada", "Edited response", "Respuesta editada")}{a.finishedAt && ' · ' + stamp(a.finishedAt)}</small> : <Stats a={a}/>}
         <div className={'actions'+(more?' show-more':'')} onKeyDown={e=>{
           if(e.key==='Escape' && more){e.currentTarget.querySelector<HTMLButtonElement>('.action-toggle')?.focus();expand(false)}
         }}>
         {a.text && <CopyText value={a.text}/>}
-        {act && <IconButton label="Gerar novamente em nova versão" onClick={() => act(turn,'retry')}><RotateCcw size={15}/></IconButton>}
-        <IconButton className="action-toggle" label={more?'Recolher ações':'Mais ações da resposta'} aria-expanded={more} onClick={()=>expand(!more)}><Ellipsis size={18}/></IconButton>
+        {act && <IconButton label={t("Gerar novamente em nova versão", "Regenerate in a new version", "Regenerar en una nueva versión")} onClick={() => act(turn,'retry')}><RotateCcw size={15}/></IconButton>}
+        <IconButton className="action-toggle" label={more?t("Recolher ações", "Collapse actions", "Contraer acciones"):t("Mais ações da resposta", "More response actions", "Más acciones de la respuesta")} aria-expanded={more} onClick={()=>expand(!more)}><Ellipsis size={18}/></IconButton>
         <span className="extra-actions">
-        {a.text && <IconButton label="Citar resposta" onClick={()=>quote(a.text)}><TextQuote size={16}/></IconButton>}
-        {pin && <IconButton label={turn.pinned ? 'Desafixar do contexto' : 'Fixar no contexto'} aria-pressed={!!turn.pinned}
+        {a.text && <IconButton label={t("Citar resposta", "Quote response", "Citar respuesta")} onClick={()=>quote(a.text)}><TextQuote size={16}/></IconButton>}
+        {pin && <IconButton label={turn.pinned ? t("Desafixar do contexto", "Unpin from context", "Desfijar del contexto") : t("Fixar no contexto", "Pin to context", "Fijar en el contexto")} aria-pressed={!!turn.pinned}
           onClick={() => pin(turn)}><Pin size={16} fill={turn.pinned ? 'currentColor' : 'none'}/></IconButton>}
         {act && <>
           {favorite(false)}
-          <IconButton label="Editar resposta ou regenerar trecho" onClick={() => act(turn,'editAnswer')}><Pencil size={15}/></IconButton>
-          <IconButton label="Ramificar daqui" onClick={() => act(turn,'fork')}><GitBranch size={16}/></IconButton>
+          <IconButton label={t("Editar resposta ou regenerar trecho", "Edit response or regenerate a passage", "Editar respuesta o regenerar un fragmento")} onClick={() => act(turn,'editAnswer')}><Pencil size={15}/></IconButton>
+          <IconButton label={t("Ramificar daqui", "Branch from here", "Crear rama desde aquí")} onClick={() => act(turn,'fork')}><GitBranch size={16}/></IconButton>
         </>}
         </span>
         </div>

@@ -1,3 +1,5 @@
+import {LanguagePicker} from './LanguagePicker.tsx'
+import {locale, t} from './i18n.ts'
 import {ask} from './interface.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FlaskConical, Blocks, TextQuote, Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
@@ -33,10 +35,10 @@ export function KeyPanel({ selected, state, update, close }: Modal & {
       setError('')
       if (!remove) close()
     } catch (e) {
-      setError(e instanceof TypeError ? 'O servidor local não respondeu.' : (e as Error).message)
+      setError(e instanceof TypeError ? t('O servidor local não respondeu.', 'The local server did not respond.', 'El servidor local no respondió.') : (e as Error).message)
     } finally { setBusy(false) }
   }
-  return <Dialog heading="Chaves de API" close={close}>
+  return <Dialog heading={t('Chaves de API', 'API keys', 'Claves de API')} close={close}>
     <div className="provider-tabs">
       {(Object.keys(brands) as Provider[]).map(p =>
         <button key={p} aria-pressed={p === provider} disabled={busy} onClick={() => {
@@ -44,21 +46,21 @@ export function KeyPanel({ selected, state, update, close }: Modal & {
         }}>{p === 'gemini' ? 'Gemini' : providers[p]}{state[p] && <Check size={14}/>}</button>)}
     </div>
     <form onSubmit={e => { e.preventDefault(); void change() }}>
-      <label className="field">{state[provider] ? 'Substituir chave' : 'Chave da API'} · {providers[provider]}
+      <label className="field">{state[provider] ? t('Substituir chave', 'Replace key', 'Reemplazar clave') : t('Chave da API', 'API key', 'Clave de API')} · {providers[provider]}
         <input data-focus autoComplete="off" spellCheck={false} type="password" required
-          placeholder={state[provider] ? 'Chave configurada' : 'Cole sua chave aqui'}
+          placeholder={state[provider] ? t('Chave configurada', 'Key configured', 'Clave configurada') : t('Cole sua chave aqui', 'Paste your key here', 'Pega tu clave aquí')}
           value={value} onChange={e => setValue(e.target.value)}/>
       </label>
-      {pages && <Switch title="Lembrar neste navegador" on={remember} change={setRemember} disabled={busy}
-        text={remember ? 'Salva a chave criptografada neste perfil. Use só em dispositivos pessoais.' :
-          'A nova chave vale até recarregar a aba e substitui a cópia salva.'}/>}
-      <p>{pages ? 'O navegador envia a chave ao provedor. Scripts e extensões com acesso ao site podem usá-la.' : 'A chave fica na memória do servidor local por até 4 horas sem uso.'} A chave é usada ao abrir o catálogo da empresa ou enviar mensagens. O uso pode gerar cobranças.</p>
-      {provider === 'openrouter' && <p>O OpenRouter encaminha o conteúdo ao provedor que executa o modelo. Confira as regras de privacidade e os preços da sua conta.</p>}
-      <a className="inline-link" target="_blank" rel="noreferrer" href={links[provider]}>Obter chave em {providers[provider]} <ExternalLink size={14}/></a>
+      {pages && <Switch title={t('Lembrar neste navegador', 'Remember in this browser', 'Recordar en este navegador')} on={remember} change={setRemember} disabled={busy}
+        text={remember ? t('Salva a chave criptografada neste perfil. Use só em dispositivos pessoais.', 'Saves the encrypted key in this profile. Use only on personal devices.', 'Guarda la clave cifrada en este perfil. Úsalo solo en dispositivos personales.') :
+          t('A nova chave vale até recarregar a aba e substitui a cópia salva.', 'The new key replaces the saved copy and lasts until you reload this tab.', 'La nueva clave sustituye la copia guardada y dura hasta que recargues la pestaña.')}/>}
+      <p>{pages ? t('O navegador envia a chave ao provedor. Scripts e extensões com acesso ao site podem usá-la.', 'Your browser sends the key to the provider. Scripts and extensions with access to this site can use it.', 'El navegador envía la clave al proveedor. Los scripts y las extensiones con acceso al sitio pueden usarla.') : t('A chave fica na memória do servidor local por até 4 horas sem uso.', 'The local server keeps the key in memory for up to 4 hours of inactivity.', 'El servidor local conserva la clave en memoria hasta 4 horas de inactividad.')} {t('A chave é usada ao abrir o catálogo da empresa ou enviar mensagens. O uso pode gerar cobranças.', 'Opening the provider’s catalog or sending messages uses your key. Charges may apply.', 'La clave se usa al abrir el catálogo del proveedor o enviar mensajes. El uso puede generar cargos.')}</p>
+      {provider === 'openrouter' && <p>{t('O OpenRouter encaminha o conteúdo ao provedor que executa o modelo. Confira as regras de privacidade e os preços da sua conta.', 'OpenRouter forwards the content to the provider running the model. Check the privacy policies and pricing for your account.', 'OpenRouter envía el contenido al proveedor que ejecuta el modelo. Revisa las políticas de privacidad y los precios de tu cuenta.')}</p>}
+      <a className="inline-link" target="_blank" rel="noreferrer" href={links[provider]}>{t('Obter chave em', 'Get a key from', 'Obtener clave en')} {providers[provider]} <ExternalLink size={14}/></a>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="buttons">
-        {state[provider] && <button type="button" className="danger" disabled={busy} onClick={() => void change(true)}>Remover chave</button>}
-        <button className="primary" disabled={!value.trim() || busy}><KeyRound size={16}/> {pages && !remember ? 'Usar nesta aba' : 'Salvar chave'}</button>
+        {state[provider] && <button type="button" className="danger" disabled={busy} onClick={() => void change(true)}>{t('Remover chave', 'Remove key', 'Eliminar clave')}</button>}
+        <button className="primary" disabled={!value.trim() || busy}><KeyRound size={16}/> {pages && !remember ? t('Usar nesta aba', 'Use in this tab', 'Usar en esta pestaña') : t('Salvar chave', 'Save key', 'Guardar clave')}</button>
       </div>
     </form>
   </Dialog>
@@ -68,14 +70,14 @@ export function SystemPanel({ settings, apply, close }: Modal & {
   settings: Settings, apply: (value: Settings) => void
 }) {
   const [text, setText] = useState(settings.system)
-  return <Dialog heading="Prompt do sistema" className="system" close={close}>
-    <p>Defina como o modelo deve responder nesta conversa. O editor não limita caracteres. O texto ocupa espaço na janela de contexto.</p>
-    <textarea data-focus aria-label="Instruções do sistema" placeholder="Ex.: Responda em português, explique as decisões e inclua exemplos práticos."
+  return <Dialog heading={t('Prompt do sistema', 'System prompt', 'Prompt del sistema')} className="system" close={close}>
+    <p>{t('Defina como o modelo deve responder nesta conversa. O editor não limita caracteres. O texto ocupa espaço na janela de contexto.', 'Specify how the model should respond in this chat. The editor has no character limit. The text takes up space in the context window.', 'Define cómo debe responder el modelo en esta conversación. El editor no limita los caracteres. El texto ocupa espacio en la ventana de contexto.')}</p>
+    <textarea data-focus aria-label={t('Instruções do sistema', 'System instructions', 'Instrucciones del sistema')} placeholder={t('Ex.: Responda em português, explique as decisões e inclua exemplos práticos.', 'E.g. Reply in English, explain your decisions and include practical examples.', 'Ej. Responde en español, explica tus decisiones e incluye ejemplos prácticos.')}
       value={text} onChange={e => setText(e.target.value)}/>
     <div className="buttons">
-      <small>{number(text.length)} caracteres</small>
-      <button type="button" className="plain" onClick={() => setText('')}>Limpar</button>
-      <button className="primary" onClick={() => { apply({ ...settings, system: text }); close() }}>Aplicar</button>
+      <small>{number(text.length)} {t('caracteres', 'characters', 'caracteres')}</small>
+      <button type="button" className="plain" onClick={() => setText('')}>{t('Limpar', 'Clear', 'Borrar')}</button>
+      <button className="primary" onClick={() => { apply({ ...settings, system: text }); close() }}>{t('Aplicar', 'Apply', 'Aplicar')}</button>
     </div>
   </Dialog>
 }
@@ -87,7 +89,7 @@ async function discover(provider: Provider, signal: AbortSignal): Promise<Model[
   if (pages) return (await import('./direct.ts')).listModels(provider,signal)
   const response = await fetch('/api/models',{ method:'POST', signal,
     headers:{ 'Content-Type':'application/json','X-Lume':'1' }, body:JSON.stringify({provider}) })
-  if (!response.ok) throw new Error('Falha ao consultar modelos.')
+  if (!response.ok) throw new Error(t('Falha ao consultar modelos.', 'Could not retrieve models.', 'No se pudieron consultar los modelos.'))
   return response.json()
 }
 
@@ -123,65 +125,71 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
       {brand && <div className="row">
         <button onClick={() => { choose(undefined); setQuery(''); setRemote(undefined); fail(false) }}>
           <ChevronLeft size={16}/><Logo provider={brand}/>{brands[brand]}</button>
-        {connected && <IconButton label="Atualizar catálogo" disabled={!remote && !failed}
+        {connected && <IconButton label={t('Atualizar catálogo', 'Refresh catalog', 'Actualizar catálogo')} disabled={!remote && !failed}
           onClick={() => { setRemote(undefined); fail(false); reload(n=>n+1) }}><RefreshCw size={15}/></IconButton>}
       </div>}
-      <label className="searchbox"><Search size={16}/><input type="search" aria-label="Buscar modelo"
-        placeholder={brand ? 'Buscar em ' + brands[brand] : 'Buscar modelo ou empresa'} value={query} onChange={e => setQuery(e.target.value)}/></label>
+      <label className="searchbox"><Search size={16}/><input type="search" aria-label={t('Buscar modelo', 'Search models', 'Buscar modelo')}
+        placeholder={brand ? t('Buscar em ', 'Search in ', 'Buscar en ') + brands[brand] : t('Buscar modelo ou empresa', 'Search models or providers', 'Buscar modelo o proveedor')} value={query} onChange={e => setQuery(e.target.value)}/></label>
     </div>
     {!brand && !searching && <button className="brand-option default-model" disabled={favorite.unavailable}
       onClick={() => select(favorite)} data-hint={modelTitle(favorite.id)}>
-      <Star size={16} fill="currentColor"/><span>{modelTitle(favorite.id)}</span><small>Padrão</small>
+      <Star size={16} fill="currentColor"/><span>{modelTitle(favorite.id)}</span><small>{t('Padrão', 'Default', 'Predeterminado')}</small>
     </button>}
-    {!brand && studio && <button className="brand-option" onClick={studio}><Server size={18}/>Modelos locais e APIs<ChevronRight size={15}/></button>}
-    {!brand && images && <button className="brand-option" onClick={images}><Image size={18}/>Criar ou editar imagem<ChevronRight size={15}/></button>}
+    {!brand && studio && <button className="brand-option" onClick={studio}><Server size={18}/>{t('Modelos locais e APIs', 'Local models and APIs', 'Modelos locales y API')}<ChevronRight size={15}/></button>}
+    {!brand && images && <button className="brand-option" onClick={images}><Image size={18}/>{t('Criar ou editar imagem', 'Create or edit an image', 'Crear o editar una imagen')}<ChevronRight size={15}/></button>}
     {!brand && (Object.keys(brands) as Provider[]).filter(p => !searching || clean(providers[p]).includes(term)).map(p =>
       <button className="brand-option" key={p} onClick={() => { choose(p); setQuery('') }}>
-        <Logo provider={p}/>{brands[p]}<small>{current.provider === p ? 'Atual' : access[p] ? 'Conectado' : ''}</small><ChevronRight size={15}/>
+        <Logo provider={p}/>{brands[p]}<small>{current.provider === p ? t('Atual', 'Current', 'Actual') : access[p] ? t('Conectado', 'Connected', 'Conectado') : ''}</small><ChevronRight size={15}/>
       </button>)}
-    {brand && <small role="status" className="footnote">{!connected ? 'Lista local · Configure a chave para ver o catálogo completo.' :
-      failed ? 'Falha na consulta. Mostrando a lista local.' : remote ? remote.length + (remote.length === 1 ? ' modelo da conta' : ' modelos da conta') : 'Consultando a conta…'}</small>}
+    {brand && <small role="status" className="footnote">{!connected ? t('Lista local · Configure a chave para ver o catálogo completo.', 'Local list · Set up your key to see the full catalog.', 'Lista local · Configura tu clave para ver el catálogo completo.') :
+      failed ? t('Falha na consulta. Mostrando a lista local.', 'Could not load the catalog. Showing the local list.', 'Error al consultar el catálogo. Se muestra la lista local.') : remote ? remote.length + (remote.length === 1 ? t(' modelo da conta', ' model in your account', ' modelo en tu cuenta') : t(' modelos da conta', ' models in your account', ' modelos en tu cuenta')) : t('Consultando a conta…', 'Checking your account…', 'Consultando tu cuenta…')}</small>}
     {(brand || searching) && <>
-      {!matches.length && <small className="footnote">Nenhum modelo encontrado.</small>}
+      {!matches.length && <small className="footnote">{t('Nenhum modelo encontrado.', 'No models found.', 'No se encontraron modelos.')}</small>}
       {matches.map(m => <div className="row model-entry" key={m.id}>
         <button disabled={m.unavailable} data-hint={m.apiId ?? m.id} aria-pressed={m.id === current.id} onClick={() => select(m)}>
           {!brand && <Logo provider={m.provider}/>}<span>{brand ? m.label.replace(/^(Groq|OpenRouter|DeepSeek) · /,'') : modelTitle(m.id)}</span>
-          <small>{m.unavailable ? 'Fora do chat' : m.picture ? 'Imagem' : m.estimated ? '≈' + short(m.context) : short(m.context)}</small>{m.id === current.id && <Check size={15}/>}
+          <small>{m.unavailable ? t('Fora do chat', 'Unavailable in chat', 'No disponible en el chat') : m.picture ? t('Imagem', 'Image', 'Imagen') : m.estimated ? '≈' + short(m.context) : short(m.context)}</small>{m.id === current.id && <Check size={15}/>}
         </button>
-        {!m.unavailable && <IconButton label={m.id === defaultId ? modelTitle(m.id) + ' é o padrão' : 'Definir ' + modelTitle(m.id) + ' como padrão'}
+        {!m.unavailable && <IconButton label={m.id === defaultId ? modelTitle(m.id) + t(' é o padrão', ' is the default', ' es el predeterminado') : t('Definir ', 'Set ', 'Establecer ') + modelTitle(m.id) + t(' como padrão', ' as default', ' como predeterminado')}
           aria-pressed={m.id === defaultId} onClick={() => setDefault(m)}>
           <Star size={16} fill={m.id === defaultId ? 'currentColor' : 'none'}/>
         </IconButton>}
       </div>)}
-      <small className="footnote">A estrela define o padrão das novas conversas.</small>
+      <small className="footnote">{t('A estrela define o padrão das novas conversas.', 'Use the star to set the default model for new chats.', 'Usa la estrella para elegir el modelo predeterminado de las nuevas conversaciones.')}</small>
     </>}
   </div>
 }
 
 export function EffortSlider({ model, value, change }: { model: Model, value: Effort, change: (effort: Effort) => void }) {
   const [drag, setDrag] = useState<number>()
-  if (model.efforts.length < 2) return <small className="footnote">Raciocínio automático · sem ajustes para este modelo</small>
+  if (model.efforts.length < 2) return <small className="footnote">{t('Raciocínio automático · sem ajustes para este modelo', 'Automatic reasoning · no settings for this model', 'Razonamiento automático · sin ajustes para este modelo')}</small>
   const max = model.efforts.length - 1
   const current = Math.min(max, Math.max(0,drag ?? model.efforts.indexOf(value)))
-  const label = effortLabels[model.efforts[current]]
+  const labels: Record<Effort,string> = {
+    auto:t(effortLabels.auto,'Automatic','Automático'), none:t(effortLabels.none,'Off','Desactivado'),
+    low:t(effortLabels.low,'Low','Bajo'), medium:t(effortLabels.medium,'Medium','Medio'),
+    high:t(effortLabels.high,'High','Alto'), xhigh:t(effortLabels.xhigh,'Very high','Muy alto'),
+    max:t(effortLabels.max,'Maximum','Máximo'),
+  }
+  const label = labels[model.efforts[current]]
   return <div className="effort-slider">
-    <div className="row"><Brain size={17}/>Raciocínio<output>{label}</output></div>
+    <div className="row"><Brain size={17}/>{t('Raciocínio', 'Reasoning', 'Razonamiento')}<output>{label}</output></div>
     <div className="slider-line">
       <div className="track">
         <div className="fill" style={{transform: 'scaleX(' + current / max + ')'}}/>
         {model.efforts.map((v,i) => <i key={v} className={i <= current ? 'lit' : ''}/>)}
         <span style={{transform:'translateX(' + current / max * 100 + '%)'}}/>
       </div>
-      <input type="range" min={0} max={max} step={1} value={current} aria-label="Raciocínio" aria-valuetext={label}
+      <input type="range" min={0} max={max} step={1} value={current} aria-label={t('Raciocínio', 'Reasoning', 'Razonamiento')} aria-valuetext={label}
         onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); setDrag(current) }} onPointerCancel={() => setDrag(undefined)}
         onPointerUp={e => { change(model.efforts[e.currentTarget.valueAsNumber]); setDrag(undefined) }}
         onChange={e => drag === undefined ? change(model.efforts[e.target.valueAsNumber]) : setDrag(e.target.valueAsNumber)}/>
     </div>
-    <div className="ends"><small>{effortLabels[model.efforts[0]]}</small><small>{effortLabels[model.efforts[max]]}</small></div>
+    <div className="ends"><small>{labels[model.efforts[0]]}</small><small>{labels[model.efforts[max]]}</small></div>
     <small className="effort-note">{model.efforts[current] === 'auto'
-      ? 'O modelo decide e pode pular o raciocínio. Escolha um nível para solicitá-lo.'
-      : model.efforts[current] === 'none' ? 'Raciocínio desativado para os próximos envios.'
-        : 'O texto aparece no chat quando o provedor o disponibiliza.'}</small>
+      ? t('O modelo decide e pode pular o raciocínio. Escolha um nível para solicitá-lo.', 'The model decides whether to reason. Choose a level to request reasoning.', 'El modelo decide si razona. Elige un nivel para solicitar razonamiento.')
+      : model.efforts[current] === 'none' ? t('Raciocínio desativado para os próximos envios.', 'Reasoning is off for future messages.', 'Razonamiento desactivado para los próximos mensajes.')
+        : t('O texto aparece no chat quando o provedor o disponibiliza.', 'The text appears in the chat when the provider makes it available.', 'El texto aparece en el chat cuando el proveedor lo ofrece.')}</small>
   </div>
 }
 
@@ -217,26 +225,38 @@ export function ToolsPanel({ value, apply, more, images, prompts,workshop,lab }:
   }, [])
   const model = getModel(value.model)
   const change = (patch: Partial<Settings>) => apply(withModel(model, { ...value, ...patch }))
-  return <div className="popup toolbox" role="group" id="tools" aria-label="Ferramentas" ref={box}>
-    <button onClick={images}><Image size={18}/>Criar ou editar imagem<ChevronRight size={14}/></button>
+  return <div className="popup toolbox" role="group" id="tools" aria-label={t('Ferramentas', 'Tools', 'Herramientas')} ref={box}>
+    <button onClick={images}><Image size={18}/>{t('Criar ou editar imagem', 'Create or edit an image', 'Crear o editar una imagen')}<ChevronRight size={14}/></button>
     {!model.picture && !value.vcs?.locked && <EffortSlider model={model} value={value.effort} change={effort => change({effort})}/>}
     <div className="tool-divider"/>
-    {([['web', 'Pesquisar na web', Globe], ['code', 'Executar código', CodeXml],
-      ['image', 'Imagens no chat', Image]] as const).map(([key, name, Icon]) =>
+    {([['web', t('Pesquisar na web', 'Search the web', 'Buscar en la web'), Globe], ['code', t('Executar código', 'Run code', 'Ejecutar código'), CodeXml],
+      ['image', t('Imagens no chat', 'Images in chat', 'Imágenes en el chat'), Image]] as const).map(([key, name, Icon]) =>
       !model.picture && model[key] && <button key={key} role="switch" aria-checked={value[key]} onClick={() => change({ [key]: !value[key] })}>
         <Icon size={17}/>{name}<span className="switch"/>
       </button>)}
     <div className="tool-divider"/>
     <button onClick={prompts}><TextQuote size={17}/>Prompts<kbd>Ctrl /</kbd></button>
-    <button onClick={lab}><FlaskConical size={17}/>Modo Teste<ChevronRight size={14}/></button>
-    <button onClick={workshop}><Blocks size={17}/>VCS e extensões<ChevronRight size={14}/></button>
-    <button onClick={more}><Settings2 size={17}/>Mais ajustes</button>
+    <button onClick={lab}><FlaskConical size={17}/>{t('Modo Teste', 'Test mode', 'Modo de prueba')}<ChevronRight size={14}/></button>
+    <button onClick={workshop}><Blocks size={17}/>{t('VCS e extensões', 'VCS and extensions', 'VCS y extensiones')}<ChevronRight size={14}/></button>
+    <button onClick={more}><Settings2 size={17}/>{t('Mais ajustes', 'More settings', 'Más ajustes')}</button>
   </div>
 }
 
 export function ExportPanel({ chat, close }: Modal & { chat: Conversation }) {
   const [options, setOptions] = useState<ExportOptions>(plainOptions)
   const [markdown, setMarkdown] = useState(false)
+  const language = locale()
+  const fields: Record<keyof ExportOptions, string> = {
+    prompts:t(exportFields.prompts,'Questions','Preguntas'),
+    replies:t(exportFields.replies,'Replies','Respuestas'),
+    queries:t(exportFields.queries,'Searches','Búsquedas'),
+    sources:t(exportFields.sources,'Sources and links','Fuentes y enlaces'),
+    thinking:t(exportFields.thinking,'Reasoning summary','Resumen del razonamiento'),
+    scripts:t(exportFields.scripts,'Executed code','Código ejecutado'),
+    outputs:t(exportFields.outputs,'Code output','Resultados del código'),
+    attachments:t(exportFields.attachments,'Attachment names','Nombres de los archivos adjuntos'),
+    system:t(exportFields.system,'System prompt','Prompt del sistema'),
+  }
   const { parts, preview, count } = useMemo(() => {
     const parts = exportParts(chat, options, markdown)
     let count = 0
@@ -247,24 +267,24 @@ export function ExportPanel({ chat, close }: Modal & { chat: Conversation }) {
     }
     if (count > preview.length) preview += '…'
     return { parts, preview, count }
-  }, [chat, options, markdown])
-  return <Dialog heading="Exportar conversa" className="export-panel" close={close}>
+  }, [chat, options, markdown, language])
+  return <Dialog heading={t('Exportar conversa', 'Export chat', 'Exportar conversación')} className="export-panel" close={close}>
     <div className="formats">
-      <button aria-pressed={!markdown} onClick={() => setMarkdown(false)}>Texto (.txt)</button>
+      <button aria-pressed={!markdown} onClick={() => setMarkdown(false)}>{t('Texto (.txt)', 'Text (.txt)', 'Texto (.txt)')}</button>
       <button aria-pressed={markdown} onClick={() => setMarkdown(true)}>Markdown (.md)</button>
     </div>
     <div className="sections">
       {(Object.keys(exportFields) as (keyof ExportOptions)[]).map(key =>
         <label key={key}><input type="checkbox" checked={!!options[key]}
-          onChange={e => setOptions({ ...options, [key]: e.target.checked })}/>{exportFields[key]}</label>)}
+          onChange={e => setOptions({ ...options, [key]: e.target.checked })}/>{fields[key]}</label>)}
     </div>
-    <small>Inclui apenas dados disponíveis. Links e código escritos nas respostas fazem parte do texto.</small>
-    <details><summary>Prévia · {number(count)} caracteres · ≈ {number(Math.ceil(count / 3.5))} tokens</summary>
-      <pre>{preview || 'Nenhum conteúdo selecionado.'}</pre>
+    <small>{t('Inclui apenas dados disponíveis. Links e código escritos nas respostas fazem parte do texto.', 'Includes only available data. Links and code written in replies are part of the text.', 'Solo incluye los datos disponibles. Los enlaces y el código escritos en las respuestas forman parte del texto.')}</small>
+    <details><summary>{t('Prévia ·', 'Preview ·', 'Vista previa ·')} {number(count)} {t('caracteres · ≈', 'characters · ≈', 'caracteres · ≈')} {number(Math.ceil(count / 3.5))} tokens</summary>
+      <pre>{preview || t('Nenhum conteúdo selecionado.', 'No content selected.', 'No se seleccionó contenido.')}</pre>
     </details>
     <div className="buttons">
-      <button className="plain" onClick={() => { setOptions(plainOptions); setMarkdown(false) }}>Só conversa</button>
-      <button className="primary" disabled={!count} onClick={() => download(chat, parts, markdown)}><FileDown size={16}/>Baixar {markdown ? '.md' : '.txt'}</button>
+      <button className="plain" onClick={() => { setOptions(plainOptions); setMarkdown(false) }}>{t('Só conversa', 'Chat only', 'Solo conversación')}</button>
+      <button className="primary" disabled={!count} onClick={() => download(chat, parts, markdown)}><FileDown size={16}/>{t('Baixar', 'Download', 'Descargar')} {markdown ? '.md' : '.txt'}</button>
     </div>
   </Dialog>
 }
@@ -277,19 +297,19 @@ export function ContextPanel({ chat, apply, close, reason, tokens, budget, onExp
     apply(withModel(getModel(settings.model), { ...settings, compact, rolling }))
     close()
   }
-  return <Dialog heading={reason ? 'Limite de contexto' : 'Gerenciar contexto'} className="context-options" close={close}>
-    <p>{reason || 'Escolha como usar o histórico nesta conversa. As mensagens originais ficam intactas.'}</p>
-    <small>≈ {number(tokens)} tokens · Meta de entrada de {number(budget)}</small>
+  return <Dialog heading={reason ? t('Limite de contexto', 'Context limit', 'Límite de contexto') : t('Gerenciar contexto', 'Manage context', 'Gestionar contexto')} className="context-options" close={close}>
+    <p>{reason || t('Escolha como usar o histórico nesta conversa. As mensagens originais ficam intactas.', 'Choose how to use the chat history. Original messages stay intact.', 'Elige cómo usar el historial de esta conversación. Los mensajes originales se conservan intactos.')}</p>
+    <small>≈ {number(tokens)} {t('tokens · Meta de entrada de', 'tokens · Input target of', 'tokens · Objetivo de entrada de')} {number(budget)}</small>
     <button aria-pressed={!!settings.compact} onClick={() => mode(true, false)}>
-      <Minimize2 size={19}/><span>Compactar<small>Prioriza o início, os fixados, os assuntos relevantes e os trechos recentes. Meta de 32 mil tokens.</small></span>
+      <Minimize2 size={19}/><span>{t('Compactar', 'Compact', 'Compactar')}<small>{t('Prioriza o início, os fixados, os assuntos relevantes e os trechos recentes. Meta de 32 mil tokens.', 'Prioritizes the beginning, pinned messages, relevant topics and recent excerpts. Targets 32,000 tokens.', 'Prioriza el inicio, los mensajes fijados, los temas relevantes y los fragmentos recientes. El objetivo es de 32 000 tokens.')}</small></span>
     </button>
     <button aria-pressed={!!settings.rolling} onClick={() => mode(false, true)}>
-      <InfinityIcon size={20}/><span>Rolagem infinita<small>Retira as mensagens mais antigas do envio à medida que a conversa cresce. Preserva os fixados.</small></span>
+      <InfinityIcon size={20}/><span>{t('Rolagem infinita', 'Infinite scrolling', 'Desplazamiento infinito')}<small>{t('Retira as mensagens mais antigas do envio à medida que a conversa cresce. Preserva os fixados.', 'Leaves older messages out of requests as the chat grows. Keeps pinned messages.', 'Deja de enviar los mensajes más antiguos a medida que crece la conversación. Conserva los fijados.')}</small></span>
     </button>
     <button disabled={!chat.turns.length} onClick={onExport}>
-      <FileDown size={19}/><span>Exportar conversa<small>Comece com texto puro e escolha o que incluir. O arquivo ainda precisa caber no novo chat.</small></span>
+      <FileDown size={19}/><span>{t('Exportar conversa', 'Export chat', 'Exportar conversación')}<small>{t('Comece com texto puro e escolha o que incluir. O arquivo ainda precisa caber no novo chat.', 'Start with plain text and choose what to include. The file still needs to fit in the new chat.', 'Empieza con texto sin formato y elige qué incluir. El archivo aún debe caber en el nuevo chat.')}</small></span>
     </button>
-    {(settings.compact || settings.rolling) && <button className="reset-mode" onClick={() => mode(false, false)}>Voltar a perguntar ao atingir o limite</button>}
+    {(settings.compact || settings.rolling) && <button className="reset-mode" onClick={() => mode(false, false)}>{t('Voltar a perguntar ao atingir o limite', 'Ask again when the limit is reached', 'Volver a preguntar al alcanzar el límite')}</button>}
   </Dialog>
 }
 
@@ -304,73 +324,74 @@ export function SettingsPanel({ access, value, apply, save, close, defaults, ope
   const model = getModel(s.model)
   const change = (patch: Partial<Settings>) => set(withModel(model, { ...s, ...patch }))
   const [choosing, setChoosing] = useState(false)
-  if (choosing) return <Dialog key="picker" heading="Modelo da conversa" close={() => setChoosing(false)}>
+  if (choosing) return <Dialog key="picker" heading={t('Modelo da conversa', 'Chat model', 'Modelo de la conversación')} close={() => setChoosing(false)}>
     <ModelList access={access} current={model} defaultId={defaults.model}
       select={m => { set(withModel(m,s)); setChoosing(false) }} setDefault={m => save(withModel(m,defaults))}/>
   </Dialog>
-  return <Dialog heading="Configurações" close={close} className="settings">
+  return <Dialog heading={t('Configurações', 'Settings', 'Configuración')} close={close} className="settings">
     <form onSubmit={async e => {
       e.preventDefault()
-      if (s.provider !== value.provider && !await ask('As próximas mensagens e o contexto desta conversa irão para ' + providers[s.provider] + '. Continuar?')) return
+      if (s.provider !== value.provider && !await ask(t('As próximas mensagens e o contexto desta conversa irão para ', 'Future messages and the context of this chat will be sent to ', 'Los próximos mensajes y el contexto de esta conversación se enviarán a ') + providers[s.provider] + t('. Continuar?', '. Continue?', '. ¿Continuar?'))) return
       if (keep && !save(s)) { setFail(true); return }
       apply(s); setEnter(shortcut); close()
     }}>
-      <div className="field">Modelo da conversa<button className="brand-option" type="button" onClick={() => setChoosing(true)}>
+      <LanguagePicker/>
+      <div className="field">{t('Modelo da conversa', 'Chat model', 'Modelo de la conversación')}<button className="brand-option" type="button" onClick={() => setChoosing(true)}>
         <Logo provider={s.provider}/>{model.label}<ChevronRight size={16}/></button></div>
-      {s.vcs?.locked?<small>Raciocínio travado pelo VCS</small>:<EffortSlider model={model} value={s.effort} change={effort => change({effort})}/>}
+      {s.vcs?.locked?<small>{t('Raciocínio travado pelo VCS', 'Reasoning locked by VCS', 'Razonamiento bloqueado por VCS')}</small>:<EffortSlider model={model} value={s.effort} change={effort => change({effort})}/>}
       <div className="settings-output">
-        <label className="field">Tokens de saída
-          <input type="number" min={16} max={model.maxOutput} placeholder={s.provider === 'anthropic' ? '16384' : 'Automático'}
+        <label className="field">{t('Tokens de saída', 'Output tokens', 'Tokens de salida')}
+          <input type="number" min={16} max={model.maxOutput} placeholder={s.provider === 'anthropic' ? '16384' : t('Automático', 'Automatic', 'Automático')}
             value={s.maxTokens ?? ''} onChange={e => change({ maxTokens: e.target.value ? Number(e.target.value) : undefined })}/>
         </label>
       </div>
-      {model.temperature && s.effort === 'none' && <label className="field">Temperatura (0 a 2)
-        <input type="number" min="0" max="2" step="0.01" placeholder="Automático" value={s.temperature ?? ''}
+      {model.temperature && s.effort === 'none' && <label className="field">{t('Temperatura (0 a 2)', 'Temperature (0 to 2)', 'Temperatura (0 a 2)')}
+        <input type="number" min="0" max="2" step="0.01" placeholder={t('Automático', 'Automatic', 'Automático')} value={s.temperature ?? ''}
           onChange={e => change({ temperature: e.target.value ? Number(e.target.value) : undefined })}/>
       </label>}
-      <h3>Ferramentas</h3>
-      <Switch title="Pesquisar na web" text={model.web ? 'O modelo pode consultar fontes externas.' : 'Indisponível nesta integração.'}
+      <h3>{t('Ferramentas', 'Tools', 'Herramientas')}</h3>
+      <Switch title={t('Pesquisar na web', 'Search the web', 'Buscar en la web')} text={model.web ? t('O modelo pode consultar fontes externas.', 'The model can consult external sources.', 'El modelo puede consultar fuentes externas.') : t('Indisponível nesta integração.', 'Unavailable in this integration.', 'No disponible en esta integración.')}
         on={s.web} change={web => change({ web })} disabled={!model.web}/>
-      <Switch title="Executar código" text={model.code ? "O código roda no ambiente do provedor." : "Indisponível neste modelo."} on={s.code} change={code => change({ code })} disabled={!model.code}/>
+      <Switch title={t('Executar código', 'Run code', 'Ejecutar código')} text={model.code ? t('O código roda no ambiente do provedor.', 'Code runs in the provider’s environment.', 'El código se ejecuta en el entorno del proveedor.') : t('Indisponível neste modelo.', 'Unavailable for this model.', 'No disponible para este modelo.')} on={s.code} change={code => change({ code })} disabled={!model.code}/>
       {(s.code || (s.provider === 'openai' && (s.web || s.image))) && <div className="sandbox">
         {s.provider === 'openai' && <>
-          {s.code && <label className="field">Memória do sandbox
+          {s.code && <label className="field">{t('Memória do sandbox', 'Sandbox memory', 'Memoria del entorno aislado')}
             <select value={s.memory ?? '1g'} onChange={e => change({memory: e.target.value as Settings['memory']})}>
               {['1','4','16','64'].map(n => <option key={n} value={n+'g'}>{n} GB</option>)}
             </select>
-            <small>Mais memória pode aumentar o custo do contêiner na OpenAI.</small>
+            <small>{t('Mais memória pode aumentar o custo do contêiner na OpenAI.', 'More memory may increase the cost of the OpenAI container.', 'Más memoria puede aumentar el coste del contenedor de OpenAI.')}</small>
           </label>}
-          <label className="field">Chamadas de ferramentas por resposta
-            <input type="number" min={1} max={100} placeholder="Padrão da OpenAI" value={s.toolLimit ?? ''}
+          <label className="field">{t('Chamadas de ferramentas por resposta', 'Tool calls per reply', 'Llamadas a herramientas por respuesta')}
+            <input type="number" min={1} max={100} placeholder={t('Padrão da OpenAI', 'OpenAI default', 'Valor predeterminado de OpenAI')} value={s.toolLimit ?? ''}
               onChange={e => change({toolLimit: e.target.value ? Number(e.target.value) : undefined})}/>
-            <small>Limite compartilhado entre código, busca e imagens.</small>
+            <small>{t('Limite compartilhado entre código, busca e imagens.', 'Shared limit for code, search and images.', 'Límite compartido entre código, búsquedas e imágenes.')}</small>
           </label>
         </>}
-        {s.code && <><Switch title="Reutilizar código e saída" text="Reenvia trechos da última execução do mesmo provedor no contexto selecionado. Confira se os logs contêm dados sensíveis."
+        {s.code && <><Switch title={t('Reutilizar código e saída', 'Reuse code and output', 'Reutilizar código y resultados')} text={t('Reenvia trechos da última execução do mesmo provedor no contexto selecionado. Confira se os logs contêm dados sensíveis.', 'Resends excerpts from the last run with the same provider in the selected context. Check logs for sensitive data.', 'Reenvía fragmentos de la última ejecución del mismo proveedor en el contexto seleccionado. Revisa si los registros contienen datos sensibles.')}
           on={!!s.reuseCode} change={reuseCode => change({reuseCode})}/>
-        <small>Arquivos e variáveis do sandbox podem expirar. O Lume não executa código no seu computador.</small></>}
+        <small>{t('Arquivos e variáveis do sandbox podem expirar. O Lume não executa código no seu computador.', 'Sandbox files and variables may expire. Lume does not run code on your computer.', 'Los archivos y las variables del entorno aislado pueden caducar. Lume no ejecuta código en tu equipo.')}</small></>}
       </div>}
-      <Switch title="Gerar imagens" text={model.image ? 'Permite criar ou editar imagens no chat.' : 'Use Criar ou editar imagem em Ferramentas.'}
+      <Switch title={t('Gerar imagens', 'Generate images', 'Generar imágenes')} text={model.image ? t('Permite criar ou editar imagens no chat.', 'Create or edit images in the chat.', 'Permite crear o editar imágenes en el chat.') : t('Use Criar ou editar imagem em Ferramentas.', 'Use Create or edit an image under Tools.', 'Usa Crear o editar una imagen en Herramientas.')}
         on={s.image} change={image => change({ image })} disabled={!model.image || model.picture}/>
-      <h3>Preferências</h3>
-      <label className="field">Ao atingir o limite de contexto
+      <h3>{t('Preferências', 'Preferences', 'Preferencias')}</h3>
+      <label className="field">{t('Ao atingir o limite de contexto', 'When the context limit is reached', 'Al alcanzar el límite de contexto')}
         <select value={s.compact ? 'compact' : s.rolling ? 'rolling' : 'ask'}
           onChange={e => change({compact: e.target.value === 'compact', rolling: e.target.value === 'rolling'})}>
-          <option value="ask">Perguntar antes de reduzir</option>
-          <option value="compact">Compactar</option>
-          <option value="rolling">Rolagem infinita</option>
+          <option value="ask">{t('Perguntar antes de reduzir', 'Ask before reducing context', 'Preguntar antes de reducir el contexto')}</option>
+          <option value="compact">{t('Compactar', 'Compact', 'Compactar')}</option>
+          <option value="rolling">{t('Rolagem infinita', 'Infinite scrolling', 'Desplazamiento infinito')}</option>
         </select>
       </label>
-      <Switch title="Reutilizar pesquisas" text="Inclui consultas, títulos e links anteriores do mesmo provedor, mesmo com a busca desligada. Pode ocupar até cerca de 1.400 tokens."
+      <Switch title={t('Reutilizar pesquisas', 'Reuse searches', 'Reutilizar búsquedas')} text={t('Inclui consultas, títulos e links anteriores do mesmo provedor, mesmo com a busca desligada. Pode ocupar até cerca de 1.400 tokens.', 'Includes previous queries, titles and links from the same provider even when search is off. May use up to about 1,400 tokens.', 'Incluye consultas, títulos y enlaces anteriores del mismo proveedor aunque la búsqueda esté desactivada. Puede ocupar hasta unos 1400 tokens.')}
         on={s.recallWeb !== false} change={recallWeb => change({recallWeb})}/>
-      <Switch title="Enviar com Enter" text={shortcut ? 'Shift + Enter insere uma nova linha.' : 'Use Ctrl + Enter para enviar.'}
+      <Switch title={t('Enviar com Enter', 'Send with Enter', 'Enviar con Enter')} text={shortcut ? t('Shift + Enter insere uma nova linha.', 'Shift + Enter inserts a new line.', 'Shift + Enter inserta una nueva línea.') : t('Use Ctrl + Enter para enviar.', 'Use Ctrl + Enter to send.', 'Usa Ctrl + Enter para enviar.')}
         on={shortcut} change={setShortcut}/>
-      <Switch title="Usar como padrão em novos chats" text="Salva modelo, ferramentas, parâmetros e prompt do sistema no perfil atual."
+      <Switch title={t('Usar como padrão em novos chats', 'Use as default for new chats', 'Usar como opción predeterminada en chats nuevos')} text={t('Salva modelo, ferramentas, parâmetros e prompt do sistema no perfil atual.', 'Saves the model, tools, parameters and system prompt to the current profile.', 'Guarda el modelo, las herramientas, los parámetros y el prompt del sistema en el perfil actual.')}
         on={keep} change={setKeep}/>
-      {fail && <p role="alert" className="error">Sem espaço para salvar o padrão. Desmarque a opção para aplicar só nesta conversa.</p>}
+      {fail && <p role="alert" className="error">{t('Sem espaço para salvar o padrão. Desmarque a opção para aplicar só nesta conversa.', 'Not enough space to save defaults. Uncheck this option to apply settings to this chat only.', 'No hay espacio para guardar la configuración predeterminada. Desmarca esta opción para aplicarla solo a esta conversación.')}</p>}
       <div className="buttons">
-        <button type="button" className="plain" onClick={openKeys}><KeyRound size={16}/> Chaves de API</button>
-        <button className="primary">Aplicar</button>
+        <button type="button" className="plain" onClick={openKeys}><KeyRound size={16}/> {t('Chaves de API', 'API keys', 'Claves de API')}</button>
+        <button className="primary">{t('Aplicar', 'Apply', 'Aplicar')}</button>
       </div>
     </form>
   </Dialog>

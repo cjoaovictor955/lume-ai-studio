@@ -1,3 +1,4 @@
+import {t} from './i18n.ts'
 import {useEffect,useLayoutEffect,useRef,useState,type RefObject} from 'react'
 import {PickFiles} from './Documents.tsx'
 import {envelope,movement,wav,type Mode,type Sample} from './experiments.ts'
@@ -56,7 +57,7 @@ function Sound({bridge,gemini,title}:Props) {
     const context=new OfflineAudioContext(1,1,16000)
     void file.arrayBuffer().then(b=>context.decodeAudioData(b)).then(b=>{
       if(active)decoded(b)
-    }).catch(()=>{if(active)fail('Não foi possível decodificar o clipe. Experimente um WAV mais curto.')})
+    }).catch(()=>{if(active)fail(t('Não foi possível decodificar o clipe. Experimente um WAV mais curto.','Could not decode the clip. Try a shorter WAV.','No se pudo decodificar el clip. Prueba con un WAV más corto.'))})
     return ()=>{active=false;URL.revokeObjectURL(uri)}
   },[file])
   useLayoutEffect(()=>{
@@ -82,34 +83,34 @@ function Sound({bridge,gemini,title}:Props) {
     const span=start.toFixed(1)+' – '+(start+frames/buffer.sampleRate).toFixed(1)+' s'
     bridge.current=async()=>{
       if(!native && title!=='Ritmo e pausas' && title!=='Personalizado')
-        throw Error('Este desafio precisa do som. Escolha Gemini ou use Ritmo e pausas.')
-      return native?{span,text:'Trecho de áudio '+span+'.',audioWav:wav(mono,buffer.sampleRate)}:
-        {span,text:'Sem áudio. Apenas energia RMS × 1000 a cada 0,1 s a partir de '+start+' s. Não deduza palavras. '+envelope(mono,buffer.sampleRate/10).join(',')}
+        throw Error(t('Este desafio precisa do som. Escolha Gemini ou use Ritmo e pausas.','This task requires sound. Choose Gemini or use Rhythm and pauses.','Este ejercicio requiere sonido. Elige Gemini o usa Ritmo y pausas.'))
+      return native?{span,text:t('Trecho de áudio ','Audio clip ','Fragmento de audio ')+span+'.',audioWav:wav(mono,buffer.sampleRate)}:
+        {span,text:t('Sem áudio. Apenas energia RMS × 1000 a cada 0,1 s a partir de ','No audio. Only RMS energy × 1000 every 0.1 s starting at ','Sin audio. Solo energía RMS × 1000 cada 0,1 s a partir de ')+start+t(' s. Não deduza palavras. ',' s. Do not infer words. ',' s. No deduzcas palabras. ')+envelope(mono,buffer.sampleRate/10).join(',')}
     }
     return ()=>{bridge.current=null}
   },[buffer,start,seconds,native,bridge,title])
   return <>
-    <PickFiles label={file?.name??'Abrir áudio'} more="Clipe curto · WAV, MP3 ou outro formato compatível" accept="audio/*" add={([f])=>{
-      if(f.size>32*1024*1024){fail('Use um clipe de áudio de até 32 MiB.');return}
+    <PickFiles label={file?.name??t('Abrir áudio','Open audio','Abrir audio')} more={t('Clipe curto · WAV, MP3 ou outro formato compatível','Short clip · WAV, MP3 or another supported format','Clip corto · WAV, MP3 u otro formato compatible')} accept="audio/*" add={([f])=>{
+      if(f.size>32*1024*1024){fail(t('Use um clipe de áudio de até 32 MiB.','Use an audio clip up to 32 MiB.','Usa un clip de audio de hasta 32 MiB.'));return}
       fail('');play(false);decoded(undefined);seek(0);set(f)
     }}/>
-    {error?<p role="alert">{error}</p>:file && !buffer?<small>Lendo áudio…</small>:null}
+    {error?<p role="alert">{error}</p>:file && !buffer?<small>{t('Lendo áudio…','Reading audio…','Leyendo audio…')}</small>:null}
     {buffer && <>
-      <canvas className="sound-plot" aria-label="Energia do trecho" ref={plot} width={720} height={120}/>
+      <canvas className="sound-plot" aria-label={t('Energia do trecho','Clip energy','Energía del fragmento')} ref={plot} width={720} height={120}/>
       <audio hidden ref={player} src={url} onPlay={()=>play(true)} onPause={()=>play(false)} onTimeUpdate={e=>{if(e.currentTarget.currentTime>=start+seconds)e.currentTarget.pause()}}/>
       <button type="button" className="play-clip" onClick={()=>{
         const audio=player.current!
         if(!audio.paused){audio.pause();return}
         audio.currentTime=start
-        void audio.play().catch(()=>fail('A reprodução não está disponível.'))
-      }}>{playing?'Parar prévia':'Ouvir trecho'} · {Math.min(seconds,buffer.duration-start).toFixed(1)} s</button>
-      <label className="field">Início · {start.toFixed(1)} s<input type="range" step=".1" min={0} max={Math.max(0,buffer.duration-.1)} value={start} onChange={e=>{
+        void audio.play().catch(()=>fail(t('A reprodução não está disponível.','Playback is unavailable.','La reproducción no está disponible.')))
+      }}>{playing?t('Parar prévia','Stop preview','Detener vista previa'):t('Ouvir trecho','Play clip','Escuchar fragmento')} · {Math.min(seconds,buffer.duration-start).toFixed(1)} s</button>
+      <label className="field">{t('Início ·','Start ·','Inicio ·')} {start.toFixed(1)} s<input type="range" step=".1" min={0} max={Math.max(0,buffer.duration-.1)} value={start} onChange={e=>{
         seek(e.target.valueAsNumber);if(player.current)player.current.currentTime=e.target.valueAsNumber
       }}/></label>
-      <label className="field">Duração · até {seconds} s<input type="range" min={1} max={30} value={seconds} onChange={e=>duration(e.target.valueAsNumber)}/></label>
+      <label className="field">{t('Duração · até','Duration · up to','Duración · hasta')} {seconds} s<input type="range" min={1} max={30} value={seconds} onChange={e=>duration(e.target.valueAsNumber)}/></label>
     </>}
-    {gemini && <Switch title="Enviar somente energia" on={signalOnly} change={toggle}/>}
-    <small>{native?'O Gemini recebe o recorte em WAV mono.':'Só as medidas de energia são enviadas. Para análise de fala, escolha Gemini nos dois lados ou desative a comparação.'}</small>
+    {gemini && <Switch title={t('Enviar somente energia','Send energy only','Enviar solo energía')} on={signalOnly} change={toggle}/>}
+    <small>{native?t('O Gemini recebe o recorte em WAV mono.','Gemini receives the clip as mono WAV.','Gemini recibe el fragmento en WAV mono.'):t('Só as medidas de energia são enviadas. Para análise de fala, escolha Gemini nos dois lados ou desative a comparação.','Only energy measurements are sent. For speech analysis, select Gemini on both sides or disable comparison.','Solo se envían mediciones de energía. Para analizar el habla, elige Gemini en ambos lados o desactiva la comparación.')}</small>
   </>
 }
 
@@ -133,7 +134,7 @@ function collection(frames:{c:HTMLCanvasElement,t:number}[],percent:number):Samp
     ctx.drawImage(c,x,y);ctx.fillText((i+1)+' / '+t.toFixed(2)+' s',x+6,y+h+19)
   })
   const span=frames[0].t.toFixed(2)+' – '+frames.at(-1)!.t.toFixed(2)+' s'
-  return {span,files:[photo(sheet)],text:'Sequência sem áudio, da esquerda para a direita, linha a linha. '+frames.length+' quadros em '+span+'. Variação média de pixels na região: '+percent.toFixed(2)+'%.'}
+  return {span,files:[photo(sheet)],text:t('Sequência sem áudio, da esquerda para a direita, linha a linha. ','Silent sequence, left to right, row by row. ','Secuencia sin audio, de izquierda a derecha, fila por fila. ')+frames.length+t(' quadros em ',' frames in ',' fotogramas en ')+span+t('. Variação média de pixels na região: ','. Average pixel change in region: ','. Variación media de píxeles en la región: ')+percent.toFixed(2)+'%.'}
 }
 
 function Visual({mode,title,bridge,level,seed}:Props){
@@ -219,7 +220,7 @@ function Visual({mode,title,bridge,level,seed}:Props){
         draw(c,source,box,filter)
         return {files:[photo(c)],text:'',expected:box===whole?expected.current:undefined}
       }
-      if(v.ended)throw Error('Fim do vídeo. Volte ao trecho que deseja testar.')
+      if(v.ended)throw Error(t('Fim do vídeo. Volte ao trecho que deseja testar.','End of video. Go back to the section you want to test.','Fin del vídeo. Vuelve al fragmento que quieras probar.'))
       const frames:{c:HTMLCanvasElement,t:number}[]=[]
       const scale=Math.min(360/(w*box.w),360/(h*box.h))
       const start=v.currentTime
@@ -235,21 +236,21 @@ function Visual({mode,title,bridge,level,seed}:Props){
         const deadline=performance.now()+15000
         while(frames.length<count){
           abort.throwIfAborted()
-          if(!active || v.error || performance.now()>deadline)throw Error('Vídeo interrompido. Confira o formato e a reprodução.')
-          const t=v.currentTime
-          if(v.readyState>=2 && !v.seeking && (!frames.length || t-frames.at(-1)!.t>=.105)){
+          if(!active || v.error || performance.now()>deadline)throw Error(t('Vídeo interrompido. Confira o formato e a reprodução.','Video interrupted. Check the format and playback.','Vídeo interrumpido. Revisa el formato y la reproducción.'))
+          const time=v.currentTime
+          if(v.readyState>=2 && !v.seeking && (!frames.length || time-frames.at(-1)!.t>=.105)){
             const c=canvas(Math.max(1,Math.round(w*box.w*scale)),Math.max(1,Math.round(h*box.h*scale)))
-            draw(c,v,box);frames.push({c,t})
+            draw(c,v,box);frames.push({c,t:time})
             draw(measures,v,box)
             const data=meter.getImageData(0,0,48,24).data
             if(prev)sum+=movement(data,prev).percent
             prev=data
           }
-          if(v.ended || v.paused || t-start>count*.3)break
+          if(v.ended || v.paused || time-start>count*.3)break
           await new Promise(resolve=>setTimeout(resolve,20))
         }
       } finally {abort.removeEventListener('abort',stop);if(!live)v.pause()}
-      if(frames.length<2)throw Error('Selecione um trecho com pelo menos dois quadros.')
+      if(frames.length<2)throw Error(t('Selecione um trecho com pelo menos dois quadros.','Select a clip with at least two frames.','Selecciona un fragmento con al menos dos fotogramas.'))
       return collection(frames,sum/(frames.length-1))
     }
     return ()=>{
@@ -258,11 +259,11 @@ function Visual({mode,title,bridge,level,seed}:Props){
     }
   },[ready,box,bridge,video,filter,rate,count])
   return <>
-    {!generated && <PickFiles label={file?.name??(video?'Abrir vídeo':'Abrir imagem')} more={video?'MP4 ou WebM · análise sem som':'PNG, JPEG ou WebP · clique ou arraste'} accept={video?'video/*':'image/png,image/jpeg,image/webp'} add={([f])=>{loaded(false);setFile(f)}}/>}
+    {!generated && <PickFiles label={file?.name??(video?t('Abrir vídeo','Open video','Abrir vídeo'):t('Abrir imagem','Open image','Abrir imagen'))} more={video?t('MP4 ou WebM · análise sem som','MP4 or WebM · silent analysis','MP4 o WebM · análisis sin sonido'):t('PNG, JPEG ou WebP · clique ou arraste','PNG, JPEG or WebP · click or drag','PNG, JPEG o WebP · haz clic o arrastra')} accept={video?'video/*':'image/png,image/jpeg,image/webp'} add={([f])=>{loaded(false);setFile(f)}}/>}
     {src && <div className="lab-stage">
-      {video?<video key={src} playsInline muted ref={movie} src={src} onLoadedData={()=>loaded(true)} onError={()=>fail('Não foi possível abrir o vídeo.')}/>:
-        <img ref={image} src={src} alt="Amostra do teste" style={{filter}} onLoad={()=>loaded(true)} onError={()=>fail('Não foi possível abrir a imagem.')}/>}
-      <canvas ref={guide} aria-label="Selecione um retângulo para análise" onPointerDown={e=>{
+      {video?<video key={src} playsInline muted ref={movie} src={src} onLoadedData={()=>loaded(true)} onError={()=>fail(t('Não foi possível abrir o vídeo.','Could not open video.','No se pudo abrir el vídeo.'))}/>:
+        <img ref={image} src={src} alt={t('Amostra do teste','Test sample','Muestra de prueba')} style={{filter}} onLoad={()=>loaded(true)} onError={()=>fail(t('Não foi possível abrir a imagem.','Could not open image.','No se pudo abrir la imagen.'))}/>}
+      <canvas ref={guide} aria-label={t('Selecione um retângulo para análise','Select a rectangle to analyze','Selecciona un rectángulo para analizar')} onPointerDown={e=>{
         const c=e.currentTarget,r=c.getBoundingClientRect()
         c.setPointerCapture(e.pointerId);drag.current={x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height}
       }} onPointerMove={e=>{
@@ -276,18 +277,18 @@ function Visual({mode,title,bridge,level,seed}:Props){
     {error && <p role="alert">{error}</p>}
     {ready && <>
       <div className="row">
-        <button type="button" onClick={()=>select(whole)}>Quadro inteiro</button>
-        <button type="button" onClick={()=>select({x:.25,y:.25,w:.5,h:.5})}>Centro</button>
-        {video && <button type="button" onClick={()=>select({x:.32,y:.55,w:.36,h:.22})}>Boca central</button>}
+        <button type="button" onClick={()=>select(whole)}>{t('Quadro inteiro','Full frame','Fotograma completo')}</button>
+        <button type="button" onClick={()=>select({x:.25,y:.25,w:.5,h:.5})}>{t('Centro','Center','Centro')}</button>
+        {video && <button type="button" onClick={()=>select({x:.32,y:.55,w:.36,h:.22})}>{t('Boca central','Centered mouth','Boca centrada')}</button>}
       </div>
-      <small>Arraste sobre a prévia para marcar o recorte. Só a área selecionada será analisada.</small>
+      <small>{t('Arraste sobre a prévia para marcar o recorte. Só a área selecionada será analisada.','Drag on the preview to crop. Only the selected area will be analyzed.','Arrastra sobre la vista previa para recortar. Solo se analizará el área seleccionada.')}</small>
       {video?<Playback movie={movie} signal={signal} rate={rate} speed={speed} count={count} size={setCount}/>:
-        <label className="field">Condição visual<select value={filter} onChange={e=>adjust(e.target.value)}>
-          <option value="none">Original</option><option value="grayscale(1)">Sem cores</option><option value="blur(3px)">Desfocado</option>
-          <option value="brightness(.35)">Pouca luz</option><option value="contrast(.4)">Baixo contraste</option>
+        <label className="field">{t('Condição visual','Visual condition','Condición visual')}<select value={filter} onChange={e=>adjust(e.target.value)}>
+          <option value="none">Original</option><option value="grayscale(1)">{t('Sem cores','Grayscale','Sin color')}</option><option value="blur(3px)">{t('Desfocado','Blurred','Desenfocado')}</option>
+          <option value="brightness(.35)">{t('Pouca luz','Low light','Poca luz')}</option><option value="contrast(.4)">{t('Baixo contraste','Low contrast','Bajo contraste')}</option>
         </select></label>}
     </>}
-    {video && <small>As linhas verdes medem variação de pixels, inclusive movimento da câmera. O modelo recebe uma sequência de recortes sem som. Leitura labial é experimental e pode errar.</small>}
+    {video && <small>{t('As linhas verdes medem variação de pixels, inclusive movimento da câmera. O modelo recebe uma sequência de recortes sem som. Leitura labial é experimental e pode errar.','Green lines measure pixel changes, including camera movement. The model receives a sequence of silent crops. Lip reading is experimental and may be inaccurate.','Las líneas verdes miden cambios en los píxeles, incluido el movimiento de cámara. El modelo recibe una secuencia de recortes sin sonido. La lectura de labios es experimental y puede fallar.')}</small>}
   </>
 }
 function Playback({movie,signal,rate,speed,count,size}:{movie:RefObject<HTMLVideoElement|null>,signal:number,rate:number,speed:(n:number)=>void,count:number,size:(n:number)=>void}){
@@ -302,13 +303,13 @@ function Playback({movie,signal,rate,speed,count,size}:{movie:RefObject<HTMLVide
     return ()=>events.forEach(name=>v.removeEventListener(name,update))
   },[movie])
   return <>
-    <div className="row"><button type="button" onClick={()=>{const v=movie.current!;if(v.paused)void v.play().catch(()=>fail('Falha na reprodução.'));else v.pause()}}>{playing?'Pausar':'Reproduzir'}</button>
-      <small>{time.toFixed(2)} s · variação {signal.toFixed(1)}%</small></div>
+    <div className="row"><button type="button" onClick={()=>{const v=movie.current!;if(v.paused)void v.play().catch(()=>fail(t('Falha na reprodução.','Playback failed.','Error de reproducción.')));else v.pause()}}>{playing?t('Pausar','Pause','Pausar'):t('Reproduzir','Play','Reproducir')}</button>
+      <small>{time.toFixed(2)} {t('s · variação','s · change','s · variación')} {signal.toFixed(1)}%</small></div>
     {error && <small role="alert">{error}</small>}
-    <input aria-label="Posição no vídeo" type="range" step=".01" min="0" max={movie.current?.duration||1} value={time} onChange={e=>{movie.current!.currentTime=e.target.valueAsNumber}}/>
+    <input aria-label={t('Posição no vídeo','Video position','Posición del vídeo')} type="range" step=".01" min="0" max={movie.current?.duration||1} value={time} onChange={e=>{movie.current!.currentTime=e.target.valueAsNumber}}/>
     <div className="duo">
-      <label className="field">Velocidade<select value={rate} onChange={e=>speed(+e.target.value)}>{[.25,.5,1,1.5].map(n=><option key={n} value={n}>{n}×</option>)}</select></label>
-      <label className="field">Sequência<select value={count} onChange={e=>size(+e.target.value)}>{[3,6,9,12,18].map(n=><option key={n} value={n}>{n} quadros</option>)}</select></label>
+      <label className="field">{t('Velocidade','Speed','Velocidad')}<select value={rate} onChange={e=>speed(+e.target.value)}>{[.25,.5,1,1.5].map(n=><option key={n} value={n}>{n}×</option>)}</select></label>
+      <label className="field">{t('Sequência','Sequence','Secuencia')}<select value={count} onChange={e=>size(+e.target.value)}>{[3,6,9,12,18].map(n=><option key={n} value={n}>{n} {t('quadros','frames','fotogramas')}</option>)}</select></label>
     </div>
   </>
 }

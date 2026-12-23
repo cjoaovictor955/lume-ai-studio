@@ -1,3 +1,4 @@
+import {t} from './i18n.ts'
 import type {Attachment,Capability,ChatEvent,ChatRequest,Settings} from '../shared/types.ts'
 import {estimate,readFile,reply} from './chat.ts'
 import {maxBytes,messageBytes} from './context.ts'
@@ -15,7 +16,7 @@ type Action={spec:Capability,label:string,run:(args:Record<string,unknown>)=>Pro
 function bound(agent:Agent|undefined,k:keyof typeof actionBounds) {
   const rule=actionBounds[k]
   const n=agent?.[k]??rule.initial
-  if(!Number.isInteger(n)||n<0||n>rule.max)throw Error('Revise os limites de ações na Oficina.')
+  if(!Number.isInteger(n)||n<0||n>rule.max)throw Error(t('Revise os limites de ações na Oficina.','Check action limits in the Workshop.','Revisa los límites de acciones en el Taller.'))
   return n
 }
 type Call=Extract<ChatEvent,{type:'invoke'}>
@@ -47,7 +48,7 @@ async function imageReference(file:File,name:string):Promise<Attachment> {
 export async function references(suffix:string,s:Settings,query:string,signal:AbortSignal,
   remaining=getModel(s.model).context,space=maxBytes,only?:number,block?:number) {
   const target=agentFor(suffix,s.vcs!.id)
-  if(!target) throw Error('VCS ausente. Confira a Oficina e sincronize a conta.')
+  if(!target) throw Error(t('VCS ausente. Confira a Oficina e sincronize a conta.','VCS missing. Check the Workshop and sync your account.','Falta el VCS. Revisa el Taller y sincroniza tu cuenta.'))
   const model=getModel(s.model)
   const images=['openai','anthropic','gemini','studio'].includes(s.provider) || vision(model.apiId??model.id,s.provider)
   const terms=[...new Set(fold(query.slice(0,2000)).match(/[\p{L}\d_-]{3,}/gu)??[])].slice(0,24)
@@ -68,20 +69,20 @@ export async function references(suffix:string,s:Settings,query:string,signal:Ab
       const removed=candidates.pop()!
       totalBytes-=removed.bytes
       used-=removed.cost
-      notes.push(removed.file.name+' · fora da seleção de contexto')
+      notes.push(removed.file.name+t(' · fora da seleção de contexto',' · outside selected context',' · fuera del contexto seleccionado'))
     }
   }
   for(const [index,doc] of target.docs.entries()) {
     signal.throwIfAborted()
     if(only!==undefined && index!==only)continue
     const file=await documentFile(suffix,doc.id)
-    if(!file) {notes.push(doc.name+' · sincronização pendente');continue}
+    if(!file) {notes.push(doc.name+t(' · sincronização pendente',' · sync pending',' · sincronización pendiente'));continue}
     try {
       const isPDF=file.type==='application/pdf'||/\.pdf$/i.test(doc.name)
       const isImage=file.type.startsWith('image/')||/\.(png|jpe?g|webp)$/i.test(doc.name)
       const score=rank(doc.name)*5
       if(isImage) {
-        if(!images)notes.push(doc.name+' · requer modelo com visão')
+        if(!images)notes.push(doc.name+t(' · requer modelo com visão',' · requires a vision model',' · requiere un modelo con visión'))
         else offer(await imageReference(file,doc.name),score+1)
         continue
       }
@@ -94,12 +95,12 @@ export async function references(suffix:string,s:Settings,query:string,signal:Ab
         while((raw[right]&192)===128)right++
         const data=new TextDecoder('utf-8',{fatal:true}).decode(raw.subarray(left,right))
         if(data)offer({mime:'text/plain',name:doc.name+' · bloco '+block,data},score)
-        else notes.push(doc.name+' · fim do arquivo')
+        else notes.push(doc.name+t(' · fim do arquivo',' · end of file',' · fin del archivo'))
         continue
       }
       const found=isPDF?await (await import('./pdf.ts')).pdfPassages(file,query,signal,images):await passages(file,query,signal)
       if(!found.length){
-        notes.push(doc.name+' · sem trechos correspondentes')
+        notes.push(doc.name+t(' · sem trechos correspondentes',' · no matching passages',' · sin fragmentos coincidentes'))
         if(!isPDF && only===undefined){
           const preview=await file.slice(0,2400).text()
           if(preview)offer({mime:'text/plain',name:doc.name+' · início',data:preview},score)
@@ -112,7 +113,7 @@ export async function references(suffix:string,s:Settings,query:string,signal:Ab
       }
     } catch(e) {
       signal.throwIfAborted()
-      notes.push(doc.name+' · '+(e instanceof Error && e.message.startsWith('PDF ')?e.message:'não foi possível ler o arquivo'))
+      notes.push(doc.name+' · '+(e instanceof Error && e.message.startsWith('PDF ')?e.message:t('não foi possível ler o arquivo','could not read file','no se pudo leer el archivo')))
     }
   }
   signal.throwIfAborted()
@@ -124,7 +125,7 @@ async function actions(suffix:string,input:ChatRequest,signal:AbortSignal,agent?
   if(!agent)return enabled
   function add(kind:string,label:string,description:string,parameters:Record<string,unknown>,run:Action['run']) {
     const name='lume_'+kind+'_'+enabled.size
-    if(enabled.size>=64) throw Error('Selecione no máximo 64 ferramentas por VCS.')
+    if(enabled.size>=64) throw Error(t('Selecione no máximo 64 ferramentas por VCS.','Select up to 64 tools per VCS.','Selecciona hasta 64 herramientas por VCS.'))
     enabled.set(name,{spec:{name,description:(label+' · '+description).slice(0,800),parameters},label,run})
   }
   if(agent.automate===true) for(const kind of ['skills','plugins'] as const) {
@@ -135,7 +136,7 @@ async function actions(suffix:string,input:ChatRequest,signal:AbortSignal,agent?
         {type:'object',properties:{}},async()=>item.text)
       else add('plugin','Plugin · '+item.name,'Aplicar a transformação local ao texto informado.',
         {type:'object',properties:{text:{type:'string'}},required:['text']},async args=>{
-          if(typeof args.text!=='string')throw Error('O plugin precisa de texto.')
+          if(typeof args.text!=='string')throw Error(t('O plugin precisa de texto.','The plugin requires text.','El plugin necesita texto.'))
           return tool(item.text,args.text).output
         })
     }
@@ -147,10 +148,10 @@ async function actions(suffix:string,input:ChatRequest,signal:AbortSignal,agent?
         const index=Number(args.arquivo)-1
         if(!Number.isInteger(index)||index<0||index>=agent.docs.length || typeof args.busca!=='string' ||
           [args.pagina,args.bloco].some(v=>v!==undefined && (typeof v!=='number'||!Number.isSafeInteger(v)||v<1)))
-          throw Error('Consulta inválida na biblioteca do VCS.')
+          throw Error(t('Consulta inválida na biblioteca do VCS.','Invalid VCS library query.','Consulta no válida en la biblioteca del VCS.'))
         const current=agentFor(suffix,id)
         if(!current?.deep || !current.automatic || !current.retrieve || current.docs[index]?.id!==agent.docs[index].id)
-          throw Error('Biblioteca alterada. Repita a pergunta.')
+          throw Error(t('Biblioteca alterada. Repita a pergunta.','Library changed. Ask again.','La biblioteca cambió. Repite la pregunta.'))
         const query=(args.pagina?'página '+args.pagina+' ':'')+args.busca
         const result=await references(suffix,input,query,signal,getModel(input.model).context,maxBytes,index,Number(args.bloco)||undefined)
         return result.files.length?result.files:result.notes.join(', ')
@@ -165,10 +166,10 @@ async function actions(suffix:string,input:ChatRequest,signal:AbortSignal,agent?
       const grant=permission(url,entry)
       if(!readOnly(entry)||!allowed().includes(grant)) continue
       if(!entry.inputSchema || !('type' in entry.inputSchema) || entry.inputSchema.type!=='object')
-        throw Error('A ferramenta MCP precisa de um esquema de entrada do tipo objeto.')
-      if(client.tools.filter(t=>t.name===entry.name).length!==1)throw Error('Nome MCP duplicado.')
+        throw Error(t('A ferramenta MCP precisa de um esquema de entrada do tipo objeto.','The MCP tool requires an object input schema.','La herramienta MCP necesita un esquema de entrada de tipo objeto.'))
+      if(client.tools.filter(t=>t.name===entry.name).length!==1)throw Error(t('Nome MCP duplicado.','Duplicate MCP name.','Nombre MCP duplicado.'))
       add('mcp','MCP · '+entry.name,entry.description??'',entry.inputSchema as Record<string,unknown>,async args=>{
-        if(localStorage.getItem(key)!==url || !allowed().includes(grant)) throw Error('Permissão MCP revogada.')
+        if(localStorage.getItem(key)!==url || !allowed().includes(grant)) throw Error(t('Permissão MCP revogada.','MCP permission revoked.','Permiso MCP revocado.'))
         return client.call(entry.name,JSON.stringify(args))
       })
     }
@@ -192,7 +193,7 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
     signal.throwIfAborted()
     const available=round<rounds && used<limit?[...enabled.values()].map(t=>t.spec):[]
     if(available.length && input.provider==='gemini' && input.code)
-      throw Error('Desative Código no Gemini para usar as ações do VCS.')
+      throw Error(t('Desative Código no Gemini para usar as ações do VCS.','Disable Code in Gemini to use VCS actions.','Desactiva Código en Gemini para usar las acciones del VCS.'))
     const last=input.messages.at(-1)!
     const base=estimate(input.system)+input.messages.reduce((n,m)=>n+estimate(m.text,m.files)+4,0)+estimate(JSON.stringify(available))
     const room=getModel(input.model).context-(input.maxTokens??0)-base
@@ -201,8 +202,8 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
     const excess=()=>estimate('',results)>room || messageBytes({role:'user',text:'',files:results})>bytes
     let dropped=0
     while(results.length>1 && excess()){results.shift();dropped++}
-    if((available.length || results.length) && excess())throw Error('Limite de contexto das ferramentas. Reduza os anexos.')
-    if(dropped)yield {type:'activity',label:'Resultados anteriores fora do contexto · '+dropped}
+    if((available.length || results.length) && excess())throw Error(t('Limite de contexto das ferramentas. Reduza os anexos.','Tool context limit reached. Reduce attachments.','Se alcanzó el límite de contexto de las herramientas. Reduce los adjuntos.'))
+    if(dropped)yield {type:'activity',label:t('Resultados anteriores fora do contexto · ','Earlier results outside context · ','Resultados anteriores fuera del contexto · ')+dropped}
     const messages=results.length?[...input.messages.slice(0,-1),{...last,files:[...last.files??[],...results]}]:input.messages
     const calls:Call[]=[]
     let finished=false,warning=false
@@ -210,7 +211,7 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
       signal.throwIfAborted()
       if(event.type==='invoke') {
         if(!enabled.has(event.name) || !available.length || typeof event.args!=='string' || event.args.length>65536 || calls.length>=8)
-          throw Error('Chamada não autorizada ou extensa demais.')
+          throw Error(t('Chamada não autorizada ou extensa demais.','Unauthorized or oversized call.','Llamada no autorizada o demasiado extensa.'))
         calls.push(event)
       } else if(event.type==='done') {finished=true;break}
       else if(event.type==='error') throw Error(event.message)
@@ -220,12 +221,12 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
         yield event
       }
     }
-    if(!finished || (warning && calls.length))throw Error('A transmissão da ferramenta foi interrompida.')
+    if(!finished || (warning && calls.length))throw Error(t('A transmissão da ferramenta foi interrompida.','Tool stream interrupted.','Se interrumpió la transmisión de la herramienta.'))
     if(!calls.length){yield {type:'done'};return}
     const validated=calls.map(call=>{
       let args
-      try {args=JSON.parse(call.args)} catch {throw Error('Argumentos incompletos da ferramenta.')}
-      if(!args || Array.isArray(args) || typeof args!=='object')throw Error('Argumentos inválidos da ferramenta.')
+      try {args=JSON.parse(call.args)} catch {throw Error(t('Argumentos incompletos da ferramenta.','Incomplete tool arguments.','Argumentos de herramienta incompletos.'))}
+      if(!args || Array.isArray(args) || typeof args!=='object')throw Error(t('Argumentos inválidos da ferramenta.','Invalid tool arguments.','Argumentos de herramienta no válidos.'))
       return {name:call.name,action:enabled.get(call.name)!,args}
     })
     for(const {name,action,args} of validated) {
@@ -237,19 +238,19 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
       if(!/^lume_(document|mcp)_/.test(name))enabled.delete(name)
       signal.throwIfAborted()
       used++
-      yield {type:'activity',label:'Consulta · '+action.label}
+      yield {type:'activity',label:t('Consulta · ','Query · ','Consulta · ')+action.label}
       signal.throwIfAborted()
       const value=await action.run(args)
       signal.throwIfAborted()
       if(typeof value!=='string'){
         results.push(...value)
-        for(const f of value)yield {type:'activity',label:'Referência · '+f.name}
+        for(const f of value)yield {type:'activity',label:t('Referência · ','Reference · ','Referencia · ')+f.name}
         continue
       }
-      if(value.length>32000)throw Error('Resultado extenso demais. Use uma consulta menor.')
+      if(value.length>32000)throw Error(t('Resultado extenso demais. Use uma consulta menor.','Result too large. Use a shorter query.','Resultado demasiado extenso. Usa una consulta más corta.'))
       results.push({mime:'text/plain',name:action.label+'.txt',data:value||'(vazio)'})
     }
-    if(!results.length)throw Error('A ferramenta não retornou conteúdo.')
-    yield {type:'activity',label:'Rodada '+(round+1)+' · '+prior+' tokens de saída acumulados'}
+    if(!results.length)throw Error(t('A ferramenta não retornou conteúdo.','The tool returned no content.','La herramienta no devolvió contenido.'))
+    yield {type:'activity',label:t('Rodada ','Round ','Ronda ')+(round+1)+' · '+prior+t(' tokens de saída acumulados',' output tokens so far',' tokens de salida acumulados')}
   }
 }

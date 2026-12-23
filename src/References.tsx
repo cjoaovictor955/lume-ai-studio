@@ -1,3 +1,4 @@
+import {t} from './i18n.ts'
 import {useEffect,useState} from 'react'
 import {Dialog} from './common.tsx'
 import {references} from './automation.ts'
@@ -16,16 +17,16 @@ export default function References({suffix,settings,query,close,submit}:{
     }).catch(e=>{if(!cancel.signal.aborted)message(e.message)}).finally(()=>{if(!cancel.signal.aborted)set(false)})
     return ()=>cancel.abort()
   },[suffix,settings,query])
-  return <Dialog className="workshop" heading="Referências do VCS" close={close}>
-    <small>{busy?'Consultando documentos…':results.length?'Os anexos aprovados ficam no histórico desta conversa.':'Nenhuma referência selecionada.'}</small>
+  return <Dialog className="workshop" heading={t('Referências do VCS','VCS references','Referencias del VCS')} close={close}>
+    <small>{busy?t('Consultando documentos…','Searching documents…','Consultando documentos…'):results.length?t('Os anexos aprovados ficam no histórico desta conversa.','Approved attachments stay in this chat history.','Los archivos adjuntos aprobados se guardan en el historial de este chat.'):t('Nenhuma referência selecionada.','No references selected.','No se seleccionaron referencias.')}</small>
     {status && <p role="status">{status}</p>}
     {results.map((file,i)=><div key={i} className="work-card"><details><summary>{file.name}</summary>
-      {file.mime==='text/plain'?<pre>{file.data}</pre>:file.mime==='application/pdf'?<small>PDF completo</small>:
+      {file.mime==='text/plain'?<pre>{file.data}</pre>:file.mime==='application/pdf'?<small>{t('PDF completo','Full PDF','PDF completo')}</small>:
         <img alt={file.name} style={{maxWidth:'100%'}} src={'data:'+file.mime+';base64,'+file.data}/>}</details>
-      <button onClick={()=>update(old=>old.filter(x=>x!==file))}>Remover deste envio</button></div>)}
-    <div className="buttons"><button onClick={close}>Cancelar</button>
-      <button onClick={()=>submit([])}>Enviar sem anexos</button>
-      {!!results.length && <button className="primary" disabled={busy} onClick={()=>submit(results)}>Enviar com referências</button>}
+      <button onClick={()=>update(old=>old.filter(x=>x!==file))}>{t('Remover deste envio','Remove from this message','Quitar de este envío')}</button></div>)}
+    <div className="buttons"><button onClick={close}>{t('Cancelar','Cancel','Cancelar')}</button>
+      <button onClick={()=>submit([])}>{t('Enviar sem anexos','Send without attachments','Enviar sin adjuntos')}</button>
+      {!!results.length && <button className="primary" disabled={busy} onClick={()=>submit(results)}>{t('Enviar com referências','Send with references','Enviar con referencias')}</button>}
     </div>
   </Dialog>
 }

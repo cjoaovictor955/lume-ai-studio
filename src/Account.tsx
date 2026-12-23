@@ -1,3 +1,4 @@
+import { t } from './i18n.ts'
 import {ask} from './interface.ts'
 import { useEffect, useState } from 'react'
 import { Cloud, RefreshCw, ArrowUpRight, HardDrive, ShieldCheck, FolderOpen } from 'lucide-react'
@@ -43,7 +44,7 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
       Object.assign(account,profile)
       refresh()
     } catch(error) {
-      setMessage(error instanceof Error && error.constructor===Error ? error.message : 'Não foi possível reconectar a conta.')
+      setMessage(error instanceof Error && error.constructor===Error ? error.message : t("Não foi possível reconectar a conta.", "Unable to reconnect the account.", "No se pudo volver a conectar la cuenta."))
     } finally {setBusy(false)}
   }
   async function change(form?:FormData) {
@@ -52,7 +53,7 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
     try {
       if(form) {
         const pass=String(form.get('pass') ?? '')
-        if(extra && pass!==form.get('again')) throw Error('As senhas não coincidem.')
+        if(extra && pass!==form.get('again')) throw Error(t("As senhas não coincidem.", "Passwords do not match.", "Las contraseñas no coinciden."))
         const session=await login(form.get('config') as File | undefined)
         const profile=await connect({...session,pass,id:'',exports:exportsOn})
         if (form.has('import')) await copyLocalHistory(profile,db)
@@ -60,7 +61,7 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
       } else await persist('history-sync')
       location.reload()
     } catch(error) {
-      setMessage(error instanceof Error && error.constructor===Error ? error.message : 'Não foi possível abrir a conta.')
+      setMessage(error instanceof Error && error.constructor===Error ? error.message : t("Não foi possível abrir a conta.", "Unable to open the account.", "No se pudo abrir la cuenta."))
       setBusy(false)
     }
   }
@@ -72,71 +73,71 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
       account.exports=enable
       setExportsOn(enable)
       if(enable) refresh()
-    } catch { setMessage('Não foi possível salvar a preferência.') }
+    } catch { setMessage(t("Não foi possível salvar a preferência.", "Unable to save the preference.", "No se pudo guardar la preferencia.")) }
     finally { setBusy(false) }
   }
-  return <Dialog heading={account?'Minha conta':'Entrar no Lume'} className="account" close={()=>{if(!busy)close()}}>
+  return <Dialog heading={account?t("Minha conta", "My account", "Mi cuenta"):t("Entrar no Lume", "Sign in to Lume", "Iniciar sesión en Lume")} className="account" close={()=>{if(!busy)close()}}>
     {account ? <>
       <div className="row identity"><img src={google} width="22" height="22" alt="Google"/>{account.email || 'Google Drive'}</div>
-      <p role="status">{syncing?'Sincronizando…':status}</p>
+      <p role="status">{syncing?t("Sincronizando…", "Syncing…", "Sincronizando…"):status}</p>
       <label className="row"><input type="checkbox" checked={exportsOn} disabled={busy || syncing}
-        onChange={e=>void toggleExports(e.target.checked)}/>Salvar cópias em Markdown no Drive</label>
+        onChange={e=>void toggleExports(e.target.checked)}/>{t("Salvar cópias em Markdown no Drive", "Save Markdown copies to Drive", "Guardar copias en Markdown en Drive")}</label>
       {account.folder && <a className="row drive-link" href={'https://drive.google.com/drive/folders/'+account.folder}
-        target="_blank" rel="noreferrer">Abrir pasta Lume <ArrowUpRight size={15}/></a>}
-      <details><summary>Privacidade e armazenamento</summary>
-        <p>{account.pass?'O arquivo de sincronização usa sua senha extra.':'O arquivo de sincronização é protegido pela sua conta Google.'} Os arquivos .md são legíveis e continuam no Drive mesmo se você apagar uma conversa. Prompts, VCS, extensões locais de texto, pastas, favoritos e ajustes acompanham o histórico. As chaves de IA, autorizações MCP e rascunhos ficam no aparelho. Os documentos dos VCS são sincronizados na área privada do Drive.</p>
+        target="_blank" rel="noreferrer">{t("Abrir pasta Lume", "Open Lume folder", "Abrir carpeta de Lume")} <ArrowUpRight size={15}/></a>}
+      <details><summary>{t("Privacidade e armazenamento", "Privacy and storage", "Privacidad y almacenamiento")}</summary>
+        <p>{account.pass?t("O arquivo de sincronização usa sua senha extra.", "The sync file uses your extra password.", "El archivo de sincronización usa tu contraseña adicional."):t("O arquivo de sincronização é protegido pela sua conta Google.", "Your Google account protects the sync file.", "Tu cuenta de Google protege el archivo de sincronización.")} {t("Os arquivos .md são legíveis e continuam no Drive mesmo se você apagar uma conversa. Prompts, VCS, extensões locais de texto, pastas, favoritos e ajustes acompanham o histórico. As chaves de IA, autorizações MCP e rascunhos ficam no aparelho. Os documentos dos VCS são sincronizados na área privada do Drive.", "The .md files are readable and stay in Drive even if you delete a chat. Prompts, VCS, local text extensions, folders, favorites and settings sync with your history. AI keys, MCP permissions and drafts stay on your device. VCS documents sync to private storage in Drive.", "Los archivos .md son legibles y siguen en Drive aunque elimines una conversación. Los prompts, VCS, extensiones de texto locales, carpetas, favoritos y ajustes se sincronizan con el historial. Las claves de IA, autorizaciones MCP y borradores permanecen en el dispositivo. Los documentos de los VCS se sincronizan en el área privada de Drive.")}</p>
         <button disabled={busy||syncing} onClick={async()=>{
-          if(!await ask('Adicionar prompts, VCS com documentos, Skills, plugins, pastas e padrões do perfil sem login a esta conta do Drive? Itens existentes serão mantidos.','Importar','Importar para o Drive?'))return
+          if(!await ask(t("Adicionar prompts, VCS com documentos, Skills, plugins, pastas e padrões do perfil sem login a esta conta do Drive? Itens existentes serão mantidos.", "Add prompts, VCS with documents, Skills, plugins, folders and defaults from the signed-out profile to this Drive account? Existing items will be kept.", "¿Añadir prompts, VCS con documentos, Skills, plugins, carpetas y valores predeterminados del perfil sin sesión a esta cuenta de Drive? Se conservarán los elementos existentes."),t("Importar", "Import", "Importar"),t("Importar para o Drive?", "Import to Drive?", "¿Importar a Drive?")))return
           try {setBusy(true);await importPreferences(localStorage,db.suffix);location.reload()}
-          catch {setBusy(false);setMessage('Não foi possível importar. Confira o espaço disponível.')}
-        }}>Importar preferências locais</button>
-        <p>Ao sair, a cópia local da conta e as chaves de IA continuam no aparelho.</p>
+          catch {setBusy(false);setMessage(t("Não foi possível importar. Confira o espaço disponível.", "Import failed. Check available storage.", "No se pudo importar. Comprueba el espacio disponible."))}
+        }}>{t("Importar preferências locais", "Import local preferences", "Importar preferencias locales")}</button>
+        <p>{t("Ao sair, a cópia local da conta e as chaves de IA continuam no aparelho.", "When you sign out, the local copy of your account and AI keys stay on this device.", "Al cerrar sesión, la copia local de la cuenta y las claves de IA permanecen en este dispositivo.")}</p>
       </details>
       {account.web && <button className="google-login" disabled={busy || syncing || provider!=='ready'} onClick={()=>void reconnect()}>
-        <img src={google} alt="" width="19" height="19"/>{busy?'Conectando…':'Reconectar com Google'}
+        <img src={google} alt="" width="19" height="19"/>{busy?t("Conectando…", "Connecting…", "Conectando…"):t("Reconectar com Google", "Reconnect with Google", "Volver a conectar con Google")}
       </button>}
       <div className="buttons">
-        <button disabled={busy || syncing} onClick={()=>void change()}>Sair da conta</button>
-        <button className="primary" disabled={busy || syncing || (account.web && account.expires<=Date.now())} onClick={refresh}><RefreshCw size={15}/>Sincronizar</button>
+        <button disabled={busy || syncing} onClick={()=>void change()}>{t("Sair da conta", "Sign out", "Cerrar sesión")}</button>
+        <button className="primary" disabled={busy || syncing || (account.web && account.expires<=Date.now())} onClick={refresh}><RefreshCw size={15}/>{t("Sincronizar", "Sync", "Sincronizar")}</button>
       </div>
     </> : !native && !web ? <>
-      <p>O login com Google funciona no site oficial do Lume e nos aplicativos. Este endereço usa um histórico local separado.</p>
-      <a className="google-login" href={site} target="_blank" rel="noreferrer"><img src={google} alt="" width="19" height="19"/>Abrir Lume para entrar</a>
+      <p>{t("O login com Google funciona no site oficial do Lume e nos aplicativos. Este endereço usa um histórico local separado.", "Google sign-in is available on the official Lume website and in the apps. This address uses a separate local history.", "Puedes iniciar sesión con Google en el sitio oficial de Lume y en las aplicaciones. Esta dirección usa un historial local independiente.")}</p>
+      <a className="google-login" href={site} target="_blank" rel="noreferrer"><img src={google} alt="" width="19" height="19"/>{t("Abrir Lume para entrar", "Open Lume to sign in", "Abrir Lume para iniciar sesión")}</a>
     </> : <form onSubmit={e=>{e.preventDefault();void change(new FormData(e.currentTarget))}}>
       <div className="sync-intro">
         <span className="drive-art" aria-hidden="true"><Cloud size={29}/></span>
-        <h3>Suas conversas em todos os aparelhos</h3>
-        <p>Use a mesma conta Google no celular e no computador para sincronizar chats, favoritos, pastas, prompts, VCS com documentos e ajustes pelo Drive.</p>
+        <h3>{t("Suas conversas em todos os aparelhos", "Your chats on all your devices", "Tus conversaciones en todos tus dispositivos")}</h3>
+        <p>{t("Use a mesma conta Google no celular e no computador para sincronizar chats, favoritos, pastas, prompts, VCS com documentos e ajustes pelo Drive.", "Use the same Google account on your phone and computer to sync chats, favorites, folders, prompts, VCS with documents and settings through Drive.", "Usa la misma cuenta de Google en tu móvil y computadora para sincronizar conversaciones, favoritos, carpetas, prompts, VCS con documentos y ajustes mediante Drive.")}</p>
       </div>
-      {desktop() && <label className="field">Configuração do Windows
-        <small>Selecione o arquivo JSON do cliente para computador na primeira conexão.</small>
+      {desktop() && <label className="field">{t("Configuração do Windows", "Windows setup", "Configuración de Windows")}
+        <small>{t("Selecione o arquivo JSON do cliente para computador na primeira conexão.", "Select the desktop client JSON file the first time you connect.", "Selecciona el archivo JSON del cliente de escritorio al conectarte por primera vez.")}</small>
         <input name="config" type="file" accept=".json" required/></label>}
       <button className="google-login" disabled={busy || provider!=='ready'}><img src={google} alt="" width="19" height="19"/>
-        {busy?'Conectando…':provider==='loading'?'Preparando o Google…':'Continuar com Google'}</button>
-      <label className="row drive-choice"><FolderOpen size={18}/><span>Salvar cópias no Drive<small>Uma conversa por arquivo Markdown</small></span>
+        {busy?t("Conectando…", "Connecting…", "Conectando…"):provider==='loading'?t("Preparando o Google…", "Preparing Google sign-in…", "Preparando el acceso con Google…"):t("Continuar com Google", "Continue with Google", "Continuar con Google")}</button>
+      <label className="row drive-choice"><FolderOpen size={18}/><span>{t("Salvar cópias no Drive", "Save copies to Drive", "Guardar copias en Drive")}<small>{t("Uma conversa por arquivo Markdown", "One chat per Markdown file", "Una conversación por archivo Markdown")}</small></span>
         <input type="checkbox" checked={exportsOn} disabled={busy} onChange={e=>setExportsOn(e.target.checked)}/></label>
-      <label className="row drive-choice"><HardDrive size={18}/><span>Incluir dados deste aparelho<small>Chats concluídos, pastas, prompts, VCS, documentos e preferências</small></span><input type="checkbox" name="import" disabled={busy}/></label>
-      <p className="privacy-note"><ShieldCheck size={15}/>As chaves de IA ficam neste aparelho.</p>
-      <details><summary>Privacidade e senha extra</summary>
+      <label className="row drive-choice"><HardDrive size={18}/><span>{t("Incluir dados deste aparelho", "Include data from this device", "Incluir datos de este dispositivo")}<small>{t("Chats concluídos, pastas, prompts, VCS, documentos e preferências", "Completed chats, folders, prompts, VCS, documents and preferences", "Conversaciones terminadas, carpetas, prompts, VCS, documentos y preferencias")}</small></span><input type="checkbox" name="import" disabled={busy}/></label>
+      <p className="privacy-note"><ShieldCheck size={15}/>{t("As chaves de IA ficam neste aparelho.", "AI keys stay on this device.", "Las claves de IA permanecen en este dispositivo.")}</p>
+      <details><summary>{t("Privacidade e senha extra", "Privacy and extra password", "Privacidad y contraseña adicional")}</summary>
         <label className="row"><input type="checkbox" checked={extra} onChange={e=>{
           setExtra(e.target.checked)
           if(e.target.checked) setExportsOn(false)
-        }}/>Usar senha extra no histórico privado</label>
+        }}/>{t("Usar senha extra no histórico privado", "Use an extra password for private history", "Usar contraseña adicional para el historial privado")}</label>
         {extra && <>
-          <label className="field">Senha do histórico<input name="pass" type="password" placeholder="Pelo menos 12 caracteres" minLength={12} autoComplete="new-password" required/></label>
-          <label className="field">Repita a senha<input name="again" type="password" minLength={12} autoComplete="new-password" required/></label>
-          <p>Use a mesma senha extra nos dois aparelhos. Ela não é recuperável. As cópias .md ficam legíveis se ativadas.</p>
+          <label className="field">{t("Senha do histórico", "History password", "Contraseña del historial")}<input name="pass" type="password" placeholder={t("Pelo menos 12 caracteres", "At least 12 characters", "Al menos 12 caracteres")} minLength={12} autoComplete="new-password" required/></label>
+          <label className="field">{t("Repita a senha", "Repeat password", "Repite la contraseña")}<input name="again" type="password" minLength={12} autoComplete="new-password" required/></label>
+          <p>{t("Use a mesma senha extra nos dois aparelhos. Ela não é recuperável. As cópias .md ficam legíveis se ativadas.", "Use the same extra password on both devices. It cannot be recovered. The .md copies remain readable if enabled.", "Usa la misma contraseña adicional en ambos dispositivos. No se puede recuperar. Las copias .md son legibles si las activas.")}</p>
         </>}
-        <p>A pasta Lume guarda perguntas e respostas em arquivos .md. O histórico completo inclui anexos, instruções e atividade. Sem senha extra, a proteção depende da sua conta Google. As cópias .md continuam no Drive após excluir um chat.</p>
-        <a href="https://github.com/cjoaovictor955/lume-ai-studio/blob/main/app/README.md" target="_blank" rel="noreferrer">Guia de configuração</a>
+        <p>{t("A pasta Lume guarda perguntas e respostas em arquivos .md. O histórico completo inclui anexos, instruções e atividade. Sem senha extra, a proteção depende da sua conta Google. As cópias .md continuam no Drive após excluir um chat.", "The Lume folder stores questions and responses in .md files. Full history includes attachments, instructions and activity. Without an extra password, protection depends on your Google account. The .md copies stay in Drive after you delete a chat.", "La carpeta Lume guarda preguntas y respuestas en archivos .md. El historial completo incluye archivos adjuntos, instrucciones y actividad. Sin contraseña adicional, la protección depende de tu cuenta de Google. Las copias .md siguen en Drive tras eliminar una conversación.")}</p>
+        <a href="https://github.com/cjoaovictor955/lume-ai-studio/blob/main/app/README.md" target="_blank" rel="noreferrer">{t("Guia de configuração", "Setup guide", "Guía de configuración")}</a>
       </details>
     </form>}
-    {provider==='failed' && <button onClick={()=>{setMessage('');tryAgain(n=>n+1)}}>Tentar carregar o Google novamente</button>}
+    {provider==='failed' && <button onClick={()=>{setMessage('');tryAgain(n=>n+1)}}>{t("Tentar carregar o Google novamente", "Try loading Google again", "Volver a intentar cargar Google")}</button>}
     {message && <p className="error" role="alert">{message}</p>}
-    {native && <button className="check-version" disabled={busy} onClick={()=>{close(); window.dispatchEvent(new Event('lume-check'))}}>Verificar atualizações</button>}
+    {native && <button className="check-version" disabled={busy} onClick={()=>{close(); window.dispatchEvent(new Event('lume-check'))}}>{t("Verificar atualizações", "Check for updates", "Buscar actualizaciones")}</button>}
     <details onToggle={e=>{
       if(e.currentTarget.open && !licenses) void fetch('./licenses.txt').then(r=>r.text()).then(setLicenses)
-        .catch(()=>setLicenses('Não foi possível abrir os avisos.'))
-    }}><summary>Lume {version} · Licenças</summary>{licenses && <pre>{licenses}</pre>}</details>
+        .catch(()=>setLicenses(t("Não foi possível abrir os avisos.", "Unable to open notices.", "No se pudieron abrir los avisos.")))
+    }}><summary>Lume {version} · {t("Licenças", "Licenses", "Licencias")}</summary>{licenses && <pre>{licenses}</pre>}</details>
   </Dialog>
 }
