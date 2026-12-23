@@ -3,9 +3,29 @@ import assert from 'node:assert/strict'
 import {catalogWithFavorite,catalogModel} from '../shared/models.ts'
 import {cacheRead} from '../server/transport.ts'
 import {placeHint} from '../src/interface.ts'
-import {applyEvent,newAnswer,sessionUsage,type Turn} from '../src/chat.ts'
+import {applyEvent,newAnswer,sessionUsage,usageTable,contextWindow,type Turn} from '../src/chat.ts'
 
 const turn=():Turn=>({prompt:{role:'user',text:'Teste'},answer:newAnswer('modelo')})
+
+test('janela não inclui custos acumulados e não arredonda para cheia antes do limite',()=>{
+  assert.deepEqual(contextWindow(174532,1050000),{remaining:875468,percent:16.62})
+  assert.equal(contextWindow(1049999,1050000).percent,99.99)
+  assert.deepEqual(contextWindow(1050001,1050000),{remaining:0,percent:100})
+})
+
+test('cache zero parcial não vira total confirmado e raciocínio não duplica a saída',()=>{
+  const a=turn(),b=turn()
+  a.answer=applyEvent(a.answer,{type:'usage',input:425901,output:30000,reasoning:12000},10)
+  b.answer=applyEvent(b.answer,{type:'usage',input:170118,cached:0,output:4567,reasoning:1558},20)
+  const {last,total}=usageTable([a,b])
+  assert.equal(last.cached,'0')
+  assert.equal(total.cached,'—*')
+  assert.equal(total.input,(596019).toLocaleString('pt-BR'))
+  assert.equal(total.output,(34567).toLocaleString('pt-BR'))
+  assert.equal(total.reasoning,(13558).toLocaleString('pt-BR'))
+  assert.equal(usageTable([a,b,turn()]).last.input,'—')
+  assert.equal(usageTable([a,b,turn()]).total.output,total.output+'*')
+})
 
 test('soma rodadas do turno e da sessão sem inflar a janela da última chamada',()=>{
   const a=turn(),b=turn()
