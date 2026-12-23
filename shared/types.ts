@@ -30,7 +30,7 @@ export interface Settings {
   temperature?: number
   topP?: number
   repetition?: number
-  vcs?: {id:string,name:string,locked:boolean,retrieve?:boolean}
+  vcs?: {id:string,name:string,locked:boolean,retrieve?:boolean,automatic?:boolean}
   memory?: '1g' | '4g' | '16g' | '64g'
   toolLimit?: number
   compact?: boolean
@@ -52,11 +52,15 @@ export interface Message {
   files?: Attachment[]
 }
 
+export type Capability={name:string,description:string,parameters:Record<string,unknown>}
 export interface ChatRequest extends Settings {
+  capabilities?:Capability[]
   messages: Message[]
 }
 
 export type ChatEvent =
+  | {type:'invoke',name:string,args:string}
+  | {type:'activity',label:string}
   | { type: 'model', id: string }
   | { type: 'text', delta: string }
   | { type: 'summary', delta: string }
