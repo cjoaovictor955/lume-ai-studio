@@ -1,5 +1,7 @@
+import {webLogin} from './googleWeb.ts'
+
 type Client = { client_id:string, client_secret:string }
-export type Session = {token:string, expires:number, client?:Client, refresh?:string}
+export type Session = {token:string, expires:number, web?:boolean, client?:Client, refresh?:string}
 type Bridge = {
   postMessage:(message:string)=>void
   addEventListener:(type:'message',fn:(e:MessageEvent)=>void)=>void
@@ -38,13 +40,14 @@ function android(interactive:boolean):Promise<Session> {
 }
 export async function renew(session:Session) {
   if(session.expires>Date.now()) return
+  if(session.web) throw Error('Sua sessão do Google expirou. Abra a conta e reconecte o Drive.')
   const fresh=session.client && session.refresh?
     await exchange(session.client,{grant_type:'refresh_token',refresh_token:session.refresh}):await android(false)
   Object.assign(session,fresh)
 }
 export async function login(file?:File):Promise<Session> {
   const host=bridge()
-  if(!host) return android(true)
+  if(!host) return location.origin==='https://lume.invalid'?android(true):webLogin()
   let config
   try {
     if(file && file.size<=32768) config=JSON.parse(await file.text()).installed

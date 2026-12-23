@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { FileText, Server, X } from 'lucide-react'
 import openai from '@lobehub/icons-static-svg/icons/openai.svg'
 import anthropic from '@lobehub/icons-static-svg/icons/claude-color.svg'
@@ -23,11 +23,15 @@ export function Dialog({ heading, close, children, className = '' }: {
   heading: string, close: () => void, children: ReactNode, className?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!
+    const previous=document.activeElement
     dialog.showModal()
     dialog.querySelector<HTMLElement>('[data-focus]')?.focus()
-    return () => dialog.close()
+    return () => {
+      dialog.close()
+      if(previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll:true})
+    }
   }, [])
   return <dialog ref={ref} className={className} aria-labelledby="dialog-title" onCancel={close}
     onClick={event => { if (event.target === ref.current) close() }}>

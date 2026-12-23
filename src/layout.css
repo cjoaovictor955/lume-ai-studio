@@ -1,0 +1,122 @@
+/* Keep account and model controls visible even with a long model name. */
+.app { --width:740px; --open-rail:244px }
+.app:not(.light) { --base:#090a0d; --rail:#101115; --panel:#191b21; --sheet:#16181e; --border:#2a2c34; --soft:#c1c4d0 }
+header { height:68px }
+.model { background:var(--hover); border:1px solid var(--border); padding-inline:14px; border-radius:14px }
+.model > span { min-width:0 }
+.model:hover:enabled { background:var(--touch) }
+.profile-btn { border:1px solid var(--outline); background:var(--panel); font-size:13px; padding:0 15px; min-height:38px; border-radius:22px; flex:none; margin-left:4px }
+.profile-btn:enabled:hover { border-color:var(--accent); background:var(--tint) }
+.avatar { display:grid; place-items:center; border-radius:50%; width:25px; height:25px; background:var(--button); color:#0e1730; font-weight:650 }
+.light .avatar { color:white }
+.profile-btn:has(.avatar) { padding-left:6px }
+.rail { overflow-y:auto }
+.rail .icon img { flex:none }
+.rail .rail-account { white-space:nowrap }
+@media(min-width:921px) {
+  .rail .rail-account { display:none }
+}
+.expanded .rail .rail-toggle { justify-content:space-between; padding-right:10px; margin-bottom:5px }
+.expanded .rail .rail-toggle span { display:flex; align-items:center; color:var(--ink); font-size:20px; letter-spacing:-.05em; gap:8px; font-weight:600 }
+.expanded .rail .new { border:1px solid color-mix(in srgb,var(--accent) 14%,transparent); font-weight:540 }
+.expanded .rail > .icon { height:40px; min-height:40px }
+.expanded .rail .rail-account { background:var(--hover); color:var(--ink); margin-bottom:5px }
+.rail .recents > button { border-radius:10px }
+.rail .recents > button[aria-current=true] { box-shadow:inset 2px 0 var(--accent) }
+.rail .recent-head h3 { font-size:12px; font-weight:540; color:var(--soft) }
+.rail .recents > small { font-size:12px; text-align:left; line-height:1.65 }
+.welcome .intro { align-items:center; isolation:isolate }
+.intro .wave { width:min(690px,100%); margin-bottom:12px; pointer-events:none }
+.wave::before { width:100%; mask-image:radial-gradient(ellipse,black 23%,transparent 72%); background:radial-gradient(ellipse at 40% 50%,#1943a033,transparent 56%),radial-gradient(ellipse at 63% 50%,#7333ce24,transparent 55%) }
+.wave canvas { width:min(100%,570px) }
+.intro h1 { font-weight:540; font-size:clamp(28px,3vw,40px); line-height:1.24; letter-spacing:-.054em }
+.quick-start { display:flex; flex-wrap:wrap; justify-content:center; gap:9px; margin:24px 12px 4px }
+.quick-start button { color:var(--soft); background:color-mix(in srgb,var(--panel) 58%,transparent); border:1px solid var(--border); border-radius:22px; font-size:12.5px; min-height:38px; padding:0 15px; font-weight:450 }
+.quick-start button svg { color:var(--accent) }
+.quick-start button:first-child svg { color:#c3a7ff }
+.quick-start button:last-child svg { color:#89dacf }
+.light .quick-start button:first-child svg { color:#7044a7 }
+.light .quick-start button:last-child svg { color:#187363 }
+.quick-start button:hover:enabled { border-color:var(--outline); background:var(--hover); color:var(--ink) }
+.stage .compose-area { padding-bottom:clamp(15px,3.6dvh,36px) }
+.composer { border-radius:28px; padding:11px; background:linear-gradient(110deg,var(--hover),transparent 70%),var(--panel); box-shadow:0 9px 32px #0002 }
+.composer:focus-within { box-shadow:0 0 0 3px var(--tint),0 9px 32px #0001 }
+.composer .send { background:linear-gradient(120deg,#c4ddff,#a9baff); color:#111937 }
+.light .composer .send { background:var(--button); color:white }
+footer button { font-weight:450; color:var(--soft) }
+.question > :not(.files) { border:1px solid var(--border); border-radius:21px 21px 6px 21px }
+dialog.account { width:min(436px,calc(100% - 24px)); border-radius:24px }
+.account .dialog-title { margin:0 }
+.account .dialog-title h2 { font-size:17px }
+.account .sync-intro { text-align:center; margin:13px auto 20px; max-width:340px }
+.drive-art { width:58px; height:58px; display:grid; place-items:center; background:var(--tint); border:1px solid color-mix(in srgb,var(--accent) 22%,transparent); border-radius:19px; color:var(--accent); margin:0 auto 17px }
+.sync-intro h3 { font-size:22px; color:var(--ink); letter-spacing:-.045em; line-height:1.2; margin:0 auto 10px; max-width:260px }
+.sync-intro p { font-size:13px; color:var(--soft); line-height:1.55 }
+.account .google-login { display:flex; align-items:center; justify-content:center; text-decoration:none; margin:19px 0; border:1px solid #d8d9dc }
+.account .drive-choice { padding:9px 1px; gap:12px; margin-top:0 }
+.account .drive-choice svg { color:var(--accent) }
+.account .drive-choice span { flex:1 }
+.account .drive-choice small { margin-top:2px }
+.account .drive-choice input { width:19px; height:19px }
+.account form .privacy-note { display:flex; align-items:center; justify-content:center; gap:6px; margin-top:15px; color:var(--muted); font-size:12px }
+.account .field input[type=file] { padding:8px; font-size:12px }
+.account input::file-selector-button { color:var(--accent); border:none; background:var(--tint); padding:8px; border-radius:7px; cursor:pointer }
+.account details { font-size:12.5px; margin-top:15px; padding-top:12px }
+.account summary { padding-block:4px }
+.account .check-version { font-size:12px; margin:8px 0 0; color:var(--accent) }
+.account .identity { border:1px solid var(--border); border-radius:15px; background:var(--field); padding:15px 12px }
+.account p[role=status] { margin:10px 0 20px; font-size:13px }
+@media(min-width:540px) and (max-width:920px) {
+  .app { --open-rail:clamp(164px,24vw,208px) }
+  .expanded .rail .rail-toggle { padding-inline:8px }
+}
+@media(max-width:1050px) {
+  .long-login { display:none }
+  .profile-btn { font-size:12px; min-height:36px; padding:0 11px; gap:7px }
+}
+.split .long-login { display:none }
+@media(max-width:720px) {
+  header { height:60px; padding-inline:8px }
+  .profile-btn { margin-left:1px; min-height:36px; border-radius:19px; gap:6px; padding-inline:10px }
+  .profile-btn .account-name { display:none }
+  .profile-btn:has(.avatar) { padding:4px }
+  .model { border:0; background:none; padding-inline:4px; gap:4px }
+  .meter > button { white-space:nowrap; padding-inline:3px }
+  .meter svg { margin-right:0 }
+  .intro .wave { margin-bottom:6px }
+  .quick-start { gap:7px; margin-top:19px }
+  .quick-start button { font-size:12px; min-height:39px; padding-inline:12px; gap:7px }
+  .quick-start button:last-child { display:none }
+  .stage .compose-area { padding-bottom:12px }
+  .composer { padding:7px }
+}
+@media(max-width:539px) {
+  .expanded .rail { padding-top:calc(12px + env(safe-area-inset-top)); padding-bottom:calc(12px + env(safe-area-inset-bottom)) }
+  header .icon, header .system-btn { width:36px; height:40px }
+  header .system-btn { flex:none }
+  .meter > button { font-size:10px }
+  .intro h1 { font-size:clamp(26px,7.5vw,33px) }
+  .intro .wave { height:clamp(96px,26vw,135px) }
+}
+@media(max-width:389px) {
+  header { gap:0; padding-inline:4px }
+  .profile-btn { padding-inline:8px; gap:5px }
+  .profile-btn img { width:14px; height:14px }
+  .meter > button { font-size:10px; letter-spacing:-.05em }
+}
+@media(max-width:359px) {
+  header .fresh { display:none }
+}
+@media(max-height:540px) {
+  .quick-start { display:none }
+  .intro .wave { height:72px }
+  .stage .compose-area { padding-block:4px 7px }
+}
+@media(max-height:420px) {
+  header { height:46px }
+  .intro .wave { display:none }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .quick-start { animation:enter .28s var(--ease-out) .08s backwards }
+  .composer { transition:border-color .18s,box-shadow .18s }
+}

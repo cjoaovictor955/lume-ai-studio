@@ -1,20 +1,49 @@
-import { useState } from 'react'
-import { Cloud, RefreshCw, ArrowUpRight } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Cloud, RefreshCw, ArrowUpRight, HardDrive, ShieldCheck, FolderOpen } from 'lucide-react'
 import google from '@lobehub/icons-static-svg/icons/google-color.svg'
 import { Dialog } from './common.tsx'
 import type { Workspace } from './workspace.ts'
 import { connect, copyLocalHistory, type Account } from './sync.ts'
 import { desktop, login } from './oauth.ts'
+import { loadGoogle, site, webEnabled } from './googleWeb.ts'
+import { version } from './updates.ts'
 import { persist } from './vault.ts'
 
 export function AccountPanel({account,db,close,refresh,status,syncing}:{
   account?:Account,db:Workspace,close:()=>void,refresh:()=>void,status:string,syncing:boolean
 }) {
+  const native=location.origin==='https://lume.invalid'
+  const web=webEnabled()
+  const [provider,setProvider]=useState<'loading'|'ready'|'failed'>(web?'loading':'ready')
+  const [retry,tryAgain]=useState(0)
+  useEffect(()=>{
+    if(!web) return
+    let active=true
+    setProvider('loading')
+    void loadGoogle().then(()=>{if(active) setProvider('ready')},error=>{
+      if(active) {setProvider('failed');setMessage(error.message)}
+    })
+    return ()=>{active=false}
+  },[web,retry])
   const [licenses,setLicenses]=useState('')
   const [busy,setBusy]=useState(false)
   const [extra,setExtra]=useState(false)
   const [exportsOn,setExportsOn]=useState(account?.exports ?? true)
   const [message,setMessage]=useState('')
+  async function reconnect() {
+    if(!account || !account.web || syncing || busy) return
+    setBusy(true)
+    setMessage('')
+    try {
+      const session=await login()
+      const profile=await connect({...account,...session})
+      await persist('history-sync',JSON.stringify(profile))
+      Object.assign(account,profile)
+      refresh()
+    } catch(error) {
+      setMessage(error instanceof Error && error.constructor===Error ? error.message : 'Não foi possível reconectar a conta.')
+    } finally {setBusy(false)}
+  }
   async function change(form?:FormData) {
     setMessage('')
     setBusy(true)
@@ -44,9 +73,9 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
     } catch { setMessage('Não foi possível salvar a preferência.') }
     finally { setBusy(false) }
   }
-  return <Dialog heading={account?'Minha conta':'Sincronize suas conversas'} className="account" close={()=>{if(!busy)close()}}>
+  return <Dialog heading={account?'Minha conta':'Entrar no Lume'} className="account" close={()=>{if(!busy)close()}}>
     {account ? <>
-      <div className="row identity"><Cloud size={18}/>{account.email || 'Google Drive'}</div>
+      <div className="row identity"><img src={google} width="22" height="22" alt="Google"/>{account.email || 'Google Drive'}</div>
       <p role="status">{syncing?'Sincronizando…':status}</p>
       <label className="row"><input type="checkbox" checked={exportsOn} disabled={busy || syncing}
         onChange={e=>void toggleExports(e.target.checked)}/>Salvar cópias em Markdown no Drive</label>
@@ -56,18 +85,32 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
         <p>{account.pass?'O arquivo de sincronização usa sua senha extra.':'O arquivo de sincronização é protegido pela sua conta Google.'} Os arquivos .md são legíveis e continuam no Drive mesmo se você apagar uma conversa. As chaves de IA e os rascunhos ficam no aparelho.</p>
         <p>Ao sair, a cópia local da conta e as chaves de IA continuam no aparelho.</p>
       </details>
+      {account.web && <button className="google-login" disabled={busy || syncing || provider!=='ready'} onClick={()=>void reconnect()}>
+        <img src={google} alt="" width="19" height="19"/>{busy?'Conectando…':'Reconectar com Google'}
+      </button>}
       <div className="buttons">
         <button disabled={busy || syncing} onClick={()=>void change()}>Sair da conta</button>
-        <button className="primary" disabled={busy || syncing} onClick={refresh}><RefreshCw size={15}/>Sincronizar</button>
+        <button className="primary" disabled={busy || syncing || (account.web && account.expires<=Date.now())} onClick={refresh}><RefreshCw size={15}/>Sincronizar</button>
       </div>
+    </> : !native && !web ? <>
+      <p>O login com Google funciona no site oficial do Lume e nos aplicativos. Este endereço usa um histórico local separado.</p>
+      <a className="google-login" href={site} target="_blank" rel="noreferrer"><img src={google} alt="" width="19" height="19"/>Abrir Lume para entrar</a>
     </> : <form onSubmit={e=>{e.preventDefault();void change(new FormData(e.currentTarget))}}>
-      <p>Acesse seus chats no celular e no computador. As chaves de IA ficam neste aparelho.</p>
-      {desktop() && <label className="field">Cliente Google do Windows<input name="config" type="file" accept=".json" required/></label>}
-      <button className="google-login" disabled={busy}><img src={google} alt="" width="19" height="19"/>{busy?'Conectando…':'Continuar com Google'}</button>
-      <label className="row"><input type="checkbox" checked={exportsOn} disabled={busy} onChange={e=>setExportsOn(e.target.checked)}/>
-        Salvar cópias em Markdown no Google Drive</label>
-      <details><summary>Mais opções</summary>
-        <label className="row"><input type="checkbox" name="import"/>Copiar os chats concluídos deste aparelho</label>
+      <div className="sync-intro">
+        <span className="drive-art" aria-hidden="true"><Cloud size={29}/></span>
+        <h3>Suas conversas em todos os aparelhos</h3>
+        <p>Use a mesma conta Google no celular e no computador para sincronizar o histórico pelo Drive.</p>
+      </div>
+      {desktop() && <label className="field">Configuração do Windows
+        <small>Selecione o arquivo JSON do cliente para computador na primeira conexão.</small>
+        <input name="config" type="file" accept=".json" required/></label>}
+      <button className="google-login" disabled={busy || provider!=='ready'}><img src={google} alt="" width="19" height="19"/>
+        {busy?'Conectando…':provider==='loading'?'Preparando o Google…':'Continuar com Google'}</button>
+      <label className="row drive-choice"><FolderOpen size={18}/><span>Salvar cópias no Drive<small>Uma conversa por arquivo Markdown</small></span>
+        <input type="checkbox" checked={exportsOn} disabled={busy} onChange={e=>setExportsOn(e.target.checked)}/></label>
+      <label className="row drive-choice"><HardDrive size={18}/><span>Incluir chats deste aparelho<small>Somente conversas concluídas</small></span><input type="checkbox" name="import" disabled={busy}/></label>
+      <p className="privacy-note"><ShieldCheck size={15}/>As chaves de IA ficam neste aparelho.</p>
+      <details><summary>Privacidade e senha extra</summary>
         <label className="row"><input type="checkbox" checked={extra} onChange={e=>{
           setExtra(e.target.checked)
           if(e.target.checked) setExportsOn(false)
@@ -81,11 +124,12 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
         <a href="https://github.com/cjoaovictor955/lume-ai-studio/blob/main/app/README.md" target="_blank" rel="noreferrer">Guia de configuração</a>
       </details>
     </form>}
+    {provider==='failed' && <button onClick={()=>{setMessage('');tryAgain(n=>n+1)}}>Tentar carregar o Google novamente</button>}
     {message && <p className="error" role="alert">{message}</p>}
-    <button className="check-version" disabled={busy} onClick={()=>{close(); window.dispatchEvent(new Event('lume-check'))}}>Verificar atualizações</button>
+    {native && <button className="check-version" disabled={busy} onClick={()=>{close(); window.dispatchEvent(new Event('lume-check'))}}>Verificar atualizações</button>}
     <details onToggle={e=>{
       if(e.currentTarget.open && !licenses) void fetch('./licenses.txt').then(r=>r.text()).then(setLicenses)
         .catch(()=>setLicenses('Não foi possível abrir os avisos.'))
-    }}><summary>Lume 1.2.0 · Licenças</summary>{licenses && <pre>{licenses}</pre>}</details>
+    }}><summary>Lume {version} · Licenças</summary>{licenses && <pre>{licenses}</pre>}</details>
   </Dialog>
 }

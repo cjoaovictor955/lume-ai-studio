@@ -3,7 +3,7 @@ import { lazy, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffe
 import { prepare, previewContext } from './context.ts'
 import { createRoot } from 'react-dom/client'
 import {
-  Cloud, CircleUserRound, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
+  Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
   PanelLeft, Paperclip, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X,
 } from 'lucide-react'
 import { getModel, engines as providers, withModel } from '../shared/models.ts'
@@ -20,6 +20,8 @@ import { Reference, Revision } from './Revision.tsx'
 import { editAnswer, fork, type Folder, type Location } from './versions.ts'
 import type { Action } from './Transcript.tsx'
 import { Updates } from './Updates.tsx'
+import google from '@lobehub/icons-static-svg/icons/google-color.svg'
+import { webEnabled } from './googleWeb.ts'
 import { AccountPanel } from './Account.tsx'
 import { sync, type Account } from './sync.ts'
 import { unlock } from './vault.ts'
@@ -32,6 +34,7 @@ import {MaskEditor} from './MaskEditor.tsx'
 import './style.css'
 import './resume.css'
 import './studio.css'
+import './layout.css'
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
@@ -529,6 +532,14 @@ function App({ initial }: { initial: Initial }) {
   const blocked = !!live || reading || moving
   const newChat = () => void visit(conversation(defaults),undefined,false,true)
   const activeTools = s.web || s.code || s.image || !['auto', 'none'].includes(s.effort)
+  const openAccount = () => {
+    if(!db || failed || writing || chat.temporary) {
+      setDrawer(false)
+      setError(chat.temporary?'Saia da conversa temporária para abrir sua conta.':writing?'Aguarde o fim do salvamento.':'Ative o armazenamento local para conectar sua conta.')
+      return
+    }
+    open('account')
+  }
   const closeSide = () => setDrawer(false)
   const theme = () => { setLight(!light); remember('theme', light ? 'dark' : 'light') }
 
@@ -538,7 +549,7 @@ function App({ initial }: { initial: Initial }) {
     {drawer && <button className="shade" aria-label="Recolher menu" onClick={closeSide}/>}
     <aside className="rail" aria-label="Barra lateral">
       <IconButton className="rail-toggle" label={side ? 'Recolher barra lateral' : 'Expandir barra lateral'} aria-expanded={side} onClick={toggleSide}>
-        {side ? <PanelLeft/> : <Menu/>}<span>Menu</span>
+        <span><img src="./lume.svg" alt="" width="24" height="24"/>Lume</span>{side ? <PanelLeft/> : <Menu/>}
       </IconButton>
       <IconButton className="new" disabled={blocked} label="Nova conversa" onClick={newChat}><Plus/><span>Nova conversa</span></IconButton>
       <IconButton label="Histórico (Ctrl + K)" disabled={blocked} onClick={() => open('history')}><Search/><span>Buscar conversas</span></IconButton>
@@ -564,8 +575,8 @@ function App({ initial }: { initial: Initial }) {
           {recent.length > 40 && <button onClick={() => open('history')} disabled={blocked}>Ver todas</button>}
         </>}
       </div>
-      {nativeApp && <IconButton label="Conta e histórico" disabled={blocked || writing || chat.temporary || failed}
-        onClick={()=>open('account')}>{account?<Cloud/>:<CircleUserRound/>}<span>{account?'Minha conta':'Conectar conta'}</span></IconButton>}
+      <button type="button" className="icon rail-account" aria-label="Conta e histórico" title="Conta e histórico" disabled={blocked}
+        onClick={openAccount}>{account?<Cloud/>:<img src={google} width="17" height="17" alt=""/>}<span>{account?'Minha conta':'Entrar com Google'}</span></button>
       <IconButton label="Chaves de API" className={access[s.provider] ? 'connected' : ''} disabled={!!live} onClick={() => open('keys')}><KeyRound/><span>Chaves de API</span></IconButton>
       <IconButton label={light ? 'Tema escuro' : 'Tema claro'} onClick={theme}>{light ? <Moon/> : <Sun/>}<span>{light ? 'Tema escuro' : 'Tema claro'}</span></IconButton>
       <IconButton label="Configurações" disabled={!!live} onClick={() => open('settings')}><Settings2/><span>Configurações</span></IconButton>
@@ -573,7 +584,7 @@ function App({ initial }: { initial: Initial }) {
     <main inert={drawer}>
       <header>
         <IconButton label="Abrir menu" className="mobile menu-btn" onClick={() => setDrawer(true)}><Menu/></IconButton>
-        <div className="brand">Lume</div>
+        {!side && <div className="brand">Lume</div>}
         <div data-popup className="anchor choose">
           <button className="model" title={modelTitle(s.model)} aria-label={modelTitle(s.model)} disabled={!!live} onClick={() => toggle('models')} aria-expanded={popup === 'models'}>
             <span>{(s.provider === 'groq' || s.provider === 'openrouter') &&
@@ -608,12 +619,24 @@ function App({ initial }: { initial: Initial }) {
           <TextQuote size={18}/><span>Prompt do sistema</span>
         </button>
         <IconButton label="Nova conversa" className="mobile fresh" disabled={blocked} onClick={newChat}><SquarePen/></IconButton>
+        <button className="profile-btn" onClick={openAccount} disabled={blocked} aria-haspopup="dialog"
+          aria-label={account?'Minha conta Google':'Entrar com Google'} title={account ? syncState : 'Entrar com Google'}>
+          {account?<><span className="avatar">{account.email?.slice(0,1).toUpperCase() || <Cloud size={17}/>}</span>
+            <span className="account-name">{syncing?'Sincronizando…':account.expires<=Date.now() && account.web?'Reconectar':'Minha conta'}</span></>:
+            <><img alt="" src={google} width="16" height="16"/><span>Entrar<span className="long-login"> com Google</span></span></>}
+        </button>
       </header>
       {nativeApp && <Updates disabled={blocked || writing || failed}/>}
       {chat.branch && <button className="branch-title" disabled={blocked} onClick={() => open('tree')}><GitBranch size={14}/><span>{title(chat)}</span></button>}
       {chat.temporary && <div className="temporary"><MessageCircleDashed size={15}/> Temporária · sem histórico</div>}
       <div className={'stage ' + (blank ? 'welcome' : 'talking')}>
-        {blank ? <div className="intro"><Wave light={light}/><h1>Como posso ajudar?</h1></div> :
+        {blank ? <div className="intro"><Wave light={light}/><h1>Como posso ajudar?</h1>
+          <div className="quick-start">
+            <button disabled={blocked} onClick={()=>open('image')}><ImagePlus size={16}/>Criar imagem</button>
+            <button disabled={blocked} onClick={()=>upload.current?.click()}><Paperclip size={16}/>Anexar arquivo</button>
+            <button disabled={blocked} onClick={()=>open('studio')}><Server size={16}/>Modelos locais</button>
+          </div>
+        </div> :
           <div className="log" key={page} ref={log} onScroll={e => {
             const v = e.currentTarget
             follow.current = v.scrollHeight - v.clientHeight - v.scrollTop < 90
@@ -732,7 +755,7 @@ let defaults = readDefaults()
 async function start() {
   try {await loadConnections();defaults=readDefaults()}
   catch {console.warn('Conexões pessoais indisponíveis neste dispositivo.')}
-  const saved = nativeApp ? await unlock('history-sync') : undefined
+  const saved = nativeApp || webEnabled() ? await unlock('history-sync') : undefined
   const account:Account|undefined = saved && JSON.parse(saved)
   const db = await openWorkspace(() => {
     root.render(<div className="restore-warning" role="alert">O histórico está aberto numa versão antiga. Feche as outras abas do Lume para continuar.</div>)
