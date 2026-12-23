@@ -45,7 +45,7 @@ A exportação para Markdown pode ser desligada na conta. Os arquivos gerados s�
 
 ### Privacidade
 
-O arquivo oculto `lume-v1.enc` contém conversas concluídas, anexos, favoritos, instruções e atividade. Pastas, chaves dos provedores de IA, chats temporários, respostas parciais e rascunhos ficam no aparelho. Conteúdo digitado em mensagens ou anexado integra a conversa. Não inclua segredos. O arquivo inteiro é transferido a cada atualização, até 48 MiB antes da compactação e 16 MiB no arquivo final. Acima desse limite, o app conserva os dados locais e avisa da falha.
+O arquivo oculto `lume-v1.enc` contém conversas concluídas, anexos, favoritos, instruções e atividade. Prompts reutilizáveis, pastas, chaves dos provedores de IA, chats temporários, respostas parciais e rascunhos ficam no aparelho. Conteúdo digitado em mensagens ou anexado integra a conversa. Não inclua segredos. O arquivo inteiro é transferido a cada atualização, até 48 MiB antes da compactação e 16 MiB no arquivo final. Acima desse limite, o app conserva os dados locais e avisa da falha.
 
 Para novos perfis, o arquivo de sincronização é compactado e a proteção fica a cargo da conta Google. Ative **Privacidade e senha extra → Usar senha extra** na primeira conexão para criptografar também no aparelho. Isso desmarca a criação de arquivos Markdown, que seriam legíveis. Se já usava senha extra na versão anterior, ative a opção e use a mesma senha em cada aparelho. A senha deriva uma chave AES-GCM de 256 bits com PBKDF2-SHA256, 600 mil iterações e sal aleatório. Não há recuperação dessa senha. O acesso à conta e a senha do histórico ficam no cofre Web Crypto do perfil local para permitir sincronização automática. O histórico local usa IndexedDB sem criptografia adicional. Use apenas em dispositivos pessoais. Sair remove o acesso salvo no Lume e preserva o perfil local da conta e as chaves de IA do aparelho. Para retirar a autorização também no Google, abra [Conexões da conta](https://myaccount.google.com/connections).
 
@@ -80,4 +80,4 @@ $test.ExitCode
 
 O teste integrado do Windows usa um perfil separado e verifica a conta, o rascunho e a busca local sem chamar modelos. O código zero indica sucesso. O APK é assinado em cada compilação usando uma identidade local criada na primeira execução, em `%LOCALAPPDATA%\LumeBuild`. A senha do arquivo PKCS12 fica protegida por DPAPI. Preserve a identidade fora do repositório e faça backup protegido para futuras versões. A proteção DPAPI depende do perfil do Windows. Para distribuir atualizações Android, mantenha a assinatura e aumente o versionCode e o versionName em `app/build.gradle`, atualize a versão em `src/updates.ts` e publique a versão estável com a tag vX.Y.Z e os arquivos Lume.exe e Lume.apk.
 
-A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.4.0 · Licenças**.
+A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.5.0 · Licenças**.
