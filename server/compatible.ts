@@ -23,11 +23,33 @@ function tokens(value: unknown): value is number {
   return typeof value === 'number' && value >= 0 && Number.isSafeInteger(value)
 }
 
+function visible(value: unknown) {
+  return typeof value === 'string' && value.trim() !== '[REDACTED]' ? value : ''
+}
+
+function reasoningDelta(provider: Provider | 'studio', delta: Record<string, unknown>) {
+  if (provider === 'deepseek') return visible(delta.reasoning_content)
+  if (provider === 'groq') return visible(delta.reasoning)
+
+  // Structured details can mirror the flat field. Never fall back from a protected block.
+  const details = delta.reasoning_details
+  if (Array.isArray(details) && details.length) {
+    return details.map(part => {
+      if (!isRecord(part)) return ''
+      if (part.type === 'reasoning.summary') return visible(part.summary)
+      if (part.type === 'reasoning.text') return visible(part.text)
+      return ''
+    }).join('')
+  }
+  return visible(delta.reasoning) || (provider === 'studio' ? visible(delta.reasoning_content) : '')
+}
+
 export async function* completion(
   stream: AsyncIterable<unknown>, provider: Provider | 'studio', model: string, key: string,
 ): AsyncGenerator<ChatEvent> {
   const service = provider==='studio' ? 'O modelo' : (provider === 'groq' ? 'A ' : 'O ') + providers[provider]
   let text = false
+  let reasoningActive = false
   let finish: string | undefined
   let reportedUsage = false
   let reportedModel = false
@@ -49,8 +71,15 @@ export async function* completion(
         yield { type: 'model', id }
       }
     }
-    // Only forward visible content. Reasoning and signatures are private.
+    const summary = delta && reasoningDelta(provider, delta)
+    if (summary && (reasoningActive || summary.trim())) {
+      if (!reasoningActive) yield { type: 'status', stage: 'reasoning' }
+      reasoningActive = true
+      yield { type: 'summary', delta: summary }
+    }
     if (typeof delta?.content === 'string' && delta.content) {
+      if (reasoningActive) yield { type: 'status', stage: 'answer' }
+      reasoningActive = false
       text ||= !!delta.content.trim()
       yield { type: 'text', delta: delta.content }
     }
@@ -109,7 +138,7 @@ export function chatCompletions(provider: Provider, options: (request: ChatReque
 export const openrouter: Adapter = chatCompletions('openrouter', ({ effort, maxTokens }) => ({
   stream_options: { include_usage: true },
   max_tokens: maxTokens,
-  reasoning: { exclude: true, effort: effort === 'auto' ? undefined : effort },
+  reasoning: effort === 'auto' ? undefined : { effort },
 }))
 
 export const deepseek: Adapter = chatCompletions('deepseek', ({ effort, maxTokens, temperature }) => ({

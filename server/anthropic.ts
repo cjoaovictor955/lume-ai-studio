@@ -2,6 +2,14 @@ import { resolveModel } from '../shared/models.ts'
 import type { Adapter, Attachment, ChatEvent } from '../shared/types.ts'
 import { isRecord, PublicError, streamJSON } from './transport.ts'
 
+// Enabling adaptive thinking on older models can change cost. Only opt in where
+// it is the default: https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration
+const adaptiveByDefault = new Set([
+  'claude-opus-5-6', 'claude-sonnet-5-6',
+  'claude-opus-5', 'claude-sonnet-5', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5',
+  'claude-fable-5', 'claude-fable-5-1', 'claude-fable-5-2', 'claude-mythos-5', 'claude-mythos-5-1', 'claude-mythos-5-2',
+])
+
 function blockForFile({ name, mime, data }: Attachment) {
   if (mime === 'text/plain') return { type: 'text', text: `Arquivo ${name}\n${data}` }
   return {
@@ -69,16 +77,18 @@ function count(value: unknown) {
 }
 
 export const anthropic: Adapter = async function* (request, key, signal) {
+  const model = resolveModel(request.model)
+  const apiId = model?.apiId ?? request.model
   // Direct search keeps code opt-in. Dynamic filtering would run code automatically.
   const tools = []
   if (request.web) tools.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 })
   if (request.code) tools.push({ type: 'code_execution_20250825', name: 'code_execution' })
   const body = {
-    model: resolveModel(request.model)?.apiId ?? request.model,
+    model: apiId,
     stream: true,
     system: request.system || undefined,
-    max_tokens: request.maxTokens ?? Math.min(16384, resolveModel(request.model)?.maxOutput ?? 16384),
-    thinking: request.model.startsWith('@') ? undefined : { type: 'adaptive', display: 'summarized' },
+    max_tokens: request.maxTokens ?? Math.min(16384, model?.maxOutput ?? 16384),
+    thinking: adaptiveByDefault.has(apiId) ? { type: 'adaptive', display: 'summarized' } : undefined,
     output_config: request.effort === 'auto' ? undefined : { effort: request.effort },
     tools: tools.length ? tools : undefined,
     messages: request.messages.map(({ role, text, files }) => ({

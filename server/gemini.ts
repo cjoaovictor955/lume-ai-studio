@@ -2,6 +2,14 @@ import { resolveModel } from '../shared/models.ts'
 import type { Adapter, Attachment, ChatEvent } from '../shared/types.ts'
 import { isRecord, PublicError, streamJSON } from './transport.ts'
 
+// Unknown catalog models can reject thinkingConfig. Only opt in on chat models
+// with default thinking documented at https://ai.google.dev/gemini-api/docs/thinking#thinking-levels
+const thinkingModels = new Set([
+  'gemini-4-carbon', 'gemini-4-neon', 'gemini-helium', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash',
+  'gemini-3.5-flash-lite', 'gemini-3.1-pro-preview', 'gemini-3.1-flash-lite',
+  'gemini-3-flash-preview', 'gemini-3-pro-preview',
+])
+
 function partForFile({ name, mime, data }: Attachment) {
   return mime === 'text/plain'
     ? { text: `Arquivo ${name}\n${data}` }
@@ -14,7 +22,8 @@ function count(value: unknown) {
 
 export const gemini: Adapter = async function* (request, key, signal) {
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/'
-  const url = endpoint + encodeURIComponent(resolveModel(request.model)?.apiId ?? request.model) + ':streamGenerateContent?alt=sse'
+  const apiId = resolveModel(request.model)?.apiId ?? request.model
+  const url = endpoint + encodeURIComponent(apiId) + ':streamGenerateContent?alt=sse'
   const body = {
     systemInstruction: request.system ? { parts: [{ text: request.system }] } : undefined,
     contents: request.messages.map(({ role, text, files }) => ({
@@ -24,10 +33,10 @@ export const gemini: Adapter = async function* (request, key, signal) {
     tools: request.code ? [{ codeExecution: {} }] : undefined,
     generationConfig: {
       maxOutputTokens: request.maxTokens,
-      thinkingConfig: request.model.startsWith('@') ? undefined : {
+      thinkingConfig: thinkingModels.has(apiId) ? {
         includeThoughts: true,
         thinkingLevel: request.effort === 'auto' ? undefined : request.effort.toUpperCase(),
-      },
+      } : undefined,
     },
   }
 

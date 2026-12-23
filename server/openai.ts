@@ -37,6 +37,12 @@ function input(messages: Message[]) {
 
 function requestBody(request: ChatRequest) {
   const { model, system, messages, effort, maxTokens, temperature, web, code, image } = request
+  const apiId = resolveModel(model)?.apiId ?? model
+  // Only request summaries for known reasoning models and their dated snapshots.
+  const base = apiId.replace(/-\d{4}-\d{2}-\d{2}$/, '')
+  const preset = resolveModel(base)
+  const supportsSummary = (preset?.provider === 'openai' && preset.efforts.includes('low')) ||
+    base === 'o3' || base === 'o4-mini'
   const tools = []
   const include = []
   if (web) {
@@ -50,11 +56,13 @@ function requestBody(request: ChatRequest) {
   if (image) tools.push({ type: 'image_generation', output_format: 'png' })
 
   return {
-    model: resolveModel(model)?.apiId ?? model, input: input(messages), instructions: system || undefined, stream: true, store: false,
+    model: apiId, input: input(messages), instructions: system || undefined, stream: true, store: false,
     tools, include, max_output_tokens: maxTokens,
     max_tool_calls: tools.length ? request.toolLimit : undefined,
     temperature: effort === 'none' ? temperature : undefined,
-    reasoning: effort === 'auto' ? undefined : { effort, summary: effort === 'none' ? undefined : 'auto' },
+    reasoning: effort === 'auto'
+      ? (supportsSummary ? { summary: 'auto' } : undefined)
+      : { effort, summary: effort === 'none' ? undefined : 'auto' },
   }
 }
 
@@ -174,6 +182,10 @@ export const openai: Adapter = async function* (request, key, signal) {
       const index = summary ? event.summary_index : event.content_index
       const part = String(event.item_id ?? event.output_index) + ':' + String(index ?? 0)
       yield* write(summary ? 'summary' : 'text', part, event.delta)
+    } else if (event.type === 'response.reasoning_summary_part.done' && isRecord(event.part) &&
+               event.part.type === 'summary_text') {
+      const part = String(event.item_id ?? event.output_index) + ':' + String(event.summary_index ?? 0)
+      yield* write('summary', part, event.part.text, true)
     } else if (event.type === 'response.output_text.done' || event.type === 'response.refusal.done' ||
                event.type === 'response.reasoning_summary_text.done' || event.type === 'response.content_part.done') {
       const summary = event.type === 'response.reasoning_summary_text.done'
