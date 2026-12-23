@@ -15,13 +15,20 @@ extern "C" __attribute__((visibility("hidden"))) int memcmp(const void* a,const 
 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_studio_lume_app_Main_asset(JNIEnv* env, jclass, jstring name) noexcept {
-    if (!name || env->GetStringLength(name) > 160) return nullptr;
-    auto chars = env->GetStringUTFChars(name, nullptr);
-    if (!chars) return nullptr;
+    if (!name) return nullptr;
+    const auto count16 = env->GetStringLength(name);
+    if (count16 <= 0 || count16 > 160) return nullptr;
+    // Asset paths are ASCII. Avoid pinning Java memory or converting modified UTF-8.
+    jchar chars[160];
+    unsigned char path[160];
+    env->GetStringRegion(name, 0, count16, chars);
+    if (env->ExceptionCheck()) return nullptr;
+    for (jsize i=0; i<count16; ++i) {
+        if (!chars[i] || chars[i]>127) return nullptr;
+        path[i]=static_cast<unsigned char>(chars[i]);
+    }
     size_t length = 0;
-    const auto data = lume_asset(reinterpret_cast<const unsigned char*>(chars),
-        static_cast<size_t>(env->GetStringUTFLength(name)), &length);
-    env->ReleaseStringUTFChars(name, chars);
+    const auto data = lume_asset(path, static_cast<size_t>(count16), &length);
     if (!data || length > 0x7fffffff) return nullptr;
     const auto count = static_cast<jsize>(length);
     auto result = env->NewByteArray(count);

@@ -146,15 +146,17 @@ HRESULT serve(ICoreWebView2Environment* env,ICoreWebView2WebResourceRequestedEve
     ComPtr<ICoreWebView2WebResourceRequest> request;
     if (FAILED(event->get_Request(&request))) return E_FAIL;
     auto url = uri(request.Get());
-    std::string path;
+    char key[160];
+    size_t used = 0;
     if (url.starts_with(root)) {
         for (auto c : std::wstring_view(url).substr(root.size())) {
             if(c==L'?' || c==L'#') break;
-            if(c>127 || path.size()>=160) return E_INVALIDARG;
-            path += static_cast<char>(c);
+            if(!c || c>127 || used>=sizeof(key)) return E_INVALIDARG;
+            key[used++] = static_cast<char>(c);
         }
     }
     size_t size = 0;
+    const std::string_view path(key,used);
     auto bytes = lume_asset(reinterpret_cast<const unsigned char*>(path.data()),path.size(),&size);
     ComPtr<IStream> stream;
     if (bytes) {

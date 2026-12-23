@@ -16,13 +16,15 @@ pub unsafe extern "C" fn lume_asset(name: *const u8, len: usize, size: *mut usiz
         return core::ptr::null();
     }
     let key = unsafe { core::slice::from_raw_parts(name, len) };
-    for &(path, data) in ASSETS {
-        if path == key {
-            unsafe { *size = data.len() };
-            return data.as_ptr();
-        }
-    }
-    core::ptr::null()
+    // pack.mjs sorts the ASCII paths in byte order.
+    let Ok(index) = ASSETS.binary_search_by(|(path, _)| path.cmp(&key)) else {
+        return core::ptr::null();
+    };
+    let Some(&(_, data)) = ASSETS.get(index) else {
+        return core::ptr::null();
+    };
+    unsafe { *size = data.len() };
+    data.as_ptr()
 }
 
 #[cfg(test)]
@@ -30,6 +32,7 @@ mod tests {
     use super::*;
     #[test]
     fn lookup() {
+        assert!(ASSETS.windows(2).all(|pair| pair[0].0 < pair[1].0));
         let mut len = 0;
         for &(path, bytes) in ASSETS {
             let data = unsafe { lume_asset(path.as_ptr(), path.len(), &mut len) };
