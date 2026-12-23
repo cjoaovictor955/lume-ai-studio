@@ -99,7 +99,7 @@ export const models: Model[] = [
   groq,
   { ...groq, id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B', efforts: ['auto'], maxOutput: 131072 },
   { ...groq, id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B', efforts: ['auto'], maxOutput: 32768 },
-  { ...groq, id: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B', efforts: ['auto'], maxOutput: 16384 },
+  { ...groq, id: 'qwen/qwen3.8-27b', label: 'Qwen 3.8 27B', efforts: ['auto', 'none', 'low', 'medium', 'high'], maxOutput: 16384 },
   { ...groq, id: 'openai/gpt-oss-120b', label: 'Groq · GPT-OSS 120B' },
   openrouter,
   { ...openrouter, id: '@openrouter:openai/gpt-oss-20b', apiId: 'openai/gpt-oss-20b', label: 'GPT-OSS 20B',
