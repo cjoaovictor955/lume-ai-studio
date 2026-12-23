@@ -1,6 +1,7 @@
 import {LanguagePicker} from './LanguagePicker.tsx'
 import {locale, t} from './i18n.ts'
 import {ask} from './interface.ts'
+import {profiles} from './connections.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FlaskConical, Blocks, TextQuote, Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
 import { catalogWithFavorite, rememberModels, effortLabels, getModel, models, engines as providers, withModel, type Model } from '../shared/models.ts'
@@ -345,7 +346,9 @@ export function SettingsPanel({ access, value, apply, save, close, defaults, ope
   return <Dialog heading={t('Configurações', 'Settings', 'Configuración')} close={close} className="settings">
     <form onSubmit={async e => {
       e.preventDefault()
-      if (s.provider !== value.provider && !await ask(t('As próximas mensagens e o contexto desta conversa irão para ', 'Future messages and the context of this chat will be sent to ', 'Los próximos mensajes y el contexto de esta conversación se enviarán a ') + providers[s.provider] + t('. Continuar?', '. Continue?', '. ¿Continuar?'))) return
+      const switched=s.provider!==value.provider || (s.provider==='studio' && s.model!==value.model)
+      const destination=s.provider==='studio'?profiles().find(p=>p.id===s.model)?.base ?? model.label:providers[s.provider]
+      if (switched && !await ask(t('As próximas mensagens e o contexto desta conversa irão para ', 'Future messages and the context of this chat will be sent to ', 'Los próximos mensajes y el contexto de esta conversación se enviarán a ') + destination + t('. Continuar?', '. Continue?', '. ¿Continuar?'))) return
       if (keep && !save(s)) { setFail(true); return }
       apply(s); setEnter(shortcut); close()
     }}>
@@ -355,7 +358,7 @@ export function SettingsPanel({ access, value, apply, save, close, defaults, ope
       {s.vcs?.locked?<small>{t('Raciocínio travado pelo VCS', 'Reasoning locked by VCS', 'Razonamiento bloqueado por VCS')}</small>:<EffortSlider model={model} value={s.effort} change={effort => change({effort})}/>}
       <div className="settings-output">
         <label className="field">{t('Tokens de saída', 'Output tokens', 'Tokens de salida')}
-          <input type="number" min={16} max={model.maxOutput} placeholder={s.provider === 'anthropic' ? '16384' : t('Automático', 'Automatic', 'Automático')}
+          <input type="number" min={16} max={Math.min(model.maxOutput,model.context-1)} placeholder={s.provider === 'anthropic' ? String(Math.min(16384,model.maxOutput)) : t('Automático', 'Automatic', 'Automático')}
             value={s.maxTokens ?? ''} onChange={e => change({ maxTokens: e.target.value ? Number(e.target.value) : undefined })}/>
         </label>
       </div>

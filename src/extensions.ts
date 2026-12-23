@@ -1,4 +1,5 @@
 import {address} from './connections.ts'
+import {version} from './updates.ts'
 import {joinDraft,useTemplate} from './drafts.ts'
 import {fold} from './versions.ts'
 
@@ -128,7 +129,7 @@ export async function connectMcp(input:string,signal:AbortSignal) {
       }
     } finally {await reader.cancel()}
   }
-  const init=await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'Lume',version:'1.8.5'}})
+  const init=await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'Lume',version}})
   if(!['2025-11-25','2025-06-18','2025-03-26'].includes(init.protocolVersion)) throw Error('Versão MCP incompatível.')
   protocol=init.protocolVersion
   await rpc('notifications/initialized',{},true)

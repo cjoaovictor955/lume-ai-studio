@@ -5,6 +5,7 @@ import {ChevronRight,ImagePlus,Plus,Server,Trash2,Star} from 'lucide-react'
 import {getModel,imageDefaults,imageModels,engines,isModelId,pictureModel,withModel,type Model} from '../shared/models.ts'
 import type {ImageOptions,Settings} from '../shared/types.ts'
 import {validPicture} from '../server/images.ts'
+import {PublicError} from '../server/transport.ts'
 import {Dialog,IconButton,Switch} from './common.tsx'
 import type {Keys} from './chat.ts'
 import {profiles,addConnection,removeConnection,discoverModels,type Profile} from './connections.ts'
@@ -145,52 +146,74 @@ function ConnectionForm({preset,pick,back,saved}:{preset:number,pick:(i:number)=
   const [context,limit]=useState('')
   const [items,set]=useState<Awaited<ReturnType<typeof discoverModels>>>([])
   const [error,fail]=useState('')
-  const [busy,wait]=useState(false)
+  const [pending,wait]=useState<'search'|'save'|null>(null)
+  const busy=pending!==null
   const request=useRef<AbortController|null>(null)
   useEffect(()=>()=>request.current?.abort(),[])
+  function clearCatalog() {
+    set([]);fail('')
+    if(items.some(m=>m.id===id)) choose('',[])
+  }
   async function load() {
-    wait(true);fail('')
+    if(busy) return
+    wait('search');clearCatalog()
     const abort=request.current=new AbortController()
     try {
       const list=await discoverModels(url,key.trim(),type==='sd',AbortSignal.any([AbortSignal.timeout(15000),abort.signal]))
+      if(abort.signal.aborted) return
       set(list)
-      if(list.length===1) choose(list[0].id,list)
+      if(list.some(m=>m.id===id)) choose(id,list)
+      else if(list.length===1 && (!id || items.some(m=>m.id===id))) choose(list[0].id,list)
       if(!list.length) fail(t('Catálogo vazio. Digite o ID manualmente.', 'Empty catalog. Enter the ID manually.', 'Catálogo vacío. Introduce el ID manualmente.'))
-    } catch {fail(t('Confira o servidor, a chave e o CORS para ', 'Check the server, key and CORS settings for ', 'Revisa el servidor, la clave y la configuración de CORS para ')+location.origin+t('. Também é possível digitar o ID.', '. You can also enter the ID manually.', '. También puedes introducir el ID manualmente.'))}
-    finally {wait(false)}
+    } catch(e) {
+      if(abort.signal.aborted) return
+      if(e instanceof DOMException && e.name==='TimeoutError') fail(t('O servidor demorou mais de 15 s. Tente de novo ou digite o ID.', 'The server took over 15 s. Retry or enter the ID.', 'El servidor tardó más de 15 s. Reintenta o escribe el ID.'))
+      else if(e instanceof PublicError) fail(t(e.message,'Check the key and the model catalog endpoint.','Revisa la clave y la dirección del catálogo.'))
+      else fail(t('Confira o servidor, a chave e o CORS para ', 'Check the server, key and CORS settings for ', 'Revisa el servidor, la clave y la configuración de CORS para ')+location.origin+t('. Também é possível digitar o ID.', '. You can also enter the ID manually.', '. También puedes introducir el ID manualmente.'))
+    } finally {
+      request.current=null
+      if(!abort.signal.aborted) wait(null)
+    }
   }
   function choose(value:string,list=items) {
     select(value)
     limit(String(list.find(m=>m.id===value)?.context??''))
   }
   async function save(form:FormData) {
-    wait(true);fail('')
+    if(busy) return
+    wait('save');fail('')
     try {
       const model=id.trim()
       saved(await addConnection({kind:type,base:url,model,key:key.trim(),stream:!form.has('single'),
         name:String(form.get('name')||'').trim() || model || 'Stable Diffusion',context:context?Number(context):undefined}))
-    } catch(e) {fail(e instanceof Error?e.message:t('Falha ao salvar o modelo.', 'Could not save the model.', 'No se pudo guardar el modelo.'))}
-    finally {wait(false)}
+    } catch(e) {fail(t(e instanceof PublicError?e.message:'Confira a URL e o armazenamento do aparelho.', 'Check the model, URL and device storage.', 'Revisa el modelo, la URL y el almacenamiento del dispositivo.'))}
+    finally {wait(null)}
   }
   return <form onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}}>
     <label className="field">{t('Conexão', 'Connection', 'Conexión')}<select disabled={busy} value={preset} onChange={e=>{
       const idx=+e.target.value;pick(idx);address(presets[idx].base);secret('');set([]);choose('',[]);fail('')
     }}>{presets.map((p,i)=><option value={i} key={p.name}>{p.name}</option>)}</select></label>
     <label className="field">{t('URL base', 'Base URL', 'URL base')}<input type="url" required disabled={busy} value={url} placeholder={t('https://servidor.exemplo/v1', 'https://server.example/v1', 'https://servidor.example/v1')} spellCheck={false}
-      onChange={e=>{address(e.target.value);secret('');set([]);choose('',[])}}/></label>
-    <label className="field">{t('Chave Bearer · opcional', 'Bearer key · optional', 'Clave Bearer · opcional')}<input autoComplete="off" disabled={busy} type="password" value={key} onChange={e=>secret(e.target.value)}/></label>
-    <button type="button" disabled={!url || busy} className="connect-link" onClick={()=>void load()}>{t('Buscar modelos', 'Find models', 'Buscar modelos')}</button>
-    <label className="field">{type==='sd'?t('Checkpoint · opcional', 'Checkpoint · optional', 'Checkpoint · opcional'):t('ID do modelo', 'Model ID', 'ID del modelo')}<input list="available-models" required={type!=='sd'} value={id}
+      onChange={e=>{address(e.target.value);secret('');set([]);choose('',[]);fail('')}}/></label>
+    <label className="field">{t('Chave Bearer · opcional', 'Bearer key · optional', 'Clave Bearer · opcional')}<input autoComplete="off" disabled={busy} type="password" value={key} onChange={e=>{secret(e.target.value);clearCatalog()}}/></label>
+    <button type="button" disabled={!url || busy} className="connect-link" aria-live="polite" onClick={()=>void load()}>
+      {pending==='search'?t('Buscando modelos…','Finding models…','Buscando modelos…'):items.length?t('Atualizar catálogo','Refresh catalog','Actualizar catálogo'):t('Buscar modelos', 'Find models', 'Buscar modelos')}
+    </button>
+    <label className="field">{type==='sd'?t('Checkpoint · opcional', 'Checkpoint · optional', 'Checkpoint · opcional'):t('ID do modelo', 'Model ID', 'ID del modelo')}<input list="available-models" disabled={busy} required={type!=='sd'} value={id}
       placeholder={type==='sd'?t('Usar o carregado no servidor', 'Use the one loaded on the server', 'Usar el que está cargado en el servidor'):t('Digite ou escolha na lista', 'Type or choose from the list', 'Escribe o elige de la lista')} spellCheck={false} onChange={e=>choose(e.target.value)}/></label>
     <datalist id="available-models">{items.map(m=><option value={m.id} key={m.id}/>)}</datalist>
-    {items.length>1 && <select aria-label={t('Modelos encontrados', 'Models found', 'Modelos encontrados')} onChange={e=>choose(e.target.value)} value={id}><option value="">{items.length} {t('modelos encontrados', 'models found', 'modelos encontrados')}</option>{items.map(m=><option value={m.id} key={m.id}>{m.id}</option>)}</select>}
+    {(items.length>1 || (items.length===1 && items[0].id!==id)) &&
+      <select disabled={busy} aria-label={t('Modelos encontrados', 'Models found', 'Modelos encontrados')} onChange={e=>choose(e.target.value)} value={id}>
+        <option value="">{items.length} {items.length===1?t('modelo encontrado','model found','modelo encontrado'):t('modelos encontrados', 'models found', 'modelos encontrados')}</option>
+        {items.map(m=><option value={m.id} key={m.id}>{m.id}</option>)}
+      </select>}
     <details><summary>{t('Mais opções', 'More options', 'Más opciones')}</summary>
       <label className="field">{t('Apelido', 'Nickname', 'Alias')}<input name="name" placeholder={t('Nome na lista', 'Display name', 'Nombre en la lista')}/></label>
-      {type==='chat' && <><label className="field">{t('Janela de contexto', 'Context window', 'Ventana de contexto')}<input type="number" min="256" step="1" value={context} onChange={e=>limit(e.target.value)} placeholder={t('Automática ou estimada', 'Automatic or estimated', 'Automática o estimada')}/></label>
+      {type==='chat' && <><label className="field">{t('Janela de contexto', 'Context window', 'Ventana de contexto')}<input type="number" disabled={busy} min="256" max="100000000" step="1" value={context} onChange={e=>limit(e.target.value)} placeholder={t('Automática ou estimada', 'Automatic or estimated', 'Automática o estimada')}/></label>
         <label className="row"><input type="checkbox" name="single"/>{t('Servidor sem streaming', 'Server without streaming', 'Servidor sin streaming')}</label></>}
     </details>
     <small>{t('Use servidores de confiança. A chave fica no cofre deste aparelho e segue para o endereço indicado. No celular, localhost é o próprio celular.', 'Use trusted servers. The key is stored in this device’s vault and sent to the specified address. On a phone, localhost refers to the phone itself.', 'Usa servidores de confianza. La clave se guarda en la bóveda de este dispositivo y se envía a la dirección indicada. En un móvil, localhost se refiere al propio móvil.')}</small>
     {error && <p className="error" role="alert">{error}</p>}
-    <div className="buttons"><button type="button" disabled={busy} onClick={back}>{t('Voltar', 'Back', 'Volver')}</button><button disabled={busy} className="primary">{t('Salvar e usar', 'Save and use', 'Guardar y usar')}</button></div>
+    <div className="buttons"><button type="button" disabled={busy} onClick={back}>{t('Voltar', 'Back', 'Volver')}</button><button disabled={busy} className="primary">{pending==='save'?t('Salvando…','Saving…','Guardando…'):t('Salvar e usar', 'Save and use', 'Guardar y usar')}</button></div>
   </form>
 }

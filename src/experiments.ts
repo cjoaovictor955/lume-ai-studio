@@ -1,5 +1,5 @@
 import {t} from './i18n.ts'
-import {getModel,withModel} from '../shared/models.ts'
+import {resolveModel,withModel} from '../shared/models.ts'
 import {estimate,reply} from './chat.ts'
 import type {Attachment,ChatRequest} from '../shared/types.ts'
 import {vision} from '../server/compatible.ts'
@@ -116,19 +116,43 @@ export function challenge(title:string,level:number,random=Math.random):Sample {
   }
 }
 export function supportsVision(id:string) {
-  const m=getModel(id)
+  const m=resolveModel(id)
+  if(!m || m.picture || m.unavailable)return false
   return ['openai','anthropic','gemini','studio'].includes(m.provider)||vision(m.apiId??id,m.provider)
 }
+function requestFor(model:string,sample:Sample):ChatRequest {
+  const selected=resolveModel(model)
+  if(!selected || selected.picture || selected.unavailable)throw Error(t('Escolha um modelo de conversa.','Choose a chat model.','Elige un modelo de chat.'))
+  if(sample.audioWav && selected.provider!=='gemini')throw Error(t('O envio de áudio neste modo precisa de Gemini.','Audio input in this mode requires Gemini.','El envío de audio en este modo requiere Gemini.'))
+  if(sample.files?.length && !supportsVision(model))throw Error(t('Escolha um modelo com visão.','Choose a vision model.','Elige un modelo con visión.'))
+  // Keep the usual headroom without excluding small local context windows.
+  const reserve=Math.min(512,Math.ceil(selected.context*.15))
+  if(estimate(sample.text,sample.files)>selected.context-reserve)throw Error(t('A amostra excede a janela do modelo. Reduza a dificuldade.','Sample exceeds the context window. Lower the difficulty.','La muestra supera la ventana de contexto del modelo. Reduce la dificultad.'))
+  return {...withModel(selected),lab:true,web:false,code:false,image:false,
+    messages:[{role:'user',text:sample.text,files:sample.files}],audioWav:sample.audioWav}
+}
+
+export async function* compareSample(models:readonly string[],title:string,sample:Sample,signal:AbortSignal,
+  start:(model:string)=>void,progress:(text:string)=>void,send=reply) {
+  signal.throwIfAborted()
+  // Validate both targets before a potentially billable request to either.
+  const requests=models.map(model=>requestFor(model,sample))
+  for(const request of requests) {
+    signal.throwIfAborted()
+    start(request.model)
+    yield await measure(request,title,sample,signal,progress,send)
+  }
+}
+
 export async function experiment(model:string,title:string,sample:Sample,signal:AbortSignal,
   progress:(text:string)=>void,send=reply):Promise<Trial>{
   signal.throwIfAborted()
-  const selected=getModel(model)
-  if(selected.picture || selected.unavailable)throw Error(t('Escolha um modelo de conversa.','Choose a chat model.','Elige un modelo de chat.'))
-  if(sample.audioWav && selected.provider!=='gemini')throw Error(t('O envio de áudio neste modo precisa de Gemini.','Audio input in this mode requires Gemini.','El envío de audio en este modo requiere Gemini.'))
-  if(sample.files?.length && !supportsVision(model))throw Error(t('Escolha um modelo com visão.','Choose a vision model.','Elige un modelo con visión.'))
-  if(estimate(sample.text,sample.files)>selected.context-512)throw Error(t('A amostra excede a janela do modelo. Reduza a dificuldade.','Sample exceeds the context window. Lower the difficulty.','La muestra supera la ventana de contexto del modelo. Reduce la dificultad.'))
-  const request:ChatRequest={...withModel(selected),lab:true,web:false,code:false,image:false,
-    messages:[{role:'user',text:sample.text,files:sample.files}],audioWav:sample.audioWav}
+  return measure(requestFor(model,sample),title,sample,signal,progress,send)
+}
+
+async function measure(request:ChatRequest,title:string,sample:Sample,signal:AbortSignal,
+  progress:(text:string)=>void,send:typeof reply):Promise<Trial>{
+  const model=request.model
   const start=performance.now()
   const trial:Trial={title,model,span:sample.span,response:'',expected:sample.expected,elapsed:0}
   let done=false
@@ -148,6 +172,19 @@ export async function experiment(model:string,title:string,sample:Sample,signal:
   trial.elapsed=performance.now()-start
   if(sample.expected?.trim())trial.match=sample.expected.trim()===trial.response.trim()
   return trial
+}
+
+export function resultsByModel(rows:readonly Trial[]) {
+  const totals=new Map<string,{count:number,graded:number,hits:number,elapsed:number}>()
+  for(const row of rows) {
+    const group=totals.get(row.model)??{count:0,graded:0,hits:0,elapsed:0}
+    group.count++
+    group.elapsed+=row.elapsed
+    if(row.match!==undefined)group.graded++
+    if(row.match)group.hits++
+    totals.set(row.model,group)
+  }
+  return totals
 }
 
 // Short, mono PCM excerpts only. Neither the source file nor its metadata leaves the lab.

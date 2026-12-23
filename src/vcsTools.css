@@ -1,0 +1,20 @@
+.workshop .vcs-preview,.workshop .vcs-output,.workshop .vcs-destination {
+  display:flex;flex-direction:column;min-width:0;gap:12px;overflow-wrap:anywhere
+}
+.workshop .vcs-preview { font-size:14px;line-height:1.5 }
+.workshop .vcs-destination,.workshop .vcs-output { gap:7px }
+.workshop .vcs-guide .duo { margin-top:0 }
+.workshop .vcs-preview details { padding:7px 0 }
+.workshop .vcs-control { justify-content:space-between;font-variant-numeric:tabular-nums }
+.workshop .vcs-control button,.workshop .vcs-insert { font-size:13px;min-height:40px }
+.workshop .vcs-insert { color:var(--accent);background:var(--tint) }
+.workshop .vcs-insert { align-self:flex-start;padding:9px 14px;border-radius:13px }
+.workshop .vcs-choices { display:flex;flex-wrap:wrap;gap:6px;max-height:18dvh;overflow:auto }
+.workshop .vcs-choices button { color:var(--soft);border:1px solid var(--border);text-align:left;font-size:13px;min-height:38px;padding:8px 11px;border-radius:13px }
+.workshop .vcs-choices button:enabled:hover,.workshop .vcs-insert:enabled:hover { background:var(--hover) }
+.workshop .vcs-readout {
+  max-height:30dvh;margin:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;
+  line-height:1.55;padding:13px 15px;background:var(--field);border-radius:13px;resize:none
+}
+.workshop .vcs-output strong { color:var(--accent);font-size:13px }
+.workshop .vcs-preview :is(details,summary) { font-size:13px }

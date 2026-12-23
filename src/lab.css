@@ -15,8 +15,19 @@ dialog.lab { width:min(910px,calc(100vw - 32px));max-height:91dvh }
 .lab .lab-run button { min-height:43px;padding:0 16px }
 .lab .lab-run { position:sticky;bottom:0;padding:8px 0;background:var(--sheet);z-index:1 }
 .lab-stats { justify-content:space-between;font-size:13px }
+.lab-comparison table { width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums }
+.lab-comparison :is(th,td) { text-align:right;padding:8px 4px }
+.lab-comparison th:first-child { text-align:left }
+.lab-comparison thead th { color:var(--muted);font-weight:500 }
+.lab-comparison tbody th { max-width:12em;font-weight:500 }
+.lab-comparison tbody td { white-space:nowrap }
+.lab-comparison tbody tr { border-top:1px solid var(--border) }
+.lab .lab-crop .duo { grid-template-columns:repeat(2,minmax(0,1fr));margin:0 }
+.lab .lab-crop input { min-height:30px }
 .lab .lab-trials { max-height:40dvh;overflow:auto }
 .lab .lab-trials summary { display:flex;gap:6px;align-items:center;list-style:none }
+.lab-trials summary svg { flex:none }
+.lab-trials details:not([open]) summary svg { transform:rotate(-90deg) }
 .lab-trials summary b { color:var(--accent);margin-left:auto }
 .lab-vote[aria-pressed=true] { color:var(--accent);background:var(--tint) }
 .lab-empty { border:1px dashed var(--outline);border-radius:16px;padding:27px 12px;display:grid;justify-items:center;gap:7px;color:var(--soft);font-size:13px }

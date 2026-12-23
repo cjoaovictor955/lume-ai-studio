@@ -1,5 +1,5 @@
 import { t } from './i18n.ts'
-import { useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { FileText, Server, X } from 'lucide-react'
 import openai from '@lobehub/icons-static-svg/icons/openai.svg'
 import anthropic from '@lobehub/icons-static-svg/icons/claude-color.svg'
@@ -24,6 +24,7 @@ export function Dialog({ heading, close, children, className = '' }: {
   heading: string, close: () => void, children: ReactNode, className?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const title=useId()
   useLayoutEffect(() => {
     const dialog = ref.current!
     const previous=document.activeElement
@@ -34,10 +35,10 @@ export function Dialog({ heading, close, children, className = '' }: {
       if(previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll:true})
     }
   }, [])
-  return <dialog ref={ref} className={className} aria-labelledby="dialog-title" onCancel={event => { event.preventDefault(); close() }}
+  return <dialog ref={ref} className={className} aria-labelledby={title} onCancel={event => { event.preventDefault(); event.stopPropagation(); close() }}
     onClick={event => { if (event.target === ref.current) close() }}>
     <div className="dialog-body">
-      <div className="row dialog-title"><h2 id="dialog-title">{heading}</h2>
+      <div className="row dialog-title"><h2 id={title}>{heading}</h2>
         <IconButton label={t("Fechar", "Close", "Cerrar")} onClick={close}><X /></IconButton></div>
       {children}
     </div>

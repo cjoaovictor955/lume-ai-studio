@@ -54,8 +54,7 @@ function Sound({bridge,gemini,title}:Props) {
     const uri=URL.createObjectURL(file)
     link(uri)
     let active=true
-    const context=new OfflineAudioContext(1,1,16000)
-    void file.arrayBuffer().then(b=>context.decodeAudioData(b)).then(b=>{
+    void file.arrayBuffer().then(b=>new OfflineAudioContext(1,1,16000).decodeAudioData(b)).then(b=>{
       if(active)decoded(b)
     }).catch(()=>{if(active)fail(t('Não foi possível decodificar o clipe. Experimente um WAV mais curto.','Could not decode the clip. Try a shorter WAV.','No se pudo decodificar el clip. Prueba con un WAV más corto.'))})
     return ()=>{active=false;URL.revokeObjectURL(uri)}
@@ -91,8 +90,12 @@ function Sound({bridge,gemini,title}:Props) {
   },[buffer,start,seconds,native,bridge,title])
   return <>
     <PickFiles label={file?.name??t('Abrir áudio','Open audio','Abrir audio')} more={t('Clipe curto · WAV, MP3 ou outro formato compatível','Short clip · WAV, MP3 or another supported format','Clip corto · WAV, MP3 u otro formato compatible')} accept="audio/*" add={([f])=>{
-      if(f.size>32*1024*1024){fail(t('Use um clipe de áudio de até 32 MiB.','Use an audio clip up to 32 MiB.','Usa un clip de audio de hasta 32 MiB.'));return}
-      fail('');play(false);decoded(undefined);seek(0);set(f)
+      // A rejected replacement must not leave the previous clip ready to send.
+      player.current?.pause()
+      bridge.current=null
+      play(false);decoded(undefined);seek(0)
+      if(f.size>32*1024*1024){set(undefined);fail(t('Use um clipe de áudio de até 32 MiB.','Use an audio clip up to 32 MiB.','Usa un clip de audio de hasta 32 MiB.'));return}
+      fail('');set(f)
     }}/>
     {error?<p role="alert">{error}</p>:file && !buffer?<small>{t('Lendo áudio…','Reading audio…','Leyendo audio…')}</small>:null}
     {buffer && <>
@@ -169,7 +172,7 @@ function Visual({mode,title,bridge,level,seed}:Props){
     const v=movie.current
     const source=video?v:image.current
     const overlay=guide.current
-    if(!ready || !source || !overlay)return
+    if(!ready || !source || !overlay || error)return
     const [w,h]=dimensions(source)
     const ctx=overlay.getContext('2d')!
     overlay.width=880;overlay.height=Math.max(1,Math.min(1600,Math.round(h*880/w)))
@@ -257,7 +260,7 @@ function Visual({mode,title,bridge,level,seed}:Props){
       active=false;bridge.current=null;cancelAnimationFrame(clock)
       v?.removeEventListener('play',resume);v?.removeEventListener('seeked',resume)
     }
-  },[ready,box,bridge,video,filter,rate,count])
+  },[ready,box,bridge,video,filter,rate,count,error])
   return <>
     {!generated && <PickFiles label={file?.name??(video?t('Abrir vídeo','Open video','Abrir vídeo'):t('Abrir imagem','Open image','Abrir imagen'))} more={video?t('MP4 ou WebM · análise sem som','MP4 or WebM · silent analysis','MP4 o WebM · análisis sin sonido'):t('PNG, JPEG ou WebP · clique ou arraste','PNG, JPEG or WebP · click or drag','PNG, JPEG o WebP · haz clic o arrastra')} accept={video?'video/*':'image/png,image/jpeg,image/webp'} add={([f])=>{loaded(false);setFile(f)}}/>}
     {src && <div className="lab-stage">
@@ -275,13 +278,33 @@ function Visual({mode,title,bridge,level,seed}:Props){
       }} onLostPointerCapture={()=>{drag.current=null}}/>
     </div>}
     {error && <p role="alert">{error}</p>}
-    {ready && <>
+    {ready && !error && <>
       <div className="row">
         <button type="button" onClick={()=>select(whole)}>{t('Quadro inteiro','Full frame','Fotograma completo')}</button>
         <button type="button" onClick={()=>select({x:.25,y:.25,w:.5,h:.5})}>{t('Centro','Center','Centro')}</button>
         {video && <button type="button" onClick={()=>select({x:.32,y:.55,w:.36,h:.22})}>{t('Boca central','Centered mouth','Boca centrada')}</button>}
       </div>
       <small>{t('Arraste sobre a prévia para marcar o recorte. Só a área selecionada será analisada.','Drag on the preview to crop. Only the selected area will be analyzed.','Arrastra sobre la vista previa para recortar. Solo se analizará el área seleccionada.')}</small>
+      <details className="lab-crop">
+        <summary>{t('Ajustar recorte','Adjust crop','Ajustar recorte')}</summary>
+        <div className="duo">
+          {([
+            ['w',t('Largura','Width','Ancho'),1],
+            ['h',t('Altura','Height','Altura'),1],
+            ['x',t('Esquerda','Left','Izquierda'),1-box.w],
+            ['y',t('Topo','Top','Arriba'),1-box.h],
+          ] as const).map(([key,label,max])=><label key={key} className="field">
+            {label} · {Math.round(box[key]*100)}%
+            <input type="range" min={key==='w'||key==='h'?3:0} max={Math.round(max*100)}
+              disabled={max<.005} value={Math.round(box[key]*100)} onChange={e=>{
+                const next={...box,[key]:e.target.valueAsNumber/100}
+                next.x=Math.min(1-next.w,next.x)
+                next.y=Math.min(1-next.h,next.y)
+                select(next.w===1 && next.h===1?whole:next)
+              }}/>
+          </label>)}
+        </div>
+      </details>
       {video?<Playback movie={movie} signal={signal} rate={rate} speed={speed} count={count} size={setCount}/>:
         <label className="field">{t('Condição visual','Visual condition','Condición visual')}<select value={filter} onChange={e=>adjust(e.target.value)}>
           <option value="none">Original</option><option value="grayscale(1)">{t('Sem cores','Grayscale','Sin color')}</option><option value="blur(3px)">{t('Desfocado','Blurred','Desenfocado')}</option>

@@ -19,6 +19,7 @@ export interface Answer extends Message {
   servedModel?: string
   usage?: Extract<ChatEvent, { type: 'usage' }>
   priorUsage?: Extract<ChatEvent, { type: 'usage' }>[]
+  partialUsage?: boolean
   stage?: Extract<ChatEvent, { type: 'status' }>['stage']
   summary: string
   activities?:string[]
@@ -46,30 +47,43 @@ export interface Turn {
   favoriteAnswer?: boolean
   edited?: boolean
 }
-// Provider usage is cumulative across requests, unlike the next context preview.
+function validTokens(n: number | undefined, maximum = Number.MAX_SAFE_INTEGER): n is number {
+  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n <= maximum
+}
+
+export function validUsage(item: Answer['usage']): item is NonNullable<Answer['usage']> {
+  return !!item && validTokens(item.input) && validTokens(item.output)
+}
+
+// Aggregate one snapshot per request. Old or synced histories can lack some rounds.
 export function sessionUsage(turns:Turn[]) {
-  let input=0,output=0,reasoning=0,measured=0,known=0,requests=0,lastInput:number|undefined
+  let input=0,output=0,reasoning=0,partial=false,known=0,requests=0,lastInput:number|undefined
   let cached=0,reported=0,lastCached:number|undefined
   for(const {answer} of turns){
     lastCached=undefined
     lastInput=undefined
-    if(!answer.usage)continue
-    measured++
-    let turnCache=0,complete=true
-    for(const item of [...answer.priorUsage??[],answer.usage]){
-      if(item.cached===undefined)complete=false
+    let turnCache=0,complete=!answer.partialUsage
+    if(answer.partialUsage)partial=true
+    const prior = Array.isArray(answer.priorUsage) ? answer.priorUsage : []
+    for(const item of [...prior,answer.usage]){
+      if(!validUsage(item) || !Number.isSafeInteger(input+item.input) || !Number.isSafeInteger(output+item.output)){
+        complete=false
+        partial=true
+        continue
+      }
+      if(!validTokens(item.cached,item.input))complete=false
       else {turnCache+=item.cached;cached+=item.cached;reported++}
       requests++
       lastInput=(lastInput??0)+item.input
       input+=item.input
       output+=item.output
-      if(item.reasoning!==undefined){reasoning+=item.reasoning;known++}
+      if(validTokens(item.reasoning,item.output)){reasoning+=item.reasoning;known++}
     }
     if(complete)lastCached=turnCache
   }
   return {...(lastCached!==undefined && {lastCached}),...(reported && {cached}),
-    ...(reported>0 && reported<requests && {partialCache:true}),input:measured?input:undefined,output:measured?output:undefined,
-    reasoning:known?reasoning:undefined,lastInput,partial:measured<turns.length,partialReasoning:known>0 && known<requests}
+    ...(reported>0 && reported<requests && {partialCache:true}),input:requests?input:undefined,output:requests?output:undefined,
+    reasoning:known?reasoning:undefined,lastInput,partial,partialReasoning:known>0 && known<requests}
 }
 
 export const pageSize = 12
@@ -154,8 +168,11 @@ export function forApi(turns: Turn[]): Message[] {
 }
 
 export const number = (n: number) => n.toLocaleString(locale())
-export const short = (n: number) => n >= 1e6 ? number(Number((n / 1e6).toFixed(2))) + 'M' :
-  n >= 1000 ? number(Number((n / 1000).toFixed(1))) + 'k' : String(n)
+export function short(n: number) {
+  if (n < 1000) return String(n)
+  const thousands = Math.round(n / 100) / 10
+  return thousands >= 1000 ? number(Math.round(n / 10000) / 100) + 'M' : number(thousands) + 'k'
+}
 
 // Deliberately an estimate until a provider returns usage. Reasoning is not
 // included in future messages and previous tool calls are never replayed.
@@ -216,12 +233,16 @@ export function applyEvent(answer: Answer, e: ChatEvent, elapsed: number): Answe
     case 'code': a.scripts = [...a.scripts, e]; break
     case 'image': a.files = [...(a.files ?? []), e.file]; break
     case 'usage':
+      if(!validUsage(e)){a.partialUsage=true;break}
       if(a.usage)a.priorUsage=[...a.priorUsage??[],a.usage]
       a.usage=e
       break
     case 'warning': a.warnings = [...a.warnings, e.message]; break
     case 'error': throw new Error(e.message)
-    case 'done': a.stage = undefined; break
+    case 'done':
+      if(e.partialUsage)a.partialUsage=true
+      a.stage = undefined
+      break
   }
   return a
 }

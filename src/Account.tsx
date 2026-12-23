@@ -10,6 +10,7 @@ import { desktop, login } from './oauth.ts'
 import { loadGoogle, site, webEnabled } from './googleWeb.ts'
 import {importPreferences} from './profile.ts'
 import { version } from './updates.ts'
+import { pages } from './chat.ts'
 import { persist } from './vault.ts'
 
 export function AccountPanel({account,db,close,refresh,status,syncing}:{
@@ -34,11 +35,15 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
   const [exportsOn,setExportsOn]=useState(account?.exports ?? true)
   const [message,setMessage]=useState('')
   async function reconnect() {
-    if(!account || !account.web || syncing || busy) return
+    if(!account || syncing || busy) return
     setBusy(true)
     setMessage('')
     try {
-      const session=await login()
+      // Reuse the desktop client already saved at sign-in. The account ID stays
+      // pinned so a different Google selection cannot replace this workspace.
+      const config=desktop() && account.client
+        ? new File([JSON.stringify({installed:account.client})],'oauth.json') : undefined
+      const session=await login(config)
       const profile=await connect({...account,...session})
       await persist('history-sync',JSON.stringify(profile))
       Object.assign(account,profile)
@@ -93,7 +98,7 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
         }}>{t("Importar preferências locais", "Import local preferences", "Importar preferencias locales")}</button>
         <p>{t("Ao sair, a cópia local da conta e as chaves de IA continuam no aparelho.", "When you sign out, the local copy of your account and AI keys stay on this device.", "Al cerrar sesión, la copia local de la cuenta y las claves de IA permanecen en este dispositivo.")}</p>
       </details>
-      {account.web && <button className="google-login" disabled={busy || syncing || provider!=='ready'} onClick={()=>void reconnect()}>
+      {(account.web || native) && <button className="google-login" disabled={busy || syncing || provider!=='ready'} onClick={()=>void reconnect()}>
         <img src={google} alt="" width="19" height="19"/>{busy?t("Conectando…", "Connecting…", "Conectando…"):t("Reconectar com Google", "Reconnect with Google", "Volver a conectar con Google")}
       </button>}
       <div className="buttons">
@@ -134,7 +139,7 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
     </form>}
     {provider==='failed' && <button onClick={()=>{setMessage('');tryAgain(n=>n+1)}}>{t("Tentar carregar o Google novamente", "Try loading Google again", "Volver a intentar cargar Google")}</button>}
     {message && <p className="error" role="alert">{message}</p>}
-    {native && <button className="check-version" disabled={busy} onClick={()=>{close(); window.dispatchEvent(new Event('lume-check'))}}>{t("Verificar atualizações", "Check for updates", "Buscar actualizaciones")}</button>}
+    {(native || pages) && <button className="check-version" disabled={busy} onClick={()=>{close(); window.dispatchEvent(new Event('lume-check'))}}>{t("Verificar atualizações", "Check for updates", "Buscar actualizaciones")}</button>}
     <details onToggle={e=>{
       if(e.currentTarget.open && !licenses) void fetch('./licenses.txt').then(r=>r.text()).then(setLicenses)
         .catch(()=>setLicenses(t("Não foi possível abrir os avisos.", "Unable to open notices.", "No se pudieron abrir los avisos.")))

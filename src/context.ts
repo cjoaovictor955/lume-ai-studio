@@ -111,12 +111,17 @@ function historySize(turns:Turn[]) {
   return result
 }
 
+export function outputReserve(s:Settings) {
+  return s.maxTokens ?? (s.provider==='anthropic' ? Math.min(16384,getModel(s.model).maxOutput) : 0)
+}
+
 function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, ceiling = Infinity) {
   const model = getModel(s.model)
   // Dedicated image endpoints receive only the current prompt and explicit references.
   if (model.picture) turns=[]
-  const hard = model.context - (s.maxTokens ?? 0)
-  const normal = Math.min(Math.floor(model.context * .85), hard, ceiling)
+  const reserved=outputReserve(s)
+  const hard = model.context - reserved
+  const normal = Math.max(0, Math.min(Math.floor(model.context * .85), hard, ceiling))
   const budget = s.compact ? Math.min(32000, normal) : normal
   const base = estimate(s.system) + estimate(prompt.text, prompt.files)
   let bytes = s.system.length * 2 + messageBytes(prompt)
@@ -174,7 +179,7 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
       prefix = note + prefix
   }
   const current = prefix ? { ...prompt, text: prefix + prompt.text } : prompt
-  tokens += estimate(current.text, current.files) - estimate(prompt.text, prompt.files)
+  if(prefix) tokens += estimate(current.text, current.files) - estimate(prompt.text, prompt.files)
   bytes += prefix.length * 2
   const messages = preview || needsChoice ? [] : forApi(kept)
   function append(index: number, note: string) {
@@ -209,7 +214,8 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
       }
     }
   }
-  return { messages, prompt: current, system, omitted, tokens, budget, needsChoice, webNotes, remainingBytes:maxBytes-bytes,
+  const inputRoom=bytes>=maxBytes ? 0 : Math.max(0,budget-tokens)
+  return { messages, prompt: current, system, omitted, tokens, budget, reserved, inputRoom, needsChoice, webNotes, remainingBytes:maxBytes-bytes,
     tooLarge: bytes > maxBytes || tokens > Math.min(hard, ceiling) }
 }
 

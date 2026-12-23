@@ -11,14 +11,14 @@ import { getModel, engines as providers, withModel } from '../shared/models.ts'
 import type { Message, Settings, Attachment } from '../shared/types.ts'
 import {
   acceptFiles, applyEvent, conversation, estimate, visibleTurns, pageSize, storedSettings,
-  keys, modelTitle, newAnswer, textMeter, number, contextWindow, usageTable, readDefaults, readFile, reply, short, title,
+  keys, pages, modelTitle, newAnswer, textMeter, number, contextWindow, usageTable, readDefaults, readFile, reply, short, title,
   type Conversation, type HistoryEntry, type Keys, type Turn,
 } from './chat.ts'
 import { Dialog, Files, IconButton } from './common.tsx'
 import { ContextPanel, ExportPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './Panels.tsx'
 import { Prompts } from './Prompts.tsx'
 import { Picture, SelectionQuote } from './Details.tsx'
-import { joinDraft, quoteText, splitCitation } from './drafts.ts'
+import { joinDraft, quoteText, splitCitation, useTemplate } from './drafts.ts'
 import { Outline } from './Outline.tsx'
 import { Library, Tree } from './Library.tsx'
 import { Reference, Revision } from './Revision.tsx'
@@ -28,7 +28,7 @@ import { Updates } from './Updates.tsx'
 import google from '@lobehub/icons-static-svg/icons/google-color.svg'
 import { webEnabled } from './googleWeb.ts'
 import { AccountPanel } from './Account.tsx'
-import { sync, type Account } from './sync.ts'
+import { remoteChanged, sync, type Account } from './sync.ts'
 import { unlock } from './vault.ts'
 import { Wave } from './Wave.tsx'
 import '@fontsource-variable/inter'
@@ -106,6 +106,7 @@ function App({ initial }: { initial: Initial }) {
   const [syncing,setSyncing] = useState(false)
   const running = useRef(false)
   const queued = useRef(false)
+  const checkingDrive = useRef(false)
   const [syncTick,tick] = useState(0)
   const [recent, setRecent] = useState(initial.recent)
   const [onlyStars, setOnlyStars] = useState(false)
@@ -131,6 +132,7 @@ function App({ initial }: { initial: Initial }) {
     return []
   })
   const [access, setAccess] = useState<Keys>({ openai: false, anthropic: false, gemini: false, groq: false, openrouter: false, deepseek: false })
+  const keyCheck=useRef(0)
   const [partial, setPartial] = useState(initial.state.partial)
   const [draft, setDraft] = useState(initial.state.text)
   const [citation,setCitation]=useState(initial.state.citation??'')
@@ -160,6 +162,8 @@ function App({ initial }: { initial: Initial }) {
   },[])
   const [popup, setPopup] = useState<Popup>()
   const [panel, setPanel] = useState<Panel>()
+  const panelRef=useRef(panel)
+  useLayoutEffect(()=>{panelRef.current=panel},[panel])
   const [picture, setPicture] = useState<Attachment>()
   const previewImage = useCallback((file:Attachment)=>{
     setPicture(file)
@@ -203,6 +207,14 @@ function App({ initial }: { initial: Initial }) {
   const model = getModel(s.model)
   const ready=s.provider==='studio'?!model.unavailable:access[s.provider]
   const blank = !chat.turns.length && !live
+  const starters=useMemo(()=>{
+    if(!blank || !s.vcs || !look.quick) return []
+    try {
+      const agents:unknown=JSON.parse(preference('vcs.1'+suffix)??'[]')
+      const lines=Array.isArray(agents) && agents.find(a=>a?.id===s.vcs?.id)?.starters
+      return Array.isArray(lines)?[...new Set(lines.filter((x):x is string=>typeof x==='string' && !!x.trim()).map(x=>x.trim()))]:[]
+    } catch { return [] }
+  },[blank,s.vcs?.id,look.quick,suffix,panel,syncState])
   const history = chat.turns
   const totals=useMemo(()=>popup==='context'?usageTable(history):null,[popup,history,language])
   const visible = visibleTurns(history, page)
@@ -318,7 +330,7 @@ function App({ initial }: { initial: Initial }) {
   }
   async function selectEngine(value:Settings) {
     const m=getModel(value.model)
-    if((m.provider!==s.provider || (m.provider==='studio' && m.id!==s.model)) && (chat.turns.length || files.length || s.system)) {
+    if((m.provider!==s.provider || (m.provider==='studio' && m.id!==s.model)) && (chat.turns.length || composed || files.length || s.system)) {
       const destination=m.provider==='studio'?profiles().find(p=>p.id===m.id)?.base:providers[m.provider]
       const scope=m.picture?t('o pedido, as referências atuais e as instruções','the request, current references and instructions','la solicitud, las referencias actuales y las instrucciones'):t('o histórico, as instruções e os anexos','the history, instructions and attachments','el historial, las instrucciones y los archivos adjuntos')
       if(!await ask(t('Ao enviar, ','When you send, ','Al enviar, ')+scope+t(' irão para ',' will go to ',' se enviarán a ')+destination+t('. Continuar?','. Continue?','. ¿Continuar?'))) return
@@ -528,7 +540,7 @@ function App({ initial }: { initial: Initial }) {
     try {
       const workshop=s.vcs && !model.picture?await import('./automation.ts'):undefined
       if(workshop && s.vcs?.automatic && s.vcs.retrieve && references===undefined) {
-        const found=await workshop.references(suffix,s,prompt.text,abort.signal,plan.budget-plan.tokens,plan.remainingBytes)
+        const found=await workshop.references(suffix,s,prompt.text,abort.signal,plan.inputRoom,plan.remainingBytes)
         abort.signal.throwIfAborted()
         answer={...answer,activities:[...new Set(found.files.map(f=>t('Referência · ','Reference · ','Referencia · ')+f.name)),...found.notes]}
         plan=prepare(turns,s,{...prompt,files:[...prompt.files??[],...found.files]},ceiling)
@@ -569,7 +581,7 @@ function App({ initial }: { initial: Initial }) {
           if (turns.length) setRejected({ chat: base.id, model: s.model, ceiling: Math.max(1, Math.floor(plan.tokens * .75)) })
           manageContext(t('O provedor recusou o tamanho do pedido. Reduza o histórico ou os anexos antes de reenviar.','Request too large for the provider. Reduce history or attachments and try again.','Solicitud demasiado grande para el proveedor. Reduce el historial o los archivos adjuntos e inténtalo de nuevo.'))
         } else if (/chave/i.test(msg)) {
-          void keys().then(setAccess).catch(() => setNotice(t('Servidor indisponível.','Server unavailable.','Servidor no disponible.')))
+          void checkKeys()
           open(s.provider==='studio'?'studio':'keys')
         }
       }
@@ -580,8 +592,25 @@ function App({ initial }: { initial: Initial }) {
       requestAnimationFrame(() => { if (document.activeElement === document.body && !document.querySelector('dialog[open]')) textarea.current?.focus() })
     }
   }
+  async function checkKeys() {
+    const id=++keyCheck.current
+    try {
+      const available=await keys()
+      if(keyCheck.current===id) setAccess(available)
+    } catch {
+      if(keyCheck.current===id) setNotice(t('Falha ao verificar as chaves. Tentaremos ao reconectar.','Could not check keys. Retrying on reconnect.','No se pudieron verificar las claves. Se reintentará al reconectar.'))
+    }
+  }
   useEffect(() => {
-    void keys().then(setAccess).catch(() => setError(t('Não foi possível verificar as chaves. Recarregue a página.','Could not check keys. Reload the page.','No se pudieron verificar las claves. Recarga la página.')))
+    const check=()=>{if(!document.hidden) void checkKeys()}
+    void checkKeys()
+    window.addEventListener('online',check)
+    document.addEventListener('visibilitychange',check)
+    return ()=>{
+      keyCheck.current++
+      window.removeEventListener('online',check)
+      document.removeEventListener('visibilitychange',check)
+    }
   }, [])
   useEffect(() => {
     if (!db || (panel !== 'history' && panel !== 'tree') || (panel === 'tree' && chat.temporary)) return
@@ -659,10 +688,25 @@ function App({ initial }: { initial: Initial }) {
     return () => observer.disconnect()
   }, [blank, chat.id, page])
 
-  async function refresh() {
-    if (!db || !account || failed || chat.temporary) return
-    if (running.current || (panel && panel !== 'account') || live || reading || moving || writing) {
-      queued.current = true
+  async function refresh(probe=false) {
+    if (!db || !account) return
+    if (!navigator.onLine) {
+      if(!probe) setSyncState(t('Sem conexão. Sincronização pendente.','Offline. Sync pending.','Sin conexión. Sincronización pendiente.'))
+      return
+    }
+    if (running.current || failed || chat.temporary || (panel && panel !== 'account') || live || reading || moving || writing) {
+      if(!probe) queued.current = true
+      return
+    }
+    if(probe) {
+      if(checkingDrive.current || queued.current || (account.web && account.expires<=Date.now())) return
+      checkingDrive.current=true
+      try {
+        // Re-evaluate the current editor and draft after awaiting Drive metadata.
+        if(await remoteChanged(account) && !running.current && !document.hidden) void refreshRef.current()
+      } catch {
+        if(!running.current) setSyncState(t('Falha ao consultar o Drive. Verifique a conexão e a conta.','Could not check Drive. Check your connection and account.','No se pudo consultar Drive. Revisa la conexión y la cuenta.'))
+      } finally { checkingDrive.current=false }
       return
     }
     queued.current = false
@@ -677,7 +721,7 @@ function App({ initial }: { initial: Initial }) {
         setLight(preference('theme'+suffix)==='light')
         setEnter(preference('enter'+suffix)!=='false')
         pinSide(preference('sidebar.1'+suffix)!=='false')
-        previewLook(appearance(preference('appearance.1'+suffix)))
+        if(panelRef.current!=='personal') previewLook(appearance(preference('appearance.1'+suffix)))
         const restored=readDefaults(suffix)
         setDefaults(restored)
         if(atStart===revision.current && !chat.turns.length && !composed && !files.length && !s.system && !s.vcs && s===defaults)
@@ -719,17 +763,30 @@ function App({ initial }: { initial: Initial }) {
   },[syncing,live,reading,writing,moving,failed,chat.temporary,panel])
   useEffect(()=>{
     if (!account) return
-    const update=()=>{ if (!document.hidden) void refreshRef.current() }
-    const timer=setTimeout(update,syncTick?4000:150)
-    // Avoid polling on mobile. Refresh when the app returns to the foreground or saves.
-    window.addEventListener('online',update)
-    document.addEventListener('visibilitychange',update)
-    return ()=>{
-      clearTimeout(timer)
-      window.removeEventListener('online',update)
-      document.removeEventListener('visibilitychange',update)
-    }
+    const timer=setTimeout(()=>{void refreshRef.current()},syncTick?1800:150)
+    return ()=>clearTimeout(timer)
   },[account,syncTick])
+  useEffect(()=>{
+    if (!account) return
+    let last=Date.now()
+    const update=()=>{last=Date.now(); void refreshRef.current()}
+    const check=()=>{
+      const now=Date.now()
+      if(document.hidden || (now>=last && now-last<10000)) return
+      last=now
+      void refreshRef.current(true)
+    }
+    const timer=setInterval(check,120000)
+    window.addEventListener('online',update)
+    window.addEventListener('focus',check)
+    document.addEventListener('visibilitychange',check)
+    return ()=>{
+      clearInterval(timer)
+      window.removeEventListener('online',update)
+      window.removeEventListener('focus',check)
+      document.removeEventListener('visibilitychange',check)
+    }
+  },[account])
 
   const blocked = !!live || reading || moving
   const newChat = () => void visit(conversation(defaults),undefined,false,true)
@@ -820,7 +877,9 @@ function App({ initial }: { initial: Initial }) {
             <dl>
               <dt>{live?t('Gerando','Generating','Generando'):t('Próximo envio','Next input','Próximo envío')}</dt>
               <dd>{tokens>0?'≈ ':''}{number(tokens)} / {model.estimated?'≈ ':''}{number(model.context)}</dd>
-              <dt>{t('Disponível','Available','Disponible')}</dt><dd>≈ {number(remaining)}</dd>
+              <dt>{t('Janela livre','Free window','Ventana libre')}</dt><dd>≈ {number(remaining)}</dd>
+              {!live && !!preview.reserved && <><dt>{t('Reserva de saída','Reserved output','Reserva de salida')}</dt><dd>{number(preview.reserved)}</dd></>}
+              {!live && <><dt>{t('Margem de entrada','Input headroom','Margen de entrada')}</dt><dd>≈ {number(preview.inputRoom)}</dd></>}
               {omitted>0 && <><dt>{t('Turnos no contexto','Turns in context','Turnos en contexto')}</dt><dd>{history.length-omitted} / {history.length}</dd></>}
               {!live && !!preview.webNotes && <><dt>{t('Turnos com buscas','Turns with searches','Turnos con búsquedas')}</dt><dd>{preview.webNotes}</dd></>}
             </dl>
@@ -853,13 +912,22 @@ function App({ initial }: { initial: Initial }) {
             <><img alt="" src={google} width="16" height="16"/><span>{t('Entrar','Sign in','Acceder')}<span className="long-login">{t(' com Google',' with Google',' con Google')}</span></span></>}
         </button>
       </header>
-      {nativeApp && <Updates disabled={blocked || writing || failed}/>}
+      {(pages || nativeApp) && <Updates web={!nativeApp} disabled={blocked || writing || failed || syncing || chat.temporary || !!panel}
+        idle={blank && !composed && !files.length && !partial && !s.vcs && !s.system && !reference && !popup && !drawer && !drag}/>}
       {s.vcs && <button className="vcs-active" disabled={blocked} onClick={()=>open('workshop')}><Blocks size={14}/><span>{s.vcs.name}</span></button>}
       {chat.branch && <button className="branch-title" disabled={blocked} onClick={() => open('tree')}><GitBranch size={14}/><span>{title(chat)}</span></button>}
       {chat.temporary && <div className="temporary"><MessageCircleDashed size={15}/>{t(' Temporária · sem histórico',' Temporary · no history',' Temporal · sin historial')}</div>}
       <div className={'stage ' + (blank ? 'welcome' : 'talking')}>
         {blank ? <div className="intro">{look.wave && look.motion && <Wave light={light}/>}<h1>{look.title==='Como posso ajudar?'?t('Como posso ajudar?','How can I help?','¿Cómo puedo ayudarte?'):look.title}</h1>
-          {look.quick && <div className="quick-start">
+          {starters.length>0?<div className="vcs-starters" role="group" aria-label={t('Sugestões do VCS','VCS starters','Sugerencias del VCS')}>
+            {starters.map(text=>{
+              const label=text.replaceAll('{{rascunho}}',t('meu rascunho','my draft','mi borrador'))
+              return <button key={text} disabled={blocked} data-hint={label} onClick={()=>{
+                setDraft(current=>useTemplate(text,current))
+                focusEnd()
+              }}><span>{label}</span><ArrowUpRight size={15}/></button>
+            })}
+          </div>:look.quick && <div className="quick-start">
             <button disabled={blocked} onClick={()=>open('image')}><ImagePlus size={16}/>{t('Criar imagem','Create image','Crear imagen')}</button>
             <button disabled={blocked} onClick={()=>open('prompts')}><TextQuote size={16}/>Prompts</button>
             <button disabled={blocked} onClick={()=>open('studio')}><Server size={16}/>{t('Modelos locais','Local models','Modelos locales')}</button>
@@ -971,7 +1039,10 @@ function App({ initial }: { initial: Initial }) {
       take={text => { setDraft(old => old ? old + '\n\n' + text : text); textarea.current?.focus() }}/>}
     {notice && <div className="toast" role="status">{notice}</div>}
     {drag && <div className="drag" onDragLeave={() => setDrag(false)}>{t('Solte os arquivos aqui','Drop files here','Suelta los archivos aquí')}</div>}
-    {panel==='personal' && <Personal value={look} preview={previewLook} close={close} apply={value=>{
+    {panel==='personal' && <Personal value={look} preview={previewLook} close={()=>{
+      previewLook(appearance(preference('appearance.1'+suffix)))
+      close()
+    }} apply={value=>{
       if(remember('appearance.1',JSON.stringify(value))) close()
     }}/>}
     {panel==='download' && <Dialog heading={t('Baixar Lume','Download Lume','Descargar Lume')} className="workshop" close={close}>
@@ -981,10 +1052,10 @@ function App({ initial }: { initial: Initial }) {
         {ext==='apk'?'Android · APK':'Windows x64 · EXE'}</a>)}
     </Dialog>}
     {panel==='lab' && <Suspense fallback={<Dialog heading={t('Modo Teste','Test Mode','Modo de prueba')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
-      <Lab initial={model.picture?getModel().id:s.model} access={access} close={close}/>
+      <Lab initial={s.model} access={access} close={close}/>
     </Suspense>}
     {panel==='references' && s.vcs && <Suspense fallback={<Dialog heading={t('Referências','References','Referencias')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
-      <References suffix={suffix} settings={s} query={composed} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
+      <References suffix={suffix} settings={s} query={composed} room={preview.inputRoom} bytes={preview.remainingBytes} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
     </Suspense>}
     {panel==='workshop' && <Suspense fallback={<Dialog heading={t('Oficina','Workshop','Taller')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       <Workshop suffix={suffix} chat={chat} draft={draft} access={access} close={close}
@@ -1016,7 +1087,7 @@ function App({ initial }: { initial: Initial }) {
     {(panel==='studio'||panel==='image') && <Studio current={s} images={panel==='image'} access={access}
       masked={files.some(f=>!!f.mask)} defaultId={defaults.model} favorite={m=>saveDefaults(withModel(m,defaults))}
       apply={selectEngine} close={close}/>}
-    {panel === 'keys' && <KeyPanel selected={s.provider==='studio'?'openai':s.provider} state={access} update={a => { setAccess(a); setError('') }} close={close}/>}
+    {panel === 'keys' && <KeyPanel selected={s.provider==='studio'?'openai':s.provider} state={access} update={a => { keyCheck.current++; setAccess(a); setError('') }} close={close}/>}
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
     {panel === 'settings' && <SettingsPanel access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
       enter={enter} setEnter={v => { setEnter(v); remember('enter', String(v)) }} apply={configure} close={close}/>}

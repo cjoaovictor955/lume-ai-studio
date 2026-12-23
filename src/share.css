@@ -1,0 +1,10 @@
+dialog.vcs-transfer { width:min(494px,calc(100vw - 24px));overscroll-behavior:contain }
+.vcs-transfer>.dialog-body { display:grid;grid-template-columns:minmax(0,1fr);gap:14px;text-align:left }
+.vcs-transfer .dialog-body :is(.dialog-title,p,.field,.buttons) { margin:0 }
+.vcs-transfer .vcs-fields { display:grid;gap:5px;padding:14px;background:var(--field);border:1px solid var(--border);border-radius:14px;max-height:23dvh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.45 }
+.vcs-transfer .vcs-fields>div { margin-top:6px }
+.vcs-transfer .vcs-fields small { color:var(--muted);font-size:12px }
+.vcs-transfer .vcs-fields strong { color:var(--ink);font-size:16px }
+.vcs-transfer .field textarea { min-height:98px;max-height:36dvh;resize:vertical }
+.vcs-transfer .buttons { flex-wrap:wrap;gap:8px }
+.vcs-transfer .buttons button { gap:6px;font-size:13px }

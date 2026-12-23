@@ -123,6 +123,17 @@ const root='/drive/v3'
 const profileFile='lume-profile-1.enc'
 const conflict='Houve outra alteração. Sincronize novamente.'
 type Version={id:string,version:string,etag?:string}
+const lastRead=new WeakMap<Account,{id:string,history:Version,profile?:Version}>()
+
+// This is only a foreground polling shortcut. Local saves always use sync().
+export async function remoteChanged(account:Account) {
+  const last=lastRead.get(account)
+  if(!last || last.id!==account.id || account.expires<=Date.now()) return true
+  const history=await find(account)
+  if(history?.id!==last.history.id || history.version!==last.history.version) return true
+  const profile=await find(account,profileFile)
+  return profile?.id!==last.profile?.id || profile?.version!==last.profile?.version
+}
 async function request(account:Account, route:string, init:RequestInit={}) {
   let res:Response
   try {
@@ -327,16 +338,24 @@ export async function connect(account:Account) {
 }
 export async function sync(db:Workspace,account:Account,store?:Pick<Storage,'getItem'|'setItem'>) {
   if(!account.id || db.suffix!=='.'+account.id) throw Error('Conta diferente da conversa atual.')
+  lastRead.delete(account)
   const remote=await read(account)
   if(!remote.file) throw Error('Histórico remoto removido. Reconecte a conta para inicializar.')
   const local=await db.cloudSnapshot()
-  const plan=await mergeHistory(local.chats,remote.chats,local.base,new Set(local.recent.filter(r=>r.draft).map(r=>r.id)))
+  // Absence only means deletion relative to the same Drive file. Older clients
+  // stored no ID. An empty first revision is a newly initialized history.
+  const replaced=local.file!==undefined ? local.file!==remote.file.id :
+    remote.file.version==='1' && remote.chats.length===0
+  const plan=await mergeHistory(local.chats,remote.chats,replaced?{}:local.base,new Set(local.recent.filter(r=>r.draft).map(r=>r.id)))
   if(plan.upload) await write(account,plan.chats,remote.file)
   let warning=''
   let profileChanged=false
+  let profileVersion:Version|undefined
+  let wrote=plan.upload
   let commit:(()=>void)|undefined
   if(store) {
     const file=await find(account,profileFile)
+    profileVersion=file
     if(!file && Object.keys(JSON.parse(store.getItem('lume.syncBase.1'+db.suffix)??'{}')).length)
       throw Error('O perfil privado foi removido do Drive. As preferências locais foram mantidas.')
     let data={}
@@ -348,7 +367,10 @@ export async function sync(db:Workspace,account:Account,store?:Pick<Storage,'get
     const profile=await profilePlan(store,db.suffix,local.chats,data,new Set(plan.chats.map(c=>c.id)))
     const missing=await syncDocuments(account,store,profile.rows)
     if(missing) warning='Faltam documentos de VCS. Sincronize o aparelho onde foram adicionados.'
-    if(profile.upload) await write(account,profile.rows,file,profileFile)
+    if(profile.upload) {
+      await write(account,profile.rows,file,profileFile)
+      wrote=true
+    }
     profile.verify()
     plan.copies+=profile.copies
     const original=new Map(local.chats.map(c=>[c.id,c]))
@@ -360,11 +382,13 @@ export async function sync(db:Workspace,account:Account,store?:Pick<Storage,'get
     profileChanged=profile.changed
     commit=profile.commit
   }
-  await db.applyCloud(local,plan.changes,plan.next)
+  await db.applyCloud(local,plan.changes,plan.next,remote.file.id)
   commit?.()
   if(account.exports) {
     try { await exportChats(account,plan.chats) }
     catch { warning+=' Histórico sincronizado. Não foi possível atualizar os arquivos .md. Confira as permissões e se a pasta Lume é privada.' }
   }
+  // After a write, read back on the next cycle before trusting a version.
+  if(store && !wrote && !warning) lastRead.set(account,{id:account.id,history:remote.file,profile:profileVersion})
   return {profileChanged,changes:plan.changes,copies:plan.copies,warning}
 }

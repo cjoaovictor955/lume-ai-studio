@@ -1,7 +1,7 @@
 import {t} from './i18n.ts'
 import type {Attachment,Capability,ChatEvent,ChatRequest,Settings} from '../shared/types.ts'
-import {estimate,readFile,reply} from './chat.ts'
-import {maxBytes,messageBytes} from './context.ts'
+import {estimate,readFile,reply,validUsage} from './chat.ts'
+import {maxBytes,messageBytes,outputReserve} from './context.ts'
 import {fold} from './versions.ts'
 import {getModel} from '../shared/models.ts'
 import {vision} from '../server/compatible.ts'
@@ -28,6 +28,14 @@ export function permission(url:string,t:McpTool) {
 function agentFor(suffix:string,id:string) {
   return list<Agent>('lume.vcs.1'+suffix).find(a=>a.id===id)
 }
+function checkAutomaticAccess(current:Agent|undefined,opened:Agent,deep:boolean) {
+  if(!current?.retrieve || !current.automatic || (deep && !current.deep) ||
+     current.docs.length!==opened.docs.length || current.docs.some((doc,i)=>doc.id!==opened.docs[i].id)) {
+    throw Error(t('A consulta do VCS mudou. Reaplique o VCS na Oficina antes de enviar.',
+      'VCS lookup changed. Reapply the VCS in the Workshop before sending.',
+      'La consulta del VCS cambió. Vuelve a aplicar el VCS en el Taller antes de enviar.'))
+  }
+}
 async function imageReference(file:File,name:string):Promise<Attachment> {
   const type=/^image\/(png|webp|jpeg)$/.test(file.type)?file.type:
     /\.png$/i.test(name)?'image/png':/\.webp$/i.test(name)?'image/webp':'image/jpeg'
@@ -49,6 +57,8 @@ export async function references(suffix:string,s:Settings,query:string,signal:Ab
   remaining=getModel(s.model).context,space=maxBytes,only?:number,block?:number) {
   const target=agentFor(suffix,s.vcs!.id)
   if(!target) throw Error(t('VCS ausente. Confira a Oficina e sincronize a conta.','VCS missing. Check the Workshop and sync your account.','Falta el VCS. Revisa el Taller y sincroniza tu cuenta.'))
+  const automatic=s.vcs?.automatic && s.vcs.retrieve
+  if(automatic)checkAutomaticAccess(target,target,only!==undefined)
   const model=getModel(s.model)
   const images=['openai','anthropic','gemini','studio'].includes(s.provider) || vision(model.apiId??model.id,s.provider)
   const terms=[...new Set(fold(query.slice(0,2000)).match(/[\p{L}\d_-]{3,}/gu)??[])].slice(0,24)
@@ -61,16 +71,22 @@ export async function references(suffix:string,s:Settings,query:string,signal:Ab
   function offer(file:Attachment,score:number) {
     const cost=estimate(file.name,[file])+8
     const bytes=messageBytes({role:'user',text:'',files:[file]})
-    totalBytes+=bytes
-    candidates.push({file,score,cost,bytes})
-    candidates.sort((a,b)=>b.score-a.score)
-    used+=cost
-    while((used>budget || totalBytes>space) && candidates.length){
-      const removed=candidates.pop()!
-      totalBytes-=removed.bytes
-      used-=removed.cost
-      notes.push(removed.file.name+t(' · fora da seleção de contexto',' · outside selected context',' · fuera del contexto seleccionado'))
+    const skip=(name:string)=>notes.push(name+t(' · fora da seleção de contexto',' · outside selected context',' · fuera del contexto seleccionado'))
+    // Only evict lower-ranked excerpts once we know the new one will fit.
+    if(cost>budget || bytes>space){skip(file.name);return}
+    let count=candidates.length, nextCost=used+cost, nextBytes=totalBytes+bytes
+    while(nextCost>budget || nextBytes>space){
+      const last=candidates[count-1]
+      if(!last || last.score>=score){skip(file.name);return}
+      nextCost-=last.cost
+      nextBytes-=last.bytes
+      count--
     }
+    for(const removed of candidates.splice(count))skip(removed.file.name)
+    while(count>0 && candidates[count-1].score<score)count--
+    candidates.splice(count,0,{file,score,cost,bytes})
+    used=nextCost
+    totalBytes=nextBytes
   }
   for(const [index,doc] of target.docs.entries()) {
     signal.throwIfAborted()
@@ -117,6 +133,7 @@ export async function references(suffix:string,s:Settings,query:string,signal:Ab
     }
   }
   signal.throwIfAborted()
+  if(automatic)checkAutomaticAccess(agentFor(suffix,target.id),target,only!==undefined)
   return {files:candidates.map(c=>c.file),notes:[...new Set(notes)]}
 }
 async function actions(suffix:string,input:ChatRequest,signal:AbortSignal,agent?:Agent) {
@@ -129,15 +146,23 @@ async function actions(suffix:string,input:ChatRequest,signal:AbortSignal,agent?
     enabled.set(name,{spec:{name,description:(label+' · '+description).slice(0,800),parameters},label,run})
   }
   if(agent.automate===true) for(const kind of ['skills','plugins'] as const) {
-    for(const item of list<Extension>('lume.'+kind+'.1'+suffix)) {
+    const library='lume.'+kind+'.1'+suffix
+    for(const item of list<Extension>(library)) {
       if(!agent[kind]?.includes(item.id))continue
+      function authorizedText() {
+        const current=agentFor(suffix,id)
+        if(!current?.automate || !current[kind]?.includes(item.id) ||
+           !list<Extension>(library).some(x=>x.id===item.id && x.text===item.text))
+          throw Error(t('Permissão revogada ou item alterado. Confira a Oficina.','Permission revoked or item changed. Check the Workshop.','Permiso revocado o elemento modificado. Revisa el Taller.'))
+        return item.text
+      }
       if(kind==='skills') add('skill','Skill · '+item.name,
         item.text.match(/^description:\s*(.+)$/m)?.[1] || 'Consultar estas instruções quando forem relevantes.',
-        {type:'object',properties:{}},async()=>item.text)
+        {type:'object',properties:{}},async()=>authorizedText())
       else add('plugin','Plugin · '+item.name,'Aplicar a transformação local ao texto informado.',
         {type:'object',properties:{text:{type:'string'}},required:['text']},async args=>{
           if(typeof args.text!=='string')throw Error(t('O plugin precisa de texto.','The plugin requires text.','El plugin necesita texto.'))
-          return tool(item.text,args.text).output
+          return tool(authorizedText(),args.text).output
         })
     }
   }
@@ -188,7 +213,7 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
   const enabled=limit && rounds?await actions(suffix,input,signal,agent):new Map<string,Action>()
   const results:Attachment[]=[]
   const seen=new Set<string>()
-  let used=0,prior=0
+  let used=0,prior=0,measured=0
   for(let round=0;round<=rounds;round++) {
     signal.throwIfAborted()
     const available=round<rounds && used<limit?[...enabled.values()].map(t=>t.spec):[]
@@ -196,7 +221,7 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
       throw Error(t('Desative Código no Gemini para usar as ações do VCS.','Disable Code in Gemini to use VCS actions.','Desactiva Código en Gemini para usar las acciones del VCS.'))
     const last=input.messages.at(-1)!
     const base=estimate(input.system)+input.messages.reduce((n,m)=>n+estimate(m.text,m.files)+4,0)+estimate(JSON.stringify(available))
-    const room=getModel(input.model).context-(input.maxTokens??0)-base
+    const room=getModel(input.model).context-outputReserve(input)-base
     const bytes=maxBytes-input.system.length*2-input.messages.reduce((n,m)=>n+messageBytes(m),0)
     // Roll over tool results only. The original prompt and history are immutable.
     const excess=()=>estimate('',results)>room || messageBytes({role:'user',text:'',files:results})>bytes
@@ -206,7 +231,7 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
     if(dropped)yield {type:'activity',label:t('Resultados anteriores fora do contexto · ','Earlier results outside context · ','Resultados anteriores fuera del contexto · ')+dropped}
     const messages=results.length?[...input.messages.slice(0,-1),{...last,files:[...last.files??[],...results]}]:input.messages
     const calls:Call[]=[]
-    let finished=false,warning=false
+    let finished=false,warning=false,reported=false
     for await(const event of send({...input,messages,capabilities:available.length?available:undefined},signal)) {
       signal.throwIfAborted()
       if(event.type==='invoke') {
@@ -217,12 +242,20 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
       else if(event.type==='error') throw Error(event.message)
       else {
         if(event.type==='warning')warning=true
-        if(event.type==='usage') prior+=event.output
+        if(event.type==='usage' && validUsage(event)){
+          reported=true
+          prior+=event.output
+        }
         yield event
       }
     }
     if(!finished || (warning && calls.length))throw Error(t('A transmissão da ferramenta foi interrompida.','Tool stream interrupted.','Se interrumpió la transmisión de la herramienta.'))
-    if(!calls.length){yield {type:'done'};return}
+    if(reported)measured++
+    const incomplete=measured<round+1
+    if(!calls.length){
+      yield measured && incomplete?{type:'done',partialUsage:true}:{type:'done'}
+      return
+    }
     const validated=calls.map(call=>{
       let args
       try {args=JSON.parse(call.args)} catch {throw Error(t('Argumentos incompletos da ferramenta.','Incomplete tool arguments.','Argumentos de herramienta incompletos.'))}
@@ -251,6 +284,7 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
       results.push({mime:'text/plain',name:action.label+'.txt',data:value||'(vazio)'})
     }
     if(!results.length)throw Error(t('A ferramenta não retornou conteúdo.','The tool returned no content.','La herramienta no devolvió contenido.'))
-    yield {type:'activity',label:t('Rodada ','Round ','Ronda ')+(round+1)+' · '+prior+t(' tokens de saída acumulados',' output tokens so far',' tokens de salida acumulados')}
+    const count=measured?' · '+prior+(incomplete?'*':'')+t(' tokens de saída acumulados',' output tokens so far',' tokens de salida acumulados'):''
+    yield {type:'activity',label:t('Rodada ','Round ','Ronda ')+(round+1)+count}
   }
 }

@@ -84,6 +84,35 @@ dialog.lume-question { width:min(420px,calc(100vw - 28px));border-radius:22px }
 .context progress::-webkit-progress-bar { background:transparent }
 .context progress::-webkit-progress-value { background:var(--accent);border-radius:5px }
 .context progress::-moz-progress-bar { background:var(--accent) }
+.vcs-starters { display:grid;gap:7px;margin-top:20px;width:min(440px,90%);max-height:clamp(54px,25dvh,195px);overflow-y:auto;padding:3px;scrollbar-width:thin }
+.vcs-starters button { padding:11px 14px;gap:14px;border-radius:15px;justify-content:space-between;text-align:left;background:var(--rail);border:1px solid var(--border);min-width:0;color:var(--body);font-size:13px;line-height:1.45 }
+.vcs-starters span { overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere }
+.vcs-starters svg { flex-shrink:0;color:var(--muted) }
+.vcs-starters button:hover:enabled { background:var(--panel);border-color:var(--outline) }
+.app .upgrade { gap:6px;flex-wrap:wrap;padding:4px 9px;line-height:1.4 }
+.upgrade :is(a,button) { color:var(--accent);min-height:32px;display:inline-flex;align-items:center }
+.upgrade a { padding:4px 8px;border-radius:10px }
+.upgrade a:hover { background:var(--hover) }
+.context dl dt { overflow-wrap:anywhere }
+.personal .work-sample { gap:clamp(5px,calc(var(--gap) * .4),24px) }
+.personal .work-sample strong { color:var(--ink);line-height:1.2;font-weight:550 }
+.personal .work-sample span { justify-self:end;color:var(--ink) }
+.personal .work-sample .sample-question { padding:6px 13px;background:var(--panel);border-radius:var(--curve) }
+.personal .work-sample p { margin:0;color:var(--body);font:inherit }
+.personal .tone,.personal .tone label { display:flex;align-items:center;gap:10px }
+.personal .tone { justify-content:space-between;padding:5px 8px;border-radius:12px;background:var(--field);font-size:13px }
+.personal .tone label { flex:1;cursor:pointer }
+.personal .tone input[type=color] { padding:0;border:0;border-radius:50%;overflow:hidden;width:28px;height:28px;flex:none }
+.personal .tone input::-webkit-color-swatch-wrapper { padding:0 }
+.personal .tone input::-webkit-color-swatch { border:1px solid var(--outline);border-radius:50% }
+.personal .contrast-note { font-size:13px;color:var(--soft);justify-content:space-between }
+.personal .contrast-note button { color:var(--accent) }
+.personal .sticky-actions .icon { margin-right:auto }
+.app .meter .popup.context { overflow-y:auto;max-height:calc(100dvh - var(--bar) - 36px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) }
+@media(max-height:580px) {
+  .intro:has(.vcs-starters) .wave { display:none }
+  .vcs-starters { margin-top:8px }
+}
 @media(forced-colors:active) {
   .app dialog input[type=checkbox], .app :is(dialog,.popup) select:not([multiple]), .app dialog input[type=range]:not(.slider-line input) { appearance:auto;background-image:none }
   .app dialog input[type=checkbox]:checked::after { content:none }

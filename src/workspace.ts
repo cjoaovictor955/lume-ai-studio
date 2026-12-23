@@ -81,14 +81,16 @@ export class Workspace {
       const chats = tx.objectStore('chats').getAll()
       const recent = tx.objectStore('recent').getAll()
       const base = tx.objectStore('drafts').get(['sync','base'])
+      const file = tx.objectStore('drafts').get(['sync','file'])
       return () => ({
         chats:(chats.result as Conversation[]).filter(c=>!c.temporary && c.turns.length),
         recent:recent.result as (Recent & {version?:string})[],
-        base:(base.result ?? {}) as Record<string,string>
+        base:(base.result ?? {}) as Record<string,string>,
+        file:file.result as string|undefined
       })
     })
   }
-  applyCloud(before: Awaited<ReturnType<Workspace['cloudSnapshot']>>, changes: Map<string,Conversation|undefined>, base: Record<string,string>) {
+  applyCloud(before: Awaited<ReturnType<Workspace['cloudSnapshot']>>, changes: Map<string,Conversation|undefined>, base: Record<string,string>, file=before.file) {
     return transaction(this.db,stores,'readwrite',tx => {
       const recent = tx.objectStore('recent')
       const chats = tx.objectStore('chats')
@@ -97,6 +99,10 @@ export class Workspace {
       const check = drafts.get(['sync','base'])
       check.onsuccess = () => {
         if (JSON.stringify(check.result ?? {}) !== JSON.stringify(before.base)) tx.abort()
+      }
+      const currentFile = drafts.get(['sync','file'])
+      currentFile.onsuccess = () => {
+        if (currentFile.result !== before.file) tx.abort()
       }
       for (const [id,chat] of changes) {
         const request = recent.get(id)
@@ -113,6 +119,7 @@ export class Workspace {
         }
       }
       drafts.put(base,['sync','base'])
+      if(file!==undefined && file!==before.file) drafts.put(file,['sync','file'])
       return () => undefined
     })
   }

@@ -3,7 +3,7 @@ import {ask} from './interface.ts'
 import {useEffect,useState,useMemo} from 'react'
 import {Documents,PickFiles} from './Documents.tsx'
 import {permission,permissionKey,readOnly,actionBounds} from './automation.ts'
-import {Blocks,FolderOpen,BookOpen,Plug,Network,PanelsTopLeft,Plus, Pencil, Trash2, ChevronRight, FileText} from 'lucide-react'
+import {Blocks,FolderOpen,BookOpen,Plug,Network,PanelsTopLeft,Plus,Copy,Pencil,Trash2,ChevronRight,FileText} from 'lucide-react'
 import {getModel, sampling, withModel, engines} from '../shared/models.ts'
 import type {Settings} from '../shared/types.ts'
 import {Dialog,IconButton,Switch} from './common.tsx'
@@ -12,8 +12,11 @@ import {profiles} from './connections.ts'
 import {readFile,restoreSettings,storedSettings,type Keys,type Conversation} from './chat.ts'
 import {artifacts,connectMcp,documentFile,list,passages,replace,tool,type Extension,type Doc} from './extensions.ts'
 import {joinDraft,useTemplate} from './drafts.ts'
+import {fold} from './versions.ts'
+import {Guide,Preview} from './VcsTools.tsx'
+import {ImportVcs,ShareVcs} from './VcsShare.tsx'
+import {archiveInstructions,clearHistory,duplicateAgent,historyLimit,readHistory,unusedDocs,type Agent,type Revision} from './vcsHistory.ts'
 
-type Agent={id:string,name:string,description:string,settings:Settings,locked:boolean,automatic?:boolean,automate?:boolean,actionLimit?:number,roundLimit?:number,deep?:boolean,retrieve?:boolean,docs:Doc[],skills?:string[],plugins?:string[]}
 type Props={suffix:string,chat:Conversation,draft:string,access:Keys,close:()=>void,apply:(s:Settings)=>void,
   insert:(s:string)=>void,attach:(files:File[])=>void}
 const tabs=['VCS','Documentos','Skills','Plugins','MCP','Artefatos'] as const
@@ -23,13 +26,53 @@ function tabLabel(name:Tab){
   return name==='Documentos'?t(name,'Documents','Documentos'):name==='Artefatos'?t(name,'Artifacts','Artefactos'):name
 }
 const message=(e:unknown)=>e instanceof Error?e.message:t('Falha ao salvar. Confira o espaço disponível.','Could not save. Check available space.','No se pudo guardar. Revisa el espacio disponible.')
+function InstructionHistory({suffix,id,system,saved,restore}:{
+  suffix:string,id:string,system:string,saved:string,restore:(value:string)=>void
+}) {
+  const [open,toggle]=useState(false)
+  const [rows,setRows]=useState<Revision[]|null>()
+  const [index,pick]=useState(0)
+  const selected=rows?.[index]
+  useEffect(()=>{
+    if(!open)return
+    let active=true
+    setRows(undefined);pick(0)
+    readHistory(suffix,id).then(value=>{if(active)setRows(value)}).catch(()=>{if(active)setRows(null)})
+    return ()=>{active=false}
+  },[open,suffix,id])
+  return <details className="instruction-history" onToggle={e=>toggle(e.currentTarget.open)}>
+    <summary>{t('Histórico de instruções','Instruction history','Historial de instrucciones')}</summary>
+    <small>{t('Até '+historyLimit+' versões neste aparelho. Restaurar altera apenas o rascunho.','Up to '+historyLimit+' versions on this device. Restoring only changes the draft.','Hasta '+historyLimit+' versiones en este dispositivo. Restaurar solo cambia el borrador.')}</small>
+    {rows===null?<small role="alert">{t('Histórico local indisponível.','Local history unavailable.','Historial local no disponible.')}</small>:
+      !rows?<small role="status">{t('Lendo…','Loading…','Cargando…')}</small>:
+      !selected?<small>{t('Nenhuma versão anterior.','No previous versions.','No hay versiones anteriores.')}</small>:<>
+        <select aria-label={t('Versão arquivada','Archived version','Versión archivada')} value={index} onChange={e=>pick(Number(e.target.value))}>
+          {rows.map((row,i)=><option value={i} key={i}>{new Date(row.archived).toLocaleString(locale())} · {row.system.length.toLocaleString(locale())} {t('caracteres','characters','caracteres')}</option>)}
+        </select>
+        <pre tabIndex={0}>{selected.system || t('Instruções em branco','Blank instructions','Instrucciones en blanco')}</pre>
+        <button type="button" disabled={selected.system===system} onClick={async()=>{
+          if(system!==saved && !await ask(t('Substituir as instruções ainda não salvas?','Replace unsaved instructions?','¿Reemplazar las instrucciones sin guardar?'),t('Restaurar','Restore','Restaurar')))return
+          restore(selected.system)
+        }}>{selected.system===system?t('Igual ao rascunho','Same as draft','Igual al borrador'):t('Restaurar no rascunho','Restore to draft','Restaurar en borrador')}</button>
+      </>}
+  </details>
+}
 export default function Workshop(p:Props) {
   const key='lume.vcs.1'+p.suffix
   const [agents,set]=useState(()=>list<Agent>(key))
+  const [query,search]=useState('')
+  const term=fold(query.trim())
+  const matches=useMemo(()=>term ? agents.filter(a=>
+    [a.name,a.description,getModel(a.settings.model).label,...a.docs.map(d=>d.name)]
+      .some(value=>value && fold(value).includes(term))) : agents,[agents,term])
   const [edit,select]=useState<Agent>()
   const [original,remember]=useState('')
   const [discard,askDiscard]=useState(false)
+  const [tested,showPreview]=useState(false)
   function begin(a:Agent) {
+    fail('')
+    move(0)
+    showPreview(false)
     remember(JSON.stringify(a))
     select(a)
   }
@@ -48,9 +91,7 @@ export default function Workshop(p:Props) {
     fail('')
   }
   async function discardUnused(previous:Doc[],remaining:Agent[]) {
-    // A conflict copy can still refer to the original immutable files.
-    const keep=new Set(remaining.flatMap(a=>a.docs.map(d=>d.id)))
-    for(const d of previous) if(!keep.has(d.id))await documentFile(p.suffix,d.id,null)
+    for(const d of unusedDocs(previous,remaining))await documentFile(p.suffix,d.id,null)
   }
   function cancel() {
     if(saving)return
@@ -62,9 +103,8 @@ export default function Workshop(p:Props) {
     askDiscard(false)
     select(undefined);stage(new Map());fail('')
   }
-  useEffect(()=>{if(!edit)move(0)},[edit])
   if(edit) {
-    const sections=[t('Perfil','Profile','Perfil'),t('Modelo','Model','Modelo'),tabLabel('Documentos'),t('Ações','Actions','Acciones')]
+    const sections=[t('Perfil','Profile','Perfil'),t('Modelo','Model','Modelo'),tabLabel('Documentos'),t('Ações','Actions','Acciones'),t('Testar','Test','Probar')]
     const agent=edit
     const s=agent.settings, model=getModel(s.model)
     const caps=sampling(model,s.effort)
@@ -87,19 +127,38 @@ export default function Workshop(p:Props) {
     async function finish() {
       if(saving)return
       busy(true)
-      const value={...agent,name:agent.name.trim(),settings:storedSettings(s)}
+      const value={...agent,name:agent.name.trim(),settings:storedSettings(s),starters:agent.starters?.filter(line=>line.trim())}
       try {
         for(const doc of agent.docs) if(pending.has(doc.id)) await documentFile(p.suffix,doc.id,pending.get(doc.id))
         const next=[value,...agents.filter(a=>a.id!==agent.id)]
         save(next)
-        pick(value.id);stage(new Map());select(undefined)
+        if(old && !await archiveInstructions(p.suffix,value.id,old.settings.system,s.system))
+          fail(t('VCS salvo. Não foi possível guardar a versão anterior neste aparelho.','VCS saved. The previous version could not be stored on this device.','VCS guardado. No se pudo guardar la versión anterior en este dispositivo.'))
+        pick(value.id);search('');stage(new Map());select(undefined)
         await discardUnused(old?.docs??[],next)
       } catch(e){fail(message(e))} finally {busy(false)}
     }
     return <Dialog key="editor" heading={old?t('Editar VCS','Edit VCS','Editar VCS'):t('Criar VCS','Create VCS','Crear VCS')} close={cancel} className="workshop">
-      <form inert={saving} onInvalidCapture={e=>move(Number((e.target as HTMLElement).closest('section')?.dataset.step??0))} onSubmit={e=>{e.preventDefault();void finish()}}>
+      {saving && <small role="status">{t('Salvando VCS…','Saving VCS…','Guardando VCS…')}</small>}
+      <form inert={saving} onInvalidCapture={e=>{
+        const input=e.target as HTMLInputElement
+        const form=e.currentTarget
+        if(input!==form.querySelector(':invalid')){e.preventDefault();return}
+        move(Number(input.closest('section')?.dataset.step??0))
+        const details=input.closest('details')
+        if(details)details.open=true
+        // The input may still belong to a hidden section until React commits.
+        if(!input.getClientRects().length){
+          e.preventDefault()
+          requestAnimationFrame(()=>{if(input.isConnected && input.getClientRects().length)input.reportValidity()})
+        }
+      }} onSubmit={e=>{e.preventDefault();void finish()}}>
         <div className="step-tabs">{sections.map((name,i)=><button key={name} type="button" aria-pressed={i===section}
-          onClick={e=>{move(i);e.currentTarget.closest('dialog')?.scrollTo(0,0)}}>{name}{i===2 && agent.docs.length>0?' ('+agent.docs.length+')':''}</button>)}</div>
+          onClick={e=>{
+            if(i===4)showPreview(true)
+            move(i)
+            e.currentTarget.closest('dialog')?.scrollTo(0,0)
+          }}>{name}{i===2 && agent.docs.length>0?' ('+agent.docs.length+')':''}</button>)}</div>
         <section data-step="0" hidden={section!==0}>
         <div className="duo">
           <label className="field">{t('Nome','Name','Nombre')}<input data-focus required value={agent.name} onChange={e=>update({name:e.target.value})} placeholder={t('Meu assistente','My assistant','Mi asistente')}/></label>
@@ -107,6 +166,16 @@ export default function Workshop(p:Props) {
         </div>
         <label className="field">{t('Instruções do sistema','System instructions','Instrucciones del sistema')}<textarea rows={7} value={s.system} onChange={e=>change({system:e.target.value})}/></label>
         <small>{s.system.length.toLocaleString(locale())} {t('caracteres · Somente este texto vai no campo de sistema. Em branco, o campo é omitido.','characters · Only this text goes in the system field. If blank, the field is omitted.','caracteres · Solo este texto se incluye en el campo del sistema. Si está vacío, se omite.')}</small>
+        <Guide apply={text=>change({system:text})} system={s.system}/>
+        <details>
+          <summary>{t('Iniciadores de conversa','Conversation starters','Iniciadores de conversación')}</summary>
+          <label className="field">{t('Uma sugestão por linha','One suggestion per line','Una sugerencia por línea')}
+            <textarea rows={3} placeholder={t('Resuma {{rascunho}}','Summarize {{rascunho}}','Resume {{rascunho}}')}
+              value={agent.starters?.join('\n')??''} onChange={e=>update({starters:e.target.value.split('\n')})}/>
+          </label>
+          <small>{t('Use {{rascunho}} para inserir o texto da caixa de mensagem.','Use {{rascunho}} to insert the text in the message box.','Usa {{rascunho}} para insertar el texto del cuadro de mensaje.')}</small>
+        </details>
+        {old && <InstructionHistory suffix={p.suffix} id={agent.id} system={s.system} saved={old.settings.system} restore={system=>change({system})}/>}
         </section>
         <section data-step="1" hidden={section!==1}>
         <button type="button" className="brand-option" onClick={()=>choose(true)}>{engines[s.provider]} · {model.label}<ChevronRight size={16}/></button>
@@ -114,7 +183,7 @@ export default function Workshop(p:Props) {
         {model.efforts.length>1 && <Switch title={t('Travar raciocínio','Lock reasoning','Bloquear razonamiento')} on={agent.locked} change={locked=>update({locked})}/>}
         <details open><summary>{t('Geração','Generation','Generación')}</summary>
           <div className="duo">
-          {([['maxTokens',t('Tokens de saída','Output tokens','Tokens de salida'),16,model.maxOutput,1,true],['temperature',t('Temperatura','Temperature','Temperatura'),0,2,0.01,caps.adjustable],
+          {([['maxTokens',t('Tokens de saída','Output tokens','Tokens de salida'),16,Math.min(model.maxOutput,model.context-1),1,true],['temperature',t('Temperatura','Temperature','Temperatura'),0,2,0.01,caps.adjustable],
             ['topP','Top-P',0.01,1,0.01,caps.adjustable],['repetition',t('Penalidade de repetição','Repetition penalty','Penalización por repetición'),0.01,2,0.01,caps.repetition]] as const)
             .map(([k,name,min,max,step,visible])=>visible && <label className="field" key={k}>{name}
               <input type="number" min={min} max={max} step={step} placeholder={t('Automático','Automatic','Automático')} value={s[k]??''}
@@ -152,7 +221,13 @@ export default function Workshop(p:Props) {
             {list<Extension>('lume.'+k+'.1'+p.suffix).map(x=><Switch key={x.id} title={x.name} on={!!agent[k]?.includes(x.id)}
               change={on=>update({[k]:on?[...agent[k]??[],x.id]:agent[k]?.filter(id=>id!==x.id)})}/>)}</div>)}
         </section>
+        {tested && <section data-step="4" hidden={section!==4}>
+          <fieldset className="vcs-test" disabled={section!==4}>
+            <Preview settings={s} access={p.access} starters={agent.starters??[]} active={section===4}/>
+          </fieldset>
+        </section>}
         {error && <p role="alert">{error}</p>}
+        {model.unavailable && <p role="alert">{t('Modelo indisponível neste aparelho. Escolha outro em Modelo.','Model unavailable on this device. Choose another in Model.','Modelo no disponible en este dispositivo. Elige otro en Modelo.')}</p>}
         <div className="buttons sticky-actions"><button type="button" onClick={cancel}>{t('Cancelar','Cancel','Cancelar')}</button>
           <button className="primary" disabled={!agent.name.trim() || model.picture || model.unavailable}>{t('Salvar VCS','Save VCS','Guardar VCS')}</button></div>
       </form>
@@ -169,21 +244,34 @@ export default function Workshop(p:Props) {
     {error && <p role="alert">{error}</p>}
     {tab==='VCS' && <>
       <div className="row"><h3>{active?t('Em uso · ','In use · ','En uso · ')+active.name:t('Assistentes personalizados','Custom assistants','Asistentes personalizados')}</h3><div className="space"/>
+        <ImportVcs create={({name,description,starters,system})=>begin({
+          id:crypto.randomUUID(),name,description,starters,docs:[],locked:false,retrieve:false,automatic:false,
+          settings:{...withModel(getModel(p.chat.settings.picture?undefined:p.chat.settings.model)),system}
+        })}/>
         <button className="primary" onClick={()=>begin({id:crypto.randomUUID(),name:'',description:'',docs:[],locked:false,retrieve:true,automatic:true,
           settings:withModel(getModel(p.chat.settings.picture?undefined:p.chat.settings.model))})}><Plus size={16}/>{t('Criar VCS','Create VCS','Crear VCS')}</button></div>
       <small>{t('Usar aplica uma cópia das instruções e dos parâmetros. O histórico continua no chat. Reaplique para receber mudanças.','Using a VCS applies a copy of its instructions and settings. Chat history stays in place. Apply again to get updates.','Al usar un VCS se aplica una copia de sus instrucciones y ajustes. El historial se conserva en el chat. Vuelve a aplicarlo para recibir cambios.')}</small>
       {active && <button onClick={()=>p.apply(withModel(getModel(p.chat.settings.model)))}>{t('Voltar ao chat normal e restaurar parâmetros','Return to regular chat and restore settings','Volver al chat normal y restaurar los ajustes')}</button>}
       {!agents.length && <button className="office-empty" onClick={()=>go('Documentos')}><FolderOpen size={19}/><span>{t('Explore a Oficina','Explore the Workshop','Explorar el Taller')}<small>{t('Documentos, Skills e ferramentas do seu assistente','Documents, Skills and tools for your assistant','Documentos, Skills y herramientas de tu asistente')}</small></span><ChevronRight size={15}/></button>}
-      {agents.map(a=><div key={a.id} className="work-card">
-        <strong>{a.name}</strong><small>{a.description}</small><small>{getModel(a.settings.model).label} · {a.docs.length} {a.docs.length===1?t('documento','document','documento'):t('documentos','documents','documentos')}</small>
+      {(agents.length>3 || !!query) && <input type="search" value={query} onChange={e=>search(e.target.value)}
+        aria-label={t('Buscar VCS','Find VCS','Buscar VCS')} placeholder={t('Nome, descrição, modelo ou documento','Name, description, model or document','Nombre, descripción, modelo o documento')}/>}
+      {term && !matches.length && <small role="status">{t('Nenhum VCS encontrado.','No VCS found.','No se encontró ningún VCS.')}</small>}
+      {matches.map(a=><div key={a.id} className={'work-card'+(a.id===active?.id?' active':'')}>
+        <strong>{a.name}</strong>{a.description && <small>{a.description}</small>}<small>{getModel(a.settings.model).label} · {a.docs.length} {a.docs.length===1?t('documento','document','documento'):t('documentos','documents','documentos')}</small>
         <div className="row">
-          <button onClick={()=>useAgent(a)} disabled={getModel(a.settings.model).unavailable}>{t('Usar neste chat','Use in this chat','Usar en este chat')}</button>
+          <button onClick={()=>useAgent(a)} disabled={getModel(a.settings.model).unavailable}>{a.id===active?.id?t('Reaplicar neste chat','Reapply in this chat','Volver a aplicar en este chat'):t('Usar neste chat','Use in this chat','Usar en este chat')}</button>
           <IconButton label={t('Editar ','Edit ','Editar ')+a.name} onClick={()=>begin({...a,settings:restoreSettings(a.settings)})}><Pencil size={16}/></IconButton>
+          <IconButton label={t('Duplicar ','Duplicate ','Duplicar ')+a.name} onClick={()=>begin(duplicateAgent(a,t('Cópia de ','Copy of ','Copia de ')+a.name))}><Copy size={16}/></IconButton>
+          <ShareVcs agent={a}/>
           <IconButton label={t('Excluir ','Delete ','Eliminar ')+a.name} onClick={async()=>{
-            if(!await ask(t('Excluir o VCS dos aparelhos sincronizados? Os arquivos locais deste VCS serão removidos. As conversas e as partes já gravadas no Drive serão mantidas.','Delete this VCS from synced devices? Its local files will be removed. Chats and parts already saved to Drive will be kept.','¿Eliminar el VCS de los dispositivos sincronizados? Se eliminarán sus archivos locales. Se conservarán los chats y las partes ya guardadas en Drive.'),t('Excluir','Delete','Eliminar'),t('Excluir VCS?','Delete VCS?','¿Eliminar VCS?')))return
+            if(!await ask(t('Excluir o VCS dos aparelhos sincronizados? O histórico de instruções e os arquivos exclusivos serão removidos deste aparelho. As conversas e os arquivos no Drive serão mantidos.','Delete this VCS from synced devices? Its instruction history and unshared files will be removed from this device. Chats and files in Drive will be kept.','¿Eliminar el VCS de los dispositivos sincronizados? Se eliminarán el historial de instrucciones y los archivos exclusivos de este dispositivo. Se conservarán los chats y archivos en Drive.'),t('Excluir','Delete','Eliminar'),t('Excluir VCS?','Delete VCS?','¿Eliminar VCS?')))return
             try{
               const next=agents.filter(v=>v!==a)
               save(next)
+              const mcp='lume.mcp.1'+p.suffix+'.'+a.id
+              localStorage.removeItem(permissionKey(mcp))
+              localStorage.removeItem(mcp)
+              await clearHistory(p.suffix,a.id).catch(()=>fail(t('VCS excluído. Falha ao limpar o histórico local.','VCS deleted. Could not clear local history.','VCS eliminado. No se pudo borrar el historial local.')))
               await discardUnused(a.docs,next)
             }catch(e){fail(message(e))}
           }}><Trash2 size={16}/></IconButton>
@@ -269,7 +357,8 @@ function Bench({suffix,chat,tab,target,draft,insert,attach}:Props & {tab:Tab,tar
       <small>{t('URL local ao aparelho. Use um endereço sem segredos e com CORS. Somente os argumentos informados serão enviados ao executar.','The URL stays on this device. Use an address with CORS and no secrets. Only the provided arguments are sent when you run the tool.','La URL se guarda en este dispositivo. Usa una dirección con CORS y sin secretos. Al ejecutar la herramienta solo se envían los argumentos indicados.')}</small>
       <button disabled={busy || !url} onClick={()=>run(async()=>{
         const client=await connectMcp(url,abort.signal)
-        localStorage.setItem(serverKey,url);connect(client);pick(0)
+        abort.signal.throwIfAborted()
+        localStorage.setItem(serverKey,url);connect(client);pick(0);write('{}')
       })}>{t('Conectar e listar ferramentas','Connect and list tools','Conectar y listar herramientas')}</button>
       {!!grants.length && <button disabled={busy} onClick={()=>run(async()=>{localStorage.removeItem(permissionKey(serverKey));grant([])})}>{t('Revogar permissões automáticas (','Revoke automatic permissions (','Revocar permisos automáticos (')}{grants.length})</button>}
       {client && !selected && <small>{t('Nenhuma ferramenta disponível.','No tools available.','No hay herramientas disponibles.')}</small>}
@@ -283,6 +372,8 @@ function Bench({suffix,chat,tab,target,draft,insert,attach}:Props & {tab:Tab,tar
               '¿Permitir que el VCS '+target.name+' consulte '+selected.name+' en '+url+' durante las respuestas? El modelo define los argumentos y recibe los resultados. Autoriza solo lecturas en servidores de confianza.'),t('Permitir','Allow','Permitir'),t('Autorizar ferramenta MCP?','Authorize MCP tool?','¿Autorizar herramienta MCP?')))return
             const value=permission(url,selected)
             const next=on?[...grants,value]:grants.filter(x=>x!==value)
+            if(localStorage.getItem(serverKey)!==url || JSON.stringify(list<string>(permissionKey(serverKey)))!==JSON.stringify(grants))
+              throw Error(t('Permissões alteradas em outra aba. Reabra a Oficina.','Permissions changed in another tab. Reopen the Workshop.','Permisos modificados en otra pestaña. Vuelve a abrir el Taller.'))
             localStorage.setItem(permissionKey(serverKey),JSON.stringify(next))
             grant(next)
           })}/>:<small>{target?t('A execução automática exige uma ferramenta declarada somente leitura.','Automatic execution requires a tool declared as read-only.','La ejecución automática requiere una herramienta declarada de solo lectura.'):t('Selecione um VCS para configurar o uso automático.','Select a VCS to configure automatic use.','Selecciona un VCS para configurar el uso automático.')}</small>}

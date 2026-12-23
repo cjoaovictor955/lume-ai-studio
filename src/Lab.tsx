@@ -1,11 +1,11 @@
 import {t,locale} from './i18n.ts'
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useMemo,useRef,useState} from 'react'
 import {AudioLines,ChevronDown,FlaskConical,Image,Play,RefreshCw,Square,Text,Video} from 'lucide-react'
 import {Dialog,Switch} from './common.tsx'
-import {modelTitle,type Keys} from './chat.ts'
-import {getModel,models} from '../shared/models.ts'
+import {estimate,modelTitle,type Keys} from './chat.ts'
+import {resolveModel,models} from '../shared/models.ts'
 import {profiles} from './connections.ts'
-import {exerciseLabel,challenge,exercises,experiment,supportsVision,type Mode,type Trial} from './experiments.ts'
+import {exerciseLabel,challenge,exercises,compareSample,resultsByModel,supportsVision,type Mode,type Trial} from './experiments.ts'
 import {LabMedia,type Capture} from './LabMedia.tsx'
 import './lab.css'
 
@@ -34,18 +34,25 @@ export default function Lab({initial,access,close}:{initial:string,access:Keys,c
   const showRef=useRef<HTMLDivElement>(null)
   const video=mode==='Vídeo'
   const locked=!!running
-  const choices=[...new Set([initial,...profiles().filter(p=>p.kind==='chat').map(p=>p.id),...models.map(m=>m.id)])]
-    .filter(key=>!getModel(key).picture && !getModel(key).unavailable)
+  const choices=useMemo(()=>[...new Set([initial,...profiles().filter(p=>p.kind==='chat').map(p=>p.id),...models.map(m=>m.id)])]
+    .filter(key=>{
+      const m=resolveModel(key)
+      return m && !m.picture && !m.unavailable
+    }),[initial])
   const targets=other?[id,other]:[id]
   const ready=targets.every(key=>{
-    const m=getModel(key)
-    return m.provider==='studio'||access[m.provider]
+    const m=resolveModel(key)
+    return m && !m.picture && !m.unavailable && (m.provider==='studio'||access[m.provider])
   })
   const canSee=mode!=='Imagem' && !video || targets.every(supportsVision)
   const generated=mode==='Texto' && !['Personalizado','Leitura crítica'].includes(title) ||
     mode==='Imagem' && ['Código minúsculo','Contar formas'].includes(title)
-  const tests=results.filter(r=>r.match!==undefined)
-  const total=results.reduce((n,r)=>n+r.elapsed,0)
+  const stats=useMemo(()=>resultsByModel(results),[results])
+  const tests=[...stats.values()].reduce((sum,group)=>({
+    hits:sum.hits+group.hits,graded:sum.graded+group.graded,elapsed:sum.elapsed+group.elapsed
+  }),{hits:0,graded:0,elapsed:0})
+  const hiddenModels=results.some(r=>r.alias) && !revealed
+  const seconds=(ms:number)=>(ms/1000).toLocaleString(locale(),{minimumFractionDigits:2,maximumFractionDigits:2})+' s'
   useEffect(()=>()=>stop.current?.abort(),[])
   function choose(next:Mode,name:string,difficulty=level){
     change(next);pick(name);scale(difficulty);edit(challenge(name,difficulty));roll(v=>v+1);fail('')
@@ -73,12 +80,14 @@ export default function Lab({initial,access,close}:{initial:string,access:Keys,c
         const text=[probe.text.trim(),sample.text].filter(Boolean).join('\n\n')
         if(!probe.text.trim())throw Error(t('Escreva uma tarefa para o modelo.','Enter a task for the model.','Escribe una tarea para el modelo.'))
         const batch=++sequence.current
-        for(const key of order){
-          signal.throwIfAborted()
-          const alias=pair?(key===order[0]?'A':'B'):undefined
+        const aliasFor=(key:string)=>pair?(key===order[0]?'A':'B'):undefined
+        const started=(key:string)=>{
+          const alias=aliasFor(key)
           state((index+1)+'/'+count+' · '+(alias?t('Resposta ','Response ','Respuesta ')+alias:modelTitle(key)))
-          const result=await experiment(key,title,{...sample,text,expected:probe.expected?.trim()||sample.expected},signal,stream)
-          save(old=>[{...result,batch,alias},...old])
+        }
+        const task={...sample,text,expected:probe.expected?.trim()||sample.expected}
+        for await(const result of compareSample(order,title,task,signal,started,stream)){
+          save(old=>[{...result,batch,alias:aliasFor(result.model)},...old])
           stream('')
         }
       }
@@ -109,9 +118,9 @@ export default function Lab({initial,access,close}:{initial:string,access:Keys,c
           <button onClick={()=>choose(mode,title)}><RefreshCw size={15}/>{t('Nova amostra','New sample','Nueva muestra')}</button>
         </div>}
         {mode!=='Texto' && <LabMedia mode={mode} title={title} seed={seed} level={level} bridge={capture} key={mode}
-          gemini={targets.every(k=>getModel(k).provider==='gemini')}/>}
+          gemini={targets.every(k=>resolveModel(k)?.provider==='gemini')}/>}
         <label className="field">{t('Tarefa','Task','Tarea')}<textarea value={probe.text} rows={mode==='Texto'?6:3} placeholder={t('Escreva o que quer testar…','Describe what you want to test…','Escribe lo que quieres probar…')} onChange={e=>edit({...probe,text:e.target.value})}/></label>
-        {mode==='Texto' && <small>{probe.text.length.toLocaleString(locale())} {t('caracteres · ≈','characters · ≈','caracteres · ≈')} {Math.ceil(probe.text.length/3.5).toLocaleString(locale())} tokens</small>}
+        {mode==='Texto' && <small>{probe.text.length.toLocaleString(locale())} {t('caracteres · ≈','characters · ≈','caracteres · ≈')} {estimate(probe.text.trim()).toLocaleString(locale())} tokens</small>}
         <details><summary>{t('Gabarito local','Local answer key','Solución local')} {probe.expected?t('· ativo','· active','· activa'):''}</summary>
           <label className="field">{t('Resposta esperada','Expected answer','Respuesta esperada')}<input placeholder={t('Opcional','Optional','Opcional')} value={probe.expected??''} onChange={e=>edit({...probe,expected:e.target.value})}/></label>
           <small>{t('Comparação exata após retirar espaços nas extremidades. O gabarito não é enviado. Nos desafios visuais gerados, o quadro inteiro tem gabarito automático.','Exact match after trimming leading and trailing spaces. The answer key stays local. Generated visual tasks have an automatic answer key for the full frame.','Comparación exacta tras quitar espacios al principio y al final. La solución no se envía. En las pruebas visuales generadas, el cuadro completo tiene solución automática.')}</small>
@@ -120,6 +129,7 @@ export default function Lab({initial,access,close}:{initial:string,access:Keys,c
       <div className="lab-output">
         <div inert={locked} className="lab-config">
           <label className="field">{t('Modelo','Model','Modelo')}<select value={id} onChange={e=>{select(e.target.value);if(other===e.target.value)compare('')}}>
+            {!choices.includes(id) && <option value={id} disabled>{t('Modelo indisponível','Model unavailable','Modelo no disponible')}</option>}
             {choices.map(k=><option key={k} value={k}>{modelTitle(k)}</option>)}</select></label>
           <label className="field">{t('Comparar com','Compare with','Comparar con')}<select value={other} onChange={e=>compare(e.target.value)}>
             <option value="">{t('Sem comparação','No comparison','Sin comparación')}</option>
@@ -144,15 +154,26 @@ export default function Lab({initial,access,close}:{initial:string,access:Keys,c
         {partial && <pre>{partial}</pre>}
         {!!results.length && <div className="lab-stats">
           <strong>{results.length} {results.length===1?t('resultado','result','resultado'):t('resultados','results','resultados')}</strong>
-          <small>{tests.length?tests.filter(r=>r.match).length+'/'+tests.length+t(' acertos · ',' correct · ',' aciertos · '):''}{(total/results.length/1000).toFixed(2)} {t('s em média','s on average','s de media')}</small>
+          <small>{tests.graded?tests.hits+'/'+tests.graded+t(' acertos · ',' correct · ',' aciertos · '):''}{seconds(tests.elapsed/results.length)} {t('em média','on average','de media')}</small>
           <button onClick={()=>report(results)}>{t('Exportar','Export','Exportar')}</button>
         </div>}
-        {results.some(r=>r.alias) && !revealed && <button disabled={locked} onClick={()=>reveal(true)}>{t('Revelar modelos','Reveal models','Revelar modelos')}</button>}
+        {hiddenModels && <button disabled={locked} onClick={()=>reveal(true)}>{t('Revelar modelos','Reveal models','Revelar modelos')}</button>}
+        {!hiddenModels && stats.size>1 && <details className="lab-comparison">
+          <summary>{t('Por modelo','By model','Por modelo')}</summary>
+          <table>
+            <thead><tr><th scope="col">{t('Modelo','Model','Modelo')}</th><th scope="col">{t('Acertos','Correct','Aciertos')}</th><th scope="col">{t('Tempo médio','Avg. time','Tiempo medio')}</th></tr></thead>
+            <tbody>{[...stats].map(([key,g])=><tr key={key}>
+              <th scope="row">{modelTitle(key)} ({g.count})</th>
+              <td>{g.graded?g.hits+'/'+g.graded:'—'}</td>
+              <td>{seconds(g.elapsed/g.count)}</td>
+            </tr>)}</tbody>
+          </table>
+        </details>}
         <div className="lab-trials">
           {!results.length && !running && <div className="lab-empty"><FlaskConical size={24}/><strong>{t('Resultados da sessão','Session results','Resultados de la sesión')}</strong><small>{t('Compare respostas, tempo e tokens.','Compare responses, time and tokens.','Compara respuestas, tiempo y tokens.')}</small></div>}
           {results.map((r,i)=><details key={results.length-i} open={i===0}>
             <summary><ChevronDown size={15}/>{r.alias?`#${r.batch} · ${r.alias}${revealed?' · '+modelTitle(r.model):''}`:modelTitle(r.model)}{r.match!==undefined && <b>{r.match?t('Acertou','Correct','Correcto'):t('Divergiu','Mismatch','No coincide')}</b>}</summary>
-            <small>{exerciseLabel(r.title)} · {r.span && r.span+' · '}{(r.elapsed/1000).toFixed(2)} s{r.first!==undefined?t(' · início ',' · start ',' · inicio ')+Math.round(r.first)+' ms':''}
+            <small>{exerciseLabel(r.title)} · {r.span && r.span+' · '}{seconds(r.elapsed)}{r.first!==undefined?t(' · início ',' · start ',' · inicio ')+Math.round(r.first)+' ms':''}
               {r.input!==undefined?' · '+r.input+t(' entrada / ',' input / ',' entrada / ')+r.output+t(' saída',' output',' salida'):''}</small>
             <pre>{r.response}</pre>
             {r.expected && <small>{t('Esperado ·','Expected ·','Esperado ·')} {r.expected}</small>}

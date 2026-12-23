@@ -1,6 +1,8 @@
 import {t} from './i18n.ts'
-import {useState,type CSSProperties} from 'react'
-import {Dialog,Switch} from './common.tsx'
+import {useLayoutEffect,useRef,useState,type CSSProperties} from 'react'
+import {RotateCcw} from 'lucide-react'
+import {Dialog,IconButton,Switch} from './common.tsx'
+import {contrast,normalizeHex,readableText} from './palette.ts'
 const fonts=['Inter Variable','system-ui','Georgia','Consolas','Arial']
 const colors={
   accent:()=>t('Destaque', 'Accent', 'Acento'),
@@ -57,6 +59,15 @@ export function themeStyle(v:Look) {
 }
 export function Personal({value,preview,apply,close}:{value:Look,preview:(v:Look)=>void,apply:(v:Look)=>void,close:()=>void}) {
   const [start]=useState(value)
+  const sample=useRef<HTMLDivElement>(null)
+  const [resolved,setResolved]=useState<Record<string,string>>({})
+  useLayoutEffect(()=>{
+    const root=sample.current?.closest('.app')
+    if(!root)return
+    const style=getComputedStyle(root)
+    setResolved(Object.fromEntries(Object.keys(colors).map(k=>[k,normalizeHex(style.getPropertyValue('--'+k))])))
+  },[value.palette])
+  const dim=resolved.base && contrast(resolved.base,resolved.body)<4.5
   const cancel=()=>{preview(start);close()}
   const patch=(p:Partial<Look>)=>preview({...value,...p})
   const title=value.title===original.title?t(original.title,'How can I help?','¿Cómo puedo ayudarte?'):value.title
@@ -64,11 +75,19 @@ export function Personal({value,preview,apply,close}:{value:Look,preview:(v:Look
   return <Dialog className="workshop personal" heading={t('Personalizar', 'Customize', 'Personalizar')} close={cancel}>
     <div className="work-tabs">
       <button onClick={()=>preview(original)}>{t('Padrão', 'Default', 'Predeterminado')}</button>
-      <button onClick={()=>patch({palette:{base:'#000000',rail:'#070707',panel:'#161616',accent:'#c0adff',button:'#c0adff',body:'#e5e1ed',ink:'#ffffff',soft:'#cdc5da',muted:'#a19aa9'}})}>OLED</button>
-      <button onClick={()=>patch({palette:{base:'#101c20',rail:'#0e181c',panel:'#1d3035',body:'#e0efed',ink:'#ffffff',soft:'#c1dfda',accent:'#85e5cc',button:'#85e5cc'}})}>{t('Maré', 'Tide', 'Marea')}</button>
+      <button onClick={()=>patch({palette:{base:'#000000',rail:'#070707',panel:'#161616',sheet:'#151419',field:'#0d0c10',border:'#2e2a35',accent:'#c0adff',button:'#c0adff',body:'#e5e1ed',ink:'#ffffff',soft:'#cdc5da',muted:'#a19aa9'}})}>OLED</button>
+      <button onClick={()=>patch({palette:{base:'#101c20',rail:'#0e181c',panel:'#1d3035',sheet:'#18282d',field:'#101b1f',border:'#2b434b',muted:'#a3bfc3',body:'#e0efed',ink:'#ffffff',soft:'#c1dfda',accent:'#85e5cc',button:'#85e5cc'}})}>{t('Maré', 'Tide', 'Marea')}</button>
       <button onClick={()=>patch({font:'Georgia',quick:false,wave:false,stats:false,gap:40,size:18,width:720,fluid:false})}>{t('Leitura', 'Reading', 'Lectura')}</button>
     </div>
-    <div className="work-sample" style={themeStyle(value)}><strong>{title}</strong><p>{t('Uma prévia da sua conversa.', 'A preview of your chat.', 'Una vista previa de tu conversación.')}</p></div>
+    <div ref={sample} className="work-sample" style={themeStyle({...value,palette:resolved})}>
+      <strong>{title}</strong>
+      <span className={value.bubbles?'sample-question':''}>{t('Como fica o texto?', 'How does the text look?', '¿Cómo se ve el texto?')}</span>
+      <p>{t('Uma prévia da sua conversa.', 'A preview of your chat.', 'Una vista previa de tu conversación.')}</p>
+    </div>
+    {dim && <div className="row contrast-note" role="status">
+      {t('Pouco contraste nas respostas.', 'Low contrast in replies.', 'Poco contraste en las respuestas.')}
+      <button onClick={()=>patch({palette:{...value.palette,body:readableText(resolved.base)}})}>{t('Ajustar texto','Adjust text','Ajustar texto')}</button>
+    </div>}
     <label className="field">{t('Saudação', 'Greeting', 'Saludo')}<input value={title} onChange={e=>patch({title:e.target.value})}/></label>
     <label className="field">{t('Dica do editor', 'Editor hint', 'Sugerencia del editor')}<input value={placeholder} onChange={e=>patch({placeholder:e.target.value})}/></label>
     <details open><summary>{t('Tipografia e espaço', 'Typography and spacing', 'Tipografía y espaciado')}</summary>
@@ -84,13 +103,22 @@ export function Personal({value,preview,apply,close}:{value:Look,preview:(v:Look
         })}
       </div></details>
     <details><summary>{t('Paleta de cores', 'Color palette', 'Paleta de colores')}</summary>
-      <div className="duo">{Object.entries(colors).map(([k,label])=><label className="row" key={k}>
-        <input type="color" value={value.palette[k]??getComputedStyle(document.querySelector('.app')!).getPropertyValue('--'+k).trim()} onChange={e=>patch({palette:{...value.palette,[k]:e.target.value}})}/>{label()}</label>)}</div>
+      <div className="duo">{Object.entries(colors).map(([k,label])=><div className="tone" key={k}>
+        <label><input type="color" value={value.palette[k]??resolved[k]??'#000000'} onChange={e=>patch({palette:{...value.palette,[k]:e.target.value}})}/>{label()}</label>
+        {value.palette[k] && <IconButton label={t('Restaurar ','Reset ','Restaurar ')+label()} onClick={()=>{
+          const palette={...value.palette}
+          delete palette[k]
+          patch({palette})
+        }}><RotateCcw size={14}/></IconButton>}
+      </div>)}</div>
       <button onClick={()=>patch({palette:{}})}>{t('Usar cores do tema', 'Use theme colors', 'Usar colores del tema')}</button>
     </details>
     <details><summary>{t('Elementos e movimento', 'Elements and motion', 'Elementos y movimiento')}</summary>
       {(Object.keys(flags) as (keyof typeof flags)[]).map(k=><Switch title={flags[k]()} key={k} on={value[k]} change={v=>patch({[k]:v})}/>)}
     </details>
-    <div className="buttons"><button onClick={cancel}>{t('Cancelar', 'Cancel', 'Cancelar')}</button><button className="primary" onClick={()=>apply(value)}>{t('Salvar visual', 'Save appearance', 'Guardar apariencia')}</button></div>
+    <div className="buttons sticky-actions">
+      <IconButton disabled={value===start} label={t('Desfazer alterações','Undo changes','Deshacer cambios')} onClick={()=>preview(start)}><RotateCcw size={16}/></IconButton>
+      <button onClick={cancel}>{t('Cancelar', 'Cancel', 'Cancelar')}</button><button className="primary" onClick={()=>apply(value)}>{t('Salvar visual', 'Save appearance', 'Guardar apariencia')}</button>
+    </div>
   </Dialog>
 }
