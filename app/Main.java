@@ -68,8 +68,8 @@ public final class Main extends Activity {
         });
         // Size the WebView itself. Chromium does not include View padding in its CSS viewport.
         FrameLayout frame=new FrameLayout(this);
-        frame.setBackgroundColor(0xff0b0b0d);
-        view.setBackgroundColor(0xff0b0b0d);
+        frame.setBackgroundColor(0xff000000);
+        view.setBackgroundColor(0xff000000);
         frame.addView(view,FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.MATCH_PARENT);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
