@@ -32,6 +32,11 @@ export interface Answer extends Message {
   elapsed: number
   reasoningMs: number
 }
+export function contextWindow(tokens:number,limit:number) {
+  const percent=tokens>=limit ? 100 : Math.min(99.99,Math.round(tokens*10000/limit)/100)
+  return {remaining:Math.max(0,limit-tokens),percent}
+}
+
 export interface Turn {
   quoteSize?: number
   prompt: Message
@@ -41,7 +46,7 @@ export interface Turn {
   favoriteAnswer?: boolean
   edited?: boolean
 }
-// Provider usage is per request. Keep the last request separate for the context gauge.
+// Provider usage is cumulative across requests, unlike the next context preview.
 export function sessionUsage(turns:Turn[]) {
   let input=0,output=0,reasoning=0,measured=0,known=0,requests=0,lastInput:number|undefined
   let cached=0,reported=0,lastCached:number|undefined
@@ -72,6 +77,21 @@ export function visibleTurns(turns: Turn[], page: number) {
   const end = Math.max(0, turns.length - page * pageSize)
   return turns.slice(Math.max(0, end - pageSize), end)
 }
+export function usageTable(turns:Turn[]) {
+  function column(rows:Turn[]) {
+    const u=sessionUsage(rows)
+    const value=(n:number|undefined,partial=false)=>n===undefined?'—':
+      partial ? (n===0?'—':number(n))+'*' : number(n)
+    return {
+      input:value(u.input,u.partial),output:value(u.output,u.partial),
+      cached:value(u.cached,u.partial || u.partialCache),
+      reasoning:value(u.reasoning,u.partial || u.partialReasoning),
+    }
+  }
+  const last=column(turns.slice(-1)), total=column(turns)
+  return {last,total,partial:[...Object.values(last),...Object.values(total)].some(v=>v.endsWith('*'))}
+}
+
 export interface Conversation {
   id: string
   updated: number

@@ -11,7 +11,7 @@ import { getModel, engines as providers, withModel } from '../shared/models.ts'
 import type { Message, Settings, Attachment } from '../shared/types.ts'
 import {
   acceptFiles, applyEvent, conversation, estimate, visibleTurns, pageSize, storedSettings,
-  keys, modelTitle, newAnswer, textMeter, number, sessionUsage, readDefaults, readFile, reply, short, title,
+  keys, modelTitle, newAnswer, textMeter, number, contextWindow, usageTable, readDefaults, readFile, reply, short, title,
   type Conversation, type HistoryEntry, type Keys, type Turn,
 } from './chat.ts'
 import { Dialog, Files, IconButton } from './common.tsx'
@@ -203,9 +203,8 @@ function App({ initial }: { initial: Initial }) {
   const model = getModel(s.model)
   const ready=s.provider==='studio'?!model.unavailable:access[s.provider]
   const blank = !chat.turns.length && !live
-  const usage = chat.usageValid && chat.turns.at(-1)?.answer.usage
   const history = chat.turns
-  const totals=useMemo(()=>popup==='context'?sessionUsage(history):null,[popup,history])
+  const totals=useMemo(()=>popup==='context'?usageTable(history):null,[popup,history,language])
   const visible = visibleTurns(history, page)
   if (live) visible.push(live.turn)
   const ceiling = rejected?.chat === chat.id && rejected.model === s.model ? rejected.ceiling : undefined
@@ -213,9 +212,8 @@ function App({ initial }: { initial: Initial }) {
   const preview = useMemo(() => previewContext(history, s, { role: 'user', text: previewText, files }, ceiling),
     [history, s, files, ceiling, previewText])
   const needsChoice = preview.needsChoice
-  const measured = usage && !composed && !files.length && !live ? usage.input + usage.output : null
-  const tokens = measured ?? (live ? live.tokens + estimate(live.turn.answer.text, live.turn.answer.files)
-    : preview.tokens)
+  const tokens = live ? live.tokens + estimate(live.turn.answer.text,live.turn.answer.files) : preview.tokens
+  const {remaining,percent}=contextWindow(tokens,model.context)
   const omitted = live?.omitted ?? preview.omitted
   const fraction = Math.min(tokens / model.context, 1)
 
@@ -808,35 +806,37 @@ function App({ initial }: { initial: Initial }) {
         </div>
         <div className="space"/>
         <div data-popup className="anchor meter">
-          <button aria-label={`${t('Janela de contexto','Context window','Ventana de contexto')} · ${measured===null && tokens>0?t('aproximadamente ','about ','aproximadamente '):''}${number(tokens)} ${t('de','of','de')} ${number(model.context)} tokens`} aria-expanded={popup === 'context'} data-hint={t('Janela de contexto','Context window','Ventana de contexto')} onClick={() => toggle('context')} className={fraction > .9 ? 'warning' : ''}>
+          <button aria-label={`${t('Janela de contexto','Context window','Ventana de contexto')} · ${tokens>0?t('aproximadamente ','about ','aproximadamente '):''}${number(tokens)} ${t('de','of','de')} ${number(model.context)} tokens`} aria-expanded={popup === 'context'} data-hint={t('Janela de contexto','Context window','Ventana de contexto')} onClick={() => toggle('context')} className={fraction > .9 ? 'warning' : ''}>
             <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="10" cy="10" r="7.6" fill="none" stroke="currentColor" opacity=".35" strokeWidth="2.4"/>
               <circle cx="10" cy="10" r="7.6" fill="none" stroke="var(--accent)" strokeWidth="2.4" pathLength="100" strokeDasharray={fraction * 100 + ' 100'} transform="rotate(-90 10 10)"/>
             </svg>
-            <span>{measured === null && tokens > 0 ? '≈' : ''}{short(tokens)} <span>/ {model.estimated && "≈"}{short(model.context)}</span></span>
+            <span>{tokens > 0 ? '≈' : ''}{short(tokens)} <span>/ {model.estimated && "≈"}{short(model.context)}</span></span>
             <span className="token-word">tokens</span>
           </button>
           {totals && <div className="popup context">
-            <h3>{t('Janela de contexto','Context window','Ventana de contexto')}<span>{Math.round(fraction*100)}%</span></h3>
+            <h3>{t('Janela de contexto','Context window','Ventana de contexto')}<span>{number(percent)}%</span></h3>
             <progress aria-label={t('Contexto usado','Context used','Contexto usado')} max={model.context} value={tokens}/>
             <dl>
-              <dt>{t('Em uso','In use','En uso')}</dt><dd>{measured===null && tokens>0?'≈ ':''}{number(tokens)} / {model.estimated?'≈ ':''}{number(model.context)}</dd>
-              </dl>
-            <h3 className="totals">{t('Último turno','Last turn','Último turno')}</h3>
-            <dl>
-              <dt>{t('Entrada','Input','Entrada')}</dt><dd>{totals.lastInput===undefined?'—':number(totals.lastInput)}</dd>
-              <dt>{t('Entrada (cache)','Input (cache)','Entrada (caché)')}</dt><dd>{totals.lastCached===undefined?'—':number(totals.lastCached)}</dd>
+              <dt>{live?t('Gerando','Generating','Generando'):t('Próximo envio','Next input','Próximo envío')}</dt>
+              <dd>{tokens>0?'≈ ':''}{number(tokens)} / {model.estimated?'≈ ':''}{number(model.context)}</dd>
+              <dt>{t('Disponível','Available','Disponible')}</dt><dd>≈ {number(remaining)}</dd>
               {omitted>0 && <><dt>{t('Turnos no contexto','Turns in context','Turnos en contexto')}</dt><dd>{history.length-omitted} / {history.length}</dd></>}
-              {!!preview.webNotes && <><dt>{t('Turnos com buscas','Turns with searches','Turnos con búsquedas')}</dt><dd>{preview.webNotes}</dd></>}
+              {!live && !!preview.webNotes && <><dt>{t('Turnos com buscas','Turns with searches','Turnos con búsquedas')}</dt><dd>{preview.webNotes}</dd></>}
             </dl>
-            <h3 className="totals">{t('Total da sessão (','Session total (','Total de la sesión (')}{history.length} {history.length===1?t('turno','turn','turno'):t('turnos','turns','turnos')})</h3>
-            <dl>
-              <dt>{t('Tokens de entrada','Input tokens','Tokens de entrada')}</dt><dd>{totals.input===undefined?'—':number(totals.input)}</dd>
-              <dt>{t('Entrada (cache)','Input (cache)','Entrada (caché)')}</dt><dd>{totals.cached===undefined?'—':number(totals.cached)}</dd>
-              <dt>{t('Tokens de saída','Output tokens','Tokens de salida')}</dt><dd>{totals.output===undefined?'—':number(totals.output)}</dd>
-              <dt>{t('Tokens de raciocínio','Reasoning tokens','Tokens de razonamiento')}</dt><dd>{totals.reasoning===undefined?'—':number(totals.reasoning)}</dd>
-            </dl>
-            {(totals.partial||totals.partialReasoning||totals.partialCache) && <small>{t('Contagem parcial do provedor','Partial provider count','Recuento parcial del proveedor')}</small>}
+            {!!history.length && <>
+              <table>
+                <thead><tr><th scope="col">Tokens</th><th scope="col">{t('Último turno','Last turn','Último turno')}</th>
+                  <th scope="col">{t('Sessão','Session','Sesión')} ({history.length})</th></tr></thead>
+                <tbody>
+                  <tr><th scope="row">{t('Entrada','Input','Entrada')}</th><td>{totals.last.input}</td><td>{totals.total.input}</td></tr>
+                  <tr className="subset"><th scope="row">{t('Em cache','Cached','En caché')}</th><td>{totals.last.cached}</td><td>{totals.total.cached}</td></tr>
+                  <tr><th scope="row">{t('Saída','Output','Salida')}</th><td>{totals.last.output}</td><td>{totals.total.output}</td></tr>
+                  <tr className="subset"><th scope="row">{t('Raciocínio','Reasoning','Razonamiento')}</th><td>{totals.last.reasoning}</td><td>{totals.total.reasoning}</td></tr>
+                </tbody>
+              </table>
+              {totals.partial && <small>{t('* Dados parciais do provedor','* Partial provider data','* Datos parciales del proveedor')}</small>}
+            </>}
             <button className="context-link" disabled={!!live} onClick={() => manageContext()}>{t('Gerenciar contexto','Manage context','Gestionar contexto')}<ArrowUpRight size={15}/></button>
           </div>}
         </div>
