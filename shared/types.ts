@@ -74,6 +74,6 @@ export type ChatEvent =
   | { type: 'usage', input: number, output: number, reasoning?: number, cached?: number }
   | { type: 'warning', message: string }
   | { type: 'error', message: string }
-  | { type: 'done' }
+  | { type: 'done', partialUsage?: boolean }
 
 export type Adapter = (request: ChatRequest, key: string, signal: AbortSignal) => AsyncGenerator<ChatEvent>
