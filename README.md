@@ -43,9 +43,21 @@ Abra [127.0.0.1:4317](http://127.0.0.1:4317). Mantenha o processo ativo enquanto
 3. Abra **Prompt do sistema** para definir as instruções da conversa. O editor não impõe limite de caracteres. Em **Configurações**, você pode salvar instruções, ferramentas e parâmetros como padrão neste navegador.
 4. Envie com Enter e quebre a linha com Shift+Enter. Se desativar o envio com Enter, use Ctrl+Enter. Para buscar conversas, use Ctrl+K.
 
+## Oficina e personalização
+
+Abra **VCS e extensões** na barra lateral. No celular use **Abrir menu**. Em **Criar VCS**, escolha o modelo, configure o raciocínio, os limites de saída e as ferramentas, depois use **Salvar VCS → Usar neste chat**. Para uma conversa com mensagens, o Lume cria um ramo com o histórico e os favoritos. Cada chat recebe uma cópia dos parâmetros. Reaplique o VCS após editar. A trava mantém modelo e esforço enquanto estiver ativa.
+
+O texto de sistema do VCS começa vazio e é enviado literalmente no campo de instruções do adaptador de chat. Sem texto, o campo é omitido. A compactação pode incluir trechos no pedido do usuário e pesquisas nas respostas anteriores. Os provedores podem aplicar regras próprias, ignorar parâmetros ou recusar um valor. Temperatura e Top-P aparecem conforme a integração. A penalidade de repetição está disponível para o OpenRouter. Para modelos locais, adicione a conexão de chat antes de criar o VCS.
+
+- **Documentos** armazena arquivos no IndexedDB local. Sem teto de tamanho imposto pelo editor do VCS, o armazenamento depende da cota do aparelho. A busca lê texto UTF-8 em blocos e sugere até quatro trechos por arquivo. Revise o conteúdo antes de enviar. PDFs e imagens são anexos manuais. Para anexar arquivos inteiros continuam valendo 16 MiB por seleção, a janela do modelo e os limites do serviço.
+- **Skills** importa instruções Markdown e permite encaixar o texto do editor com `{{rascunho}}`. **Plugins** aceita transformações locais em JSON, por exemplo `{"name":"Linhas únicas","steps":["trim","unique","sort"]}`. Há também `uppercase`, `lowercase` e `{"template":"Revise {{rascunho}}"}`. Revise o resultado e aplique no editor. Nenhum script externo é executado.
+- **MCP** conecta manualmente a um servidor [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) por HTTPS ou HTTP local permitido. Requer CORS, acesso sem autenticação, JSON ou SSE. O servidor deve expor o cabeçalho de sessão se o utilizar. A primeira página de ferramentas aparece após conectar. Verifique o destino e os argumentos antes de confirmar cada chamada. O limite de resposta é 4 MiB. O endereço fica no aparelho por perfil e VCS.
+- **Artefatos** abre respostas ou blocos de código para edição, download em texto ou reutilização no rascunho. A edição é temporária até baixar ou inserir. O Lume não executa os blocos.
+- **Personalizar** permite alterar cores, fontes, largura, espaçamento, cantos, saudação, atalhos, movimento, ações e métricas. Se a paleta dificultar a leitura, use **Padrão → Salvar visual**. **Baixar Lume** no site abre as opções Android e Windows.
+
 ## Escrever e reutilizar
 
-- **Prompts** abre pela tela inicial, pelo menu **Ferramentas** ou com **Ctrl + /** (**⌘ + /** no Mac). **Novo** começa com o texto do editor. Você pode editar, pesquisar e excluir seus prompts. Eles ficam no armazenamento local do perfil ativo neste dispositivo, inclusive se você salvar um prompt explicitamente durante uma conversa temporária. Não inclua chaves ou senhas.
+- **Prompts** abre pela tela inicial, pelo menu **Ferramentas** ou com **Ctrl + /** (**⌘ + /** no Mac). **Novo** começa com o texto do editor. Você pode editar, pesquisar e excluir seus prompts. Eles ficam no perfil ativo. Com login, os prompts salvos explicitamente também vão para o Drive, inclusive os criados em conversa temporária. Não inclua chaves ou senhas.
 - Escreva, por exemplo, `Revise o texto a seguir sem alterar meu tom. {{rascunho}}`. Ao selecionar o prompt, o Lume coloca o conteúdo do editor no lugar de `{{rascunho}}`. Sem o campo, acrescenta o prompt ao final. Você pode revisar tudo antes de enviar.
 - Selecione um trecho de uma resposta ou pergunta e use **Citar trecho**. Para citar tudo, use **Citar resposta** nas ações da mensagem. O texto aparece no rascunho como citação Markdown. A pergunta também tem seu próprio botão de cópia.
 - Toque em uma imagem anexada ou gerada para ampliar e baixar. **Ajustar** volta à visão completa e **Esc** fecha a visualização. O clipe ao lado da mensagem continua disponível para anexar arquivos.
@@ -131,7 +143,7 @@ O provedor define os modelos e as ferramentas disponíveis para cada conta. Habi
 
 Na versão local, o servidor Node escuta somente em `127.0.0.1`. Cada chave fica na memória do processo, associada a uma sessão por cookie HttpOnly. A sessão expira após quatro horas sem uso. Para apagar uma chave, use **Chaves de API → Remover chave** ou pare o servidor. Essa sessão em memória se aplica aos provedores integrados. As conexões pessoais em **Meus modelos** usam o cofre local do navegador, conforme descrito acima.
 
-O histórico normal, incluindo instruções e anexos, fica no IndexedDB do navegador. As preferências e os padrões escolhidos ficam no armazenamento local. Em um computador compartilhado, use **Conversa temporária** e evite salvar instruções sensíveis como padrão. A conversa temporária dispensa o histórico local. As políticas de retenção do provedor ainda se aplicam.
+O histórico normal, incluindo instruções e anexos, fica no IndexedDB do navegador. As preferências e os padrões escolhidos ficam no armazenamento local e, ao entrar, também no perfil privado do Drive. Confira os dados incluídos no [guia de sincronização](app/README.md#privacidade). Em um computador compartilhado, use **Conversa temporária** e evite salvar instruções sensíveis como padrão. A conversa temporária dispensa o histórico local. As políticas de retenção do provedor ainda se aplicam.
 
 Cada envio inclui o prompt, as mensagens selecionadas e os anexos correspondentes. Trocar de provedor nessa conversa repassa esse contexto no próximo envio. Para começar com contexto vazio, abra uma nova conversa e confira as instruções padrão.
 
