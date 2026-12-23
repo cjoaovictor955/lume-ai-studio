@@ -223,7 +223,9 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
                     const wait=async ok=>{for(let i=0;i<150;i++){if(ok())return; await new Promise(r=>setTimeout(r,80))}throw Error()};
                     const box=()=>document.querySelector('textarea[aria-label="Mensagem"]');
                     await wait(box);
-                    document.querySelector('[aria-label="Conta e histórico"]').click();
+                    const signIn=document.querySelector('header [aria-label="Entrar com Google"]');
+                    if(!signIn || !signIn.getClientRects().length) throw Error();
+                    signIn.click();
                     await wait(()=>document.querySelector('.account input[name="config"]'));
                     document.querySelector('.account [aria-label="Fechar"]').click();
                     await wait(()=>!document.querySelector('.account'));

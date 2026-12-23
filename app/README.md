@@ -1,11 +1,11 @@
-# Lume 1.2 para Windows e Android
+# Lume 1.3 para Windows e Android
 
 ## Começar
 
 - No Windows 10 ou 11 x64, abra **Lume.exe**. Ele é portátil e não possui assinatura Authenticode. O aplicativo usa o [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Se necessário, instale a edição Evergreen. Não é preciso iniciar um servidor.
 - No Android 9 ou mais recente, transfira **Lume.apk** por USB ou outro meio de confiança e abra-o com o instalador do sistema. O aplicativo usa o Android System WebView. Mantenha-o atualizado. O APK contém bibliotecas para arm64-v8a, armeabi-v7a e x86_64.
 - A interface e a busca no histórico ficam no aparelho. Para conversar com um modelo, configure a chave da empresa escolhida em **Chaves de API** em cada aparelho. A conta é opcional.
-- O site e os aplicativos usam perfis diferentes. Esta edição sincroniza entre os aplicativos instalados no Windows e no Android. O histórico do navegador continua separado.
+- Os perfis locais são independentes. Entre na mesma conta Google para acessar os chats sincronizados no site oficial, no Windows e no Android.
 
 ## Imagens e servidores locais
 
@@ -22,7 +22,7 @@ A partir da 1.1, os apps consultam a versão estável em GitHub Releases na aber
 
 ## Conectar os dois aparelhos
 
-É possível usar os aplicativos localmente sem login. A sincronização depende de dois clientes OAuth no **mesmo projeto Google Cloud**. A distribuição inicial é para teste e não contém credenciais. Baixe os [arquivos da versão](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) e compare a saída de `Get-FileHash Lume.exe,Lume.apk` com SHA256SUMS.txt.
+É possível usar os aplicativos localmente sem login. A sincronização requer um cliente OAuth por plataforma no **mesmo projeto Google Cloud**. O projeto está em teste. O site usa um identificador público de cliente web. Nenhum segredo OAuth é distribuído. Baixe os [arquivos da versão](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) e compare a saída de `Get-FileHash Lume.exe,Lume.apk` com SHA256SUMS.txt.
 
 ### Configuração do responsável pelo projeto
 
@@ -31,11 +31,13 @@ A partir da 1.1, os apps consultam a versão estável em GitHub Releases na aber
 3. Em [Clientes](https://console.cloud.google.com/auth/clients), crie um cliente **Aplicativo para computador**. Baixe o JSON durante a criação e guarde em segurança no PC. Não publique, envie pelo chat ou inclua no projeto. O Lume lê o JSON localmente e usa as credenciais com os endpoints do Google.
 4. Crie também um cliente **Android**, pacote `studio.lume.app`. Para este APK, use o SHA-1 do certificado de assinatura `69:1D:12:12:95:ED:C3:48:72:14:43:A8:26:54:69:F3:C8:84:84:98`. Para um projeto independente, crie uma compilação com pacote e assinatura próprios, atualize a classe Java e o símbolo JNI correspondente e cadastre o novo par. Use `apksigner verify --print-certs Lume.apk` para conferir a impressão digital. O Google identifica o APK pelo pacote e certificado.
 
+5. Para a web, crie um cliente **Aplicativo da Web** e cadastre a origem exata. No Lume oficial ela é `https://cjoaovictor955.github.io`. Ao hospedar uma cópia, atualize a origem, a pasta e o ID público em `src/googleWeb.ts`. O fluxo usa uma janela do [Google Identity Services](https://developers.google.com/identity/oauth2/web/guides/use-token-model). Não inclua uma chave secreta no site.
+
 ### Usar a conta
 
-1. Abra **Conectar conta** na lateral. No Windows, escolha o JSON de computador. No Android, mantenha o Google Play Services atualizado.
-2. Clique em **Continuar com Google**. O Android usa o Play Services e as contas do aparelho. No Windows, o navegador padrão solicita autorização e retorna ao Lume em uma porta temporária de 127.0.0.1 com PKCE. Autorize as permissões do Drive com a mesma conta em ambos. O Lume não pede a senha do Gmail.
-3. Para incluir conversas locais existentes, marque **Mais opções → Copiar os chats concluídos deste aparelho** ao conectar. Por padrão o perfil local fica separado.
+1. Abra **Entrar com Google** no topo da tela ou **Entrar** ao lado do ícone do Google no celular. No Windows, escolha o JSON de computador. No Android, mantenha o Google Play Services atualizado.
+2. Clique em **Continuar com Google**. O Android usa o Play Services e as contas do aparelho. No Windows, o navegador padrão solicita autorização e retorna ao Lume em uma porta temporária de 127.0.0.1 com PKCE. Autorize as permissões do Drive com a mesma conta em todos os dispositivos. No site, permita a janela de login e use **Reconectar com Google** quando o token expirar. O Lume não pede a senha do Gmail.
+3. Para incluir conversas locais existentes, marque **Incluir chats deste aparelho** ao conectar. Por padrão o perfil local fica separado.
 4. O Lume sincroniza ao abrir, ao recuperar a conexão, ao voltar para o app e após salvar alterações. Use **Minha conta → Sincronizar** para atualizar imediatamente. Confira o horário antes de trocar de aparelho. Em modo de teste o Google pode exigir nova autorização.
 5. Na configuração padrão, **Meu Drive → Lume** contém um arquivo Markdown legível por conversa, com perguntas e respostas. Abra a pasta por **Minha conta → Abrir pasta Lume**. Para baixar, use o menu do Drive. A cópia não inclui anexos, registros de ferramentas, raciocínio separado nem prompt do sistema. Qualquer informação escrita no corpo da mensagem faz parte do texto.
 
@@ -45,7 +47,7 @@ A exportação para Markdown pode ser desligada na conta. Os arquivos gerados s�
 
 O arquivo oculto `lume-v1.enc` contém conversas concluídas, anexos, favoritos, instruções e atividade. Pastas, chaves dos provedores de IA, chats temporários, respostas parciais e rascunhos ficam no aparelho. Conteúdo digitado em mensagens ou anexado integra a conversa. Não inclua segredos. O arquivo inteiro é transferido a cada atualização, até 48 MiB antes da compactação e 16 MiB no arquivo final. Acima desse limite, o app conserva os dados locais e avisa da falha.
 
-Para novos perfis, o arquivo de sincronização é compactado e a proteção fica a cargo da conta Google. Ative **Mais opções → Usar senha extra** na primeira conexão para criptografar também no aparelho. Isso desmarca a criação de arquivos Markdown, que seriam legíveis. Se já usava senha extra na versão anterior, ative a opção e use a mesma senha em cada aparelho. A senha deriva uma chave AES-GCM de 256 bits com PBKDF2-SHA256, 600 mil iterações e sal aleatório. Não há recuperação dessa senha. O acesso à conta e a senha do histórico ficam no cofre Web Crypto do perfil local para permitir sincronização automática. O histórico local usa IndexedDB sem criptografia adicional. Use apenas em dispositivos pessoais. Sair remove o acesso salvo no Lume e preserva o perfil local da conta e as chaves de IA do aparelho. Para retirar a autorização também no Google, abra [Conexões da conta](https://myaccount.google.com/connections).
+Para novos perfis, o arquivo de sincronização é compactado e a proteção fica a cargo da conta Google. Ative **Privacidade e senha extra → Usar senha extra** na primeira conexão para criptografar também no aparelho. Isso desmarca a criação de arquivos Markdown, que seriam legíveis. Se já usava senha extra na versão anterior, ative a opção e use a mesma senha em cada aparelho. A senha deriva uma chave AES-GCM de 256 bits com PBKDF2-SHA256, 600 mil iterações e sal aleatório. Não há recuperação dessa senha. O acesso à conta e a senha do histórico ficam no cofre Web Crypto do perfil local para permitir sincronização automática. O histórico local usa IndexedDB sem criptografia adicional. Use apenas em dispositivos pessoais. Sair remove o acesso salvo no Lume e preserva o perfil local da conta e as chaves de IA do aparelho. Para retirar a autorização também no Google, abra [Conexões da conta](https://myaccount.google.com/connections).
 
 Se a rede cair, o histórico local permanece disponível. Edições divergentes detectadas geram uma cópia. Exclusões são propagadas se não houver alterações pendentes. O Lume confere a versão antes de gravar e envia If-Match quando o Drive expõe um ETag. Isso não garante exclusão mútua entre dispositivos. Evite iniciar a primeira sincronização ou editar o mesmo chat simultaneamente. Se houver conflito, sincronize novamente. Preserve exportações independentes dos chats importantes.
 
@@ -78,4 +80,4 @@ $test.ExitCode
 
 O teste integrado do Windows usa um perfil separado e verifica a conta, o rascunho e a busca local sem chamar modelos. O código zero indica sucesso. O APK é assinado em cada compilação usando uma identidade local criada na primeira execução, em `%LOCALAPPDATA%\LumeBuild`. A senha do arquivo PKCS12 fica protegida por DPAPI. Preserve a identidade fora do repositório e faça backup protegido para futuras versões. A proteção DPAPI depende do perfil do Windows. Para distribuir atualizações Android, mantenha a assinatura e aumente o versionCode e o versionName em `app/build.gradle`, atualize a versão em `src/updates.ts` e publique a versão estável com a tag vX.Y.Z e os arquivos Lume.exe e Lume.apk.
 
-A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.2.0 · Licenças**.
+A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.3.0 · Licenças**.
