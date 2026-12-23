@@ -4,7 +4,9 @@
 
 # Lume · AI Studio
 
-Converse com modelos de IA, compare respostas e crie assistentes com seus documentos.
+O Lume é um estúdio de IA com **foco nos modelos da OpenAI**.
+
+Também integramos outros provedores para que você possa testar modelos, comparar respostas e usar o que preferir no dia a dia.
 
 **[Abrir no navegador](https://cjoaovictor955.github.io/lume-ai-studio/)**　·　**[Baixar para Windows](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.exe)**　·　**[Baixar para Android](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.apk)**
 
