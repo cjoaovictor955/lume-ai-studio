@@ -1,4 +1,5 @@
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
+import { version } from '../src/updates.ts'
 
 // Custom endpoints use HTTPS or loopback. Each adapter binds its own credentials.
 const path = new URL('../docs/index.html', import.meta.url)
@@ -10,5 +11,6 @@ const webPolicy = policy.replace("script-src 'self'", "script-src 'self' https:/
 const meta = '<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="' + webPolicy + '">'
 await writeFile(path, html.replace('<head>', '<head>\n    ' + meta))
 await writeFile(new URL('../docs/.nojekyll', import.meta.url), '\n')
+await writeFile(new URL('../docs/version.json', import.meta.url), JSON.stringify({version})+'\n')
 const notices = await readFile(new URL('../native/THIRD_PARTY.txt',import.meta.url),'utf8')
 await appendFile(new URL('../docs/licenses.txt',import.meta.url), '\n' + notices)

@@ -33,6 +33,29 @@ function tokens(value: unknown): value is number {
   return typeof value === 'number' && value >= 0 && Number.isSafeInteger(value)
 }
 
+// A stream reports snapshots of one request, sometimes split across events.
+// Keep a breakdown only while its corresponding total is unchanged.
+type Usage = Extract<ChatEvent, { type: 'usage' }>
+function updateUsage(state: Partial<Usage>, value: unknown) {
+  if (!isRecord(value)) return
+  const { prompt_tokens: input, completion_tokens: output } = value
+  if ((input != null && !tokens(input)) || (output != null && !tokens(output))) return
+  if (tokens(input) && input !== state.input) {
+    state.input = input
+    delete state.cached
+  }
+  if (tokens(output) && output !== state.output) {
+    state.output = output
+    state.reasoning = undefined
+  }
+  const prompt = value.prompt_tokens_details
+  const details = value.completion_tokens_details
+  const cached = (isRecord(prompt) ? prompt.cached_tokens : undefined) ?? value.prompt_cache_hit_tokens
+  if (state.input !== undefined) Object.assign(state, cacheRead(cached, state.input))
+  const reasoning = isRecord(details) && details.reasoning_tokens
+  if (tokens(reasoning) && state.output !== undefined && reasoning <= state.output) state.reasoning = reasoning
+}
+
 function visible(value: unknown) {
   return typeof value === 'string' && value.trim() !== '[REDACTED]' ? value : ''
 }
@@ -62,7 +85,7 @@ export async function* completion(
   let text = false
   let reasoningActive = false
   let finish: string | undefined
-  let reportedUsage = false
+  const usage: Partial<Usage> = {}
   let reportedModel = false
   for await (const chunk of stream) {
     if (!isRecord(chunk)) continue
@@ -103,17 +126,13 @@ export async function* completion(
       text ||= !!delta.content.trim()
       yield { type: 'text', delta: delta.content }
     }
-    const usage = chunk.usage ?? (provider === 'groq' && isRecord(chunk.x_groq) && chunk.x_groq.usage)
-    if (!reportedUsage && isRecord(usage)) {
-      const { prompt_tokens: input, completion_tokens: output, completion_tokens_details: details } = usage
-      const reasoning = isRecord(details) && details.reasoning_tokens
-      if (tokens(input) && tokens(output)) {
-        reportedUsage = true
-        yield { type: 'usage', input, ...cacheRead((isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details.cached_tokens : undefined) ?? usage.prompt_cache_hit_tokens,input), output, reasoning: tokens(reasoning) ? reasoning : undefined }
-      }
-    }
+    if (provider === 'groq' && isRecord(chunk.x_groq)) updateUsage(usage, chunk.x_groq.usage)
+    updateUsage(usage, chunk.usage)
   }
   if (!finish) throw new PublicError('A transmissão foi interrompida antes da conclusão.')
+  if (usage.input !== undefined && usage.output !== undefined) {
+    yield { ...usage, type: 'usage', input: usage.input, output: usage.output }
+  }
   if(finish==='tool_calls' && calls.size) {
     for(const call of calls.values()) yield {type:'invoke',...call}
     yield {type:'done'}
