@@ -152,6 +152,35 @@ test('Importação explícita inclui originais e preserva permissões locais sep
   assert.equal(store.getItem('lume.vcs.1.42'),JSON.stringify([agent]))
 })
 
+test('Biblioteca consulta o fim de um arquivo de 15 MiB e busca blocos por demanda',async()=>{
+  const store=device()
+  const input={...request,vcs:{...request.vcs!,automatic:true,retrieve:true}}
+  const agent={id:'a',docs:[{id:'d',name:'manual.txt'}],automatic:true,retrieve:true,deep:true}
+  const save=(actionLimit:number,roundLimit:number)=>store.setItem('lume.vcs.1',JSON.stringify([{...agent,actionLimit,roundLimit}]))
+  save(9,7)
+  await documentFile('','d',new File(['x'.repeat(15*1024*1024),' experimento roxo'],'manual.txt'))
+  const result=await references('',input,'experimento',new AbortController().signal)
+  assert.match(result.files.at(-1)!.data,/experimento roxo/)
+  assert.ok(result.files.reduce((n,f)=>n+f.data.length,0)<10000)
+  for(const [actions,rounds,expected] of [[9,7,7],[1,4,1],[0,5,0],[20,0,0]]){
+    save(actions,rounds)
+    let sent=0
+    async function* send(req:ChatRequest):AsyncGenerator<ChatEvent>{
+      const attachments=req.messages[0].files??[]
+      assert.equal(attachments.length,sent)
+      assert.ok(attachments.every(f=>f.data.length===8192))
+      if(req.capabilities){
+        yield {type:'invoke',name:req.capabilities[0].name,args:JSON.stringify({arquivo:1,bloco:++sent,busca:''})}
+      }else yield {type:'text',delta:'final'}
+      yield {type:'done'}
+    }
+    const answers=[]
+    for await(const e of runVcs(input,'',new AbortController().signal,send))if(e.type==='text')answers.push(e.delta)
+    assert.deepEqual(answers,['final'])
+    assert.equal(sent,expected)
+  }
+})
+
 test('Adaptadores reconhecem chamadas concluídas sem duplicar eventos finais',async t=>{
   const name='lume_skill_0',args='{}'
   const item={type:'function_call',id:'fn1',name,arguments:args}
