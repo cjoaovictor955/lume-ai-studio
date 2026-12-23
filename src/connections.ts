@@ -105,7 +105,7 @@ export async function* runConnection(request:ChatRequest,signal:AbortSignal):Asy
     }
     const messages:({role:'system',content:string}|ReturnType<typeof chatMessage>)[]=request.messages.map(chatMessage)
     if(request.system) messages.unshift({role:'system',content:request.system})
-    const body={model,messages,stream:profile.stream!==false,max_tokens:request.maxTokens,
+    const body={model,messages,tools:request.capabilities?.map(fn=>({type:'function',function:fn})),stream:profile.stream!==false,max_tokens:request.maxTokens,
       temperature:request.temperature,top_p:request.topP}
     const url=base+'/chat/completions'
     const chunks=body.stream?streamJSON(url,headers(key),body,signal):single(url,key,body,signal)

@@ -1,3 +1,4 @@
+import {documentFile} from './extensions.ts'
 import {readPrompts} from './drafts.ts'
 import type {Conversation} from './chat.ts'
 import type {Folder} from './versions.ts'
@@ -26,7 +27,8 @@ function check(key:string,value:string) {
   if(row?.id!==id) throw invalid()
   if(group==='prompts.1') readPrompts('['+value+']')
   else if(typeof row.name!=='string') throw invalid()
-  if(group==='vcs.1' && ((row.description!==undefined && typeof row.description!=='string') ||
+  if(group==='vcs.1' && (['automate','automatic','retrieve'].some(k=>row[k]!==undefined && typeof row[k]!=='boolean') ||
+      (row.description!==undefined && typeof row.description!=='string') ||
       ['skills','plugins'].some(k=>row[k]!==undefined && (!Array.isArray(row[k]) || !row[k].every((x:unknown)=>typeof x==='string'))))) throw invalid()
   if(group==='folders.1' && row.parent!==undefined && typeof row.parent!=='string') throw invalid()
   if(group==='vcs.1' && (!resolveModel(row.settings?.model) || typeof row.settings?.system!=='string'
@@ -118,9 +120,15 @@ export async function profilePlan(store:Store,suffix:string,chats:Conversation[]
   return {rows,copies,commit,verify,upload:changed(remote,rows),changed:changed(here,rows)}
 }
 
-export function importPreferences(store:Store,suffix:string) {
+export async function importPreferences(store:Store,suffix:string) {
   const source=snapshot(store,'',[])
   const dest=snapshot(store,suffix,[])
+  for(const [k,v] of Object.entries(source)) if(k.startsWith('vcs.1/') && !dest[k]) {
+    for(const doc of JSON.parse(v).docs) {
+      const file=await documentFile('',doc.id)
+      if(file && !await documentFile(suffix,doc.id)) await documentFile(suffix,doc.id,file)
+    }
+  }
   for(const group of collections) {
     const items=Object.entries({...source,...dest}).filter(([k])=>k.startsWith(group+'/')).map(([,v])=>JSON.parse(v))
     store.setItem('lume.'+group+suffix,JSON.stringify(items))

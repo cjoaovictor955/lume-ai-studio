@@ -3,7 +3,8 @@ import {joinDraft,useTemplate} from './drafts.ts'
 import {fold} from './versions.ts'
 
 export type Extension={id:string,name:string,text:string}
-export type Doc={id:string,name:string}
+export type Doc={id:string,name:string,size?:number}
+export const documentMark=(suffix:string,id:string)=>'lume.doc.1'+suffix+'.'+id
 export function list<T>(key:string):T[] {
   const raw=localStorage.getItem(key)
   if(!raw) return []
@@ -40,7 +41,7 @@ export function artifacts(answers:string[]) {
   ]).reverse()
 }
 
-// Blobs stay outside localStorage and Drive. Only selected excerpts enter a request.
+// Store files separately from the profile. Drive sync transfers immutable parts.
 export async function documentFile(suffix:string,id:string,write?:File|null):Promise<File|undefined> {
   const db=await new Promise<IDBDatabase>((ok,fail)=>{
     const req=indexedDB.open('lume.references.1'+suffix,1)
@@ -89,7 +90,7 @@ export async function passages(file:Blob,query:string,signal:AbortSignal) {
   return top.map(t=>t.text)
 }
 
-export type McpTool={name:string,description?:string,inputSchema:object}
+export type McpTool={name:string,description?:string,inputSchema:object,annotations?:{readOnlyHint?:boolean,destructiveHint?:boolean}}
 export async function connectMcp(input:string,signal:AbortSignal) {
   const url=address(input)
   let sequence=0,session='',protocol=''
@@ -127,12 +128,12 @@ export async function connectMcp(input:string,signal:AbortSignal) {
       }
     } finally {await reader.cancel()}
   }
-  const init=await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'Lume',version:'1.6.0'}})
+  const init=await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'Lume',version:'1.7.0'}})
   if(!['2025-11-25','2025-06-18','2025-03-26'].includes(init.protocolVersion)) throw Error('Versão MCP incompatível.')
   protocol=init.protocolVersion
   await rpc('notifications/initialized',{},true)
   const {tools}=await rpc('tools/list',{})
-  if(!Array.isArray(tools) || tools.some(t=>typeof t?.name!=='string' || (t.description!=null && typeof t.description!=='string'))) throw Error('Lista MCP inválida.')
+  if(!Array.isArray(tools) || tools.some(t=>typeof t?.name!=='string' || !t.inputSchema || typeof t.inputSchema!=='object' || Array.isArray(t.inputSchema) || (t.description!=null && typeof t.description!=='string'))) throw Error('Lista MCP inválida.')
   return {tools:tools as McpTool[],call:async(name:string,args:string)=>{
     const input=JSON.parse(args)
     if(!input || Array.isArray(input) || typeof input!=='object') throw Error('Use um objeto JSON.')

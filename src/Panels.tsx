@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { TextQuote, Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
+import { Blocks, TextQuote, Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
 import { rememberModels, effortLabels, getModel, models, engines as providers, withModel, type Model } from '../shared/models.ts'
 import type { Effort, Provider, Settings } from '../shared/types.ts'
 import { download, exportFields, exportParts, plainOptions, modelTitle, type ExportOptions, keys, number, pages, short, type Conversation, type Keys } from './chat.ts'
@@ -184,7 +184,8 @@ export function EffortSlider({ model, value, change }: { model: Model, value: Ef
   </div>
 }
 
-export function ToolsPanel({ value, apply, more, images, prompts }: {
+export function ToolsPanel({ value, apply, more, images, prompts,workshop }: {
+  workshop:()=>void
   prompts:()=>void
   images:()=>void
   value: Settings, apply: (s: Settings) => void, more: () => void
@@ -199,7 +200,7 @@ export function ToolsPanel({ value, apply, more, images, prompts }: {
       const mobile = parent !== anchor
       const top = mobile ? document.querySelector('main header')?.getBoundingClientRect().bottom ?? 0 : 0
       menu.style.maxHeight = Math.max(60, rect.top - top - 20) + 'px'
-      menu.style.left = Math.max(mobile ? 0 : -40, 10 - rect.left) + 'px'
+      menu.style.left = Math.min(innerWidth-rect.left-menu.offsetWidth-10,Math.max(mobile ? 0 : -40, 10 - rect.left)) + 'px'
     }
     position()
     const resize = new ResizeObserver(position)
@@ -225,6 +226,7 @@ export function ToolsPanel({ value, apply, more, images, prompts }: {
       </button>)}
     <div className="tool-divider"/>
     <button onClick={prompts}><TextQuote size={17}/>Prompts<kbd>Ctrl /</kbd></button>
+    <button onClick={workshop}><Blocks size={17}/>VCS e extensões<ChevronRight size={14}/></button>
     <button onClick={more}><Settings2 size={17}/>Mais ajustes</button>
   </div>
 }

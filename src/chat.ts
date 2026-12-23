@@ -19,6 +19,7 @@ export interface Answer extends Message {
   usage?: Extract<ChatEvent, { type: 'usage' }>
   stage?: Extract<ChatEvent, { type: 'status' }>['stage']
   summary: string
+  activities?:string[]
   queries: string[]
   sources: Source[]
   scripts: Extract<ChatEvent, { type: 'code' }>[]
@@ -152,6 +153,8 @@ export function applyEvent(answer: Answer, e: ChatEvent, elapsed: number): Answe
   const a = { ...answer, elapsed }
   if (answer.stage === 'reasoning') a.reasoningMs += elapsed - answer.elapsed
   switch (e.type) {
+    case 'activity': a.activities=[...a.activities??[],e.label]; break
+    case 'invoke': throw Error('O modelo pediu uma ferramenta fora da Oficina.')
     case 'model': a.servedModel = e.id; break
     case 'status': a.stage = e.stage; break
     case 'text': a.text += e.delta; a.stage = 'answer'; break

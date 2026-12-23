@@ -31,3 +31,63 @@
 .app .intro h1 { overflow-wrap:anywhere;max-width:90% }
 .app .vcs-active { max-width:90%;align-self:center;color:var(--accent);font-size:13px;min-height:30px }
 .vcs-active span { overflow:hidden;white-space:nowrap;text-overflow:ellipsis }
+
+/* Oficina and composer menus share compact spacing and visible focus targets. */
+dialog.workshop { max-height:min(88dvh,840px);scrollbar-gutter:stable;overscroll-behavior:contain }
+.workshop .dialog-title { margin:0;min-height:38px }
+.workshop .dialog-title h2 { font-size:18px }
+.workshop form section:not([hidden]) { display:flex;flex-direction:column;gap:14px;min-width:0 }
+.workshop .field { margin:0;min-width:0;line-height:1.4 }
+.workshop :is(input,select,textarea) { font-family:inherit;font-size:14px;border-radius:12px;line-height:1.5 }
+.workshop :is(select,input):not([type=range],[type=color]) { min-height:43px;padding:10px 12px }
+.workshop .office-nav,.step-tabs { display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;background:var(--field);border:1px solid var(--border);border-radius:16px;padding:5px }
+.workshop .office-nav button,.step-tabs button { min-width:0;flex-direction:column;gap:6px;min-height:55px;font-size:12px;color:var(--soft);padding:5px 0;border-radius:11px;letter-spacing:-.01em }
+.step-tabs { grid-template-columns:1fr 1fr 1.6fr 1fr;position:sticky;top:0;z-index:2 }
+.step-tabs button { min-height:36px;font-size:13px }
+.workshop :is(.office-nav,.step-tabs) button[aria-pressed=true] { color:var(--accent);background:var(--panel);box-shadow:0 1px 5px #0002,inset 0 0 0 1px var(--border) }
+.workshop .sticky-actions { position:sticky;bottom:-1px;background:var(--sheet);border-top:1px solid var(--border);padding:14px 0 6px;margin:4px 0 -6px;z-index:1 }
+.workshop .switch-row { flex-wrap:nowrap;gap:14px;align-items:center;line-height:1.45;font-size:14px }
+.workshop .buttons { flex-wrap:wrap;gap:7px }
+.workshop .switch-row .switch { flex:none }
+.workshop details summary { line-height:1.65 }
+.workshop :is(.drop-files,.office-empty) { display:flex;gap:15px;background:var(--field);color:var(--ink);padding:19px 14px;text-align:left;border-radius:16px;border:1px dashed var(--outline);width:100%;min-height:86px;line-height:1.45 }
+.workshop .drop-files:hover,.workshop .drop-files.over { border-color:var(--accent);background:var(--tint) }
+.workshop .drop-files>* { pointer-events:none }
+.workshop :is(.drop-files,.office-empty)>svg:first-child { width:40px;height:40px;padding:10px;border-radius:13px;color:var(--accent);background:var(--tint) }
+.workshop .office-empty { border-style:solid;justify-content:flex-start }
+.office-empty>svg:last-child { margin-left:auto }
+.drop-files small,.office-empty small { margin-top:4px }
+.workshop .document-stack { display:grid;gap:4px;max-height:29dvh;overflow:auto;scrollbar-gutter:stable }
+.file-row { display:grid;grid-template-columns:22px minmax(0,1fr) 36px;align-items:center;gap:10px;min-width:0;background:var(--field);border-radius:13px;padding:9px 8px 9px 14px }
+.file-row>svg { color:var(--accent) }
+.file-row strong { display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:510 }
+.file-row small { display:flex;align-items:center;gap:5px;margin-top:4px }
+.workshop .work-card { gap:5px;background:color-mix(in srgb,var(--sheet) 66%,var(--panel));padding:15px }
+.workshop .work-card>.row { margin-top:5px;gap:2px }
+.workshop .work-card>.row>button:first-child { background:var(--tint);color:var(--accent);margin-right:auto;border-radius:12px }
+.workshop .work-card .icon { width:34px }
+.workshop [hidden] { display:none!important }
+.app .popup.toolbox { width:min(304px,calc(100vw - 26px));padding:7px;scrollbar-gutter:stable;overscroll-behavior:contain;background:var(--sheet);border:1px solid var(--outline);border-radius:19px;box-shadow:0 12px 40px #0004 }
+.app .popup.toolbox button { font-size:13px;min-height:42px;margin:0;gap:11px;color:var(--body);background:transparent;border-radius:11px }
+.app .popup.toolbox button:not(:disabled):hover { background:var(--hover) }
+.popup.toolbox button>svg:last-child:not(:first-child) { margin-left:auto;color:var(--muted) }
+.popup.toolbox .tool-divider { display:block;height:1px;background:var(--border);margin:4px 9px }
+.popup.toolbox .tool-divider+.tool-divider { display:none }
+.popup.toolbox .effort-slider { padding:12px 11px;margin:3px 2px 7px }
+.popup.toolbox .effort-slider small { padding-top:5px }
+.popup.toolbox button[aria-checked=true] { color:var(--accent) }
+.popup.toolbox button kbd { background:var(--hover);border:1px solid var(--border);padding:2px 5px;border-radius:6px }
+.vcs-report small { display:block;margin:5px 0 5px 12px;overflow-wrap:anywhere }
+@media(max-width:575px) {
+  dialog.workshop { width:calc(100% - 16px);max-width:none;max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 32px);scrollbar-gutter:auto }
+  .workshop .dialog-body { padding:15px;gap:13px }
+  .workshop .office-nav { grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .workshop .office-nav button { min-height:51px }
+  .step-tabs button { font-size:11.5px }
+  .step-tabs { gap:2px;padding:4px }
+  .workshop :is(input,select,textarea) { font-size:16px }
+  .workshop .drop-files { padding:16px 12px;gap:12px }
+  .workshop .work-card { padding:11px }
+  .workshop .switch-row { font-size:13px }
+  .workshop .duo { grid-template-columns:1fr }
+}

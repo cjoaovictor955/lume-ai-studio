@@ -1,3 +1,4 @@
+import {documentFile,documentMark,type Doc} from './extensions.ts'
 import {profilePlan,validateProfile,importPreferences} from './profile.ts'
 import { exportParts, type Conversation } from './chat.ts'
 import { openWorkspace, type Workspace } from './workspace.ts'
@@ -164,7 +165,7 @@ async function read(account:Account) {
   return {chats:await unpack(account,new Uint8Array(await response.arrayBuffer())),file}
 }
 async function write(account:Account,chats:Conversation[]|Record<string,string>,file?:Version,name='lume-v1.enc') {
-  const content=await pack(account,chats,name===profileFile?'lume-profile-1':'lume-v1')
+  const content=await pack(account,chats,name===profileFile?'lume-profile-1':name==='lume-v1.enc'?'lume-v1':name)
   const current=await find(account,name)
   if(current?.id!==file?.id || current?.version!==file?.version) throw Error(conflict)
   const upload='/upload'+root+'/files'
@@ -232,6 +233,82 @@ async function exportChats(account:Account,chats:Conversation[]) {
   }
 }
 
+// Immutable document IDs. Publish part zero last, so an interrupted upload
+// cannot announce a complete document to a second device.
+const partSize=6*1024*1024
+function docName(id:string,index:number) {
+  if(!/^[a-f0-9-]{36}$/i.test(id)) throw Error('Identificador de documento inválido.')
+  return 'lume-doc-1-'+id+'-'+index+'.enc'
+}
+type Part={data:string,size:string,mime:string,digest:string}
+async function checksum(bytes:Uint8Array<ArrayBuffer>) {
+  return base64(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)))
+}
+async function getPart(account:Account,name:string,version:Version) {
+  const res=await request(account,root+'/files/'+version.id+'?alt=media')
+  const part=await decode(account,new Uint8Array(await res.arrayBuffer()),name) as Part
+  if(typeof part?.data!=='string'||typeof part.mime!=='string'||!Number.isSafeInteger(Number(part.size))||Number(part.size)<=0)
+    throw Error('Parte de documento inválida.')
+  if(part.data.length>partSize*4/3)throw Error('Parte de documento extensa demais.')
+  const raw=atob(part.data)
+  const bytes=new Uint8Array(raw.length)
+  for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i)
+  if(!bytes.length || bytes.length>partSize || await checksum(bytes)!==part.digest)
+    throw Error('Falha na verificação do documento.')
+  return {bytes,size:Number(part.size),mime:part.mime}
+}
+type StoragePair=Pick<Storage,'getItem'|'setItem'>
+export async function syncDocuments(account:Account,store:StoragePair,rows:Record<string,string>) {
+  const docs=new Map<string,Doc>()
+  for(const [key,value] of Object.entries(rows)) if(key.startsWith('vcs.1/')) {
+    for(const d of JSON.parse(value).docs as Doc[]) docs.set(d.id,d)
+  }
+  const suffix='.'+account.id
+  let missing=0
+  for(const doc of docs.values()) {
+    const mark=documentMark(suffix,doc.id)
+    const local=await documentFile(suffix,doc.id)
+    if(local && local.size>0 && store.getItem(mark)===String(local.size)) continue
+    const first=docName(doc.id,0)
+    const head=await find(account,first)
+    if(!head) {
+      if(!local?.size) {missing++;continue}
+      for(let index=Math.ceil(local.size/partSize)-1;index>=0;index--) {
+        const name=docName(doc.id,index)
+        const bytes=new Uint8Array(await local.slice(index*partSize,(index+1)*partSize).arrayBuffer())
+        const previous=index ? await find(account,name):undefined
+        if(previous) {
+          const part=await getPart(account,name,previous)
+          if(part.size!==local.size || await checksum(part.bytes)!==await checksum(bytes)) throw Error(conflict)
+          continue
+        }
+        await write(account,{size:String(local.size),mime:local.type,data:base64(bytes),digest:await checksum(bytes)},undefined,name)
+      }
+      store.setItem(mark,String(local.size))
+    } else {
+      const start=await getPart(account,first,head)
+      if(local && local.size!==start.size) throw Error('Há duas versões do documento. Adicione uma cópia com outro nome.')
+      const parts:Blob[]=[]
+      const count=Math.ceil(start.size/partSize)
+      for(let i=0;i<count;i++) {
+        const name=docName(doc.id,i)
+        const version=i?await find(account,name):head
+        if(!version) throw Error('Documento incompleto no Drive. Sincronize o aparelho de origem.')
+        const part=i?await getPart(account,name,version):start
+        if(part.size!==start.size || part.mime!==start.mime || part.bytes.length!==Math.min(partSize,start.size-i*partSize))
+          throw Error('Parte de documento incompatível.')
+        if(local) {
+          const bytes=new Uint8Array(await local.slice(i*partSize,(i+1)*partSize).arrayBuffer())
+          if(await checksum(bytes)!==await checksum(part.bytes)) throw Error(conflict)
+        } else parts.push(new Blob([part.bytes]))
+      }
+      if(!local) await documentFile(suffix,doc.id,new File(parts,doc.name,{type:start.mime}))
+      store.setItem(mark,String(start.size))
+    }
+  }
+  return missing
+}
+
 export async function copyLocalHistory(account:Account, local: Workspace) {
   if (!account.id || local.suffix) throw Error('Perfil local inválido.')
   const target=await openWorkspace(()=>{},'.'+account.id)
@@ -239,7 +316,7 @@ export async function copyLocalHistory(account:Account, local: Workspace) {
   const before=await target.cloudSnapshot()
   const existing=new Set(before.recent.map(r=>r.id))
   const imports=new Map(source.chats.filter(c=>!existing.has(c.id) && !before.base[c.id]).map(c=>[c.id,typeof localStorage==='undefined'?sharedChat(c):c]))
-  if(typeof localStorage!=='undefined') importPreferences(localStorage,target.suffix)
+  if(typeof localStorage!=='undefined') await importPreferences(localStorage,target.suffix)
   await target.applyCloud(before,imports,before.base)
 }
 
@@ -255,6 +332,7 @@ export async function sync(db:Workspace,account:Account,store?:Pick<Storage,'get
   const local=await db.cloudSnapshot()
   const plan=await mergeHistory(local.chats,remote.chats,local.base,new Set(local.recent.filter(r=>r.draft).map(r=>r.id)))
   if(plan.upload) await write(account,plan.chats,remote.file)
+  let warning=''
   let profileChanged=false
   let commit:(()=>void)|undefined
   if(store) {
@@ -268,6 +346,8 @@ export async function sync(db:Workspace,account:Account,store?:Pick<Storage,'get
       data=validateProfile(await decode(account,new Uint8Array(await response.arrayBuffer()),'lume-profile-1'))
     }
     const profile=await profilePlan(store,db.suffix,local.chats,data,new Set(plan.chats.map(c=>c.id)))
+    const missing=await syncDocuments(account,store,profile.rows)
+    if(missing) warning='Faltam documentos de VCS. Sincronize o aparelho onde foram adicionados.'
     if(profile.upload) await write(account,profile.rows,file,profileFile)
     profile.verify()
     plan.copies+=profile.copies
@@ -282,10 +362,9 @@ export async function sync(db:Workspace,account:Account,store?:Pick<Storage,'get
   }
   await db.applyCloud(local,plan.changes,plan.next)
   commit?.()
-  let warning=''
   if(account.exports) {
     try { await exportChats(account,plan.chats) }
-    catch { warning='Histórico sincronizado. Não foi possível atualizar os arquivos .md. Confira as permissões e se a pasta Lume é privada.' }
+    catch { warning+=' Histórico sincronizado. Não foi possível atualizar os arquivos .md. Confira as permissões e se a pasta Lume é privada.' }
   }
   return {profileChanged,changes:plan.changes,copies:plan.copies,warning}
 }

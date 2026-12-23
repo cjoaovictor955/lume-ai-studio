@@ -94,6 +94,10 @@ function Activity({ a, start }: { a: Answer, start?: number }) {
   const live = start !== undefined
   return <>
     {live && <div className="progress"><span>{a.stage ? stages[a.stage] : 'Aguardando'}</span><LiveClock start={start}/></div>}
+    {!!a.activities?.length && <details className="activity vcs-report">
+      <summary>Oficina · {a.activities.length} <ChevronRight size={14}/></summary>
+      {a.activities.map((text,i)=><small key={i}>{text}</small>)}
+    </details>}
     <Reasoning a={a} live={live}/>
     {(a.queries.length > 0 || a.sources.length > 0) && <details className="activity research">
       <summary><Globe size={14}/>Pesquisas e fontes <ChevronRight size={14}/></summary>

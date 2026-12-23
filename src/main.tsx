@@ -460,12 +460,12 @@ function App({ initial }: { initial: Initial }) {
     const base = change?.version ?? chat
     const prompt: Message = change?.prompt ?? { role: 'user', text: draft, files:references?.length?[...files,...references]:files }
     if (!prompt.text.trim() && !prompt.files?.length) { textarea.current?.focus(); return }
-    if(!change && references===undefined && s.vcs?.retrieve && prompt.text.trim() && !model.picture) {
+    if(!change && references===undefined && s.vcs?.retrieve && !s.vcs.automatic && prompt.text.trim() && !model.picture) {
       open('references')
       return
     }
     const turns = base.turns
-    const plan = prepare(turns, s, prompt, ceiling)
+    let plan = prepare(turns, s, prompt, ceiling)
     if (plan.needsChoice || plan.tooLarge) {
       manageContext(plan.needsChoice
         ? 'O próximo envio excede a margem de entrada. Escolha como continuar e envie de novo. Seu rascunho foi mantido.'
@@ -487,7 +487,18 @@ function App({ initial }: { initial: Initial }) {
     let savedAt = -Infinity
     let frame = 0
     try {
-      for await (const event of reply({ ...s, system: plan.system, messages: [...plan.messages, plan.prompt] }, abort.signal)) {
+      const workshop=s.vcs && !model.picture?await import('./automation.ts'):undefined
+      if(workshop && s.vcs?.automatic && s.vcs.retrieve && references===undefined) {
+        const found=await workshop.references(suffix,s,prompt.text,abort.signal)
+        abort.signal.throwIfAborted()
+        answer={...answer,activities:[...found.files.map(f=>'Referência · '+f.name),...found.notes]}
+        plan=prepare(turns,s,{...prompt,files:[...prompt.files??[],...found.files]},ceiling)
+        if(plan.tooLarge || plan.needsChoice)throw Error('Limite de contexto. Reduza os documentos ou use Revisar no VCS.')
+        show()
+      }
+      const request={...s,system:plan.system,messages:[...plan.messages,plan.prompt]}
+      const stream=workshop?workshop.runVcs(request,suffix,abort.signal):reply(request,abort.signal)
+      for await (const event of stream) {
         abort.signal.throwIfAborted()
         const ms = performance.now() - start
         if (event.type === 'text') meter.add(event.delta,ms)
@@ -616,6 +627,7 @@ function App({ initial }: { initial: Initial }) {
     const atStart = revision.current
     try {
       const result = await sync(db,account,localStorage)
+      window.dispatchEvent(new Event('lume-synced'))
       if(result.profileChanged) {
         setFolders(JSON.parse(preference(folderKey)??'[]'))
         setLight(preference('theme'+suffix)==='light')
@@ -857,7 +869,7 @@ function App({ initial }: { initial: Initial }) {
               <IconButton className={activeTools || popup === 'tools' ? 'on' : ''} label="Ferramentas"
                 aria-expanded={popup === 'tools'} aria-controls={popup === 'tools' ? 'tools' : undefined}
                 disabled={!!live} onClick={() => toggle('tools')}><SlidersHorizontal size={18}/></IconButton>
-              {popup === 'tools' && <ToolsPanel images={()=>open('image')} prompts={()=>open('prompts')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
+              {popup === 'tools' && <ToolsPanel workshop={()=>open('workshop')} images={()=>open('image')} prompts={()=>open('prompts')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
             </div>
             <textarea ref={textarea} rows={1} value={draft} aria-label="Mensagem"
               placeholder={live ? 'Escreva a próxima mensagem…' : reading ? 'Lendo arquivos…' : model.picture ? files.length?'Descreva a edição…':'Descreva a imagem…':look.placeholder}
@@ -897,7 +909,7 @@ function App({ initial }: { initial: Initial }) {
         {ext==='apk'?'Android · APK':'Windows x64 · EXE'}</a>)}
     </Dialog>}
     {panel==='references' && s.vcs && <Suspense fallback={<Dialog heading="Referências" close={close}>Abrindo…</Dialog>}>
-      <References suffix={suffix} id={s.vcs.id} query={draft} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
+      <References suffix={suffix} settings={s} query={draft} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
     </Suspense>}
     {panel==='workshop' && <Suspense fallback={<Dialog heading="Oficina" close={close}>Abrindo…</Dialog>}>
       <Workshop suffix={suffix} chat={chat} draft={draft} access={access} close={close}
