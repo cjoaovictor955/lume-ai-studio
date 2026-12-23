@@ -20,6 +20,7 @@ function sample() {
 }
 function simulate(t:TestContext) {
   const exports=new Map<string,{text:string,hash:string,chat:string}>()
+  const profile={version:0,content:new Blob()}
   const state={user:'42',content:new Blob(),puts:0,conflict:false,folder:false,shared:false,exports,edits:0}
   t.mock.method(globalThis,'fetch',async (url:string,init:RequestInit)=>{
     assert.equal(init.redirect,'error')
@@ -54,6 +55,22 @@ function simulate(t:TestContext) {
       exports.set(id,{text,...data.appProperties})
       state.edits++
       return Response.json({id})
+    }
+    if(url.startsWith(root+'/files?') && new URL(url).searchParams.get('q')?.includes('lume-profile-1.enc'))
+      return Response.json({files:profile.version?[{id:'profile',version:String(profile.version),size:profile.content.size}]:[]})
+    if(url===root+'/files/profile?alt=media') return new Response(profile.content,{headers:{ETag:'v'+profile.version}})
+    if(init.body instanceof Blob && init.body.type.startsWith('multipart/') && (await init.body.text()).includes('lume-profile-1.enc')) {
+      const data=Buffer.from(await init.body.arrayBuffer())
+      const boundary=init.body.type.split('boundary=')[1]
+      profile.content=init.body.slice(data.indexOf('application/octet-stream\r\n\r\n')+28,data.indexOf('\r\n--'+boundary+'--'))
+      profile.version++
+      return Response.json({})
+    }
+    if(url.endsWith('/files/profile?uploadType=media')) {
+      assert.equal(headers.get('If-Match'),'v'+profile.version)
+      profile.content=init.body as Blob
+      profile.version++
+      return Response.json({})
     }
     if(url.startsWith(root+'/files?')) {
       assert.equal(new URL(url).searchParams.get('spaces'),'appDataFolder')
@@ -104,7 +121,40 @@ test('PC e celular compartilham respostas concluídas e favoritos, sem rascunhos
   assert.equal(remote.puts,3)
 })
 
-test('Pastas são locais e sobrevivem à atualização de uma conversa por outro dispositivo',async t=>{
+test('Perfil do Drive sincroniza pastas aninhadas, conversa, favoritos, padrões, prompts e exclusões',async t=>{
+  simulate(t)
+  const account=await connect(credentials())
+  const a=await device(), b=await device()
+  function storage() {
+    const map=new Map<string,string>()
+    return {getItem:(k:string)=>map.get(k)??null,setItem:(k:string,v:string)=>map.set(k,v)}
+  }
+  const pc=storage(),phone=storage(), original=sample()
+  original.chat.folder='sub'
+  await a.save(original)
+  pc.setItem('lume.folders.1.42',JSON.stringify([{id:'root',name:'Principal'},{id:'sub',parent:'root',name:'Sub'}]))
+  pc.setItem('lume.prompts.1.42',JSON.stringify([{id:'one',title:'Revisar',text:'Revisão'}]))
+  pc.setItem('lume.defaults.1.42',JSON.stringify(original.chat.settings))
+  pc.setItem('lume.theme.42','light')
+  pc.setItem('lume.appearance.1.42',JSON.stringify({title:'Olá',size:20}))
+  pc.setItem('lume.vcs.1.42',JSON.stringify([{id:'v',name:'Teste',docs:[],settings:original.chat.settings}]))
+  pc.setItem('lume.skills.1.42',JSON.stringify([{id:'s',name:'S',text:'Skill'}]))
+  pc.setItem('lume.plugins.1.42',JSON.stringify([{id:'p',name:'P',text:'{}'}]))
+  pc.setItem('lume.vault.42','local')
+  await sync(a,account,pc)
+  await sync(b,account,phone)
+  for(const k of ['prompts.1','folders.1','defaults.1','theme','appearance.1','vcs.1','skills.1','plugins.1'])assert.equal(phone.getItem('lume.'+k+'.42'),pc.getItem('lume.'+k+'.42'))
+  assert.equal(phone.getItem('lume.vault.42'),null)
+  assert.equal((await b.read(original.chat.id))?.chat.folder,'sub')
+  assert.ok((await b.read(original.chat.id))?.chat.turns[0].favoriteAnswer)
+  phone.setItem('lume.prompts.1.42','[]')
+  await b.organize({...((await b.list())[0]),folder:'root'})
+  await sync(b,account,phone)
+  await sync(a,account,pc)
+  assert.equal(pc.getItem('lume.prompts.1.42'),'[]')
+  assert.equal((await a.read(original.chat.id))?.chat.folder,'root')
+})
+test('Sem perfil sincronizado, pastas são locais e sobrevivem à atualização de uma conversa por outro dispositivo',async t=>{
   const remote=simulate(t)
   const account=await connect({...credentials(),pass:''})
   const a=await device(),b=await device()

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as modules from '../native/modules.ts'
-import { rankByScore, speedStats } from '../src/native.ts'
+import { hasSelection, rankByScore, speedStats } from '../src/native.ts'
 
 function checkSpeed(stats: typeof speedStats) {
   for (const count of [1, 2, 3, 4, 10, 101, 3600, 3601, 3602]) {
@@ -14,6 +14,16 @@ function checkSpeed(stats: typeof speedStats) {
   }
   assert.deepEqual(stats([0, 0, 0]), { median: 0, peak: 0 })
   assert.deepEqual(stats([35, 70, 0, 105]), { median: 15, peak: 30 })
+}
+
+function checkMask(testMask: typeof hasSelection) {
+  const data=new Uint8ClampedArray(65540).fill(255)
+  data[0]=0
+  assert.equal(testMask(data),false)
+  data[data.length-1]=254
+  assert.equal(testMask(data),true)
+  assert.equal(testMask(new Uint8ClampedArray()),false)
+  assert.throws(()=>testMask(data.subarray(1)))
 }
 
 function checkRanking(rank: typeof rankByScore) {
@@ -30,6 +40,7 @@ test('C++ e Rust carregam uma vez, preservam os cálculos e aceitam excedentes v
   const instances = t.mock.method(WebAssembly, 'Instance')
   checkSpeed(speedStats)
   checkRanking(rankByScore)
+  checkMask(hasSelection)
   assert.equal(instances.mock.callCount(), 2)
 })
 
@@ -51,6 +62,7 @@ test('Bloqueio de WebAssembly mantém a ordenação e a medição sem insistir n
   })
   const path = '../src/native.ts?blocked'
   const fallback: typeof import('../src/native.ts') = await import(path)
+  checkMask(fallback.hasSelection)
   checkSpeed(fallback.speedStats)
   checkRanking(fallback.rankByScore)
   assert.equal(blocked.mock.callCount(), 2)
