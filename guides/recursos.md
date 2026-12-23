@@ -4,6 +4,8 @@
 
 ## Conversa e prompt do sistema
 
+- Durante a resposta, o Lume atualiza o Markdown em intervalos curtos. Tabelas, links e outros elementos podem mudar de forma até a sintaxe ficar completa. O indicador acompanha a etapa informada pelo provedor. Para desligar as animações, desative **Personalizar → Transições** ou use a preferência de movimento reduzido do sistema.
+
 - A caixa de mensagem começa em uma linha. Quando o texto quebra, os controles descem e a mensagem ganha a largura inteira. Use **Shift + Enter** para inserir uma nova linha.
 - Abra **Prompt do sistema** no topo e clique em **Aplicar** ou use **Ctrl + Enter** (**⌘ + Enter** no Mac). Um ponto indica que há instruções ativas. Para removê-las, use **Limpar → Aplicar**. As alterações valem para os próximos envios desta conversa.
 - O editor mostra o campo usado pelo modelo de chat. O Lume envia as instruções em cada chamada e mantém o texto intacto mesmo ao reduzir o histórico. Em chats comuns, se houver espaço, o aviso de histórico parcial acompanha a pergunta como informação de contexto. Ele não altera a mensagem salva. Os modelos de imagem dedicados recebem as instruções no início do pedido. O provedor e o modelo determinam como seguem as instruções.
