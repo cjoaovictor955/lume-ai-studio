@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {challenge,compareSample,envelope,experiment,movement,resultsByModel,wav} from '../src/experiments.ts'
+import {challenge,compareSample,envelope,experiment,movement,resultsByModel,trialCosts,trialReport,wav} from '../src/experiments.ts'
 import {gemini} from '../server/gemini.ts'
 import {groq} from '../server/groq.ts'
 import type {ChatRequest,ChatEvent} from '../shared/types.ts'
@@ -123,8 +123,58 @@ test('Sessão isolada não envia gabarito, ferramentas ou instruções e descart
   const result=await run(send)
   assert.equal(result.match,true)
   assert.equal(result.output,4)
+  assert.deepEqual(result.usage,{type:'usage',input:50,output:4})
   await assert.rejects(run(async function*(){yield {type:'text',delta:'parcial'}}),/interrompido/)
   await assert.rejects(run(async function*(){assert.fail('não deve enviar')},AbortSignal.abort()),/aborted/i)
+})
+test('Testes preservam o último uso com cache e sinalizam dados parciais',async()=>{
+  const send=async function*():AsyncGenerator<ChatEvent>{
+    yield {type:'text',delta:'ok'}
+    yield {type:'usage',input:1,output:1}
+    yield {type:'usage',input:100000,output:10000,cached:50000,reasoning:5000}
+    yield {type:'done',partialUsage:true}
+  }
+  const row=await experiment('gpt-5.4-mini','Teste',{text:'x'},new AbortController().signal,()=>{},send)
+  assert.equal(row.usage?.cached,50000)
+  assert.equal(row.partialUsage,true)
+  assert.ok(row.finishedAt)
+  const rates={[row.model]:{input:2,cached:1,output:10,web:0}}
+  const unknown={...row,usage:undefined,partialUsage:false,model:'other'}
+  const costs=trialCosts([row,row,unknown],rates)
+  assert.equal(costs.total.total,.5)
+  assert.equal(costs.models.get(row.model)?.total,.5)
+  assert.equal(costs.models.get('other')?.priced,0)
+  const report=JSON.parse(JSON.stringify(trialReport([row,unknown],rates,true)))
+  assert.equal(report[0].costUsd,.25)
+  assert.equal(report[0].partialCost,true)
+  assert.equal(report[1].costUsd,null)
+})
+test('Exportação cega oculta modelo, aviso e cobrança até a revelação',()=>{
+  const model='@openrouter:private'
+  const trial={alias:'B',batch:3,model,warning:'provider '+model,title:'Teste',response:'ok',elapsed:5,
+    usage:{type:'usage' as const,input:10,output:25,costUsd:.123}}
+  const hidden=JSON.stringify(trialReport([trial],{},false))
+  assert.doesNotMatch(hidden,/openrouter|provider|costUsd|0\.123/)
+  assert.equal(JSON.parse(hidden)[0].model,'B')
+  const revealed=JSON.parse(JSON.stringify(trialReport([trial],{},true)))[0]
+  assert.equal(revealed.model,model)
+  assert.equal(revealed.costUsd,.123)
+  assert.equal(revealed.estimatedCost,false)
+})
+test('Uma contagem inválida não vira uma cobrança zero',async()=>{
+  const send=async function*():AsyncGenerator<ChatEvent>{
+    yield {type:'text',delta:'ok'}
+    yield {type:'usage',input:-1,output:2}
+    yield {type:'done'}
+  }
+  const row=await experiment('gpt-5.4-mini','Teste',{text:'x'},new AbortController().signal,()=>{},send)
+  assert.equal(row.usage,undefined)
+  assert.equal(row.input,undefined)
+  assert.equal(trialCosts([row],{}).total.missing,1)
+  const free={...row,model:'@openrouter:free',usage:{type:'usage' as const,input:2,output:1,costUsd:0}}
+  const report=JSON.parse(JSON.stringify(trialReport([row,free],{},true)))
+  assert.equal(report[0].costUsd,null)
+  assert.equal(report[1].costUsd,0)
 })
 test('WAV só chega ao adaptador do Gemini escolhido e o recorte visual chega ao de visão',async t=>{
   const signal=new AbortController().signal

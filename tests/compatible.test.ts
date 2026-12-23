@@ -33,6 +33,28 @@ function sse(...chunks: object[]) {
   return new Response(': keep-alive\r\n\r\n' + body + 'data: [DONE]\r\n\r\n')
 }
 
+test('OpenRouter mantém a cobrança final, inclusive zero e BYOK, sem somar custos do upstream', async t => {
+  let cost=0
+  t.mock.method(globalThis,'fetch',async()=>sse(
+    answer,{ ...stop, usage }, { choices:[],usage:{ cost,is_byok:true,cost_details:{upstream_inference_cost:4} } },
+    { choices:[],usage:{ ...usage,cost:-1,is_byok:'no' } }))
+  for(cost of [0,.0000123]){
+    const records=(await collect(openrouter(router,fixture,signal))).filter(e=>e.type==='usage')
+    assert.deepEqual(records,[{type:'usage',input:45,output:21,cached:0,reasoning:17,costUsd:cost,byok:true}])
+  }
+  const [record]=(await collect(deepseek(seek,other,signal))).filter(e=>e.type==='usage')
+  assert.equal(record.costUsd,undefined)
+  assert.equal(record.byok,undefined)
+})
+
+test('Mudança do total invalida um preço preliminar e não aceita cobrança em texto',async t=>{
+  t.mock.method(globalThis,'fetch',async()=>sse(
+    {...answer,usage:{...usage,cost:.1}}, {...stop,usage:{...usage,completion_tokens:30,cost:'0.10'}}))
+  const [record]=(await collect(openrouter(router,fixture,signal))).filter(e=>e.type==='usage')
+  assert.equal(record.costUsd,undefined)
+  assert.equal(record.output,30)
+})
+
 test('Pages separa chaves, opções e raciocínios publicados em conversas simultâneas', async t => {
   const routerUrl = 'https://openrouter.ai/api/v1/chat/completions'
   const seekUrl = 'https://api.deepseek.com/chat/completions'

@@ -128,6 +128,34 @@ test('A autorização de uma Skill é verificada novamente após a transmissão 
   }),/revogada/)
   assert.equal(sends,1)
 })
+test('VCS inclui nomes de arquivos e ferramentas na margem antes de enviar a amostra',async()=>{
+  const store=device()
+  store.setItem('lume.vcs.1',JSON.stringify([{id:'a',docs:[],automate:true,skills:['s']}]))
+  store.setItem('lume.skills.1',JSON.stringify([{id:'s',name:'Revisão',text:'Revise.'}]))
+  const files=Array.from({length:3},()=>({mime:'text/plain' as const,name:'字'.repeat(80)+'.txt',data:'a'}))
+  const limited={...request,maxTokens:getModel(request.model).context-200,
+    messages:[{...request.messages[0],files}]}
+  let sent=false
+  const stream=runVcs(limited,'',new AbortController().signal,async function*(){
+    sent=true
+    yield {type:'done'}
+  })
+  await assert.rejects(stream.next(),/contexto das ferramentas/)
+  assert.equal(sent,false)
+})
+test('VCS preserva a indicação de uso parcial mesmo que todas as rodadas tenham contagens',async()=>{
+  const store=device()
+  store.setItem('lume.vcs.1',JSON.stringify([{id:'a',docs:[],automate:true,skills:['s']}]))
+  store.setItem('lume.skills.1',JSON.stringify([{id:'s',name:'Revisão',text:'Revise.'}]))
+  const result=await events(async function*(input){
+    yield {type:'usage',input:10,output:5,costUsd:.02}
+    if(input.capabilities)yield {type:'invoke',name:input.capabilities[0].name,args:'{}'}
+    else yield {type:'text',delta:'OK'}
+    yield {type:'done',partialUsage:!!input.capabilities}
+  })
+  assert.deepEqual(result.at(-1),{type:'done',partialUsage:true})
+  assert.deepEqual(result.filter(e=>e.type==='usage').map(e=>e.costUsd),[.02,.02])
+})
 test('VCS marca totais parciais se faltar o uso da primeira ou da última rodada',async()=>{
   const store=device()
   store.setItem('lume.vcs.1',JSON.stringify([{id:'a',docs:[],automate:true,skills:['s']}]))

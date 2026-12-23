@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ChatEvent, ChatRequest } from '../shared/types.ts'
 import { forgetStudio, getModel, registerStudio, studioModel, withModel } from '../shared/models.ts'
-import { previewPlan, testInstructions, appendGuide } from '../src/vcsPreview.ts'
-import { estimate, type Keys } from '../src/chat.ts'
+import { previewPlan, testInstructions, appendGuide, firstDifference, previewStats } from '../src/vcsPreview.ts'
+import { estimate, newAnswer, type Keys } from '../src/chat.ts'
+import { dollars } from '../src/pricing.ts'
 
 const access: Keys = {groq:true, openai:false, openrouter:false, gemini:false, anthropic:false, deepseek:false}
 const settings = withModel(getModel('qwen/qwen3.8-27b'))
@@ -16,6 +17,52 @@ test('Guia só inclui campos preenchidos e conserva instruções anteriores lite
   assert.equal(appendGuide(system, {format:'JSON', task:'Resuma\no texto'}),
     system + '\n\nTarefa\nResuma\no texto\n\nFormato\nJSON')
   assert.equal(appendGuide('', {context:'A', role:'B'}), 'Papel\nB\n\nContexto\nA')
+})
+
+test('Gabarito local compara linhas de Windows e conta colunas sem dividir um emoji', () => {
+  assert.equal(firstDifference('abc\r\ndef','abc\ndef'), undefined)
+  assert.deepEqual(firstDifference('ok\n🎯 1', 'ok\n🎯 2'), {line:2,column:3})
+  assert.deepEqual(firstDifference('abc ', 'abc'), {line:1,column:4})
+  assert.deepEqual(firstDifference('abc', 'abc '), {line:1,column:4})
+})
+
+test('Prévia mantém resumo separado e soma uso e cache com as tarifas do perfil', async () => {
+  const stages: string[] = []
+  const result = await testInstructions(settings, access, 'oi', signal, {
+    update: answer => stages.push(answer.stage + '/' + answer.text)
+  }, async function*() {
+    yield {type:'status', stage:'reasoning'}
+    yield {type:'summary', delta:'Resumo'}
+    yield {type:'usage', input:100, cached:50, output:10, reasoning:4}
+    yield {type:'text', delta:'Oi!'}
+    yield {type:'usage', input:200, cached:100, output:30, reasoning:10}
+    yield {type:'done'}
+  })
+  assert.deepEqual(stages, ['reasoning/','reasoning/','answer/Oi!'])
+  assert.equal(result.summary,'Resumo')
+  assert.equal(result.text,'Oi!')
+  assert.ok(result.finishedAt)
+  const stats = previewStats(result, '.pessoa', key => {
+    assert.equal(key,'lume.rates.1.pessoa')
+    return JSON.stringify({[settings.model]:{input:10,cached:2,output:5,web:0}})
+  })
+  assert.deepEqual(stats.tokens,{input:'300',cached:'150',output:'40',reasoning:'14'})
+  assert.equal(stats.cost, '≈ ' + dollars(.002))
+  assert.equal(stats.partial,false)
+})
+
+test('Custo desconhecido, dados parciais e tarifa real zero são estados distintos', () => {
+  const answer = newAnswer(settings.model)
+  assert.equal(previewStats(answer,'',()=>null).cost,'—')
+  answer.usage={type:'usage',input:10,output:40}
+  answer.partialUsage=true
+  const stats=previewStats(answer,'',()=>{throw Error('falha no navegador')})
+  assert.equal(stats.ratesUnavailable,true)
+  assert.equal(stats.partial,true)
+  assert.match(stats.cost,/^≈ .*\*$/)
+  const reported = newAnswer('@openrouter:openrouter/free')
+  reported.usage={...answer.usage,costUsd:0}
+  assert.equal(previewStats(reported,'',()=>null).cost,dollars(0))
 })
 
 test('Prévia envia apenas a pergunta e o sistema literal com os parâmetros escolhidos', async () => {

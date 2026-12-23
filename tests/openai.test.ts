@@ -149,7 +149,39 @@ test('OpenAI transmite deltas e atividades uma vez, somente com o resumo públic
   assert.ok(sources.some(e => e.url === 'https://example.net' && !e.cited))
   assert.deepEqual(events.filter(e => e.type === 'code'), [{ type: 'code', code: 'print(4)', output: '4' }])
   assert.deepEqual(events.filter(e => e.type === 'image').map(e => e.file.data), ['cG5n'])
-  assert.deepEqual(events.slice(-2), [{ type: 'usage', input: 512, cached: 384, output: 80, reasoning: 42 }, { type: 'done' }])
+  assert.deepEqual(events.slice(-2), [{ type: 'usage', input: 512, cached: 384, output: 80, reasoning: 42, webCalls:1 }, { type: 'done' }])
+})
+
+test('OpenAI conta buscas por chamada, preserva consultas tardias e separa navegação',async t=>{
+  const usage={input_tokens:10,output_tokens:7,output_tokens_details:{reasoning_tokens:99}}
+  const web={type:'web_search_call',id:'a',status:'completed',action:{type:'search'}}
+  const output=[
+    {...web,action:{type:'search',queries:['um','dois']}},
+    {...web,id:'b'},
+    {...web,id:'c',action:{type:'open_page',url:'https://example.org'}},
+    {...web,id:'d',action:{type:'find_in_page',pattern:'trecho'}},
+    message,
+  ]
+  const {result}=simulate(t,[
+    {type:'response.output_item.done',item:web,output_index:0},
+    {type:'response.completed',response:{usage,output}},
+  ],{web:true})
+  const events=await result
+  assert.deepEqual(events.filter(e=>e.type==='search').map(e=>e.query),['um','dois','trecho'])
+  const record=events.find(e=>e.type==='usage')
+  assert.equal(record?.webCalls,2)
+  assert.equal(record?.reasoning,undefined)
+})
+
+test('OpenAI diferencia busca não executada de ações sem metadados confiáveis',async t=>{
+  const usage={input_tokens:10,output_tokens:7}
+  for(const missing of [true,false]){
+    const output=missing?[{type:'web_search_call',id:'a'},message]:[message]
+    const {result}=simulate(t,[{type:'response.completed',response:{usage,output}}],{web:true})
+    const record=(await result).find(e=>e.type==='usage')
+    assert.ok(record)
+    assert.equal(record.webCalls,missing?undefined:0)
+  }
 })
 
 test('OpenAI respeita o modo automático, relata truncamento e não inventa consumo', async t => {

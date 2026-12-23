@@ -1,10 +1,87 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { getModel, withModel } from '../shared/models.ts'
-import { conversation, exportParts, newAnswer, visibleTurns, type Turn } from '../src/chat.ts'
-import { prepare, previewContext } from '../src/context.ts'
+import { conversation, estimate, exportParts, newAnswer, visibleTurns, type Turn } from '../src/chat.ts'
+import { messageBytes, prepare, previewContext } from '../src/context.ts'
 
 const config = withModel(getModel('gpt-5.6-sol'))
+test('A previsão preserva o texto latino e considera a densidade de outros alfabetos e emojis',()=>{
+  assert.equal(estimate('á'.repeat(35)),10)
+  assert.equal(estimate('a'.repeat(350)),100)
+  for (const text of ['東京'.repeat(40),'🦋'.repeat(40)]) {
+    const request={role:'user' as const,text}
+    assert.ok(estimate(text)>=80)
+    assert.equal(estimate('',[{name:'dados.txt',data:text,mime:'text/plain'}]),estimate(text))
+    assert.equal(prepare([],config,request,60).tooLarge,true)
+  }
+})
+
+test('O custo da pergunta inclui a estrutura e o nome de arquivo enviado com o texto',()=>{
+  const request={role:'user' as const,text:'teste'}
+  assert.equal(prepare([],config,{...request,text:''}).tokens,0)
+  assert.equal(prepare([],config,request).tokens,estimate(request.text)+4)
+  const data='ola'
+  const file={mime:'text/plain' as const,name:'x'.repeat(330)+'.txt',data}
+  const attached={...request,files:[file]}
+  const current=prepare([],config,attached,60)
+  assert.equal(current.tooLarge,true)
+  assert.equal(previewContext([],config,attached,60).tokens,current.tokens)
+  const [turn]=sample(1)
+  turn.prompt=attached
+  turn.answer.text='ok'
+  assert.equal(prepare([turn],config,request,60).needsChoice,true)
+})
+
+test('O cálculo de bytes cobre escapes JSON, caracteres de três bytes e nomes de arquivo',()=>{
+  for(const text of ['\u0001'.repeat(50),'東京'.repeat(80),'🦋'.repeat(80),'\udc00'.repeat(24)]) {
+    const encoded=new TextEncoder().encode(JSON.stringify(text)).length-2
+    assert.ok(messageBytes({role:'user',text})>=encoded)
+    assert.ok(messageBytes({role:'user',text:'',files:[{mime:'text/plain',name:text,data:text}]})>=encoded*2)
+  }
+})
+
+test('Uma referência citada depois das primeiras 40 fontes entra antes de links auxiliares',()=>{
+  const turns=sample(1)
+  for(let i=0;i<45;i++)turns[0].answer.sources.push({type:'source',url:'https://example.org/'+i,title:'Sem citação'})
+  turns[0].answer.sources.push({type:'source',url:'https://example.org/pesquisa',title:'Fonte citada',cited:true})
+  const plan=prepare(turns,config,prompt)
+  assert.match(plan.messages[1].text,/Fonte citada/)
+  assert.equal(plan.webNotes,1)
+  assert.equal(previewContext(turns,config,prompt).tokens,plan.tokens)
+})
+
+test('A compactação mantém trechos em CJK dentro da margem sem perder todos por exceder o orçamento',()=>{
+  const turns=Array.from({length:40},()=>({
+    prompt:{role:'user' as const,text:'東京'.repeat(120)},
+    answer:{...newAnswer(config.model),text:'新'.repeat(3400)},
+  }))
+  const plan=prepare(turns,{...config,compact:true},{role:'user',text:'東京'})
+  assert.match(plan.prompt.text,/Trechos parciais/)
+  assert.ok(plan.tokens<=plan.budget)
+})
+
+test('A previsão invalida medidas antigas de sistema e arquivo ao editar o rascunho',()=>{
+  const s={...config,system:'curto'}
+  const file={mime:'text/plain' as const,name:'a.txt',data:'Curto'}
+  const request={...prompt,files:[file]}
+  const a=previewContext([],s,request)
+  s.system='東京'.repeat(200)
+  const b=previewContext([],s,request)
+  file.data='東京'.repeat(200)
+  const c=previewContext([],s,request)
+  assert.ok(a.tokens < b.tokens && b.tokens < c.tokens)
+  assert.ok(a.remainingBytes > b.remainingBytes && b.remainingBytes > c.remainingBytes)
+})
+
+test('Pesquisa de texto denso não elimina os links menores que cabem na margem',()=>{
+  const turns=sample(1)
+  turns[0].answer.queries.push('資料'.repeat(70),'x')
+  turns[0].answer.sources.push({type:'source',url:'https://ex.org/a',title:'Site'})
+  const ceiling=prepare(turns,{...config,recallWeb:false},prompt).tokens+50
+  const plan=prepare(turns,config,prompt,ceiling)
+  assert.match(plan.messages[1].text,/https:\/\/ex.org\/a/)
+  assert.ok(plan.tokens<=ceiling)
+})
 test('A margem de entrada desconta histórico, teto, compactação e saída reservada sem números negativos',()=>{
   const s=withModel(getModel('llama-3.1-8b-instant'))
   const preview=previewContext(sample(1),{...s,compact:true},prompt)

@@ -42,6 +42,63 @@ const finish = (stop_reason: string, usage: object = {}) => [
   { type: 'message_delta', delta: { stop_reason }, usage }, { type: 'message_stop' },
 ]
 
+test('Gemini reúne medições fragmentadas e usa o total para recuperar saída ausente',async t=>{
+  for (const candidate of [42,undefined]) {
+    const sim=simulate(t,gemini,[
+      {...part({text:'OK'}),usageMetadata:{promptTokenCount:80,cachedContentTokenCount:20}},
+      {candidates:[{finishReason:'STOP'}],usageMetadata:{candidatesTokenCount:candidate,thoughtsTokenCount:8}},
+      {usageMetadata:{toolUsePromptTokenCount:5,totalTokenCount:135}},
+    ])
+    assert.deepEqual((await sim.events).filter(e=>e.type==='usage'),[
+      {type:'usage',input:85,output:50,cached:20,reasoning:8}
+    ])
+  }
+})
+
+test('Gemini distingue a saída preliminar do total final e conserva o total entre fragmentos',async t=>{
+  for(const [first,last] of [
+    [{candidatesTokenCount:1},{totalTokenCount:135}],
+    [{totalTokenCount:135},{}],
+    [{totalTokenCount:81},{candidatesTokenCount:42}],
+    [{totalTokenCount:155},{candidatesTokenCount:42}],
+  ]){
+    const sim=simulate(t,gemini,[
+      {...part({text:'OK'}),usageMetadata:{promptTokenCount:80,...first}},
+      {candidates:[{finishReason:'STOP'}],usageMetadata:{toolUsePromptTokenCount:5,thoughtsTokenCount:8,...last}},
+    ])
+    assert.deepEqual((await sim.events).filter(e=>e.type==='usage'),[
+      {type:'usage',input:85,output:50,reasoning:8}
+    ])
+  }
+})
+
+test('Claude só substitui buscas e raciocínio por medições válidas, inclusive zero',async t=>{
+  for(const updated of [undefined,null,0,3]){
+    const sim=simulate(t,anthropic,[
+      {type:'message_start',message:{usage:{input_tokens:12,output_tokens:2,
+        server_tool_use:{web_search_requests:2},output_tokens_details:{thinking_tokens:1}}}},
+      start(0,{type:'text'}),change(0,{type:'text_delta',text:'OK'}),stop(0),
+      ...finish('end_turn',{output_tokens:4,server_tool_use:{web_fetch_requests:0,web_search_requests:updated},
+        output_tokens_details:{thinking_tokens:updated}})
+    ],{web:true})
+    assert.deepEqual((await sim.events).filter(e=>e.type==='usage'),[
+      {type:'usage',input:12,output:4,reasoning:updated??1,webCalls:updated??2}
+    ])
+  }
+})
+
+test('Claude preserva entrada e cache se o evento final omite medições e conta chamadas confirmadas',async t=>{
+  const sim=simulate(t,anthropic,[
+    {type:'message_start',message:{usage:{input_tokens:12,cache_read_input_tokens:2,output_tokens:1}}},
+    start(0,{type:'text'}),change(0,{type:'text_delta',text:'OK'}),stop(0),
+    ...finish('end_turn',{input_tokens:null,cache_read_input_tokens:null,output_tokens:4,
+      output_tokens_details:{thinking_tokens:5},server_tool_use:{web_search_requests:2}})
+  ],{web:true})
+  assert.deepEqual((await sim.events).filter(e=>e.type==='usage'),[
+    {type:'usage',input:14,output:4,cached:2,reasoning:undefined,webCalls:2}
+  ])
+})
+
 test('Gemini transmite resumo, código e texto e contabiliza contexto sem duplicar o cache', async t => {
   const sim = simulate(t, gemini, [
     part({ thought: true, text: 'Comparei os dados.', thoughtSignature: 'privado' }),
