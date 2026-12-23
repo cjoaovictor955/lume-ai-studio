@@ -100,7 +100,11 @@ function Reasoning({ a, live }: { a:Answer, live:boolean }) {
 function Activity({ a, start }: { a: Answer, start?: number }) {
   const live = start !== undefined
   return <>
-    {live && <div className="progress"><span>{a.stage ? stages[a.stage]() : t("Aguardando", "Waiting", "Esperando")}</span><LiveClock start={start}/></div>}
+    {live && <div className="progress" data-stage={a.stage ?? 'waiting'}>
+      <span className="signal" aria-hidden="true"><i/><i/><i/></span>
+      <span role="status"><span key={a.stage} className="stage-label">{a.stage ? stages[a.stage]() : t("Aguardando", "Waiting", "Esperando")}</span></span>
+      <LiveClock start={start}/>
+    </div>}
     {!!a.activities?.length && <details className="activity vcs-report">
       <summary>{t("Oficina · ", "Workshop · ", "Taller · ")}{a.activities.length} <ChevronRight size={14}/></summary>
       {a.activities.map((text,i)=><small key={i}>{text}</small>)}
@@ -162,6 +166,23 @@ function CopyText({ value, label = t("Copiar", "Copy", "Copiar") }: { value: str
 
 export type Action = 'editPrompt' | 'editAnswer' | 'favoritePrompt' | 'favoriteAnswer' | 'fork' | 'retry'
 const Formatted = memo(Text)
+
+// Sample the latest complete buffer, never individual deltas. A continuous stream
+// must not postpone the next render, and completion must bypass the timer.
+function LiveMarkdown({text,language,live}:{text:string,language:string,live:boolean}) {
+  const [shown,show]=useState(live ? text : '')
+  const latest=useRef(text)
+  useLayoutEffect(()=>{latest.current=text},[text])
+  const pending=live && shown!==text
+  useEffect(()=>{
+    if(!live && shown) { show(''); return }
+    if(!pending)return
+    const delay=Math.min(450,60+Math.floor(shown.length/100))
+    const timer=window.setTimeout(()=>show(latest.current),delay)
+    return ()=>window.clearTimeout(timer)
+  },[pending,shown,live])
+  return <Formatted locale={language} text={live ? shown : text}/>
+}
 export default memo(function Exchange({ turn, start, act, pin, jump, reuse, preview, quote }: {
   locale?: string
   preview:(file:Attachment)=>void
@@ -197,8 +218,8 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
     </>}</div>
     <div className="answer" tabIndex={-1}>
       <Activity a={a} start={start}/>
-      <div className="markdown">
-        {start !== undefined ? <div className="stream">{a.text}</div> : <Formatted locale={locale()} text={a.text}/>}
+      <div className="markdown" aria-busy={start!==undefined}>
+        <LiveMarkdown language={locale()} text={a.text} live={start!==undefined}/>
         {a.files?.map((f, i) => <div className="generated" key={i}>
           <button className="image-open" aria-label={t("Ampliar imagem gerada ", "Enlarge generated image ", "Ampliar imagen generada ") + (i+1)} onClick={()=>preview(f)}>
             <img loading="lazy" decoding="async" src={data(f)} onLoad={e=>{

@@ -317,7 +317,14 @@ dialog.account { width:min(436px,calc(100% - 24px)); border-radius:24px }
 .question > :not(.files) { background:linear-gradient(115deg,var(--hover),transparent),var(--panel) }
 .progress, .reasoning-head { display:flex; align-items:center; gap:9px; flex-wrap:wrap }
 .progress { position:sticky; top:0; z-index:1; background:var(--base); min-height:36px; color:var(--accent); font-size:13px; font-weight:525; margin-bottom:4px }
-.progress::before { content:''; width:7px; height:7px; border-radius:50%; background:currentColor; box-shadow:0 0 0 4px var(--tint); margin-inline:4px }
+.signal { display:inline-flex;align-items:center;gap:3px;height:18px }
+.signal i { width:4px;height:4px;background:currentColor;border-radius:4px }
+.progress[data-stage=answer] .signal i { height:13px;width:3px }
+.progress[data-stage=reasoning] .signal { position:relative;width:18px }
+.progress[data-stage=reasoning] .signal i { position:absolute;left:7px;top:7px;transform:rotate(var(--angle,0deg)) translateY(-6px) }
+.signal i:nth-child(2) { --angle:120deg;--offset:-.75s }
+.signal i:nth-child(3) { --angle:240deg;--offset:-.5s }
+.stage-label { display:inline-block }
 .live-time { font-size:12px; color:var(--soft); font-variant-numeric:tabular-nums; min-width:8ch }
 .reasoning { margin:0 0 5px }
 .reasoning button[aria-expanded], .research summary { color:var(--soft); padding:4px 9px; gap:7px; min-height:32px; font-size:12.5px; border-radius:10px; font-weight:490; margin-left:-6px }
@@ -351,8 +358,21 @@ dialog.account { width:min(436px,calc(100% - 24px)); border-radius:24px }
   .exchange { font-size:14.5px }
 }
 @media(prefers-reduced-motion:no-preference) {
-  @keyframes pulse-dot { 50% { opacity:.48; transform:scale(.8) } }
-  .progress::before { animation:pulse-dot 1.4s ease-in-out infinite }
+  @keyframes signal-wave { 0%,100% { opacity:.55;transform:translateY(2px) } 50% { opacity:1;transform:translateY(-2px) } }
+  @keyframes signal-type { 0%,100% { transform:scaleY(.3) } 50% { transform:scaleY(1) } }
+  @keyframes signal-orbit { to { transform:rotate(360deg) } }
+  @keyframes thought-light { from { background-position:160% 0 } to { background-position:-60% 0 } }
+  .progress:not([data-stage=reasoning]) .signal i { animation:signal-wave 1s ease-in-out var(--offset,0s) infinite }
+  .progress[data-stage=answer] .signal i { animation-name:signal-type }
+  .progress[data-stage=reasoning] .signal { animation:signal-orbit 2.4s linear infinite }
+  .stage-label,.composer .draft-citation,.composer .attachment,.composer .send.stop { animation:enter .18s var(--ease-out) }
+  .markdown[aria-busy=true] > :is(p,h1,h2,h3,h4,ul,ol,blockquote,.code-block,table) { animation:fade-in .16s ease-out }
+  @media (forced-colors:none) {
+    .app[data-motion=true] .progress[data-stage=reasoning] .stage-label {
+      background:linear-gradient(105deg,var(--accent) 38%,var(--ink) 50%,var(--accent) 62%) 0 0 / 240% 100%;
+      background-clip:text;color:transparent;animation:thought-light 2.2s ease-in-out infinite
+    }
+  }
   .reasoning-body, .jump-end .icon { animation:enter .18s var(--ease-out) }
   .reasoning button svg:last-child { transition:transform .16s }
   .quick-start button { transition:transform .18s,background-color .18s,border-color .18s }
