@@ -70,14 +70,29 @@ export function SystemPanel({ settings, apply, close }: Modal & {
   settings: Settings, apply: (value: Settings) => void
 }) {
   const [text, setText] = useState(settings.system)
-  return <Dialog heading={t('Prompt do sistema', 'System prompt', 'Prompt del sistema')} className="system" close={close}>
-    <p>{t('Defina como o modelo deve responder nesta conversa. O editor não limita caracteres. O texto ocupa espaço na janela de contexto.', 'Specify how the model should respond in this chat. The editor has no character limit. The text takes up space in the context window.', 'Define cómo debe responder el modelo en esta conversación. El editor no limita los caracteres. El texto ocupa espacio en la ventana de contexto.')}</p>
+  const model = getModel(settings.model)
+  const field = model.picture ? '' : model.provider==='openai' ? 'instructions' :
+    model.provider==='gemini' ? 'systemInstruction' : model.provider==='anthropic' ? 'system' : 'role: system'
+  function commit() {
+    apply({ ...settings, system: text.trim() ? text : '' })
+    close()
+  }
+  async function dismiss() {
+    if (text === settings.system || await ask(t('Descartar as alterações no prompt?', 'Discard prompt changes?', '¿Descartar los cambios del prompt?'), t('Descartar','Discard','Descartar'))) close()
+  }
+  return <Dialog heading={t('Prompt do sistema', 'System prompt', 'Prompt del sistema')} className="system" close={dismiss}>
+    <p>{model.picture
+      ? t('Este modelo de imagem recebe as instruções no início do pedido, sem um campo separado.', 'This image model receives the instructions at the start of the prompt, without a separate field.', 'Este modelo de imagen recibe las instrucciones al inicio de la petición, sin un campo separado.')
+      : t('As instruções valem a partir do próximo envio nesta conversa. O modelo e o provedor podem impor restrições.', 'Instructions apply from the next message in this chat. The model and provider may impose restrictions.', 'Las instrucciones se aplican desde el próximo mensaje de este chat. El modelo y el proveedor pueden imponer restricciones.')}</p>
+    <div className="system-route"><span>{model.label}</span>{field && <code>{field}</code>}</div>
     <textarea data-focus aria-label={t('Instruções do sistema', 'System instructions', 'Instrucciones del sistema')} placeholder={t('Ex.: Responda em português, explique as decisões e inclua exemplos práticos.', 'E.g. Reply in English, explain your decisions and include practical examples.', 'Ej. Responde en español, explica tus decisiones e incluye ejemplos prácticos.')}
-      value={text} onChange={e => setText(e.target.value)}/>
+      value={text} onChange={e => setText(e.target.value)} onKeyDown={e=>{
+        if ((e.ctrlKey || e.metaKey) && e.key==='Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); commit() }
+      }}/>
     <div className="buttons">
       <small>{number(text.length)} {t('caracteres', 'characters', 'caracteres')}</small>
       <button type="button" className="plain" onClick={() => setText('')}>{t('Limpar', 'Clear', 'Borrar')}</button>
-      <button className="primary" onClick={() => { apply({ ...settings, system: text }); close() }}>{t('Aplicar', 'Apply', 'Aplicar')}</button>
+      <button className="primary" onClick={commit} data-hint="Ctrl / ⌘ + Enter">{t('Aplicar', 'Apply', 'Aplicar')}</button>
     </div>
   </Dialog>
 }

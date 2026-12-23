@@ -98,8 +98,7 @@ h1 { font-size: clamp(30px, 2.7vw, 38px); letter-spacing: -.055em; font-weight: 
   transition: border-color .18s;
 }
 .light .composer { box-shadow: 0 8px 34px #1f31640c, 0 1px 4px #131e4108 }
-.composer:focus-within { border-color: color-mix(in srgb, var(--accent) 70%, var(--border)) }
-.composer:has(textarea:focus-visible) { border-color: var(--accent) }
+.composer:focus-within { border-color: var(--outline) }
 .composer .files { grid-column: 1 / -1; margin: 4px 4px 8px }
 .composer textarea { width: 100%; resize: none; font-size: 15px; line-height: 22px; padding: 8px; min-height: 38px; max-height: min(28dvh, 265px) }
 @media (forced-colors: none) {
@@ -259,9 +258,9 @@ dialog input, dialog select, dialog textarea { background: var(--field); border:
 .exchange .prompt-actions { min-height:32px; justify-content: flex-end; margin: -14px 0 2px }
 .actions .icon { min-height: 30px }
 .actions .icon[aria-pressed=true] { color: var(--accent) }
-.exchange :is(.question,.answer):focus { outline: 1px solid var(--accent); border-radius: 12px; outline-offset: 3px }
+.exchange :is(.question,.answer):focus { outline: none }
 .question { display: flex; align-items: flex-end; flex-direction: column; margin: 6px 0 16px }
-.question > :not(.files) { padding: 9px 16px; border-radius: 23px 23px 5px 23px; background: var(--panel); white-space: pre-wrap; max-width: 86% }
+.question > :not(.files) { padding: 10px 18px; border-radius: 22px; background: color-mix(in srgb,var(--panel) 96%,var(--ink)); white-space: pre-wrap; max-width: 76% }
 .activity { color: var(--muted); margin: 4px 0 6px; font-size: 12px; font-variant-numeric: tabular-nums }
 .activity summary { display: flex; align-items: center; gap: 5px; width: fit-content; list-style: none; cursor: pointer }
 .activity[open] summary .lucide-chevron-right { transform: rotate(90deg) }

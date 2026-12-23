@@ -213,7 +213,6 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
       </div>
       {a.warnings.map((s, i) => <p className="warning" key={i}>{s}</p>)}
       {start === undefined && <div className="answer-foot">
-        {turn.edited ? <small>{t("Resposta editada", "Edited response", "Respuesta editada")}{a.finishedAt && ' · ' + stamp(a.finishedAt)}</small> : <Stats a={a}/>}
         <div className={'actions'+(more?' show-more':'')} onKeyDown={e=>{
           if(e.key==='Escape' && more){e.currentTarget.querySelector<HTMLButtonElement>('.action-toggle')?.focus();expand(false)}
         }}>
@@ -231,6 +230,7 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
         </>}
         </span>
         </div>
+        {turn.edited ? <small>{t("Resposta editada", "Edited response", "Respuesta editada")}{a.finishedAt && ' · ' + stamp(a.finishedAt)}</small> : <Stats a={a}/>}
       </div>}
     </div>
   </section>

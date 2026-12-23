@@ -92,8 +92,7 @@ function research(turn: Turn, seen: Set<string>, limit: number) {
 }
 
 function partialNotice(omitted: number) {
-  return '\n\nHistórico parcial. ' + omitted +
-    ' interações não foram incluídas na íntegra. Se faltar informação importante, peça confirmação ao usuário.'
+  return '[Histórico parcial · turnos fora do contexto integral: ' + omitted + ']\n\n'
 }
 
 // Editing creates new turn objects and arrays. Keystrokes only change the current prompt.
@@ -167,10 +166,16 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
     bytes = fullBytes
   }
   const omitted = turns.length - kept.length
-  const system = omitted && !s.vcs ? s.system + partialNotice(omitted) : s.system
+  // Context metadata has no instruction authority. Never rewrite the system field.
+  const system = s.system
+  if (omitted && !s.vcs) {
+    const note = partialNotice(omitted)
+    if (tokens + estimate(prefix) + estimate(note) <= budget && bytes + (prefix.length + note.length)*2 <= maxBytes)
+      prefix = note + prefix
+  }
   const current = prefix ? { ...prompt, text: prefix + prompt.text } : prompt
-  tokens += estimate(system) - estimate(s.system) + estimate(current.text, current.files) - estimate(prompt.text, prompt.files)
-  bytes += (prefix.length + system.length - s.system.length) * 2
+  tokens += estimate(current.text, current.files) - estimate(prompt.text, prompt.files)
+  bytes += prefix.length * 2
   const messages = preview || needsChoice ? [] : forApi(kept)
   function append(index: number, note: string) {
     const extra = estimate(note)

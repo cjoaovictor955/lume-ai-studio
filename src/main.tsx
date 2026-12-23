@@ -5,7 +5,7 @@ import { prepare, previewContext } from './context.ts'
 import { createRoot } from 'react-dom/client'
 import {
   FlaskConical, Blocks, Palette, ArrowDown, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
-  PanelLeft, Paperclip, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X,
+  PanelLeft, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X,
 } from 'lucide-react'
 import { getModel, engines as providers, withModel } from '../shared/models.ts'
 import type { Message, Settings, Attachment } from '../shared/types.ts'
@@ -61,7 +61,12 @@ function preference(key: string) {
 function resizeEditor(box: HTMLTextAreaElement) {
   const top = box.scrollTop
   const bottom = top + box.clientHeight >= box.scrollHeight - 2
+  // Measure at the single-line width first so wrapping cannot oscillate between layouts.
   box.style.height = '0px'
+  const multiple = box.value.includes('\n')
+  box.toggleAttribute('data-expanded', multiple)
+  if (!multiple && box.value && box.scrollHeight > box.clientHeight + 1)
+    box.setAttribute('data-expanded','')
   box.style.height = box.scrollHeight + 'px'
   box.scrollTop = bottom ? box.scrollHeight : top
 }
@@ -625,18 +630,19 @@ function App({ initial }: { initial: Initial }) {
   useLayoutEffect(() => {
     const box = textarea.current
     if (!box) return
-    let width = box.clientWidth
+    const composer = box.parentElement!
+    let width = composer.clientWidth
     const observer = new ResizeObserver(()=>{
-      if (width === box.clientWidth) return
-      width = box.clientWidth
+      if (width === composer.clientWidth) return
+      width = composer.clientWidth
       resizeEditor(box)
     })
-    observer.observe(box)
+    observer.observe(composer)
     return ()=>observer.disconnect()
   }, [])
   useLayoutEffect(()=>{
     if (textarea.current) resizeEditor(textarea.current)
-  }, [draft,citation])
+  }, [draft,citation,look.font])
   // Keep a newly submitted question in view as a tall composer collapses.
   useLayoutEffect(()=>{
     if(sending && follow.current && log.current) log.current.scrollTop=log.current.scrollHeight
@@ -834,7 +840,9 @@ function App({ initial }: { initial: Initial }) {
             <button className="context-link" disabled={!!live} onClick={() => manageContext()}>{t('Gerenciar contexto','Manage context','Gestionar contexto')}<ArrowUpRight size={15}/></button>
           </div>}
         </div>
-        <button className={'system-btn' + (s.system ? ' on' : '')} disabled={!!live} data-hint={t('Prompt do sistema','System prompt','Prompt del sistema')} aria-label={t('Prompt do sistema','System prompt','Prompt del sistema')} onClick={() => open('system')}>
+        <button className={'system-btn' + (s.system ? ' on' : '')} disabled={!!live} aria-haspopup="dialog"
+          data-hint={s.system ? t('Prompt do sistema ativo','System prompt active','Prompt del sistema activo') : t('Prompt do sistema','System prompt','Prompt del sistema')}
+          aria-label={t('Prompt do sistema','System prompt','Prompt del sistema')} onClick={() => open('system')}>
           <TextQuote size={18}/><span>{t('Prompt do sistema','System prompt','Prompt del sistema')}</span>
         </button>
         <IconButton label={t('Nova conversa','New chat','Nuevo chat')} className="mobile fresh" disabled={blocked} onClick={newChat}><SquarePen/></IconButton>
@@ -942,15 +950,15 @@ function App({ initial }: { initial: Initial }) {
                 }
               }}/>
             <div className="composer-actions">
-            <IconButton label={t('Anexar imagens e arquivos','Attach images and files','Adjuntar imágenes y archivos')} disabled={blocked} onClick={() => upload.current?.click()}><Paperclip size={18}/></IconButton>
+            <IconButton label={t('Anexar imagens e arquivos','Attach images and files','Adjuntar imágenes y archivos')} disabled={blocked} onClick={() => upload.current?.click()}><Plus size={21}/></IconButton>
             <div data-popup className="anchor tool-anchor">
               <IconButton className={activeTools || popup === 'tools' ? 'on' : ''} label={t('Ferramentas','Tools','Herramientas')}
                 aria-expanded={popup === 'tools'} aria-controls={popup === 'tools' ? 'tools' : undefined}
                 disabled={!!live} onClick={() => toggle('tools')}><SlidersHorizontal size={18}/></IconButton>
               {popup === 'tools' && <ToolsPanel lab={()=>open('lab')} workshop={()=>open('workshop')} images={()=>open('image')} prompts={()=>open('prompts')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
             </div>
-            {live ? <IconButton key="stop" label={t('Parar resposta','Stop response','Detener respuesta')} className="send" onClick={() => controller.current?.abort()}><Square size={16} fill="currentColor"/></IconButton> :
-              <IconButton key="submit" className="send" label={t('Enviar mensagem','Send message','Enviar mensaje')} disabled={reading} onClick={() => void send()}><ArrowUp/></IconButton>}
+            {live ? <IconButton key="stop" label={t('Parar resposta','Stop response','Detener respuesta')} className="send stop" onClick={() => controller.current?.abort()}><Square size={16} fill="currentColor"/></IconButton> :
+              <IconButton key="submit" className="send" label={t('Enviar mensagem','Send message','Enviar mensaje')} disabled={reading || (!composed.trim() && !files.length)} onClick={() => void send()}><ArrowUp/></IconButton>}
             </div>
           </div>
           {!chat.temporary && !failed && (!!composed || !!files.length) &&

@@ -3,6 +3,12 @@
 header { height:68px }
 .model { background:none; padding-inline:10px; border-radius:12px; font-size:15px; font-weight:540 }
 header .system-btn { border:0;color:var(--soft);padding-inline:10px }
+header .system-btn.on { position:relative;color:var(--accent) }
+header .system-btn.on::after { content:'';position:absolute;top:6px;right:5px;width:5px;height:5px;border-radius:50%;background:currentColor }
+.system-route { display:flex;align-items:center;gap:12px;justify-content:space-between;color:var(--soft);font-size:13px }
+.system-route span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.system-route code { flex:none;padding:5px 9px;background:var(--tint);color:var(--accent);border-radius:8px }
+.system .buttons { flex-wrap:wrap }
 header .meter > button { font-size:12px }
 header .profile-btn { background:transparent;border-color:var(--border) }
 .model > span { min-width:0 }
@@ -77,9 +83,10 @@ header .profile-btn { background:transparent;border-color:var(--border) }
 .composer { border-radius:24px; padding:10px; background:var(--panel);border-color:var(--border);box-shadow:none }
 .light .composer { border-color:var(--outline) }
 .composer .icon:not(.send) { border-radius:13px }
-.composer .send[aria-label="Parar resposta"] { background:var(--soft); color:var(--base) }
-.composer .send[aria-label="Parar resposta"]:hover { background:var(--ink); color:var(--base) }
-.composer:has(textarea:focus-visible) { border-color:color-mix(in srgb,var(--accent) 42%,var(--border)) }
+.composer .send.stop { background:var(--soft); color:var(--base) }
+.composer .send.stop:hover { background:var(--ink); color:var(--base) }
+.composer .send:disabled { color:var(--muted);background:var(--touch);opacity:1 }
+.composer:has(textarea:focus-visible) { border-color:color-mix(in srgb,var(--soft) 32%,var(--border)) }
 .log:focus-visible { outline:2px solid var(--accent); outline-offset:-3px }
 .log { scrollbar-gutter:stable both-edges }
 @media(max-width:720px) { .log { scrollbar-gutter:auto } }
@@ -105,6 +112,17 @@ header .profile-btn { background:transparent;border-color:var(--border) }
 }
 .composer-actions { display:flex;align-items:center;gap:3px }
 .composer-actions .send { margin-left:auto }
+/* Single-line editor. Long drafts keep their own full-width row. */
+@supports selector(:has(*)) {
+  .composer:has(> textarea:not([data-expanded])) {
+    display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;
+    gap:0 4px;padding:8px
+  }
+  .composer:has(> textarea:not([data-expanded])) .composer-actions { display:contents }
+  .composer > textarea:not([data-expanded]) { grid-column:2;grid-row:3;padding-inline:4px }
+  .composer > textarea:not([data-expanded]) + .composer-actions > * { grid-row:3 }
+  .composer > .draft-citation { grid-column:1/-1;margin-bottom:7px }
+}
 .composer .draft-citation {
   display:flex;align-items:flex-start;gap:10px;padding:5px 4px 5px 12px;
   background:var(--hover);border-radius:14px;color:var(--soft);margin:2px 2px 0;
@@ -139,7 +157,7 @@ footer button { font-weight:450; color:var(--soft) }
 .question > :not(.files) { padding:10px 17px;color:var(--ink);border:0 }
 footer button { color:var(--muted) }
 .answer-foot { display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;margin-top:8px }
-.answer-foot .stats { margin:0 }
+.answer-foot .stats { margin:0 0 0 auto;max-width:100% }
 .answer-foot .stats[open] { flex-basis:100% }
 .answer-foot .actions { margin:0;max-width:100%;justify-content:flex-start;flex-wrap:wrap;gap:1px }
 .answer-foot .actions .icon { min-width:34px;min-height:34px;border-radius:10px }
@@ -152,7 +170,23 @@ footer button { color:var(--muted) }
 .answer-foot .stats:not([open]) .sent-at { display:none }
 .answer-foot .stats:not([open]) span:nth-of-type(2)::before { display:none }
 .answer-foot .stats[open] .sent-at { display:inline }
-.app .exchange .answer .markdown p { margin-block:.65em }
+.app .exchange .answer .markdown p { margin-block:.85em }
+.app .exchange .answer .markdown > :first-child { margin-top:0 }
+.app .exchange .answer .markdown > :last-child { margin-bottom:0 }
+.markdown { letter-spacing:-.008em;min-width:0 }
+.markdown :is(ol,ul) { padding-inline-start:1.55em;margin-block:.7em }
+.markdown li + li { margin-top:.35em }
+.markdown li::marker { color:var(--soft) }
+.markdown hr { border:0;border-top:1px solid var(--border);margin:1.5em 0 }
+.markdown blockquote { color:var(--soft) }
+.markdown table { max-width:100%;text-align:start }
+.markdown th { background:var(--panel);font-weight:560 }
+.markdown :is(td,th) { border-width:0 0 1px;padding:9px 14px;vertical-align:top }
+.log .exchange:last-child { margin-bottom:0;padding-bottom:0 }
+.answer-foot .actions { margin-left:-6px }
+.answer-foot .stats[open] { margin:4px 0 0 }
+.answer-foot .stats[open] > div { margin-left:0 }
+.answer-foot .stats[open] summary { margin-left:0 }
 @media(max-width:539px){
   .answer-foot { gap:2px 8px }
   .answer-foot .actions .icon { width:38px;min-height:40px }
