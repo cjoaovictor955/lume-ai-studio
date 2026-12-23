@@ -1,3 +1,4 @@
+import {quoteText,splitCitation} from '../src/drafts.ts'
 import { IDBFactory } from 'fake-indexeddb'
 import { empty, openWorkspace, pointTo, summarize, WorkspaceConflict } from '../src/workspace.ts'
 import { test } from 'node:test'
@@ -38,6 +39,27 @@ function setup() {
 }
 const open = () => openWorkspace(() => assert.fail('Banco bloqueado'))
 const fresh = () => empty(conversation(withModel(getModel())))
+
+test('Citação fica separada do rascunho, inclusive na recuperação de um envio',async()=>{
+  setup()
+  const db=await open()
+  const citation='A primeira linha\n\n> outra linha'
+  const draft={...fresh(),citation}
+  await db.save(draft)
+  assert.equal((await db.read(draft.chat.id))?.citation,citation)
+  const sending={...draft,text:'Explique',pending:true}
+  await db.save(sending,draft)
+  const restored=await (await open()).read(draft.chat.id)
+  assert.equal(restored?.text,'Explique')
+  assert.equal(restored?.citation,citation)
+  const prefix=quoteText(citation)
+  const sent=prefix+sending.text
+  assert.deepEqual(splitCitation(sent,prefix.length),{citation,text:'Explique'})
+  assert.deepEqual(splitCitation(sent),{citation:'',text:sent})
+  assert.equal(splitCitation(sent,Number.MAX_SAFE_INTEGER).text,sent)
+  await db.save({...draft,citation:undefined},sending)
+  assert.equal((await db.read(draft.chat.id))?.citation,undefined)
+})
 
 test('A migração preserva o chat anterior e constrói os títulos para a lateral', async () => {
   setup()
