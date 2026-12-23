@@ -61,6 +61,10 @@ O texto de sistema do VCS começa vazio e é enviado literalmente no campo de in
 
 Para permitir consultas sucessivas, escolha **Documentos → Automática → Aprofundar consulta**, salve e aplique ao chat. O modelo pode solicitar novas buscas, uma página de PDF ou blocos numerados de texto de 8 KiB. O provedor precisa aceitar chamadas de função. Os resultados antigos das ferramentas saem da janela quando falta espaço. As atividades mostram o que foi consultado. Para sair do editor sem perder alterações, escolha **Continuar editando**.
 
+## Idioma
+
+Em **Configurações → Idioma**, escolha Português (Brasil), English ou Español. A primeira abertura segue o primeiro idioma compatível do navegador ou aparelho, com português como alternativa. A troca é imediata e vale para este navegador ou aplicativo, mesmo ao trocar de conta. Se o armazenamento estiver bloqueado, a escolha dura até recarregar. O idioma da interface não acrescenta instruções ao modelo. Conversas, prompts salvos e arquivos permanecem no idioma original. Mensagens de serviços e do sistema podem seguir outro idioma.
+
 ## Modo Teste
 
 Abra pela barra lateral ou pelo menu **Ferramentas**. Escolha uma tarefa, ajuste o enunciado e confira o modelo, as repetições e o número de envios antes de executar. O laboratório cria pedidos independentes do chat, sem instruções do VCS ou histórico. Cada modelo recebe a mesma amostra na comparação. Na comparação às cegas, a ordem de A e B é aleatória. Vote e depois revele os nomes. Os resultados, votos e métricas ficam na sessão. A exportação em texto inclui modelos, respostas e gabaritos, sem os arquivos originais.
