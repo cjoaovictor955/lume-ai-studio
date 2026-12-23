@@ -2,6 +2,12 @@
 
 [Início](../README.md) · [Uso](README.md) · [Recursos](recursos.md) · [Desenvolvimento](desenvolvimento.md)
 
+## Escolher um provedor
+
+O desenvolvimento do Lume prioriza os **modelos da OpenAI**. Incluímos Anthropic, Google, Groq, OpenRouter e DeepSeek para facilitar testes e comparações e dar a você liberdade para usar outro modelo no dia a dia.
+
+Para usar outro provedor, configure a chave dele em **Chaves de API** e escolha o modelo no topo do chat. Você também pode conectar um servidor próprio em **Modelos locais e APIs**. Os recursos disponíveis variam conforme o modelo e o provedor.
+
 ## Aplicativos
 
 [Baixar para Windows e Android](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Guia de instalação, Google Drive e compilação](../app/README.md). O login Google é opcional e requer OAuth. No Drive, a pasta Lume reúne os chats em Markdown. A partir da versão 1.1, o Android prepara atualizações em redes sem franquia e o Windows avisa quando há uma nova versão. Desde a versão 1.3.0, a sincronização também está disponível no site oficial para contas de teste.
