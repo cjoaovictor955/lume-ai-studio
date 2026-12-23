@@ -3,9 +3,9 @@ html { font-family: 'Inter Variable', Inter, system-ui, sans-serif; font-size: 1
 body { overflow: hidden }
 .app {
   color-scheme: dark;
-  --base: #0b0b0d; --rail: #101012; --panel: #1b1b1f; --sheet: #18181c; --field: #111114;
-  --ink: #f4f4f7; --body: #dfdfe5; --soft: #bdbec8; --muted: #9899a5;
-  --border: #2c2d32; --outline: #393a42; --hover: #ffffff0c; --touch: #ffffff14;
+  --base: #000000; --rail: #09090a; --panel: #171719; --sheet: #161618; --field: #0e0e10;
+  --ink: #fafafa; --body: #e8e8eb; --soft: #c1c1ca; --muted: #9999a4;
+  --border: #262628; --outline: #343439; --hover: #ffffff0c; --touch: #ffffff14;
   --accent: #aac1ff; --tint: #86a4ff1c; --button: #adc6ff; --warning: #d99a52; --shadow: 0 15px 60px #0006;
   --width: 690px; --bar: 62px;
   --ease-out: cubic-bezier(.2,.75,.24,1);
@@ -282,7 +282,7 @@ dialog input, dialog select, dialog textarea { background: var(--field); border:
 .actions .icon { width: 32px; height: 32px; color: var(--muted) }
 .actions { margin-top: 4px }
 @media (hover: hover) {
-  .exchange:not(:hover):not(:focus-within) .actions button:not([aria-pressed=true]) { opacity: 0 }
+  .app[data-tools=false] .exchange:not(:hover):not(:focus-within) .prompt-actions button:not([aria-pressed=true]) { opacity: 0 }
   .actions button:focus-visible { transition: none }
 }
 .warning { color: var(--warning)!important }

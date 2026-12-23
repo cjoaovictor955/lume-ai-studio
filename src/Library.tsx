@@ -1,3 +1,4 @@
+import {ask} from './interface.ts'
 import { useDeferredValue, useMemo, useState } from 'react'
 import { ChevronRight, Columns2, Ellipsis, Folder as FolderIcon, FolderPlus, GitBranch, MessageSquare, Pencil, Search, Star, Trash2 } from 'lucide-react'
 import { Dialog, IconButton } from './common.tsx'
@@ -96,8 +97,8 @@ export function Library({ initialFavorites, active, list, select, compare, close
       {path.map(f => <span key={f.id}><ChevronRight size={12}/><button onClick={() => navigate(f.id)}>{f.name}</button></span>)}
       <div className="space"/>
       {current && <IconButton label="Renomear pasta" onClick={() => { reset(); setName(current.name); setAction('rename') }}><Pencil size={15}/></IconButton>}
-      {current && !sub.length && !chats.length && <IconButton label="Excluir pasta vazia" onClick={() => {
-        if (window.confirm('Excluir a pasta vazia?') && store(folders.filter(f => f !== current))) navigate(current.parent)
+      {current && !sub.length && !chats.length && <IconButton label="Excluir pasta vazia" onClick={async () => {
+        if (await ask('A pasta “'+current.name+'” será removida.','Excluir','Excluir pasta vazia?') && store(folders.filter(f => f !== current))) navigate(current.parent)
       }}><Trash2 size={15}/></IconButton>}
       <IconButton label="Nova pasta" onClick={() => { reset(); setQuery(''); setFav(false); setAction('new') }}><FolderPlus size={17}/></IconButton>
     </div>

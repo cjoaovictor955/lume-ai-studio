@@ -1,0 +1,75 @@
+.lume-hint {
+  position:fixed;inset:auto;z-index:1000;margin:0;padding:7px 11px;overflow:visible;
+  font:500 12px/1.45 'Inter Variable',system-ui,sans-serif;letter-spacing:-.01em;
+  max-width:min(286px,calc(100vw - 20px));overflow-wrap:anywhere;
+  --hint-bg:color-mix(in srgb,var(--sheet),var(--ink) 8%);
+  color:var(--ink);background:var(--hint-bg);border:1px solid var(--outline);
+  border-radius:10px;box-shadow:0 4px 18px #0004;user-select:none
+}
+.lume-hint::before { content:'';position:absolute;width:8px;height:8px;left:calc(var(--tip) - 5px);background:inherit;transform:rotate(45deg) }
+.lume-hint[data-side=top]::before { bottom:-5px;border-right:inherit;border-bottom:inherit }
+.lume-hint[data-side=bottom]::before { top:-5px;border-left:inherit;border-top:inherit }
+@media(prefers-reduced-motion:no-preference) {
+  .app[data-motion=true] .lume-hint { animation:fade-in .13s ease-out }
+}
+dialog.lume-question { width:min(420px,calc(100vw - 28px));border-radius:22px }
+.lume-question .dialog-body { padding:22px }
+.lume-question h2 { margin:0;font-size:17px;letter-spacing:-.025em }
+.lume-question p { white-space:pre-wrap;overflow-wrap:anywhere;max-height:48dvh;overflow:auto;margin:10px 0 0 }
+.lume-question .buttons { flex-wrap:wrap }
+.lume-question button { font-size:13px;min-height:41px;border-radius:22px;padding:0 16px }
+.lume-question .discard { color:var(--warning);background:color-mix(in srgb,var(--warning) 11%,transparent) }
+.lume-question .discard:hover { background:color-mix(in srgb,var(--warning) 18%,transparent) }
+.app :is(dialog,.popup) select:not([multiple]) {
+  appearance:none;min-width:0;text-overflow:ellipsis;cursor:pointer;
+  background-color:var(--field);color:var(--ink);padding-right:34px;
+  background-image:linear-gradient(45deg,transparent 50%,var(--soft) 50%),linear-gradient(135deg,var(--soft) 50%,transparent 50%);
+  background-position:calc(100% - 18px) 52%,calc(100% - 13px) 52%;
+  background-size:5px 5px;background-repeat:no-repeat
+}
+.app dialog option { color:var(--ink);background:var(--sheet) }
+.app dialog :is(input:not([type=checkbox],[type=range],[type=radio],[type=color]),select,textarea) {
+  border-radius:12px;transition:border-color .16s ease
+}
+.app dialog :is(input,select,textarea):not(:disabled):not([type=range]):hover { border-color:var(--outline) }
+.app dialog input[type=file] { border:1px dashed var(--outline);font-size:13px;cursor:pointer }
+.app dialog input::file-selector-button { color:var(--accent);background:var(--tint);padding:9px 12px;border:0;border-radius:9px;font:inherit;cursor:pointer;margin-right:10px }
+.app dialog input[type=checkbox] {
+  appearance:none;display:grid;place-content:center;background:var(--field);border:1px solid var(--outline);
+  margin:0;flex:none;width:19px;height:19px;border-radius:6px;cursor:pointer;padding:0
+}
+.app dialog input[type=checkbox]:checked { background:var(--button);border-color:var(--button) }
+.app dialog input[type=checkbox]:checked::after { content:'';width:4px;height:9px;transform:translateY(-1px) rotate(45deg);border:solid var(--base);border-width:0 2px 2px 0 }
+.app dialog input[type=color] { border:1px solid var(--outline);border-radius:10px;cursor:pointer }
+.app input[type=color]::-webkit-color-swatch-wrapper { padding:1px }
+.app input[type=color]::-webkit-color-swatch { border:0;border-radius:6px }
+.app dialog input[type=range]:not(.slider-line input) {
+  appearance:none;cursor:pointer;background:transparent;border:0;height:24px;margin:0;padding:0;accent-color:var(--accent)
+}
+.app input[type=range]::-webkit-slider-runnable-track { background:var(--outline);border-radius:10px;height:4px }
+.app input[type=range]::-webkit-slider-thumb { appearance:none;background:var(--accent);border-radius:50%;margin-top:-6px;width:16px;height:16px;box-shadow:0 0 0 3px var(--tint) }
+.app dialog :is(select,input,textarea,button):disabled { cursor:not-allowed }
+.app dialog details:not(.activity,.lab-trials details)>summary { list-style:none;cursor:pointer;display:flex;gap:8px;align-items:center;color:var(--soft);font-size:13px;font-weight:510;min-height:34px }
+.app dialog details:not(.activity,.lab-trials details)>summary::after {
+  content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;
+  transform:rotate(45deg);margin:-3px 6px 0 auto;flex:none;transition:transform .15s
+}
+.app dialog details[open]:not(.activity,.lab-trials details)>summary::after { transform:rotate(225deg);margin-top:3px }
+.lab .sound-plot { background:var(--field);border-radius:14px;padding:10px;display:block }
+.lab .play-clip { color:var(--accent);background:var(--tint);font-size:13px;padding:8px 14px;min-height:39px }
+.app .popup.context { padding:17px 18px 12px;width:min(308px,calc(100vw - 24px));font-size:13px;border:1px solid var(--outline);border-radius:18px }
+.context h3 { display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13.5px;letter-spacing:-.02em;font-weight:570;color:var(--ink);margin:0 0 10px }
+.context h3 span { color:var(--accent);font-variant-numeric:tabular-nums }
+.context dl { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;margin:0;color:var(--soft) }
+.context dd { margin:0;text-align:right;color:var(--ink);font-variant-numeric:tabular-nums;font-weight:510 }
+.context .totals { border-top:1px solid var(--border);margin-top:15px;padding-top:14px }
+.context small { display:block;color:var(--muted);font-size:11px;margin-top:10px }
+.context .context-link { margin:10px -5px 0;padding:5px;min-height:32px;font-size:12px;gap:7px }
+.context progress { display:block;margin:0 0 14px;appearance:none;background:var(--outline);border:none;border-radius:5px;height:4px;overflow:hidden }
+.context progress::-webkit-progress-bar { background:transparent }
+.context progress::-webkit-progress-value { background:var(--accent);border-radius:5px }
+.context progress::-moz-progress-bar { background:var(--accent) }
+@media(forced-colors:active) {
+  .app dialog input[type=checkbox], .app :is(dialog,.popup) select:not([multiple]), .app dialog input[type=range]:not(.slider-line input) { appearance:auto;background-image:none }
+  .app dialog input[type=checkbox]:checked::after { content:none }
+}

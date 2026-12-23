@@ -1,6 +1,7 @@
+import {ask} from './interface.ts'
 import {useEffect,useState,useMemo} from 'react'
 import {Documents,PickFiles} from './Documents.tsx'
-import {permission,permissionKey,readOnly} from './automation.ts'
+import {permission,permissionKey,readOnly,actionBounds} from './automation.ts'
 import {Blocks,FolderOpen,BookOpen,Plug,Network,PanelsTopLeft,Plus, Pencil, Trash2, ChevronRight, FileText} from 'lucide-react'
 import {getModel, sampling, withModel, engines} from '../shared/models.ts'
 import type {Settings} from '../shared/types.ts'
@@ -11,7 +12,7 @@ import {readFile,restoreSettings,storedSettings,type Keys,type Conversation} fro
 import {artifacts,connectMcp,documentFile,list,passages,replace,tool,type Extension,type Doc} from './extensions.ts'
 import {joinDraft,useTemplate} from './drafts.ts'
 
-type Agent={id:string,name:string,description:string,settings:Settings,locked:boolean,automatic?:boolean,automate?:boolean,retrieve?:boolean,docs:Doc[],skills?:string[],plugins?:string[]}
+type Agent={id:string,name:string,description:string,settings:Settings,locked:boolean,automatic?:boolean,automate?:boolean,actionLimit?:number,roundLimit?:number,deep?:boolean,retrieve?:boolean,docs:Doc[],skills?:string[],plugins?:string[]}
 type Props={suffix:string,chat:Conversation,draft:string,access:Keys,close:()=>void,apply:(s:Settings)=>void,
   insert:(s:string)=>void,attach:(files:File[])=>void}
 const tabs=['VCS','Documentos','Skills','Plugins','MCP','Artefatos'] as const
@@ -23,6 +24,12 @@ export default function Workshop(p:Props) {
   const key='lume.vcs.1'+p.suffix
   const [agents,set]=useState(()=>list<Agent>(key))
   const [edit,select]=useState<Agent>()
+  const [original,remember]=useState('')
+  const [discard,askDiscard]=useState(false)
+  function begin(a:Agent) {
+    remember(JSON.stringify(a))
+    select(a)
+  }
   const [choosing,choose]=useState(false)
   const [tab,go]=useState<Tab>('VCS')
   const [error,fail]=useState('')
@@ -45,7 +52,11 @@ export default function Workshop(p:Props) {
   function cancel() {
     if(saving)return
     if(!edit) return p.close()
-    if(!window.confirm('Sair do editor sem salvar?')) return
+    if(JSON.stringify(edit)!==original){askDiscard(true);return}
+    exitEditor()
+  }
+  function exitEditor(){
+    askDiscard(false)
     select(undefined);stage(new Map());fail('')
   }
   useEffect(()=>{if(!edit)move(0)},[edit])
@@ -56,6 +67,11 @@ export default function Workshop(p:Props) {
     const update=(patch:Partial<Agent>)=>select({...agent,...patch})
     const change=(patch:Partial<Settings>)=>update({settings:withModel(model,{...s,...patch})})
     const old=agents.find(a=>a.id===agent.id)
+    if(discard)return <Dialog key="discard" heading="Descartar alterações?" className="discard-editor" close={()=>askDiscard(false)}>
+      <p>As alterações em <strong>{agent.name.trim()||'Novo VCS'}</strong> ainda não foram salvas.{pending.size>0?' Os novos anexos também serão descartados.':''}</p>
+      <div className="buttons"><button className="discard" onClick={exitEditor}>Descartar</button>
+        <button className="primary" data-focus onClick={()=>askDiscard(false)}>Continuar editando</button></div>
+    </Dialog>
     if(choosing) return <Dialog key="model" heading="Modelo do VCS" close={()=>choose(false)}>
       {profiles().filter(m=>m.kind==='chat').map(m=><button key={m.id} className="brand-option" onClick={()=>{
         update({settings:withModel(getModel(m.id),s)}); choose(false)
@@ -113,11 +129,19 @@ export default function Workshop(p:Props) {
             onChange={e=>update({retrieve:e.target.value!=='off',automatic:e.target.value==='auto'})}>
             <option value="auto">Automática</option><option value="review">Revisar antes de enviar</option><option value="off">Desligada</option>
           </select></label>
-          {agent.retrieve && <small>{agent.automatic?'Ao enviar, o modelo recebe trechos relevantes e pode receber PDFs e imagens inteiros.':'Escolha os anexos antes de enviar.'} A leitura de imagens exige um modelo com visão.</small>}
+          {agent.retrieve && <small>{agent.automatic?'O Lume seleciona trechos, páginas ou imagens sem enviar o PDF inteiro.':'Escolha os anexos antes de enviar.'} A leitura de imagens exige um modelo com visão.</small>}
+          {agent.retrieve && agent.automatic && <Switch title="Aprofundar consulta" text="Permite ao modelo pedir novos trechos ou páginas. Usa ações e rodadas. Exige chamadas de função." on={!!agent.deep} change={deep=>update({deep})}/>}
           <Documents suffix={p.suffix} docs={agent.docs} pending={pending} change={(docs,next)=>{stage(next);update({docs})}} fail={fail}/>
         </section>
         <section data-step="3" hidden={section!==3}>
-          <Switch title="Uso automático" text="O modelo pode chamar as Skills e os plugins selecionados. Até três rodadas extras por pergunta, com consumo de tokens." on={!!agent.automate} change={automate=>update({automate})}/>
+          <Switch title="Uso automático" text="O modelo pode chamar as Skills e os plugins selecionados. Cada rodada adicional pode consumir tokens." on={!!agent.automate} change={automate=>update({automate})}/>
+          <div className="duo">{(['actionLimit','roundLimit'] as const).map(k=>{
+            const rule=actionBounds[k]
+            return <label className="field" key={k}>{rule.label}
+              <input type="number" min={0} max={rule.max} step={1} placeholder={String(rule.initial)} value={agent[k]??''}
+                onChange={e=>update({[k]:e.target.value===''?undefined:e.target.valueAsNumber})}/></label>
+          })}</div>
+          <small>Por pergunta, até 100 ações e 50 rodadas extras. Zero em qualquer campo desliga as ações automáticas, inclusive MCP e consultas adicionais. Vazio usa os valores sugeridos.</small>
           <small>Importe os itens na Oficina e selecione-os abaixo. A autorização automática de ferramentas MCP fica na aba MCP deste aparelho.</small>
           {(['skills','plugins'] as const).map(k=><div key={k}><h3>{k}</h3>
             {!list<Extension>('lume.'+k+'.1'+p.suffix).length && <small>Nenhum item importado.</small>}
@@ -141,7 +165,7 @@ export default function Workshop(p:Props) {
     {error && <p role="alert">{error}</p>}
     {tab==='VCS' && <>
       <div className="row"><h3>{active?'Em uso · '+active.name:'Assistentes personalizados'}</h3><div className="space"/>
-        <button className="primary" onClick={()=>select({id:crypto.randomUUID(),name:'',description:'',docs:[],locked:false,retrieve:true,automatic:true,
+        <button className="primary" onClick={()=>begin({id:crypto.randomUUID(),name:'',description:'',docs:[],locked:false,retrieve:true,automatic:true,
           settings:withModel(getModel(p.chat.settings.picture?undefined:p.chat.settings.model))})}><Plus size={16}/>Criar VCS</button></div>
       <small>Usar aplica uma cópia das instruções e dos parâmetros. O histórico continua no chat. Reaplique para receber mudanças.</small>
       {active && <button onClick={()=>p.apply(withModel(getModel(p.chat.settings.model)))}>Voltar ao chat normal e restaurar parâmetros</button>}
@@ -150,9 +174,9 @@ export default function Workshop(p:Props) {
         <strong>{a.name}</strong><small>{a.description}</small><small>{getModel(a.settings.model).label} · {a.docs.length} {a.docs.length===1?'documento':'documentos'}</small>
         <div className="row">
           <button onClick={()=>useAgent(a)} disabled={getModel(a.settings.model).unavailable}>Usar neste chat</button>
-          <IconButton label={'Editar '+a.name} onClick={()=>select({...a,settings:restoreSettings(a.settings)})}><Pencil size={16}/></IconButton>
+          <IconButton label={'Editar '+a.name} onClick={()=>begin({...a,settings:restoreSettings(a.settings)})}><Pencil size={16}/></IconButton>
           <IconButton label={'Excluir '+a.name} onClick={async()=>{
-            if(!confirm('Excluir o VCS dos aparelhos sincronizados? Os arquivos locais deste VCS serão removidos. As conversas e as partes já gravadas no Drive serão mantidas.'))return
+            if(!await ask('Excluir o VCS dos aparelhos sincronizados? Os arquivos locais deste VCS serão removidos. As conversas e as partes já gravadas no Drive serão mantidas.','Excluir','Excluir VCS?'))return
             try{
               const next=agents.filter(v=>v!==a)
               save(next)
@@ -233,7 +257,7 @@ function Bench({suffix,chat,tab,target,draft,insert,attach}:Props & {tab:Tab,tar
       })}>Adicionar à biblioteca</button>
       {[...items].sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))).map(x=><div className="row" key={x.id}>
         <button onClick={()=>run(async()=>show(tab==='Skills'?useTemplate(x.text,draft):tool(x.text,draft).output))}>{pins.includes(x.id)?'★ ':''}{x.name}</button>
-        <IconButton label={'Remover '+x.name} onClick={()=>run(async()=>{if(confirm('Remover '+x.name+'?'))save(items.filter(i=>i!==x))})}><Trash2 size={15}/></IconButton>
+        <IconButton label={'Remover '+x.name} onClick={()=>run(async()=>{if(await ask('Remover “'+x.name+'” da biblioteca?','Remover','Remover item?'))save(items.filter(i=>i!==x))})}><Trash2 size={15}/></IconButton>
       </div>)}
     </>}
     {tab==='MCP' && <>
@@ -250,7 +274,7 @@ function Bench({suffix,chat,tab,target,draft,insert,attach}:Props & {tab:Tab,tar
         <small>{selected.description}</small><details><summary>Esquema</summary><pre>{JSON.stringify(selected.inputSchema,null,2)}</pre></details>
         {target && readOnly(selected)?<Switch title="Permitir consultas automáticas" text="Neste aparelho e VCS. O servidor deve ser confiável. Argumentos podem conter dados da conversa."
           on={grants.includes(permission(url,selected))} disabled={busy} change={on=>void run(async()=>{
-            if(on && !confirm('Permitir ao VCS '+target.name+' consultar '+selected.name+' em '+url+' durante as respostas? O modelo define os argumentos e recebe os resultados. Autorize apenas leituras em servidores confiáveis.'))return
+            if(on && !await ask('Permitir ao VCS '+target.name+' consultar '+selected.name+' em '+url+' durante as respostas? O modelo define os argumentos e recebe os resultados. Autorize apenas leituras em servidores confiáveis.','Permitir','Autorizar ferramenta MCP?'))return
             const value=permission(url,selected)
             const next=on?[...grants,value]:grants.filter(x=>x!==value)
             localStorage.setItem(permissionKey(serverKey),JSON.stringify(next))
@@ -258,7 +282,7 @@ function Bench({suffix,chat,tab,target,draft,insert,attach}:Props & {tab:Tab,tar
           })}/>:<small>{target?'A execução automática exige uma ferramenta declarada somente leitura.':'Selecione um VCS para configurar o uso automático.'}</small>}
         <label className="field">Argumentos JSON<textarea value={args} rows={4} onChange={e=>write(e.target.value)}/></label>
         <button disabled={busy} onClick={()=>run(async()=>{
-          if(confirm('Executar '+selected.name+' em '+url+' com estes argumentos?\n'+args)) show(await client.call(selected.name,args))
+          if(await ask('Executar '+selected.name+' em '+url+' com estes argumentos?\n'+args,'Executar','Confirmar chamada MCP')) show(await client.call(selected.name,args))
         })}>Executar ferramenta</button>
       </>}
     </>}

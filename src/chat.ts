@@ -17,6 +17,7 @@ export interface Answer extends Message {
   model: string
   servedModel?: string
   usage?: Extract<ChatEvent, { type: 'usage' }>
+  priorUsage?: Extract<ChatEvent, { type: 'usage' }>[]
   stage?: Extract<ChatEvent, { type: 'status' }>['stage']
   summary: string
   activities?:string[]
@@ -38,6 +39,25 @@ export interface Turn {
   favoriteAnswer?: boolean
   edited?: boolean
 }
+// Provider usage is per request. Keep the last request separate for the context gauge.
+export function sessionUsage(turns:Turn[]) {
+  let input=0,output=0,reasoning=0,measured=0,known=0,requests=0,lastInput:number|undefined
+  for(const {answer} of turns){
+    lastInput=undefined
+    if(!answer.usage)continue
+    measured++
+    for(const item of [...answer.priorUsage??[],answer.usage]){
+      requests++
+      lastInput=(lastInput??0)+item.input
+      input+=item.input
+      output+=item.output
+      if(item.reasoning!==undefined){reasoning+=item.reasoning;known++}
+    }
+  }
+  return {input:measured?input:undefined,output:measured?output:undefined,
+    reasoning:known?reasoning:undefined,lastInput,partial:measured<turns.length,partialReasoning:known>0 && known<requests}
+}
+
 export const pageSize = 12
 export function visibleTurns(turns: Turn[], page: number) {
   const end = Math.max(0, turns.length - page * pageSize)
@@ -166,7 +186,10 @@ export function applyEvent(answer: Answer, e: ChatEvent, elapsed: number): Answe
     case 'source': a.sources = [...a.sources, e]; break
     case 'code': a.scripts = [...a.scripts, e]; break
     case 'image': a.files = [...(a.files ?? []), e.file]; break
-    case 'usage': a.usage = e; break
+    case 'usage':
+      if(a.usage)a.priorUsage=[...a.priorUsage??[],a.usage]
+      a.usage=e
+      break
     case 'warning': a.warnings = [...a.warnings, e.message]; break
     case 'error': throw new Error(e.message)
     case 'done': a.stage = undefined; break

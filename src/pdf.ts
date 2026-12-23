@@ -1,4 +1,4 @@
-import {getDocument,GlobalWorkerOptions} from 'pdfjs-dist'
+import {getDocument,GlobalWorkerOptions,PDFDataRangeTransport} from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?worker&url'
 import type {Attachment} from '../shared/types.ts'
 import {fold} from './versions.ts'
@@ -7,9 +7,17 @@ GlobalWorkerOptions.workerSrc=worker
 
 export async function pdfPassages(file:File,query:string,signal:AbortSignal,vision:boolean):Promise<string[]|Attachment[]> {
   signal.throwIfAborted()
-  const data=new Uint8Array(await file.arrayBuffer())
-  signal.throwIfAborted()
-  const task=getDocument({data,useWorkerFetch:false,enableXfa:false,maxImageSize:16000000})
+  // PDF.js requests only byte ranges needed for the current page and its resources.
+  const range=new PDFDataRangeTransport(file.size,null,true)
+  let closed=false
+  range.abort=()=>{closed=true}
+  range.requestDataRange=(begin,end)=>{
+    void file.slice(begin,end).arrayBuffer().then(data=>{
+      if(!closed)range.onDataRange(begin,new Uint8Array(data))
+    }).catch(()=>{if(!closed)stop()})
+  }
+  const task=getDocument({range,rangeChunkSize:262144,disableStream:true,disableAutoFetch:true,
+    useWorkerFetch:false,enableXfa:false,maxImageSize:16000000})
   const stop=()=>{void task.destroy().catch(()=>{})}
   signal.addEventListener('abort',stop,{once:true})
   try {
@@ -18,6 +26,7 @@ export async function pdfPassages(file:File,query:string,signal:AbortSignal,visi
     const ranked:{score:number,text:string}[]=[]
     const pages:number[]=[]
     const specific=Number(fold(query).match(/\b(?:pagina|pag|page)\.?\s*(\d+)/)?.[1])
+    if(specific>pdf.numPages)throw Error('PDF com '+pdf.numPages+' páginas. Escolha outra página.')
     const exact=specific>=1 && specific<=pdf.numPages
     for(let n=exact?specific:1;n<=(exact?specific:pdf.numPages);n++) {
       signal.throwIfAborted()
@@ -34,6 +43,7 @@ export async function pdfPassages(file:File,query:string,signal:AbortSignal,visi
         if(ranked.length>4) ranked.pop()
       }
       page.cleanup()
+      if(!exact && !ranked.length && pages.length===3 && !terms.length)break
     }
     if(ranked.length)return ranked.map(t=>t.text)
     if(!vision)throw Error('PDF sem texto selecionável. Selecione um modelo com visão.')

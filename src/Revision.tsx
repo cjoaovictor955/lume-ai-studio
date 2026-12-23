@@ -82,7 +82,7 @@ export function Revision({ chat, target, close, submit, apply, connected }: {
     {error && <p className="error" role="alert">{error}</p>}
     {!proposal && <div className="buttons">
       {user ? <button onClick={close}>Cancelar</button> :
-        <button disabled={busy || !text.trim()} title="Começar sem histórico com o texto editado"
+        <button disabled={busy || !text.trim()} data-hint="Começar sem histórico com o texto editado"
           onClick={() => submit({ role: 'user', text },true)}>Enviar como pergunta</button>}
       <button className="primary" disabled={busy || (!text.trim() && !original.files?.length) || (!user && text === original.text)}
         onClick={() => user ? submit({ ...turn.prompt, text },fresh) : apply(text,partial)}>

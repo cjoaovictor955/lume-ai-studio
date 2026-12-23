@@ -1,3 +1,4 @@
+import {ask} from './interface.ts'
 import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { desktop } from './oauth.ts'
@@ -44,11 +45,11 @@ export function Updates({disabled}:{disabled:boolean}) {
           hide(false)
           if(!windows) run('prepare',file)
         } else {
-          if(manual) window.alert('Você já está usando o Lume '+version+'.')
+          if(manual) void ask('Você já está usando o Lume '+version+'.','','Tudo atualizado')
           try {localStorage.setItem(key,String(Date.now()))} catch { /* Retry on next launch. */ }
         }
       } catch {
-        if (manual) window.alert('Não foi possível consultar as atualizações no GitHub.')
+        if (manual) void ask('Confira sua conexão e tente de novo.','','GitHub indisponível')
       } finally {checking.current=false}
     }
     window.addEventListener('lume-update',receive)

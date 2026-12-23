@@ -4,7 +4,7 @@ import { getModel, resolveModel } from '../shared/models.ts'
 import { estimate, forApi, type Turn } from './chat.ts'
 import { fold } from './versions.ts'
 
-function messageBytes(message: Message) {
+export function messageBytes(message: Message) {
   return message.text.length * 2 + (message.files ?? []).reduce((n, f) =>
     n + f.data.length * (f.mime === 'text/plain' ? 2 : 1) + (f.mask?.length ?? 0), 0)
 }
@@ -26,7 +26,7 @@ function stats(turn: Turn) {
   return value
 }
 
-const maxBytes = 26 * 1024 * 1024
+export const maxBytes = 26 * 1024 * 1024
 
 // Inverse of estimate() for optional text. The final plan still checks its actual estimate.
 function textLimit(tokens: number, bytes: number) {
@@ -204,7 +204,7 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
       }
     }
   }
-  return { messages, prompt: current, system, omitted, tokens, budget, needsChoice, webNotes,
+  return { messages, prompt: current, system, omitted, tokens, budget, needsChoice, webNotes, remainingBytes:maxBytes-bytes,
     tooLarge: bytes > maxBytes || tokens > Math.min(hard, ceiling) }
 }
 

@@ -1,3 +1,4 @@
+import {ask} from './interface.ts'
 import {useRef,useState,useEffect} from 'react'
 import {ChevronRight,ImagePlus,Plus,Server,Trash2,Star} from 'lucide-react'
 import {getModel,imageDefaults,imageModels,engines,isModelId,pictureModel,withModel,type Model} from '../shared/models.ts'
@@ -45,7 +46,7 @@ export function Studio({images,current,access,apply,close,defaultId,favorite,mas
     apply({...withModel(model,current),picture:options})
   }
   async function remove(p:Profile) {
-    if(!window.confirm('Remover a conexão '+p.name+' e a chave deste aparelho? As conversas serão mantidas.')) return
+    if(!await ask('Remover a conexão '+p.name+' e a chave deste aparelho? As conversas serão mantidas.','Remover','Remover conexão?')) return
     wait(true)
     try {
       await removeConnection(p.id)
@@ -90,7 +91,7 @@ export function Studio({images,current,access,apply,close,defaultId,favorite,mas
       <div className="ratios" aria-label="Proporção">
         {(['auto','1:1','3:2','2:3','16:9','9:16'] as const).filter(r=>!legacy || !r.includes('9')).map(r=>{
           const [w,h]=r.split(':').map(Number)
-          return <button key={r} title={r==='auto'?'Proporção automática':'Proporção '+r}
+          return <button key={r} data-hint={r==='auto'?'Proporção automática':'Proporção '+r}
             aria-pressed={!options.width && options.ratio===r} onClick={()=>update({ratio:r,width:undefined,height:undefined})}>
             {r==='auto'?<ImagePlus size={17}/>:<i style={{width:21*w/Math.max(w,h),height:21*h/Math.max(w,h)}}/>}
             {r==='auto'?'Auto':r}</button>
@@ -99,7 +100,7 @@ export function Studio({images,current,access,apply,close,defaultId,favorite,mas
       <div className="picture-grid">
         {model.provider==='gemini'?<label className="field">Resolução<select value={options.resolution??''} onChange={e=>update({resolution:e.target.value as ImageOptions['resolution'] || undefined})}>
           <option value="">Automática</option><option>1K</option><option>2K</option><option>4K</option>
-        </select></label>:<label className="field" title="Qualidade maior pode demorar e custar mais">Qualidade<select value={options.quality} onChange={e=>update({quality:e.target.value as ImageOptions['quality']})}>
+        </select></label>:<label className="field" data-hint="Qualidade maior pode demorar e custar mais">Qualidade<select value={options.quality} onChange={e=>update({quality:e.target.value as ImageOptions['quality']})}>
           <option value="auto">Automática</option><option value="low">Rápida</option><option value="medium">Média</option><option value="high">Alta</option>
         </select></label>}
         {precise && !legacy && <label className="field">Resolução<select value={options.width!==undefined?'manual':'auto'} onChange={e=>update(e.target.value==='manual'?{width:1024,height:1024}:{width:undefined,height:undefined})}>
@@ -111,12 +112,12 @@ export function Studio({images,current,access,apply,close,defaultId,favorite,mas
       </div>}
       {precise && <details><summary>Ajustes avançados</summary>
         {sd?<><div className="picture-grid">
-          <label className="field" title="Repita a semente para reduzir variações">Semente<input type="number" min="0" placeholder="Aleatória" value={options.seed??''} onChange={e=>update({seed:e.target.value?+e.target.value:undefined})}/></label>
+          <label className="field" data-hint="Repita a semente para reduzir variações">Semente<input type="number" min="0" placeholder="Aleatória" value={options.seed??''} onChange={e=>update({seed:e.target.value?+e.target.value:undefined})}/></label>
           <label className="field">Passos<input type="number" min="1" max="150" placeholder="Auto" value={options.steps??''} onChange={e=>update({steps:e.target.value?+e.target.value:undefined})}/></label>
         </div>
         <label className="field">Intensidade na edição · {Math.round((options.strength??.55)*100)}%<input type="range" min={0} max={1} step={.01} value={options.strength??.55} onChange={e=>update({strength:+e.target.value})}/></label>
         <label className="field">Prompt negativo<textarea placeholder="O que evitar" value={options.negative??''} onChange={e=>update({negative:e.target.value})}/></label></>:<>
-        {model.apiId?.startsWith('gpt-image-2.5-') && <label className="field" title="Ajusta o planejamento antes de renderizar a imagem">Complexidade<select value={options.complexity??''} onChange={e=>update({complexity:e.target.value as ImageOptions['complexity'] || undefined})}>
+        {model.apiId?.startsWith('gpt-image-2.5-') && <label className="field" data-hint="Ajusta o planejamento antes de renderizar a imagem">Complexidade<select value={options.complexity??''} onChange={e=>update({complexity:e.target.value as ImageOptions['complexity'] || undefined})}>
           <option value="">Automática</option><option value="low">Baixa</option><option value="medium">Média</option><option value="high">Alta</option>
         </select></label>}
         <label className="field">Formato<select value={options.format??'png'} onChange={e=>update({format:e.target.value as ImageOptions['format'],transparent:false})}>

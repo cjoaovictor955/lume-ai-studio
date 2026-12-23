@@ -45,7 +45,7 @@ export function Picture({ file, close }: { file:Attachment, close:()=>void }) {
       <small>{size}</small>
       <button aria-pressed={!zoom} onClick={()=>setZoom(0)}>Ajustar</button>
       {[150,250].map(n=><button key={n} aria-pressed={zoom===n} onClick={()=>setZoom(n)}>{n}%</button>)}
-      <a href={src} aria-label="Baixar imagem" title="Baixar imagem" download={file.name}><Download size={17}/></a>
+      <a href={src} aria-label="Baixar imagem" data-hint="Baixar imagem" download={file.name}><Download size={17}/></a>
     </div>
   </Dialog>
 }

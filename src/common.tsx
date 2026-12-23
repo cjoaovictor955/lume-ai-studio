@@ -16,7 +16,7 @@ export function Logo({ provider }: { provider: Engine }) {
 
 export function IconButton({ label, className = '', ...props }:
   ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
-  return <button type="button" className={'icon ' + className} aria-label={label} title={label} {...props}/>
+  return <button type="button" className={'icon ' + className} aria-label={label} data-hint={label} {...props}/>
 }
 
 export function Dialog({ heading, close, children, className = '' }: {
@@ -72,7 +72,7 @@ export function Files({ files, remove, edit, preview }: {
         <button type="button" className="thumb" aria-label={'Ampliar ' + f.name} onClick={()=>preview(f)}>
           <img src={data(f)} alt=""/>
         </button> : <img src={data(f)} alt={f.name}/> : <FileText size={18}/>}
-      {edit && f.mime.startsWith('image/') ? <button type="button" className="mark-file" title="Pintar a região para editar" onClick={()=>edit(i)}>{f.mask?'Editar seleção':'Marcar área'}</button> : <span title={f.name}>{f.name}</span>}
+      {edit && f.mime.startsWith('image/') ? <button type="button" className="mark-file" data-hint="Pintar a região para editar" onClick={()=>edit(i)}>{f.mask?'Editar seleção':'Marcar área'}</button> : <span data-hint={f.name}>{f.name}</span>}
       {remove && <IconButton label={'Remover ' + f.name} onClick={() => remove(i)}><X size={14}/></IconButton>}
     </div>)}
   </div>

@@ -32,6 +32,15 @@
 .app .vcs-active { max-width:90%;align-self:center;color:var(--accent);font-size:13px;min-height:30px }
 .vcs-active span { overflow:hidden;white-space:nowrap;text-overflow:ellipsis }
 
+.discard-editor { width:min(410px,calc(100vw - 28px)) }
+.discard-editor .dialog-body { padding:23px }
+.discard-editor .dialog-title { margin-bottom:6px }
+.discard-editor h2 { font-size:18px }
+.discard-editor p { margin:0 0 23px;overflow-wrap:anywhere }
+.discard-editor strong { color:var(--ink) }
+.discard-editor .buttons { flex-wrap:wrap;gap:8px }
+.discard-editor .buttons button { min-height:42px;font-size:13px;padding:10px 14px }
+.discard-editor .discard { color:var(--warning) }
 /* Oficina and composer menus share compact spacing and visible focus targets. */
 dialog.workshop { max-height:min(88dvh,840px);scrollbar-gutter:stable;overscroll-behavior:contain }
 .workshop .dialog-title { margin:0;min-height:38px }

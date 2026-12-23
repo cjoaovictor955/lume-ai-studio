@@ -38,7 +38,7 @@ function FileRow({suffix,doc,staged,remove}:{suffix:string,doc:Doc,staged?:File,
   },[suffix,doc.id,doc.size,staged])
   const Graphic=/\.(png|jpe?g|webp)$/i.test(doc.name)?FileImage:FileText
   const Cloud=state.status==='Sincronizado'?CloudCheck:state.status.startsWith('Aguardando')?LoaderCircle:HardDrive
-  return <div className="file-row"><Graphic size={19}/><div><strong title={doc.name}>{doc.name}</strong>
+  return <div className="file-row"><Graphic size={19}/><div><strong data-hint={doc.name}>{doc.name}</strong>
     <small><Cloud size={12}/>{state.status}{!!state.size && ' · '+(state.size>1048576?(state.size/1048576).toFixed(1)+' MB':Math.ceil(state.size/1024)+' KB')}</small></div>
     <IconButton label={'Remover '+doc.name} onClick={remove}><X size={16}/></IconButton></div>
 }

@@ -1,3 +1,4 @@
+import {ask} from './interface.ts'
 import { useState } from 'react'
 import { ArrowUpRight, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { Dialog, IconButton } from './common.tsx'
@@ -46,9 +47,9 @@ export function Prompts({ suffix, draft, insert, close }: {
     }
   }
   if (editor) {
-    function cancel() {
+    async function cancel() {
       if (editor && (editor.text !== (original?.text ?? draft) || editor.title !== (original?.title ?? '')) &&
-          !window.confirm('Descartar as alterações neste prompt?')) return
+          !await ask('O texto alterado não será salvo.','Descartar','Descartar alterações no prompt?')) return
       back()
     }
     return <Dialog key="edit" className="prompt-book" heading={original?'Editar prompt':'Novo prompt'} close={cancel}>

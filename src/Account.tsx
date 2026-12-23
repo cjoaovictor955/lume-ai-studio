@@ -1,3 +1,4 @@
+import {ask} from './interface.ts'
 import { useEffect, useState } from 'react'
 import { Cloud, RefreshCw, ArrowUpRight, HardDrive, ShieldCheck, FolderOpen } from 'lucide-react'
 import google from '@lobehub/icons-static-svg/icons/google-color.svg'
@@ -85,7 +86,7 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
       <details><summary>Privacidade e armazenamento</summary>
         <p>{account.pass?'O arquivo de sincronização usa sua senha extra.':'O arquivo de sincronização é protegido pela sua conta Google.'} Os arquivos .md são legíveis e continuam no Drive mesmo se você apagar uma conversa. Prompts, VCS, extensões locais de texto, pastas, favoritos e ajustes acompanham o histórico. As chaves de IA, autorizações MCP e rascunhos ficam no aparelho. Os documentos dos VCS são sincronizados na área privada do Drive.</p>
         <button disabled={busy||syncing} onClick={async()=>{
-          if(!confirm('Adicionar prompts, VCS com documentos, Skills, plugins, pastas e padrões do perfil sem login a esta conta do Drive? Itens existentes serão mantidos.'))return
+          if(!await ask('Adicionar prompts, VCS com documentos, Skills, plugins, pastas e padrões do perfil sem login a esta conta do Drive? Itens existentes serão mantidos.','Importar','Importar para o Drive?'))return
           try {setBusy(true);await importPreferences(localStorage,db.suffix);location.reload()}
           catch {setBusy(false);setMessage('Não foi possível importar. Confira o espaço disponível.')}
         }}>Importar preferências locais</button>

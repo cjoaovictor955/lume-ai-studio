@@ -1,10 +1,10 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import { Brain, Check, ChevronRight, Code2, Copy, Download, TextQuote, GitBranch, Globe, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
+import { Ellipsis, Brain, Check, ChevronRight, Code2, Copy, Download, TextQuote, GitBranch, Globe, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
 import type { Attachment } from '../shared/types.ts'
 import { Files, data } from './common.tsx'
-import { modelTitle, number, type Answer, type Source, type Turn } from './chat.ts'
+import { modelTitle, type Answer, type Source, type Turn } from './chat.ts'
 import { duration } from './timing.ts'
 import { IconButton } from './common.tsx'
 
@@ -32,7 +32,7 @@ function Sources({ list }: { list: Source[] }) {
     if (!URL.canParse(s.url)) return null
     const link = new URL(s.url)
     if (link.protocol !== 'http:' && link.protocol !== 'https:') return null
-    return <a key={s.url} target="_blank" rel="noreferrer" title={s.title} href={link.href}>
+    return <a key={s.url} target="_blank" rel="noreferrer" data-hint={s.title} href={link.href}>
       <Globe size={13}/>{link.hostname.replace(/^www\./, '')}</a>
   })}</div>
 }
@@ -79,7 +79,6 @@ function Reasoning({ a, live }: { a:Answer, live:boolean }) {
     {open && <div className="reasoning-body">
       <div className="reasoning-head">
         {a.summary ? 'Texto fornecido pelo modelo' : 'O provedor não enviou um resumo.'}
-        {!!a.usage?.reasoning && <span>{number(a.usage.reasoning)} tokens</span>}
         {a.summary && <CopyText label="Copiar raciocínio" value={a.summary}/>}
       </div>
       {a.summary && <div className="reasoning-text" ref={body} onScroll={e => {
@@ -116,9 +115,9 @@ function Activity({ a, start }: { a: Answer, start?: number }) {
 function Stats({ a }: { a:Answer }) {
   const first = a.firstTextMs
   return <details className="activity stats">
-    <summary title="Detalhes da resposta">
+    <summary data-hint="Detalhes da resposta">
       <ChevronRight size={14}/>
-      {a.finishedAt && <span>{stamp(a.finishedAt)}</span>}
+      {a.finishedAt && <span className="sent-at">{stamp(a.finishedAt)}</span>}
       <span>{duration(a.elapsed)}</span>
       {a.speed && <span>≈{rate(a.speed.median)} tok/s</span>}
     </summary>
@@ -134,7 +133,6 @@ function Stats({ a }: { a:Answer }) {
         <p>Mediana ≈ {rate(a.speed.median)} tok/s · Pico ≈ {rate(a.speed.peak)} tok/s</p>
         <small>Estimativa por segundo de texto recebido, incluindo pausas. A rede pode afetar os valores.</small>
       </> : a.finishedAt && <small>Sem amostras suficientes para medir a velocidade.</small>}
-      {a.usage && <p>Entrada · {number(a.usage.input)} tokens · Saída · {number(a.usage.output)} tokens</p>}
       {!a.summary && !a.reasoningMs && !a.usage?.reasoning && <p>Sem resumo de raciocínio nesta resposta.</p>}
     </div>
   </details>
@@ -163,6 +161,7 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
   jump?: { side: 'answer' | 'prompt' }
 }) {
   const { prompt, answer: a } = turn
+  const [more,expand]=useState(false)
   const ref = useRef<HTMLElement>(null)
   useEffect(() => {
     if (!jump) return
@@ -191,27 +190,34 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
           <button className="image-open" aria-label={'Ampliar imagem gerada ' + (i+1)} onClick={()=>preview(f)}>
             <img loading="lazy" decoding="async" src={data(f)} onLoad={e=>{
             const image=e.currentTarget
-            image.title=image.naturalWidth+' × '+image.naturalHeight+' px · '+f.mime.slice(6).toUpperCase()
+            image.dataset.hint=image.naturalWidth+' × '+image.naturalHeight+' px · '+f.mime.slice(6).toUpperCase()
           }} alt={'Imagem gerada ' + (i + 1)}/>
           </button>
           <a download={f.name} href={data(f)}><Download size={16}/> Baixar imagem</a>
-          {reuse && <button className="reuse" title="Usar como referência em uma edição" onClick={()=>reuse(f)}><Pencil size={14}/> Editar imagem</button>}
+          {reuse && <button className="reuse" data-hint="Usar como referência em uma edição" onClick={()=>reuse(f)}><Pencil size={14}/> Editar imagem</button>}
         </div>)}
         <Sources list={a.sources.filter(s => s.cited)}/>
       </div>
       {a.warnings.map((s, i) => <p className="warning" key={i}>{s}</p>)}
-      {start === undefined && (turn.edited ? <small>Resposta editada{a.finishedAt && ' · ' + stamp(a.finishedAt)}</small> : <Stats a={a}/>)}
-      {start === undefined && <div className="actions">
+      {start === undefined && <div className="answer-foot">
+        {turn.edited ? <small>Resposta editada{a.finishedAt && ' · ' + stamp(a.finishedAt)}</small> : <Stats a={a}/>}
+        <div className={'actions'+(more?' show-more':'')} onKeyDown={e=>{
+          if(e.key==='Escape' && more){e.currentTarget.querySelector<HTMLButtonElement>('.action-toggle')?.focus();expand(false)}
+        }}>
         {a.text && <CopyText value={a.text}/>}
+        {act && <IconButton label="Gerar novamente em nova versão" onClick={() => act(turn,'retry')}><RotateCcw size={15}/></IconButton>}
+        <IconButton className="action-toggle" label={more?'Recolher ações':'Mais ações da resposta'} aria-expanded={more} onClick={()=>expand(!more)}><Ellipsis size={18}/></IconButton>
+        <span className="extra-actions">
         {a.text && <IconButton label="Citar resposta" onClick={()=>quote(a.text)}><TextQuote size={16}/></IconButton>}
         {pin && <IconButton label={turn.pinned ? 'Desafixar do contexto' : 'Fixar no contexto'} aria-pressed={!!turn.pinned}
           onClick={() => pin(turn)}><Pin size={16} fill={turn.pinned ? 'currentColor' : 'none'}/></IconButton>}
         {act && <>
           {favorite(false)}
           <IconButton label="Editar resposta ou regenerar trecho" onClick={() => act(turn,'editAnswer')}><Pencil size={15}/></IconButton>
-          <IconButton label="Gerar novamente em nova versão" onClick={() => act(turn,'retry')}><RotateCcw size={15}/></IconButton>
           <IconButton label="Ramificar daqui" onClick={() => act(turn,'fork')}><GitBranch size={16}/></IconButton>
         </>}
+        </span>
+        </div>
       </div>}
     </div>
   </section>

@@ -1,0 +1,142 @@
+// Use text nodes for all messages, including untrusted MCP descriptions and arguments.
+export function ask(message:string,action='Continuar',heading='Confirmar alteração'):Promise<boolean>{
+  const root=document.querySelector('.app')
+  if(!root || root.querySelector('.lume-question'))return Promise.resolve(false)
+  return new Promise(resolve=>{
+    const dialog=document.createElement('dialog')
+    dialog.className='lume-question'
+    const title=document.createElement('h2')
+    title.textContent=heading
+    title.id='question-heading'
+    dialog.setAttribute('aria-labelledby',title.id)
+    const text=document.createElement('p')
+    text.textContent=message
+    text.id='question-body'
+    dialog.setAttribute('aria-describedby',text.id)
+    const body=document.createElement('div')
+    body.className='dialog-body'
+    const buttons=document.createElement('div')
+    buttons.className='buttons'
+    function finish(value:boolean){
+      dialog.close()
+      dialog.remove()
+      resolve(value)
+    }
+    function button(label:string,answer:boolean){
+      const b=document.createElement('button')
+      b.type='button'
+      b.textContent=label
+      b.addEventListener('click',()=>finish(answer))
+      buttons.appendChild(b)
+      return b
+    }
+    const cancel=action?button('Cancelar',false):undefined
+    const accept=button(action||'Entendi',true)
+    accept.className=/^(Excluir|Descartar|Remover)/.test(action)?'discard':'primary'
+    dialog.addEventListener('cancel',e=>{e.preventDefault();finish(false)})
+    dialog.addEventListener('click',e=>{if(e.target===dialog)finish(false)})
+    body.append(title,text,buttons)
+    dialog.append(body)
+    root.append(dialog)
+    dialog.showModal()
+    ;(cancel??accept).focus()
+  })
+}
+
+export function placeHint(anchor:Pick<DOMRect,'left'|'top'|'width'|'bottom'>,w:number,h:number,vw:number,vh:number) {
+  const x=anchor.left+anchor.width/2
+  const above=anchor.top>=h+18 || vh-anchor.bottom<anchor.top
+  const left=Math.max(8,Math.min(vw-w-8,x-w/2))
+  const top=Math.max(8,Math.min(vh-h-8,above?anchor.top-h-9:anchor.bottom+9))
+  return {above,left,top,arrow:Math.max(12,Math.min(w-12,x-left))}
+}
+
+// One delegated hint for the entire UI, even when chat history is virtualized.
+export function bindHints(){
+  const root=document.querySelector('.app')!
+  const hint=document.createElement('div')
+  hint.className='lume-hint'
+  hint.id='lume-hint'
+  hint.setAttribute('role','tooltip')
+  if(typeof hint.showPopover==='function')hint.popover='manual'
+  let anchor:HTMLElement|undefined,owner:HTMLElement|undefined
+  let timer=0
+  const dismiss=()=>{
+    clearTimeout(timer)
+    observer.disconnect()
+    if(owner?.getAttribute('aria-describedby')===hint.id)owner.removeAttribute('aria-describedby')
+    owner=anchor=undefined
+    hint.remove()
+  }
+  const position=()=>{
+    if(!anchor?.isConnected || !anchor.getClientRects().length || !anchor.dataset.hint){dismiss();return}
+    const label=anchor.dataset.hint
+    hint.textContent=label
+    if(!hint.isConnected){
+      const region=anchor.closest('dialog')??root
+      region.appendChild(hint)
+      if(hint.popover)hint.showPopover()
+    }
+    if(owner && !owner.hasAttribute('aria-describedby') && owner.getAttribute('aria-label')!==label)
+      owner.setAttribute('aria-describedby',hint.id)
+    const pos=placeHint(anchor.getBoundingClientRect(),hint.offsetWidth,hint.offsetHeight,innerWidth,innerHeight)
+    hint.style.left=pos.left+'px'
+    hint.style.top=pos.top+'px'
+    hint.style.setProperty('--tip',pos.arrow+'px')
+    hint.dataset.side=pos.above?'top':'bottom'
+  }
+  function start(e:PointerEvent|FocusEvent){
+    const node=e.target
+    if(!(node instanceof HTMLElement || node instanceof SVGElement))return
+    if(hint.contains(node)){clearTimeout(timer);return}
+    const keyboard=e.type==='focusin'
+    if(keyboard?!node.matches(':focus-visible'):(e as PointerEvent).pointerType==='touch')return
+    const next=node.closest<HTMLElement>('[data-hint]')
+    if(!next?.dataset.hint)return
+    if(next===anchor && hint.isConnected){clearTimeout(timer);return}
+    dismiss()
+    anchor=next
+    observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['data-hint']})
+    owner=keyboard && node instanceof HTMLElement?node:next
+    timer=window.setTimeout(position,keyboard?80:350)
+  }
+  function leave(e:PointerEvent|FocusEvent){
+    if(!anchor)return
+    const next=e.relatedTarget
+    if(next instanceof Node && (anchor.contains(next)||hint.contains(next)))return
+    clearTimeout(timer)
+    timer=window.setTimeout(dismiss,120)
+  }
+  const key=(e:KeyboardEvent)=>{
+    if(e.key==='Escape' && hint.isConnected){
+      e.preventDefault();e.stopImmediatePropagation();dismiss()
+    }else if(e.key==='Tab')dismiss()
+  }
+  const observer=new MutationObserver(()=>{
+    if(!anchor)return
+    if(!anchor.isConnected) dismiss()
+    else if(hint.isConnected && hint.textContent!==anchor.dataset.hint)position()
+  })
+  document.addEventListener('pointerover',start)
+  document.addEventListener('pointerout',leave)
+  document.addEventListener('focusin',start)
+  document.addEventListener('focusout',leave)
+  document.addEventListener('keydown',key,true)
+  document.addEventListener('pointerdown',dismiss,true)
+  document.addEventListener('scroll',dismiss,true)
+  window.addEventListener('resize',dismiss)
+  window.addEventListener('blur',dismiss)
+  return ()=>{
+    observer.disconnect()
+    dismiss()
+    document.removeEventListener('pointerover',start)
+    document.removeEventListener('pointerout',leave)
+    document.removeEventListener('focusin',start)
+    document.removeEventListener('focusout',leave)
+    document.removeEventListener('keydown',key,true)
+    document.removeEventListener('pointerdown',dismiss,true)
+    document.removeEventListener('scroll',dismiss,true)
+    window.removeEventListener('resize',dismiss)
+    window.removeEventListener('blur',dismiss)
+  }
+}

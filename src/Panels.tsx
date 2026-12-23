@@ -1,5 +1,6 @@
+import {ask} from './interface.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Blocks, TextQuote, Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
+import { FlaskConical, Blocks, TextQuote, Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
 import { rememberModels, effortLabels, getModel, models, engines as providers, withModel, type Model } from '../shared/models.ts'
 import type { Effort, Provider, Settings } from '../shared/types.ts'
 import { download, exportFields, exportParts, plainOptions, modelTitle, type ExportOptions, keys, number, pages, short, type Conversation, type Keys } from './chat.ts'
@@ -129,7 +130,7 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
         placeholder={brand ? 'Buscar em ' + brands[brand] : 'Buscar modelo ou empresa'} value={query} onChange={e => setQuery(e.target.value)}/></label>
     </div>
     {!brand && !searching && <button className="brand-option default-model" disabled={favorite.unavailable}
-      onClick={() => select(favorite)} title={modelTitle(favorite.id)}>
+      onClick={() => select(favorite)} data-hint={modelTitle(favorite.id)}>
       <Star size={16} fill="currentColor"/><span>{modelTitle(favorite.id)}</span><small>Padrão</small>
     </button>}
     {!brand && studio && <button className="brand-option" onClick={studio}><Server size={18}/>Modelos locais e APIs<ChevronRight size={15}/></button>}
@@ -143,7 +144,7 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
     {(brand || searching) && <>
       {!matches.length && <small className="footnote">Nenhum modelo encontrado.</small>}
       {matches.map(m => <div className="row model-entry" key={m.id}>
-        <button disabled={m.unavailable} title={m.apiId ?? m.id} aria-pressed={m.id === current.id} onClick={() => select(m)}>
+        <button disabled={m.unavailable} data-hint={m.apiId ?? m.id} aria-pressed={m.id === current.id} onClick={() => select(m)}>
           {!brand && <Logo provider={m.provider}/>}<span>{brand ? m.label.replace(/^(Groq|OpenRouter|DeepSeek) · /,'') : modelTitle(m.id)}</span>
           <small>{m.unavailable ? 'Fora do chat' : m.picture ? 'Imagem' : m.estimated ? '≈' + short(m.context) : short(m.context)}</small>{m.id === current.id && <Check size={15}/>}
         </button>
@@ -184,7 +185,8 @@ export function EffortSlider({ model, value, change }: { model: Model, value: Ef
   </div>
 }
 
-export function ToolsPanel({ value, apply, more, images, prompts,workshop }: {
+export function ToolsPanel({ value, apply, more, images, prompts,workshop,lab }: {
+  lab:()=>void
   workshop:()=>void
   prompts:()=>void
   images:()=>void
@@ -226,6 +228,7 @@ export function ToolsPanel({ value, apply, more, images, prompts,workshop }: {
       </button>)}
     <div className="tool-divider"/>
     <button onClick={prompts}><TextQuote size={17}/>Prompts<kbd>Ctrl /</kbd></button>
+    <button onClick={lab}><FlaskConical size={17}/>Modo Teste<ChevronRight size={14}/></button>
     <button onClick={workshop}><Blocks size={17}/>VCS e extensões<ChevronRight size={14}/></button>
     <button onClick={more}><Settings2 size={17}/>Mais ajustes</button>
   </div>
@@ -306,9 +309,9 @@ export function SettingsPanel({ access, value, apply, save, close, defaults, ope
       select={m => { set(withModel(m,s)); setChoosing(false) }} setDefault={m => save(withModel(m,defaults))}/>
   </Dialog>
   return <Dialog heading="Configurações" close={close} className="settings">
-    <form onSubmit={e => {
+    <form onSubmit={async e => {
       e.preventDefault()
-      if (s.provider !== value.provider && !window.confirm('As próximas mensagens e o contexto desta conversa irão para ' + providers[s.provider] + '. Continuar?')) return
+      if (s.provider !== value.provider && !await ask('As próximas mensagens e o contexto desta conversa irão para ' + providers[s.provider] + '. Continuar?')) return
       if (keep && !save(s)) { setFail(true); return }
       apply(s); setEnter(shortcut); close()
     }}>

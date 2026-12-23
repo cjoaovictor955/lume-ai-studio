@@ -1,4 +1,4 @@
-.restore-warning { background: #0b0b0d; color: #dfdfe5; padding: 12vh 8vw; min-height: 100dvh }
+.restore-warning { background: #000000; color: #dfdfe5; padding: 12vh 8vw; min-height: 100dvh }
 .library .engine { display: block; padding: 0 10px 7px; font-size: 11px }
 .compose-area { position:relative }
 .compose-area .saved-draft { position:absolute; bottom:3px; padding:0; width:100%; text-align:center; font-size:11px }

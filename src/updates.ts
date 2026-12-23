@@ -1,4 +1,4 @@
-export const version='1.7.0'
+export const version='1.8.0'
 const repo='cjoaovictor955/lume-ai-studio'
 export type Release={version:string,url:string,hash:string}
 type Asset={name:string,digest:string,browser_download_url:string,size:number}
