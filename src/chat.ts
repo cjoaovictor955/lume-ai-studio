@@ -200,29 +200,42 @@ export async function* reply(request: ChatRequest, signal: AbortSignal): AsyncGe
     return
   }
   const response = await fetch('/api/chat', { method: 'POST', headers, body: JSON.stringify(request), signal })
-  if (!response.ok) throw new Error((await response.json()).message)
+  if (!response.ok) {
+    const result = await response.json().catch(() => undefined)
+    signal.throwIfAborted()
+    throw new Error(typeof result?.message === 'string' && result.message ? result.message :
+      'Falha no servidor local (HTTP ' + response.status + ').')
+  }
   if (!response.body) throw new Error('O navegador não recebeu a resposta.')
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let pending = ''
   try {
     for (;;) {
       const part = await reader.read()
-      if (part.done) throw new Error('A resposta foi interrompida. Tente novamente.')
-      const lines = (pending + part.value).split('\n')
-      pending = lines.pop() ?? ''
+      signal.throwIfAborted()
+      const lines = part.done ? [pending] : part.value.split('\n')
+      if (!part.done) {
+        lines[0] = pending + lines[0]
+        pending = lines.pop() ?? ''
+      }
       for (const line of lines) {
-        if (!line) continue
-        const event: ChatEvent = JSON.parse(line)
+        signal.throwIfAborted()
+        if (!line.trim()) continue
+        let event:ChatEvent
+        try { event = JSON.parse(line) }
+        catch { throw new Error('O servidor enviou uma resposta inválida ou incompleta.') }
+        if (!event || typeof event.type !== 'string') throw new Error('Evento do servidor inválido.')
         yield event
         if (event.type === 'done') return
       }
+      if (part.done) throw new Error('A resposta foi interrompida. Tente novamente.')
     }
   } finally {
     await reader.cancel()
   }
 }
 
-export const acceptFiles = 'image/png,image/jpeg,image/webp,application/pdf,text/plain,.txt,.md,.csv,.tsv,.json,.js,.ts,.jsx,.tsx,.html,.css,.sql,.py,.xml,.yaml,.yml,.log,.toml,.java,.cpp,.c,.rs,.go,.lua,.luau'
+export const acceptFiles = 'image/png,image/jpeg,image/webp,application/pdf,text/plain,.txt,.md,.csv,.tsv,.json,.js,.ts,.jsx,.tsx,.html,.css,.sql,.py,.xml,.yaml,.yml,.log,.toml,.java,.cpp,.c,.rs,.go,.lua,.luau,.mjs,.cjs,.kt,.hpp,.cs,.swift,.vue,.svelte,.sh,.ps1,.ini,.graphql,.rb,.php,.dart,.tex,.rst,.jsonl,.ndjson'
 export async function readFile(file: File): Promise<Attachment> {
   if (!file.size) throw new Error('O arquivo ' + file.name + ' está vazio.')
   const name = file.name
@@ -237,7 +250,13 @@ export async function readFile(file: File): Promise<Attachment> {
     return { name, data, mime }
   }
   if (mime.startsWith('text/') || acceptFiles.split(',').some(ext => ext.startsWith('.') && name.toLowerCase().endsWith(ext))) {
-    return { name, data: new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()), mime: 'text/plain' }
+    const bytes = await file.arrayBuffer()
+    let data: string
+    try { data = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+    catch { throw new Error('Salve ' + name + ' como texto em UTF-8 antes de anexar.') }
+    if (data.includes('\0')) throw new Error(name + ' parece ser binário. Anexe um arquivo de texto em UTF-8.')
+    if (!data.trim()) throw new Error('O arquivo ' + name + ' está vazio.')
+    return { name, data, mime: 'text/plain' }
   }
   throw new Error('Use PNG, JPEG, WebP, PDF ou um arquivo de texto em UTF-8.')
 }

@@ -15,6 +15,9 @@ import {
 } from './chat.ts'
 import { Files, IconButton } from './common.tsx'
 import { ContextPanel, ExportPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './Panels.tsx'
+import { Prompts } from './Prompts.tsx'
+import { Picture, SelectionQuote } from './Details.tsx'
+import { joinDraft, quoteText } from './drafts.ts'
 import { Outline } from './Outline.tsx'
 import { Library, Tree } from './Library.tsx'
 import { Reference, Revision } from './Revision.tsx'
@@ -39,13 +42,20 @@ import './layout.css'
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
-type Panel = 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
+type Panel = 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
 type Live = { turn: Turn, start: number, tokens: number, omitted: number }
 
 function preference(key: string) {
   try { return localStorage.getItem('lume.' + key) }
   catch { return null }
+}
+function resizeEditor(box: HTMLTextAreaElement) {
+  const top = box.scrollTop
+  const bottom = top + box.clientHeight >= box.scrollHeight - 2
+  box.style.height = '0px'
+  box.style.height = box.scrollHeight + 'px'
+  box.scrollTop = bottom ? box.scrollHeight : top
 }
 const narrow = matchMedia('(max-width: 539px)')
 type Initial = { account?:Account, state: Snapshot, db?: Workspace, recent: Recent[], defaults: Settings }
@@ -69,7 +79,10 @@ function App({ initial }: { initial: Initial }) {
   const [failed, setFailed] = useState(!db)
   const [conflict, setConflict] = useState(false)
   const [writing, setWriting] = useState(false)
+  // Merely reopening a pending request must not supersede a tab still streaming it.
   const last = useRef({...initial.state,pending:false})
+  const pendingWrite = useRef<Promise<boolean> | undefined>(undefined)
+  const tempDrafts = useRef(new Map<string, Snapshot>())
   const revision = useRef(0)
   const [list, setList] = useState<HistoryEntry[]>([])
   const [temporary, setTemporary] = useState<Conversation[]>([])
@@ -110,7 +123,13 @@ function App({ initial }: { initial: Initial }) {
   },[])
   const [popup, setPopup] = useState<Popup>()
   const [panel, setPanel] = useState<Panel>()
+  const [picture, setPicture] = useState<Attachment>()
+  const previewImage = useCallback((file:Attachment)=>{
+    setPicture(file)
+    open('picture')
+  },[])
   const [live, setLive] = useState<Live>()
+  const [responseStatus, announce] = useState('')
   const [page, setPage] = useState(0)
   const [error, setError] = useState('')
   const [rejected, setRejected] = useState<{ chat: string, model: string, ceiling: number }>()
@@ -119,6 +138,19 @@ function App({ initial }: { initial: Initial }) {
   const textarea = useRef<HTMLTextAreaElement>(null)
   const upload = useRef<HTMLInputElement>(null)
   const log = useRef<HTMLDivElement>(null)
+  function focusEnd() {
+    requestAnimationFrame(()=>{
+      const box = textarea.current
+      if (!box || document.querySelector('dialog[open]')) return
+      box.focus()
+      box.setSelectionRange(box.value.length,box.value.length)
+      box.scrollTop = box.scrollHeight
+    })
+  }
+  const quote = useCallback((text:string)=>{
+    setDraft(old=>joinDraft(old,quoteText(text)))
+    focusEnd()
+  },[])
   const [away, setAway] = useState(false)
   const follow = useRef(true)
   function toEnd() {
@@ -138,7 +170,7 @@ function App({ initial }: { initial: Initial }) {
   const visible = visibleTurns(history, page)
   if (live) visible.push(live.turn)
   const ceiling = rejected?.chat === chat.id && rejected.model === s.model ? rejected.ceiling : undefined
-  const previewText = useDeferredValue(draft)
+  const previewText = useDeferredValue(live ? '' : draft)
   const preview = useMemo(() => previewContext(history, s, { role: 'user', text: previewText, files }, ceiling),
     [history, s, files, ceiling, previewText])
   const needsChoice = preview.needsChoice
@@ -155,7 +187,7 @@ function App({ initial }: { initial: Initial }) {
   function saveDefaults(value: Settings) {
     if (!remember('defaults.1', JSON.stringify(storedSettings(value)))) return false
     setDefaults(value)
-    if (!chat.turns.length && !draft && !files.length && !chat.temporary && !live) {
+    if (!chat.turns.length && !draft && !files.length && !chat.temporary && !live && !s.system) {
       setChat({ ...chat,settings:withModel(getModel(value.model),s) })
     }
     setNotice(getModel(value.model).label + ' definido para novas conversas.')
@@ -168,9 +200,13 @@ function App({ initial }: { initial: Initial }) {
   },[chat.id])
   useLayoutEffect(() => {
     const previous = last.current
-    const current = { chat, text:sending?.text ?? draft, files:sending?.files ?? files, partial, pending:!!sending }
+    const current = { chat, text:sending ? joinDraft(sending.text,draft) : draft, files:sending?.files ?? files, partial, pending:!!sending }
     last.current = current
-    if (!db || chat.temporary || (previous.chat === chat && previous.text === current.text &&
+    if (chat.temporary) {
+      tempDrafts.current.set(chat.id,current)
+      return
+    }
+    if (!db || (previous.chat === chat && previous.text === current.text &&
         previous.files === current.files && previous.pending === current.pending && previous.partial === partial)) return
     const row = summarize(current)
     const id = ++revision.current
@@ -183,13 +219,19 @@ function App({ initial }: { initial: Initial }) {
       return row ? [row, ...others] : others
     })
     setWriting(true)
-    void db.save(current,failed ? undefined : related).then(() => {
+    const transaction = db.save(current,failed ? undefined : related).then(() => {
       if (chat.turns.length && chat !== previous.chat && account) tick(n=>n+1)
       if (revision.current === id) { setWriting(false); setFailed(false); setConflict(false) }
+      return true
     }).catch(error => {
       if (revision.current === id) {
         setFailed(true); setWriting(false); setConflict(error instanceof WorkspaceConflict)
       }
+      return false
+    })
+    pendingWrite.current = transaction
+    void transaction.then(()=>{
+      if (pendingWrite.current === transaction) pendingWrite.current = undefined
     })
   },[db,chat,draft,files,sending,partial])
   function save(value: Conversation) {
@@ -202,11 +244,15 @@ function App({ initial }: { initial: Initial }) {
     if (value.id === chat.id) setChat({...chat,...patch})
     else if (db) {
       void db.organize(value).then(() => {
+        compare(current => current?.id === value.id ? {...current,...patch} : current)
         if (account) tick(n=>n+1)
         setRecent(old => old.map(c => c.id === value.id ? {...c,label:title(value)} : c))
-      }).catch(() => { setError('Não foi possível organizar a conversa.'); close() })
+      }).catch(error => {
+        setError(error instanceof WorkspaceConflict ? 'Outra aba alterou a conversa. Reabra o histórico antes de organizar.' :
+          'Não foi possível organizar a conversa.')
+        close()
+      })
     }
-    if (value.id === reference?.id) compare({...reference,...patch})
   }
   function configure(value: Settings, keepOpen = false) {
     save({ ...chat, settings: value, usageValid: false })
@@ -246,7 +292,7 @@ function App({ initial }: { initial: Initial }) {
       if (!chat.temporary && !summarize(last.current)) {
         void db?.discardEmpty(chat.id).catch(() => setFailed(true))
       }
-      if (!value.temporary) setTemporary([])
+      if (!value.temporary) { setTemporary([]); tempDrafts.current.clear() }
       revision.current++
       setWriting(false); setFailed(!db); setConflict(false)
       last.current = {...state,pending:false}
@@ -254,6 +300,7 @@ function App({ initial }: { initial: Initial }) {
       compare(swapping && chat.temporary === value.temporary ? chat : undefined)
       if (state.pending) setNotice('Envio interrompido. Pergunta recuperada sem reenviar.')
     }
+    announce('')
     setPopup(undefined); setError(''); setDrawer(false); close()
     setJump(location ? {index: location.index, side: location.side} : undefined)
     setPage(location ? Math.floor((value.turns.length - 1 - location.index) / pageSize) : 0)
@@ -263,14 +310,34 @@ function App({ initial }: { initial: Initial }) {
   }
   async function visit(value: HistoryEntry | Conversation | Recent, location?: Location, swapping = false, fresh = false) {
     if (live || reading || moving) return
-    if (value.id === chat.id && !conflict) { switchChat(last.current,location); return }
+    if (value.id === chat.id && !conflict) {
+      switchChat(last.current,location)
+      if (!location) toEnd()
+      return
+    }
+    // Wait for a pending save before releasing the only editable copy of this draft.
+    const pending = pendingWrite.current
+    if (pending) {
+      setMoving(true)
+      const saved = await pending
+      setMoving(false)
+      if (!saved || pendingWrite.current) {
+        close()
+        setDrawer(false)
+        setError('Aguarde a gravação ou preserve o rascunho antes de trocar de conversa.')
+        return
+      }
+    }
     const direct = 'settings' in value && (fresh || value.temporary)
     const leavingTemp = chat.temporary && !('temporary' in value && value.temporary)
     if (leavingTemp && (temporary.length || draft || files.length || partial) &&
         !window.confirm('Sair e descartar os dados temporários?')) return
     if (failed && !chat.temporary && (draft || files.length || partial || chat.turns.length) &&
         !window.confirm('A gravação falhou. Sair pode perder alterações. Continuar?')) return
-    if (direct) { switchChat(empty(value),location,swapping); return }
+    if (direct) {
+      switchChat(tempDrafts.current.get(value.id) ?? empty(value),location,swapping)
+      return
+    }
     setMoving(true)
     try {
       const state = await db?.read(value.id)
@@ -289,7 +356,15 @@ function App({ initial }: { initial: Initial }) {
     } catch { setError('Não foi possível abrir a comparação.') }
     finally { close(); setDrawer(false); setMoving(false) }
   }
+  function canBranch() {
+    if (pendingWrite.current) {
+      setNotice('Aguarde o salvamento antes de criar uma versão.')
+      return false
+    }
+    return !failed || chat.temporary || window.confirm('O original pode ter alterações sem salvar. Criar outra versão mesmo assim?')
+  }
   function activate(version: Conversation) {
+    if (!canBranch()) return
     setJump(undefined); setPage(0); close(); follow.current = true
     setError(''); setDrawer(false); setPopup(undefined)
     compare(undefined)
@@ -299,7 +374,7 @@ function App({ initial }: { initial: Initial }) {
     requestAnimationFrame(() => textarea.current?.focus())
   }
   function resend(index: number, prompt: Message, fresh = false, retry = false) {
-    if (chat.temporary && (draft || files.length || partial) && !window.confirm('Substituir o rascunho temporário?')) return
+    if (!canBranch()) return
     const version = fork(chat,index,retry ? 'Nova resposta' : 'Pergunta editada',fresh ? 0 : index)
     if (!retry) version.name = 'Edição · ' + (prompt.text.trim().slice(0,60) || 'Anexo')
     close(); compare(undefined); setJump(undefined); setPage(0)
@@ -339,7 +414,11 @@ function App({ initial }: { initial: Initial }) {
       setRecent(old => old.filter(v => v.id !== c.id))
       if (c.id === reference?.id) compare(undefined)
       if (c.id === chat.id) switchChat(empty(conversation(defaults)))
-    } catch { setError('Não foi possível excluir a conversa.'); close() }
+    } catch (error) {
+      setError(error instanceof WorkspaceConflict ? 'Outra aba mudou esta conversa. Reabra o histórico antes de excluir.' :
+        'Não foi possível excluir a conversa.')
+      close()
+    }
     finally { setMoving(false) }
   }
   async function attach(input: File[]) {
@@ -380,12 +459,13 @@ function App({ initial }: { initial: Initial }) {
     const meter = textMeter()
     let answer = newAnswer(s.model)
     const show = () => setLive({ start, turn: { prompt, answer }, tokens: plan.tokens, omitted: plan.omitted })
-    setError(''); setPopup(undefined); show()
-    setPartial(undefined); setDraft(''); setFiles([])
+    setError(''); setPopup(undefined); announce('Gerando resposta'); show()
+    setDraft(''); setFiles([])
     let savedAt = -Infinity
     let frame = 0
     try {
       for await (const event of reply({ ...s, system: plan.system, messages: [...plan.messages, plan.prompt] }, abort.signal)) {
+        abort.signal.throwIfAborted()
         const ms = performance.now() - start
         if (event.type === 'text') meter.add(event.delta,ms)
         if(event.type==='image' && prompt.files?.[0]?.mask && s.picture?.preserve!==false) {
@@ -394,18 +474,20 @@ function App({ initial }: { initial: Initial }) {
         }
         answer = applyEvent(answer, event, ms)
         if (!base.temporary && event.type === 'text' && ms - savedAt >= 1500) {
-          setPartial(answer.text)
+          setPartial(joinDraft(change ? '' : partial ?? '',answer.text))
           savedAt = ms
         }
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; show() })
       }
       abort.signal.throwIfAborted()
       answer = { ...answer, ...meter.finish(), elapsed: performance.now() - start }
-      setPartial(undefined)
+      announce('Resposta concluída')
+      setPartial(change ? undefined : partial)
       save({ ...base, updated: Date.now(), turns: [...turns, { prompt, answer }], usageValid: true })
     } catch (e) {
-      setPartial(answer.text || undefined)
-      setDraft(prompt.text); setFiles(prompt.files ?? [])
+      announce('')
+      setPartial(joinDraft(change ? '' : partial ?? '',answer.text) || undefined)
+      setDraft(next=>joinDraft(prompt.text,next)); setFiles(prompt.files ?? [])
       const msg = e instanceof TypeError ? 'Conexão interrompida. Verifique sua rede.' : (e as Error).message
       if (abort.signal.aborted) setNotice('Resposta cancelada.')
       else {
@@ -450,8 +532,12 @@ function App({ initial }: { initial: Initial }) {
     const keyboard = (e: KeyboardEvent) => {
       if (panel || moving) return
       if (e.key === 'Escape') {
-        if (popup === 'tools') document.querySelector<HTMLButtonElement>('[aria-controls="tools"]')?.focus()
+        if (popup) document.querySelector<HTMLButtonElement>('[data-popup] > button[aria-expanded="true"]')?.focus()
         setPopup(undefined); setDrawer(false)
+      }
+      if (document.querySelector('dialog[open]') || e.isComposing || e.repeat) return
+      if ((e.ctrlKey || e.metaKey) && (e.key === '/' || e.code === 'Slash') && !live && !reading) {
+        e.preventDefault(); open('prompts')
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !live && !reading) {
         e.preventDefault(); open('history')
@@ -466,10 +552,21 @@ function App({ initial }: { initial: Initial }) {
       document.removeEventListener('keydown', keyboard)
     }
   }, [panel, popup, live !== undefined, reading, moving])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const box = textarea.current
-    if (box) { box.style.height = '0px'; box.style.height = box.scrollHeight + 'px' }
-  }, [draft, blank])
+    if (!box) return
+    let width = box.clientWidth
+    const observer = new ResizeObserver(()=>{
+      if (width === box.clientWidth) return
+      width = box.clientWidth
+      resizeEditor(box)
+    })
+    observer.observe(box)
+    return ()=>observer.disconnect()
+  }, [])
+  useLayoutEffect(()=>{
+    if (textarea.current) resizeEditor(textarea.current)
+  }, [draft])
   useEffect(() => {
     const view = log.current
     if (!view) return
@@ -571,9 +668,11 @@ function App({ initial }: { initial: Initial }) {
       <IconButton label="Conversa temporária" disabled={blocked} aria-pressed={chat.temporary} onClick={toggleTemporary}>
         <MessageCircleDashed/><span>Temporária</span>
       </IconButton>
-      {!!history.length && <IconButton label="Nesta conversa" disabled={blocked} onClick={() => open('outline')}><ListTree/><span>Nesta conversa</span></IconButton>}
-      {(!!chat.turns.length || chat.branch) && <IconButton label="Ramificações" disabled={blocked} onClick={() => open('tree')}><GitBranch/><span>Ramificações</span></IconButton>}
-      {!!chat.turns.length && <IconButton label="Exportar conversa" onClick={() => open('export')}><Download/><span>Exportar</span></IconButton>}
+      {(!!history.length || chat.branch) && <div className="chat-nav" role="group" aria-label="Ações da conversa">
+        {!!history.length && <IconButton label="Nesta conversa" disabled={blocked} onClick={() => open('outline')}><ListTree/><span>Índice</span></IconButton>}
+        <IconButton label="Ramificações" disabled={blocked} onClick={() => open('tree')}><GitBranch/><span>Ramos</span></IconButton>
+        {!!history.length && <IconButton label="Exportar conversa" onClick={() => open('export')}><Download/><span>Exportar</span></IconButton>}
+      </div>}
       <div className="recents">
         {side && <>
           <div className="recent-head">
@@ -649,11 +748,11 @@ function App({ initial }: { initial: Initial }) {
         {blank ? <div className="intro"><Wave light={light}/><h1>Como posso ajudar?</h1>
           <div className="quick-start">
             <button disabled={blocked} onClick={()=>open('image')}><ImagePlus size={16}/>Criar imagem</button>
-            <button disabled={blocked} onClick={()=>upload.current?.click()}><Paperclip size={16}/>Anexar arquivo</button>
+            <button disabled={blocked} onClick={()=>open('prompts')}><TextQuote size={16}/>Prompts</button>
             <button disabled={blocked} onClick={()=>open('studio')}><Server size={16}/>Modelos locais</button>
           </div>
         </div> :
-          <div className="log" key={page} ref={log} onScroll={e => {
+          <div className="log" role="region" aria-label="Mensagens" tabIndex={0} key={page} ref={log} onScroll={e => {
             const v = e.currentTarget
             const near = v.scrollHeight - v.clientHeight - v.scrollTop <= 90
             if (near !== follow.current) {
@@ -669,7 +768,7 @@ function App({ initial }: { initial: Initial }) {
                   <button disabled={!page} onClick={() => { follow.current = false; setJump(undefined); setPage(page-1) }}>Recentes</button>
                 </div>}
                 {visible.map((turn, i) =>
-                  <Exchange turn={turn} start={live?.turn === turn ? live.start : undefined} reuse={blocked?undefined:reuse} key={chat.id + '-' + (Math.max(0,history.length-(page+1)*pageSize)+i)}
+                  <Exchange turn={turn} quote={quote} preview={previewImage} start={live?.turn === turn ? live.start : undefined} reuse={blocked?undefined:reuse} key={chat.id + '-' + (Math.max(0,history.length-(page+1)*pageSize)+i)}
                     jump={jump && history[jump.index] === turn ? jump : undefined}
                     pin={blocked ? undefined : pin} act={blocked ? undefined : act}/>)}
               </Suspense>
@@ -682,6 +781,8 @@ function App({ initial }: { initial: Initial }) {
           <button disabled={!!live} onClick={() => open(s.provider==='studio'?'studio':'keys')}><KeyRound size={15}/>{s.provider==='studio'?'Conectar modelo':'Configurar chave de API'}<ArrowUpRight size={14}/></button>
         </footer>}
         <div className="limit compose-area">
+          {!blank && !panel && !drawer && !popup && !model.picture &&
+            <SelectionQuote key={chat.id+'-'+page} log={log} quote={quote}/>}
           {!live && (needsChoice || preview.tooLarge || omitted > 0) &&
             <button className="limit-hint" onClick={() => manageContext(needsChoice ? 'O próximo envio pode ultrapassar a margem de entrada.' : '')}>
               {needsChoice || preview.tooLarge ? 'Limite de contexto · Ver opções' :
@@ -708,7 +809,7 @@ function App({ initial }: { initial: Initial }) {
             }}>Salvar cópia</button>
           </> : "Salvamento local indisponível. Exporte antes de sair."}</div>}
           <div className="composer">
-            <Files files={files} edit={blocked?undefined:i=>{chooseMask(i);open('mask')}} remove={i => setFiles(files.filter((_, idx) => i !== idx))}/>
+            <Files files={files} preview={previewImage} edit={blocked?undefined:i=>{chooseMask(i);open('mask')}} remove={i => setFiles(files.filter((_, idx) => i !== idx))}/>
             <input ref={upload} type="file" accept={acceptFiles} multiple hidden onChange={e => {
               void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''
             }}/>
@@ -717,22 +818,28 @@ function App({ initial }: { initial: Initial }) {
               <IconButton className={activeTools || popup === 'tools' ? 'on' : ''} label="Ferramentas"
                 aria-expanded={popup === 'tools'} aria-controls={popup === 'tools' ? 'tools' : undefined}
                 disabled={!!live} onClick={() => toggle('tools')}><SlidersHorizontal size={18}/></IconButton>
-              {popup === 'tools' && <ToolsPanel images={()=>open('image')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
+              {popup === 'tools' && <ToolsPanel images={()=>open('image')} prompts={()=>open('prompts')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
             </div>
-            <textarea ref={textarea} rows={1} value={draft} aria-label="Mensagem" readOnly={!!live}
-              placeholder={reading ? 'Lendo arquivos…' : model.picture ? files.length?'Descreva a edição…':'Descreva a imagem…':'Mensagem…'}
+            <textarea ref={textarea} rows={1} value={draft} aria-label="Mensagem"
+              placeholder={live ? 'Escreva a próxima mensagem…' : reading ? 'Lendo arquivos…' : model.picture ? files.length?'Descreva a edição…':'Descreva a imagem…':'Mensagem…'}
               onChange={e => setDraft(e.target.value)}
-              onPaste={e => { if (e.clipboardData.files.length) { e.preventDefault(); void attach([...e.clipboardData.files]) } }}
+              onPaste={e => {
+                if (!e.clipboardData.files.length) return
+                if (blocked) { setNotice('Aguarde para anexar arquivos.'); return }
+                e.preventDefault()
+                void attach([...e.clipboardData.files])
+              }}
               onKeyDown={e => {
+                if (live) return
                 if (!e.nativeEvent.isComposing && e.key === 'Enter' && !e.shiftKey && (enter || e.ctrlKey || e.metaKey)) {
                   e.preventDefault(); void send()
                 }
               }}/>
-            {live ? <IconButton label="Parar resposta" className="send" onClick={() => controller.current?.abort()}><Square size={16} fill="currentColor"/></IconButton> :
-              <IconButton className="send" label="Enviar mensagem" disabled={reading} onClick={() => void send()}><ArrowUp/></IconButton>}
+            {live ? <IconButton key="stop" label="Parar resposta" className="send" onClick={() => controller.current?.abort()}><Square size={16} fill="currentColor"/></IconButton> :
+              <IconButton key="submit" className="send" label="Enviar mensagem" disabled={reading} onClick={() => void send()}><ArrowUp/></IconButton>}
           </div>
-          {!chat.temporary && !failed && !live && (!!draft || !!files.length) &&
-            <small className="saved-draft">{writing ? 'Salvando…' : 'Rascunho salvo neste navegador'}</small>}
+          {!chat.temporary && !failed && (!!draft || !!files.length) &&
+            <small className="saved-draft">{writing ? 'Salvando…' : live ? 'Rascunho salvo · envio manual' : 'Rascunho salvo neste dispositivo'}</small>}
         </div>
       </div>
     </main>
@@ -741,6 +848,9 @@ function App({ initial }: { initial: Initial }) {
       take={text => { setDraft(old => old ? old + '\n\n' + text : text); textarea.current?.focus() }}/>}
     {notice && <div className="toast" role="status">{notice}</div>}
     {drag && <div className="drag" onDragLeave={() => setDrag(false)}>Solte os arquivos aqui</div>}
+    {panel === 'picture' && picture && <Picture file={picture} close={()=>{setPicture(undefined); close()}}/>}
+    {panel === 'prompts' && <Prompts suffix={db?.suffix ?? ''} draft={draft} close={close}
+      insert={text=>{setDraft(text); close(); focusEnd()}}/>}
     {panel === 'limit' && <ContextPanel chat={chat} reason={reason} tokens={preview.tokens}
       budget={preview.budget} apply={value => { configure(value); setError('') }} onExport={() => open('export')} close={close}/>}
     {panel === 'export' && <ExportPanel chat={chat} close={close}/>}
@@ -769,7 +879,7 @@ function App({ initial }: { initial: Initial }) {
     {panel === 'revision' && target && <Revision chat={chat} target={target} close={close} connected={ready}
       submit={(prompt,fresh) => resend(target.index,prompt,fresh)}
       apply={(text,partial) => activate(editAnswer(chat,target.index,text,partial))}/>}
-    <span className="sr" role="status">{live ? 'Gerando resposta' : chat.turns.length ? 'Resposta concluída' : ''}</span>
+    <span className="sr" role="status">{responseStatus}</span>
   </div>
 }
 

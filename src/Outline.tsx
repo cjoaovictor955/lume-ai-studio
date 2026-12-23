@@ -1,10 +1,10 @@
 import { useDeferredValue, useMemo, useState } from 'react'
 import { Brain, Code2, Globe, Star } from 'lucide-react'
 import type { Turn } from './chat.ts'
+import { fold } from './versions.ts'
 import { Dialog } from './common.tsx'
 
 const filters = ['Tudo', 'Favoritos', 'Raciocínio', 'Web', 'Código'] as const
-const fold = (s:string) => s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
 
 export function Outline({ turns, close, select }: {
   turns: Turn[], close:()=>void, select:(index:number)=>void

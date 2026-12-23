@@ -28,9 +28,20 @@ function draw(canvas: HTMLCanvasElement, light: boolean) {
       else ctx.lineTo(x,y)
     }
     ctx.closePath()
-    ctx.globalAlpha = .078 + .17*Math.pow(Math.abs(Math.cos(twist)), 8)
+    ctx.globalAlpha = (light ? .065 : .12) + .26*Math.pow(Math.abs(Math.cos(twist)), 8)
     ctx.lineWidth = line%10===0 ? 1.1 : .59
     ctx.stroke()
+  }
+  // A few bright highlights use the same palette and stay out of the two loops.
+  for (const [x,y,r] of [[85,63,4],[466,34,6],[384,148,3],[165,20,2]]) {
+    ctx.globalAlpha = .85
+    ctx.beginPath()
+    ctx.moveTo(x,y-r)
+    ctx.quadraticCurveTo(x,y,x+r,y)
+    ctx.quadraticCurveTo(x,y,x,y+r)
+    ctx.quadraticCurveTo(x,y,x-r,y)
+    ctx.quadraticCurveTo(x,y,x,y-r)
+    ctx.fill()
   }
   for (let i=1; i<=145; i++) {
     const x = (Math.sin(i*781.4)*.5+.5)*560+8

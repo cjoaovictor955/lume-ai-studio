@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
+import { TextQuote, Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
 import { rememberModels, effortLabels, getModel, models, engines as providers, withModel, type Model } from '../shared/models.ts'
 import type { Effort, Provider, Settings } from '../shared/types.ts'
 import { download, exportFields, exportParts, plainOptions, modelTitle, type ExportOptions, keys, number, pages, short, type Conversation, type Keys } from './chat.ts'
@@ -114,7 +114,8 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
   const favorite = getModel(defaultId)
   const local = favorite.apiId && !models.some(m => m.id === favorite.id) ? [favorite,...models] : models
   const list = remote ?? local.filter(m => !brand || m.provider === brand)
-  const matches = list.filter(m => clean(providers[m.provider] + m.label + (m.apiId ?? m.id)).includes(clean(query)))
+  const term = clean(query)
+  const matches = term ? list.filter(m => clean(providers[m.provider] + m.label + (m.apiId ?? m.id)).includes(term)) : list
   const searching = !!query.trim()
   return <div className="model-list">
     <div className="catalog-head">
@@ -133,7 +134,7 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
     </button>}
     {!brand && studio && <button className="brand-option" onClick={studio}><Server size={18}/>Modelos locais e APIs<ChevronRight size={15}/></button>}
     {!brand && images && <button className="brand-option" onClick={images}><Image size={18}/>Criar ou editar imagem<ChevronRight size={15}/></button>}
-    {!brand && (Object.keys(brands) as Provider[]).filter(p => !searching || clean(providers[p]).includes(clean(query))).map(p =>
+    {!brand && (Object.keys(brands) as Provider[]).filter(p => !searching || clean(providers[p]).includes(term)).map(p =>
       <button className="brand-option" key={p} onClick={() => { choose(p); setQuery('') }}>
         <Logo provider={p}/>{brands[p]}<small>{current.provider === p ? 'Atual' : access[p] ? 'Conectado' : ''}</small><ChevronRight size={15}/>
       </button>)}
@@ -183,7 +184,8 @@ function EffortSlider({ model, value, change }: { model: Model, value: Effort, c
   </div>
 }
 
-export function ToolsPanel({ value, apply, more, images }: {
+export function ToolsPanel({ value, apply, more, images, prompts }: {
+  prompts:()=>void
   images:()=>void
   value: Settings, apply: (s: Settings) => void, more: () => void
 }) {
@@ -222,6 +224,7 @@ export function ToolsPanel({ value, apply, more, images }: {
         <Icon size={17}/>{name}<span className="switch"/>
       </button>)}
     <div className="tool-divider"/>
+    <button onClick={prompts}><TextQuote size={17}/>Prompts<kbd>Ctrl /</kbd></button>
     <button onClick={more}><Settings2 size={17}/>Mais ajustes</button>
   </div>
 }

@@ -33,7 +33,7 @@ export function Dialog({ heading, close, children, className = '' }: {
       if(previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll:true})
     }
   }, [])
-  return <dialog ref={ref} className={className} aria-labelledby="dialog-title" onCancel={close}
+  return <dialog ref={ref} className={className} aria-labelledby="dialog-title" onCancel={event => { event.preventDefault(); close() }}
     onClick={event => { if (event.target === ref.current) close() }}>
     <div className="dialog-body">
       <div className="row dialog-title"><h2 id="dialog-title">{heading}</h2>
@@ -62,11 +62,16 @@ export function data(file: Attachment) {
   return uri
 }
 
-export function Files({ files, remove, edit }: { files?: Attachment[], remove?: (i: number) => void, edit?:(i:number)=>void }) {
+export function Files({ files, remove, edit, preview }: {
+  files?: Attachment[], remove?: (i: number) => void, edit?:(i:number)=>void, preview?:(f:Attachment)=>void
+}) {
   if (!files?.length) return null
   return <div className="files">
     {files.map((f, i) => <div className="attachment" key={i}>
-      {f.mime.startsWith('image/') ? <img src={data(f)} alt="" /> : <FileText size={18}/>}
+      {f.mime.startsWith('image/') ? preview ?
+        <button type="button" className="thumb" aria-label={'Ampliar ' + f.name} onClick={()=>preview(f)}>
+          <img src={data(f)} alt=""/>
+        </button> : <img src={data(f)} alt={f.name}/> : <FileText size={18}/>}
       {edit && f.mime.startsWith('image/') ? <button type="button" className="mark-file" title="Pintar a região para editar" onClick={()=>edit(i)}>{f.mask?'Editar seleção':'Marcar área'}</button> : <span title={f.name}>{f.name}</span>}
       {remove && <IconButton label={'Remover ' + f.name} onClick={() => remove(i)}><X size={14}/></IconButton>}
     </div>)}

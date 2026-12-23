@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import { Brain, Check, ChevronRight, Code2, Copy, Download, GitBranch, Globe, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
+import { Brain, Check, ChevronRight, Code2, Copy, Download, TextQuote, GitBranch, Globe, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
 import type { Attachment } from '../shared/types.ts'
 import { Files, data } from './common.tsx'
 import { modelTitle, number, type Answer, type Source, type Turn } from './chat.ts'
@@ -28,8 +28,13 @@ export function Text({ text }: { text: string }) {
 const stages = { reasoning: 'Raciocinando', web: 'Pesquisando', code: 'Executando código', image: 'Criando imagem', answer: 'Respondendo' }
 function Sources({ list }: { list: Source[] }) {
   if (!list.length) return null
-  return <div className="sources">{list.map(s => <a key={s.url} target="_blank" rel="noreferrer" title={s.title} href={s.url}>
-    <Globe size={13}/>{new URL(s.url).hostname.replace(/^www\./, '')}</a>)}</div>
+  return <div className="sources">{list.map(s => {
+    if (!URL.canParse(s.url)) return null
+    const link = new URL(s.url)
+    if (link.protocol !== 'http:' && link.protocol !== 'https:') return null
+    return <a key={s.url} target="_blank" rel="noreferrer" title={s.title} href={link.href}>
+      <Globe size={13}/>{link.hostname.replace(/^www\./, '')}</a>
+  })}</div>
 }
 
 const stamp = (ms: number) => new Date(ms).toLocaleString('pt-BR', {dateStyle:'short',timeStyle:'short'})
@@ -146,7 +151,9 @@ function CopyText({ value, label = 'Copiar' }: { value: string | (()=>string), l
 
 export type Action = 'editPrompt' | 'editAnswer' | 'favoritePrompt' | 'favoriteAnswer' | 'fork' | 'retry'
 const Formatted = memo(Text)
-export default memo(function Exchange({ turn, start, act, pin, jump, reuse }: {
+export default memo(function Exchange({ turn, start, act, pin, jump, reuse, preview, quote }: {
+  preview:(file:Attachment)=>void
+  quote:(text:string)=>void
   reuse?:(file:Attachment)=>void
   turn: Turn, start?: number, act?: (turn: Turn, action: Action) => void, pin?: (turn: Turn) => void
   jump?: { side: 'answer' | 'prompt' }
@@ -166,8 +173,9 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse }: {
       <Star size={15} fill={turn[field] ? 'currentColor' : 'none'}/></IconButton>
   }
   return <section className="exchange" ref={ref}>
-    <div className="question" tabIndex={-1}><Files files={prompt.files}/>{prompt.text && <div>{prompt.text}</div>}</div>
+    <div className="question" tabIndex={-1}><Files files={prompt.files} preview={preview}/>{prompt.text && <div>{prompt.text}</div>}</div>
     <div className="actions prompt-actions">{act && <>
+      {prompt.text && <CopyText label="Copiar pergunta" value={prompt.text}/>}
       {favorite(true)}
       <IconButton label="Editar mensagem" onClick={() => act(turn,'editPrompt')}><Pencil size={15}/></IconButton>
     </>}</div>
@@ -176,10 +184,12 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse }: {
       <div className="markdown">
         {start !== undefined ? <div className="stream">{a.text}</div> : <Formatted text={a.text}/>}
         {a.files?.map((f, i) => <div className="generated" key={i}>
-          <img loading="lazy" decoding="async" src={data(f)} onLoad={e=>{
+          <button className="image-open" aria-label={'Ampliar imagem gerada ' + (i+1)} onClick={()=>preview(f)}>
+            <img loading="lazy" decoding="async" src={data(f)} onLoad={e=>{
             const image=e.currentTarget
             image.title=image.naturalWidth+' × '+image.naturalHeight+' px · '+f.mime.slice(6).toUpperCase()
           }} alt={'Imagem gerada ' + (i + 1)}/>
+          </button>
           <a download={f.name} href={data(f)}><Download size={16}/> Baixar imagem</a>
           {reuse && <button className="reuse" title="Usar como referência em uma edição" onClick={()=>reuse(f)}><Pencil size={14}/> Editar imagem</button>}
         </div>)}
@@ -189,6 +199,7 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse }: {
       {start === undefined && (turn.edited ? <small>Resposta editada{a.finishedAt && ' · ' + stamp(a.finishedAt)}</small> : <Stats a={a}/>)}
       {start === undefined && <div className="actions">
         {a.text && <CopyText value={a.text}/>}
+        {a.text && <IconButton label="Citar resposta" onClick={()=>quote(a.text)}><TextQuote size={16}/></IconButton>}
         {pin && <IconButton label={turn.pinned ? 'Desafixar do contexto' : 'Fixar no contexto'} aria-pressed={!!turn.pinned}
           onClick={() => pin(turn)}><Pin size={16} fill={turn.pinned ? 'currentColor' : 'none'}/></IconButton>}
         {act && <>

@@ -63,22 +63,27 @@ export async function listModels(provider: Provider, signal: AbortSignal) {
 }
 
 export async function* direct(input: ChatRequest, signal: AbortSignal): AsyncGenerator<ChatEvent> {
+  signal.throwIfAborted()
   const model = resolveModel(input.model)
   if (input.provider==='studio' || !model || model.unavailable || model.provider !== input.provider) throw new Error('Selecione outro modelo.')
   const key = credentials.get(input.provider) ?? await unlock(input.provider)
+  signal.throwIfAborted()
   if (!key) throw new Error('Adicione a chave do provedor escolhido.')
   const timeout = AbortSignal.timeout(600000)
   const requestSignal = AbortSignal.any([signal, timeout])
   try {
     const adapter=model.picture?images:adapters[input.provider]
     for await (const event of adapter(input, key, requestSignal)) {
+      requestSignal.throwIfAborted()
       yield event
       if (event.type === 'done') return
     }
+    requestSignal.throwIfAborted()
     throw new PublicError('Transmissão interrompida antes da conclusão.')
   } catch (error) {
-    if (error instanceof PublicError || signal.aborted) throw error
+    signal.throwIfAborted()
     if (timeout.aborted) throw new Error('Tempo de resposta esgotado.')
+    if (error instanceof PublicError) throw error
     throw new Error('Falha ao acessar o provedor. Verifique a rede ou use a versão local se o navegador bloquear a conexão.')
   }
 }

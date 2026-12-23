@@ -71,31 +71,45 @@ async function unpack(account:Account, bytes:Uint8Array<ArrayBuffer>): Promise<C
 async function hash(c:Conversation) {
   return base64(new Uint8Array(await crypto.subtle.digest('SHA-256',utf8.encode(JSON.stringify(c)))))
 }
+function sharedChat({folder: _folder, ...chat}:Conversation):Conversation {
+  return chat
+}
+async function unchanged(chat:Conversation|undefined, digest:string|undefined, base:string|undefined) {
+  // Older clients included the device's folder ID in the saved digest.
+  return digest===base || (base!==undefined && chat?.folder!==undefined && await hash(chat)===base)
+}
 export async function mergeHistory(local:Conversation[], remote:Conversation[], base:Record<string,string>, drafts:Set<string>) {
   const here=new Map(local.map(c=>[c.id,c]))
   const there=new Map(remote.map(c=>[c.id,c]))
   const changes=new Map<string,Conversation|undefined>()
+  const next:Record<string,string>={}
   let copies=0, upload=false
   for (const id of new Set([...here.keys(),...there.keys()])) {
     const a=here.get(id), b=there.get(id)
-    const left=a && await hash(a), right=b && await hash(b)
-    if (left===right) continue
-    if (right===base[id] || (!b && (drafts.has(id) || left!==base[id]))) { upload=true; continue }
-    if (left===base[id] || !a) {
-      if (b) here.set(id,b)
+    const left=a && await hash(sharedChat(a)), right=b && await hash(sharedChat(b))
+    if (left!==undefined && left===right) {
+      next[id]=left
+      continue
+    }
+    if (await unchanged(b,right,base[id])) { upload=true; continue }
+    const localUnchanged=await unchanged(a,left,base[id])
+    if (!b && (drafts.has(id) || !localUnchanged)) { upload=true; continue }
+    if (localUnchanged || !a) {
+      const incoming=b && sharedChat(b)
+      if (incoming && a?.folder!==undefined) incoming.folder=a.folder
+      if (incoming) here.set(id,incoming)
       else here.delete(id)
-      changes.set(id,b)
+      changes.set(id,incoming)
     } else if (b) {
-      const copy={...b,id:crypto.randomUUID(),name:'Outra versão · '+(b.name || b.turns[0].prompt.text.slice(0,55))}
+      const copy={...sharedChat(b),id:crypto.randomUUID(),name:'Outra versão · '+(b.name || b.turns[0].prompt.text.slice(0,55))}
       here.set(copy.id,copy)
       changes.set(copy.id,copy)
       copies++
       upload=true
     }
   }
-  const chats=[...here.values()]
-  const next:Record<string,string>={}
-  for(const chat of chats) next[chat.id]=await hash(chat)
+  const chats=[...here.values()].map(sharedChat)
+  for(const chat of chats) next[chat.id]??=await hash(chat)
   return {chats,next,changes,copies,upload}
 }
 
@@ -220,7 +234,7 @@ export async function copyLocalHistory(account:Account, local: Workspace) {
   const source=await local.cloudSnapshot()
   const before=await target.cloudSnapshot()
   const existing=new Set(before.recent.map(r=>r.id))
-  const imports=new Map(source.chats.filter(c=>!existing.has(c.id) && !before.base[c.id]).map(c=>[c.id,c]))
+  const imports=new Map(source.chats.filter(c=>!existing.has(c.id) && !before.base[c.id]).map(c=>[c.id,sharedChat(c)]))
   await target.applyCloud(before,imports,before.base)
 }
 

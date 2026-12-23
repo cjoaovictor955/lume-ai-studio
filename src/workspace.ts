@@ -70,6 +70,8 @@ export class WorkspaceConflict extends Error {}
 
 export class Workspace {
   private versions = new Map<string,string>()
+  // Inspecting the library must not authorize an older editor to overwrite a newer draft.
+  private listedVersions = new Map<string,string>()
   private db: IDBDatabase
   readonly suffix: string
   constructor(db: IDBDatabase, suffix = '') { this.db = db; this.suffix = suffix }
@@ -138,10 +140,12 @@ export class Workspace {
         cursor.continue()
       }
       return () => {
-        const rows = new Map((index.result as Recent[]).map(row => [row.id,row]))
+        const rows = new Map((index.result as (Recent & {version?:string})[]).map(row => [row.id,row]))
+        this.listedVersions.clear()
         for (const entry of entries) {
           const row = rows.get(entry.id)
           if (!row) continue
+          this.listedVersions.set(entry.id,row.version ?? 'legacy')
           if (!entry.turns.length) entry.draftTitle = row.label
           entry.updated = row.updated
         }
@@ -173,26 +177,36 @@ export class Workspace {
     const state = id ? await this.read(id) : undefined
     return { state:state ?? empty(conversation(defaults)), recent, db:this }
   }
+  private write(id: string, source: 'editor' | 'library',
+    run: (tx: IDBTransaction, row: IDBRequest<Recent | undefined>) => () => void) {
+    let conflict = false
+    return transaction(this.db,stores,'readwrite',tx => {
+      // Check and write within one transaction. Abort all queued changes on a stale tab.
+      const guard = tx.objectStore('recent').get(id)
+      guard.onsuccess = () => {
+        const found = guard.result ? guard.result.version ?? 'legacy' : undefined
+        const listed = source === 'library' ? this.listedVersions.get(id) : undefined
+        if (found !== (listed ?? this.versions.get(id))) {
+          conflict = true
+          tx.abort()
+        }
+      }
+      return run(tx,guard)
+    }).catch(error => {
+      if (conflict) throw new WorkspaceConflict('Alteração em outra aba.')
+      throw error
+    })
+  }
   save(state: Snapshot, previous?: Snapshot) {
     const { chat, text, files, pending, partial } = state
     if (chat.temporary) throw new Error('Conversa temporária.')
     const row = summarize(state)
     const id = chat.id
     const version = crypto.randomUUID()
-    let conflict = false
-    return transaction(this.db,stores,'readwrite',tx => {
+    return this.write(id,'editor',tx => {
       const drafts = tx.objectStore('drafts')
       const chats = tx.objectStore('chats')
       const recent = tx.objectStore('recent')
-      // Check and write within one transaction. Abort all queued changes on a stale tab.
-      const guard = recent.get(id)
-      guard.onsuccess = () => {
-        const found = guard.result ? guard.result.version ?? 'legacy' : undefined
-        if (found !== this.versions.get(id)) {
-          conflict = true
-          tx.abort()
-        }
-      }
       // Only the small draft and sidebar entry change during typing.
       if (!row) {
         chats.delete(id)
@@ -211,25 +225,23 @@ export class Workspace {
         else drafts.delete([id,'files'])
       }
       return () => {
+        this.listedVersions.delete(id)
         if (row) this.versions.set(id,version)
         else this.versions.delete(id)
       }
-    }).catch(error => {
-      if (conflict) throw new WorkspaceConflict('Alteração em outra aba.')
-      throw error
     })
   }
   organize(chat: HistoryEntry) {
-    return transaction(this.db,['chats','recent'],'readwrite',tx => {
+    const version = crypto.randomUUID()
+    return this.write(chat.id,'library',(tx,request) => {
       const recent = tx.objectStore('recent')
-      const request = recent.get(chat.id)
       const get = tx.objectStore('chats').get(chat.id)
       get.onsuccess = () => {
         if (!request.result || !get.result) { tx.abort(); return }
-        recent.put({ ...request.result,label:title(chat),version:crypto.randomUUID() })
+        recent.put({ ...request.result,label:title(chat),version })
         tx.objectStore('chats').put({...get.result,folder:chat.folder,name:chat.name})
       }
-      return () => undefined
+      return () => { this.listedVersions.set(chat.id,version) }
     })
   }
   discardEmpty(id: string) {
@@ -241,10 +253,10 @@ export class Workspace {
     })
   }
   remove(id: string) {
-    return transaction(this.db,stores,'readwrite',tx => {
+    return this.write(id,'library',tx => {
       for (const name of stores) tx.objectStore(name).delete(id)
       tx.objectStore('drafts').delete([id,'files'])
-      return () => { this.versions.delete(id) }
+      return () => { this.versions.delete(id); this.listedVersions.delete(id) }
     })
   }
 }
