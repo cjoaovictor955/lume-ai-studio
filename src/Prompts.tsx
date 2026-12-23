@@ -37,6 +37,7 @@ export function Prompts({ suffix, draft, insert, close }: {
     try {
       writePrompts(localStorage,key,saved,updated)
       setSaved(updated)
+      window.dispatchEvent(new Event('lume-profile'))
       search('')
       back()
     } catch (e) {
@@ -87,7 +88,7 @@ export function Prompts({ suffix, draft, insert, close }: {
         value={query} onChange={e=>search(e.target.value)} placeholder="Buscar prompts…"/></label>
       <button className="primary" disabled={!saved} onClick={()=>edit({id:crypto.randomUUID(),title:'',text:draft})}><Plus size={16}/>Novo</button>
     </div>
-    <small>{saved?'Salvos apenas neste dispositivo. Selecione para inserir sem enviar.':'Lista local indisponível. Os exemplos continuam disponíveis.'}</small>
+    <small>{saved?(suffix?'Sincronizados pelo Drive. Selecione para inserir sem enviar.':'Salvos neste dispositivo. Selecione para inserir sem enviar.'):'Lista local indisponível. Os exemplos continuam disponíveis.'}</small>
     <div className="book-list">
       {own.length>0 && <><h3>Meus prompts</h3>{own.map(item=>row(item,true))}</>}
       {examples.length>0 && <><h3>Exemplos</h3>{examples.map(item=>row(item,false))}</>}

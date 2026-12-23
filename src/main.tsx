@@ -3,7 +3,7 @@ import { lazy, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffe
 import { prepare, previewContext } from './context.ts'
 import { createRoot } from 'react-dom/client'
 import {
-  ArrowDown, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
+  Blocks, Palette, ArrowDown, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
   PanelLeft, Paperclip, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X,
 } from 'lucide-react'
 import { getModel, engines as providers, withModel } from '../shared/models.ts'
@@ -13,7 +13,7 @@ import {
   keys, modelTitle, newAnswer, textMeter, number, readDefaults, readFile, reply, short, title,
   type Conversation, type HistoryEntry, type Keys, type Turn,
 } from './chat.ts'
-import { Files, IconButton } from './common.tsx'
+import { Dialog, Files, IconButton } from './common.tsx'
 import { ContextPanel, ExportPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './Panels.tsx'
 import { Prompts } from './Prompts.tsx'
 import { Picture, SelectionQuote } from './Details.tsx'
@@ -39,10 +39,14 @@ import './style.css'
 import './resume.css'
 import './studio.css'
 import './layout.css'
+import './workshop.css'
+import {appearance,themeStyle,Personal} from './Personal.tsx'
+const References=lazy(()=>import('./References.tsx'))
+const Workshop=lazy(()=>import('./Workshop.tsx'))
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
-type Panel = 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
+type Panel = 'references' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
 type Live = { turn: Turn, start: number, tokens: number, omitted: number }
 
@@ -61,8 +65,10 @@ const narrow = matchMedia('(max-width: 539px)')
 type Initial = { account?:Account, state: Snapshot, db?: Workspace, recent: Recent[], defaults: Settings }
 
 function App({ initial }: { initial: Initial }) {
-  const [light, setLight] = useState(() => preference('theme') === 'light')
-  const [enter, setEnter] = useState(() => preference('enter') !== 'false')
+  const suffix=initial.db?.suffix??''
+  const [look,previewLook]=useState(()=>appearance(preference('appearance.1'+suffix)))
+  const [light, setLight] = useState(() => preference('theme'+suffix) === 'light')
+  const [enter, setEnter] = useState(() => preference('enter'+suffix) !== 'false')
   const [defaults, setDefaults] = useState(initial.defaults)
   const [chat, setChat] = useState(initial.state.chat)
   const db = initial.db
@@ -104,7 +110,7 @@ function App({ initial }: { initial: Initial }) {
   const [reading, setReading] = useState(false)
   const [drag, setDrag] = useState(false)
   const [mobile, setMobile] = useState(narrow.matches)
-  const [pinnedSide, pinSide] = useState(() => preference('sidebar.1') !== 'false')
+  const [pinnedSide, pinSide] = useState(() => preference('sidebar.1'+suffix) !== 'false')
   const [drawer, setDrawer] = useState(false)
   const side = mobile ? drawer : pinnedSide
   useEffect(() => {
@@ -180,14 +186,23 @@ function App({ initial }: { initial: Initial }) {
   const omitted = live?.omitted ?? preview.omitted
   const fraction = Math.min(tokens / model.context, 1)
 
+  useEffect(()=>{
+    const changed=()=>{if(account) tick(n=>n+1)}
+    window.addEventListener('lume-profile',changed)
+    return ()=>window.removeEventListener('lume-profile',changed)
+  },[account])
   function remember(key: string, value: string) {
-    try { localStorage.setItem('lume.' + key, value); return true }
+    try {
+      localStorage.setItem('lume.'+key+(key===folderKey?'':suffix),value)
+      if(account) tick(n=>n+1)
+      return true
+    }
     catch { setNotice('Não foi possível salvar a preferência neste navegador.'); return false }
   }
   function saveDefaults(value: Settings) {
     if (!remember('defaults.1', JSON.stringify(storedSettings(value)))) return false
     setDefaults(value)
-    if (!chat.turns.length && !draft && !files.length && !chat.temporary && !live && !s.system) {
+    if (!chat.turns.length && !draft && !files.length && !chat.temporary && !live && !s.system && !s.vcs) {
       setChat({ ...chat,settings:withModel(getModel(value.model),s) })
     }
     setNotice(getModel(value.model).label + ' definido para novas conversas.')
@@ -255,6 +270,10 @@ function App({ initial }: { initial: Initial }) {
     }
   }
   function configure(value: Settings, keepOpen = false) {
+    if(s.vcs?.locked && panel!=='workshop' && (s.effort!==value.effort || s.model!==value.model)) {
+      setNotice('Raciocínio travado. Edite ou desative o VCS para alterar o modelo.')
+      return
+    }
     save({ ...chat, settings: value, usageValid: false })
     if (!keepOpen) setPopup(undefined)
   }
@@ -436,11 +455,15 @@ function App({ initial }: { initial: Initial }) {
     finally { setReading(false); textarea.current?.focus() }
   }
 
-  async function send(change?: { version: Conversation, prompt: Message }) {
+  async function send(change?: { version: Conversation, prompt: Message },references?:Attachment[]) {
     if (controller.current || reading) return
     const base = change?.version ?? chat
-    const prompt: Message = change?.prompt ?? { role: 'user', text: draft, files }
+    const prompt: Message = change?.prompt ?? { role: 'user', text: draft, files:references?.length?[...files,...references]:files }
     if (!prompt.text.trim() && !prompt.files?.length) { textarea.current?.focus(); return }
+    if(!change && references===undefined && s.vcs?.retrieve && prompt.text.trim() && !model.picture) {
+      open('references')
+      return
+    }
     const turns = base.turns
     const plan = prepare(turns, s, prompt, ceiling)
     if (plan.needsChoice || plan.tooLarge) {
@@ -592,7 +615,18 @@ function App({ initial }: { initial: Initial }) {
     setSyncing(true)
     const atStart = revision.current
     try {
-      const result = await sync(db,account)
+      const result = await sync(db,account,localStorage)
+      if(result.profileChanged) {
+        setFolders(JSON.parse(preference(folderKey)??'[]'))
+        setLight(preference('theme'+suffix)==='light')
+        setEnter(preference('enter'+suffix)!=='false')
+        pinSide(preference('sidebar.1'+suffix)!=='false')
+        previewLook(appearance(preference('appearance.1'+suffix)))
+        const restored=readDefaults(suffix)
+        setDefaults(restored)
+        if(atStart===revision.current && !chat.turns.length && !draft && !files.length && !s.system && !s.vcs && s===defaults)
+          setChat({...chat,settings:restored})
+      }
       const fresh = await db.recent()
       if (atStart === revision.current) {
         setRecent(fresh)
@@ -655,7 +689,8 @@ function App({ initial }: { initial: Initial }) {
   const closeSide = () => setDrawer(false)
   const theme = () => { setLight(!light); remember('theme', light ? 'dark' : 'light') }
 
-  return <div inert={moving} className={'app' + (light ? ' light' : '') + (side ? ' expanded' : '') + (reference ? ' split' : '')}
+  return <div inert={moving} style={themeStyle(look)} data-stats={look.stats} data-bubbles={look.bubbles}
+    data-tools={look.tools} data-motion={look.motion} data-dense={look.dense} className={'app' + (light ? ' light' : '') + (side ? ' expanded' : '') + (reference ? ' split' : '')}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!panel && !blocked) setDrag(true) } }}
     onDrop={e => { e.preventDefault(); setDrag(false); if (!panel) void attach([...e.dataTransfer.files]) }}>
     {drawer && <button className="shade" aria-label="Recolher menu" onClick={closeSide}/>}
@@ -665,6 +700,7 @@ function App({ initial }: { initial: Initial }) {
       </IconButton>
       <IconButton className="new" disabled={blocked} label="Nova conversa" onClick={newChat}><Plus/><span>Nova conversa</span></IconButton>
       <IconButton label="Histórico (Ctrl + K)" disabled={blocked} onClick={() => open('history')}><Search/><span>Buscar conversas</span><kbd>Ctrl K</kbd></IconButton>
+      <IconButton label="VCS e extensões" disabled={blocked} onClick={()=>open('workshop')}><Blocks/><span>VCS e extensões</span></IconButton>
       <IconButton label="Conversa temporária" disabled={blocked} aria-pressed={chat.temporary} onClick={toggleTemporary}>
         <MessageCircleDashed/><span>Temporária</span>
       </IconButton>
@@ -693,6 +729,8 @@ function App({ initial }: { initial: Initial }) {
       <button type="button" className="icon rail-account" aria-label="Conta e histórico" title="Conta e histórico" disabled={blocked}
         onClick={openAccount}>{account?<Cloud/>:<img src={google} width="17" height="17" alt=""/>}<span>{account?'Minha conta':'Entrar com Google'}</span></button>
       <IconButton label="Chaves de API" className={access[s.provider] ? 'connected' : ''} disabled={!!live} onClick={() => open('keys')}><KeyRound/><span>Chaves de API</span></IconButton>
+      {!nativeApp && <IconButton label="Baixar Lume" className="get-lume" onClick={()=>open('download')}><Download size={16}/><span>Baixar Lume</span></IconButton>}
+      <IconButton label="Personalizar" onClick={()=>open('personal')}><Palette/><span>Personalizar</span></IconButton>
       <IconButton label={light ? 'Tema escuro' : 'Tema claro'} onClick={theme}>{light ? <Moon/> : <Sun/>}<span>{light ? 'Tema escuro' : 'Tema claro'}</span></IconButton>
       <IconButton label="Configurações" disabled={!!live} onClick={() => open('settings')}><Settings2/><span>Configurações</span></IconButton>
     </aside>
@@ -742,15 +780,16 @@ function App({ initial }: { initial: Initial }) {
         </button>
       </header>
       {nativeApp && <Updates disabled={blocked || writing || failed}/>}
+      {s.vcs && <button className="vcs-active" disabled={blocked} onClick={()=>open('workshop')}><Blocks size={14}/><span>{s.vcs.name}</span></button>}
       {chat.branch && <button className="branch-title" disabled={blocked} onClick={() => open('tree')}><GitBranch size={14}/><span>{title(chat)}</span></button>}
       {chat.temporary && <div className="temporary"><MessageCircleDashed size={15}/> Temporária · sem histórico</div>}
       <div className={'stage ' + (blank ? 'welcome' : 'talking')}>
-        {blank ? <div className="intro"><Wave light={light}/><h1>Como posso ajudar?</h1>
-          <div className="quick-start">
+        {blank ? <div className="intro">{look.wave && look.motion && <Wave light={light}/>}<h1>{look.title}</h1>
+          {look.quick && <div className="quick-start">
             <button disabled={blocked} onClick={()=>open('image')}><ImagePlus size={16}/>Criar imagem</button>
             <button disabled={blocked} onClick={()=>open('prompts')}><TextQuote size={16}/>Prompts</button>
             <button disabled={blocked} onClick={()=>open('studio')}><Server size={16}/>Modelos locais</button>
-          </div>
+          </div>}
         </div> :
           <div className="log" role="region" aria-label="Mensagens" tabIndex={0} key={page} ref={log} onScroll={e => {
             const v = e.currentTarget
@@ -821,7 +860,7 @@ function App({ initial }: { initial: Initial }) {
               {popup === 'tools' && <ToolsPanel images={()=>open('image')} prompts={()=>open('prompts')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
             </div>
             <textarea ref={textarea} rows={1} value={draft} aria-label="Mensagem"
-              placeholder={live ? 'Escreva a próxima mensagem…' : reading ? 'Lendo arquivos…' : model.picture ? files.length?'Descreva a edição…':'Descreva a imagem…':'Mensagem…'}
+              placeholder={live ? 'Escreva a próxima mensagem…' : reading ? 'Lendo arquivos…' : model.picture ? files.length?'Descreva a edição…':'Descreva a imagem…':look.placeholder}
               onChange={e => setDraft(e.target.value)}
               onPaste={e => {
                 if (!e.clipboardData.files.length) return
@@ -848,6 +887,32 @@ function App({ initial }: { initial: Initial }) {
       take={text => { setDraft(old => old ? old + '\n\n' + text : text); textarea.current?.focus() }}/>}
     {notice && <div className="toast" role="status">{notice}</div>}
     {drag && <div className="drag" onDragLeave={() => setDrag(false)}>Solte os arquivos aqui</div>}
+    {panel==='personal' && <Personal value={look} preview={previewLook} close={close} apply={value=>{
+      if(remember('appearance.1',JSON.stringify(value))) close()
+    }}/>}
+    {panel==='download' && <Dialog heading="Baixar Lume" className="workshop" close={close}>
+      <small>Última versão estável no GitHub</small>
+      {['apk','exe'].map(ext=><a key={ext} className="work-card"
+        href={'https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.'+ext}>
+        {ext==='apk'?'Android · APK':'Windows x64 · EXE'}</a>)}
+    </Dialog>}
+    {panel==='references' && s.vcs && <Suspense fallback={<Dialog heading="Referências" close={close}>Abrindo…</Dialog>}>
+      <References suffix={suffix} id={s.vcs.id} query={draft} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
+    </Suspense>}
+    {panel==='workshop' && <Suspense fallback={<Dialog heading="Oficina" close={close}>Abrindo…</Dialog>}>
+      <Workshop suffix={suffix} chat={chat} draft={draft} access={access} close={close}
+        insert={text=>{setDraft(text);close();focusEnd()}} attach={input=>{close();void attach(input)}}
+        apply={value=>{
+          if(value.provider!==s.provider || (value.provider==='studio' && value.model!==s.model)) {
+            const dest=value.provider==='studio'?profiles().find(m=>m.id===value.model)?.base:providers[value.provider]
+            if(!confirm('O próximo envio incluirá o histórico e anexos para '+dest+'. Continuar?')) return
+          }
+          if(chat.turns.length) {
+            const version=fork(chat,chat.turns.length-1,value.vcs?.name||'Chat normal')
+            activate({...version,settings:value,turns:chat.turns,usageValid:false})
+          } else {configure(value);close()}
+        }}/>
+    </Suspense>}
     {panel === 'picture' && picture && <Picture file={picture} close={()=>{setPicture(undefined); close()}}/>}
     {panel === 'prompts' && <Prompts suffix={db?.suffix ?? ''} draft={draft} close={close}
       insert={text=>{setDraft(text); close(); focusEnd()}}/>}
@@ -893,6 +958,7 @@ async function start() {
   const db = await openWorkspace(() => {
     root.render(<div className="restore-warning" role="alert">O histórico está aberto numa versão antiga. Feche as outras abas do Lume para continuar.</div>)
   },account ? '.'+account.id : '')
+  if(account) defaults=readDefaults(db.suffix)
   const initial = await db.start(defaults)
   root.render(<App initial={{...initial,defaults,account}}/>)
 }

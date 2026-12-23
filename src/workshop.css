@@ -1,0 +1,33 @@
+.workshop { width:min(620px,calc(100vw - 22px)) }
+.workshop .dialog-body, .workshop form, .workshop details[open] { display:flex;flex-direction:column;gap:15px }
+.workshop .dialog-body { overflow-wrap:anywhere }
+.workshop :is(input,select,textarea,pre) { min-width:0;max-width:100% }
+.workshop details { padding:12px 0;border-top:1px solid var(--border) }
+.workshop summary { cursor:pointer;color:var(--soft);font-weight:550 }
+.workshop .row { flex-wrap:wrap;gap:6px }
+.workshop :is(pre,textarea) { white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.55 Consolas,monospace;background:var(--field);border-radius:12px;padding:12px;resize:vertical }
+.workshop select { width:100%;background:var(--field);padding:10px;border-radius:10px }
+.workshop button { white-space:normal;overflow-wrap:anywhere }
+.workshop [role=alert] { color:var(--warning) }
+.work-card,.work-sample { background:var(--field);border:1px solid var(--border);border-radius:15px;padding:16px;display:grid;gap:7px }
+.work-sample { background:var(--base);color:var(--body);font-size:var(--reading);line-height:var(--leading);border-radius:var(--curve) }
+.work-sample strong { color:var(--accent) }
+.work-tabs { display:flex;gap:3px;flex-wrap:wrap }
+.work-tabs button { padding:0 9px;font-size:13px }
+.duo { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin-top:10px }
+.duo .field { margin:0;min-width:0 }
+.personal { --sheet:#18181c;--ink:#fff;--body:#e7e7ed;--field:#252529;--muted:#b3b3c3;--soft:#ddd;--accent:#aac1ff;--button:#adc6ff;--border:#404047;color-scheme:dark;color:#fff }
+.personal input[type=color] { width:36px;height:35px;padding:2px;cursor:pointer }
+.personal input[type=range] { accent-color:var(--accent);padding:0;width:100% }
+.app main .question,.app main .markdown { font-size:var(--reading);line-height:var(--leading) }
+.app main .question > :not(.files),.app main .composer { border-radius:var(--curve) }
+.app main .exchange { margin-bottom:var(--gap) }
+.app[data-stats=false] .stats { display:none }
+.app[data-bubbles=false] .question > :not(.files) { background:transparent;padding:0 }
+.app[data-tools=true] .exchange .actions { opacity:1;visibility:visible }
+.app[data-dense=true] .rail :is(.icon,.recents button) { min-height:32px;height:32px }
+.app[data-motion=false] * { animation:none!important; transition:none!important;scroll-behavior:auto!important }
+.app .rail .get-lume { color:var(--muted);font-size:13px }
+.app .intro h1 { overflow-wrap:anywhere;max-width:90% }
+.app .vcs-active { max-width:90%;align-self:center;color:var(--accent);font-size:13px;min-height:30px }
+.vcs-active span { overflow:hidden;white-space:nowrap;text-overflow:ellipsis }

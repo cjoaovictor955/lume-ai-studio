@@ -90,9 +90,9 @@ export function restoreSettings(value: StoredSettings) {
   }
   return withModel(getModel(value.model), value)
 }
-export function readDefaults(): Settings {
+export function readDefaults(suffix=''): Settings {
   try {
-    const value: Settings | null = JSON.parse(localStorage.getItem('lume.defaults.1') ?? 'null')
+    const value: Settings | null = JSON.parse(localStorage.getItem('lume.defaults.1'+suffix) ?? 'null')
     if (value && typeof value.system === 'string') return restoreSettings(value)
   } catch { /* Storage may be disabled. Use the built-in defaults. */ }
   return withModel(getModel())

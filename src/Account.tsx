@@ -6,6 +6,7 @@ import type { Workspace } from './workspace.ts'
 import { connect, copyLocalHistory, type Account } from './sync.ts'
 import { desktop, login } from './oauth.ts'
 import { loadGoogle, site, webEnabled } from './googleWeb.ts'
+import {importPreferences} from './profile.ts'
 import { version } from './updates.ts'
 import { persist } from './vault.ts'
 
@@ -82,7 +83,12 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
       {account.folder && <a className="row drive-link" href={'https://drive.google.com/drive/folders/'+account.folder}
         target="_blank" rel="noreferrer">Abrir pasta Lume <ArrowUpRight size={15}/></a>}
       <details><summary>Privacidade e armazenamento</summary>
-        <p>{account.pass?'O arquivo de sincronização usa sua senha extra.':'O arquivo de sincronização é protegido pela sua conta Google.'} Os arquivos .md são legíveis e continuam no Drive mesmo se você apagar uma conversa. As chaves de IA e os rascunhos ficam no aparelho.</p>
+        <p>{account.pass?'O arquivo de sincronização usa sua senha extra.':'O arquivo de sincronização é protegido pela sua conta Google.'} Os arquivos .md são legíveis e continuam no Drive mesmo se você apagar uma conversa. Prompts, VCS, extensões locais de texto, pastas, favoritos e ajustes acompanham o histórico. As chaves de IA, servidores, documentos de referência locais e rascunhos ficam no aparelho.</p>
+        <button disabled={busy||syncing} onClick={()=>{
+          if(!confirm('Adicionar prompts, VCS, Skills, plugins, pastas e padrões do perfil sem login a esta conta do Drive? Itens existentes serão mantidos.'))return
+          try {importPreferences(localStorage,db.suffix);location.reload()}
+          catch {setMessage('Não foi possível importar. Confira o espaço disponível.')}
+        }}>Importar preferências locais</button>
         <p>Ao sair, a cópia local da conta e as chaves de IA continuam no aparelho.</p>
       </details>
       {account.web && <button className="google-login" disabled={busy || syncing || provider!=='ready'} onClick={()=>void reconnect()}>
@@ -99,7 +105,7 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
       <div className="sync-intro">
         <span className="drive-art" aria-hidden="true"><Cloud size={29}/></span>
         <h3>Suas conversas em todos os aparelhos</h3>
-        <p>Use a mesma conta Google no celular e no computador para sincronizar o histórico pelo Drive.</p>
+        <p>Use a mesma conta Google no celular e no computador para sincronizar chats, favoritos, pastas, prompts, VCS e ajustes pelo Drive.</p>
       </div>
       {desktop() && <label className="field">Configuração do Windows
         <small>Selecione o arquivo JSON do cliente para computador na primeira conexão.</small>
@@ -108,7 +114,7 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
         {busy?'Conectando…':provider==='loading'?'Preparando o Google…':'Continuar com Google'}</button>
       <label className="row drive-choice"><FolderOpen size={18}/><span>Salvar cópias no Drive<small>Uma conversa por arquivo Markdown</small></span>
         <input type="checkbox" checked={exportsOn} disabled={busy} onChange={e=>setExportsOn(e.target.checked)}/></label>
-      <label className="row drive-choice"><HardDrive size={18}/><span>Incluir chats deste aparelho<small>Somente conversas concluídas</small></span><input type="checkbox" name="import" disabled={busy}/></label>
+      <label className="row drive-choice"><HardDrive size={18}/><span>Incluir dados deste aparelho<small>Chats concluídos, pastas, prompts, VCS e preferências</small></span><input type="checkbox" name="import" disabled={busy}/></label>
       <p className="privacy-note"><ShieldCheck size={15}/>As chaves de IA ficam neste aparelho.</p>
       <details><summary>Privacidade e senha extra</summary>
         <label className="row"><input type="checkbox" checked={extra} onChange={e=>{

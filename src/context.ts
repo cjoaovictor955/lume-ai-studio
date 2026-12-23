@@ -96,6 +96,22 @@ function partialNotice(omitted: number) {
     ' interações não foram incluídas na íntegra. Se faltar informação importante, peça confirmação ao usuário.'
 }
 
+// Editing creates new turn objects and arrays. Keystrokes only change the current prompt.
+const totals=new WeakMap<Turn[],{cost:number,bytes:number,hasResearch:boolean}>()
+function historySize(turns:Turn[]) {
+  const cached=totals.get(turns)
+  if(cached) return cached
+  const result={cost:0,bytes:0,hasResearch:false}
+  for(const turn of turns) {
+    const size=stats(turn)
+    result.cost+=size.cost
+    result.bytes+=size.bytes
+    if(turn.answer.queries.length || turn.answer.sources.length) result.hasResearch=true
+  }
+  totals.set(turns,result)
+  return result
+}
+
 function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, ceiling = Infinity) {
   const model = getModel(s.model)
   // Dedicated image endpoints receive only the current prompt and explicit references.
@@ -106,15 +122,10 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
   const base = estimate(s.system) + estimate(prompt.text, prompt.files)
   let bytes = s.system.length * 2 + messageBytes(prompt)
   let tokens = base
-  let full = base
-  let fullBytes = bytes
-  let hasResearch = false
-  for (const turn of turns) {
-    const size = stats(turn)
-    full += size.cost
-    fullBytes += size.bytes
-    if (turn.answer.queries.length || turn.answer.sources.length) hasResearch = true
-  }
+  const history=historySize(turns)
+  const full=base+history.cost
+  const fullBytes=bytes+history.bytes
+  const hasResearch=history.hasResearch
   const overflow = full > budget || fullBytes > maxBytes
   const needsChoice = !s.compact && !s.rolling && overflow && !!turns.length
   let kept = turns
@@ -122,7 +133,7 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
   if (overflow && !needsChoice && turns.length) {
     const selected = new Set<number>()
     // Reserve the notice first. Excerpts should never displace the latest exchange.
-    const notice = partialNotice(turns.length)
+    const notice = s.vcs ? '' : partialNotice(turns.length)
     const available = budget - estimate(notice)
     const byteLimit = maxBytes - notice.length * 2
     let reserve = 0
@@ -156,7 +167,7 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
     bytes = fullBytes
   }
   const omitted = turns.length - kept.length
-  const system = omitted ? s.system + partialNotice(omitted) : s.system
+  const system = omitted && !s.vcs ? s.system + partialNotice(omitted) : s.system
   const current = prefix ? { ...prompt, text: prefix + prompt.text } : prompt
   tokens += estimate(system) - estimate(s.system) + estimate(current.text, current.files) - estimate(prompt.text, prompt.files)
   bytes += (prefix.length + system.length - s.system.length) * 2

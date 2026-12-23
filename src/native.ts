@@ -5,12 +5,14 @@ function load(encoded: string) {
   if (typeof WebAssembly === 'undefined' || typeof atob === 'undefined' ||
     new Uint8Array(new Uint16Array([1]).buffer)[0] !== 1) return null
   const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0))
-  const { memory, INPUT, OUTPUT, capacity, run } = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports
+  const { memory, INPUT, OUTPUT, capacity, run, RGBA, painted } = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports
   if (!(memory instanceof WebAssembly.Memory) || !(INPUT instanceof WebAssembly.Global) ||
     !(OUTPUT instanceof WebAssembly.Global) || typeof capacity !== 'function' || typeof run !== 'function') {
     throw new TypeError('Invalid Lume WebAssembly module')
   }
   return { buffer: memory.buffer, input: Number(INPUT.value), output: Number(OUTPUT.value),
+    pixels:RGBA instanceof WebAssembly.Global && typeof painted==='function'
+      ? {input:Number(RGBA.value),check:(n:number)=>painted(n) as number}:null,
     limit: Number(capacity()), run: (count: number) => run(count) === 1 }
 }
 
@@ -33,6 +35,22 @@ function lazyModule(encoded: string) {
 
 const cpp = lazyModule(speed)
 const rust = lazyModule(rank)
+
+export function hasSelection(data:Uint8ClampedArray) {
+  if(data.length%4) throw Error('Pixels RGBA incompletos.')
+  const wasm=cpp()
+  if(wasm?.pixels) {
+    const scratch=new Uint8Array(wasm.buffer,wasm.pixels.input,65536)
+    for(let i=0;i<data.length;i+=scratch.length) {
+      const slice=data.subarray(i,i+scratch.length)
+      scratch.set(slice)
+      if(wasm.pixels.check(slice.length)===1) return true
+    }
+    return false
+  }
+  for(let i=3;i<data.length;i+=4) if(data[i]<255) return true
+  return false
+}
 
 export function speedStats(bins: readonly number[]) {
   if (!bins.length) return { median: 0, peak: 0 }

@@ -157,7 +157,7 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
   </div>
 }
 
-function EffortSlider({ model, value, change }: { model: Model, value: Effort, change: (effort: Effort) => void }) {
+export function EffortSlider({ model, value, change }: { model: Model, value: Effort, change: (effort: Effort) => void }) {
   const [drag, setDrag] = useState<number>()
   if (model.efforts.length < 2) return <small className="footnote">Raciocínio automático · sem ajustes para este modelo</small>
   const max = model.efforts.length - 1
@@ -216,7 +216,7 @@ export function ToolsPanel({ value, apply, more, images, prompts }: {
   const change = (patch: Partial<Settings>) => apply(withModel(model, { ...value, ...patch }))
   return <div className="popup toolbox" role="group" id="tools" aria-label="Ferramentas" ref={box}>
     <button onClick={images}><Image size={18}/>Criar ou editar imagem<ChevronRight size={14}/></button>
-    {!model.picture && <EffortSlider model={model} value={value.effort} change={effort => change({effort})}/>}
+    {!model.picture && !value.vcs?.locked && <EffortSlider model={model} value={value.effort} change={effort => change({effort})}/>}
     <div className="tool-divider"/>
     {([['web', 'Pesquisar na web', Globe], ['code', 'Executar código', CodeXml],
       ['image', 'Imagens no chat', Image]] as const).map(([key, name, Icon]) =>
@@ -312,7 +312,7 @@ export function SettingsPanel({ access, value, apply, save, close, defaults, ope
     }}>
       <div className="field">Modelo da conversa<button className="brand-option" type="button" onClick={() => setChoosing(true)}>
         <Logo provider={s.provider}/>{model.label}<ChevronRight size={16}/></button></div>
-      <EffortSlider model={model} value={s.effort} change={effort => change({effort})}/>
+      {s.vcs?.locked?<small>Raciocínio travado pelo VCS</small>:<EffortSlider model={model} value={s.effort} change={effort => change({effort})}/>}
       <div className="settings-output">
         <label className="field">Tokens de saída
           <input type="number" min={16} max={model.maxOutput} placeholder={s.provider === 'anthropic' ? '16384' : 'Automático'}
@@ -320,7 +320,7 @@ export function SettingsPanel({ access, value, apply, save, close, defaults, ope
         </label>
       </div>
       {model.temperature && s.effort === 'none' && <label className="field">Temperatura (0 a 2)
-        <input type="number" min="0" max="2" step="0.1" placeholder="Automático" value={s.temperature ?? ''}
+        <input type="number" min="0" max="2" step="0.01" placeholder="Automático" value={s.temperature ?? ''}
           onChange={e => change({ temperature: e.target.value ? Number(e.target.value) : undefined })}/>
       </label>}
       <h3>Ferramentas</h3>
@@ -360,7 +360,7 @@ export function SettingsPanel({ access, value, apply, save, close, defaults, ope
         on={s.recallWeb !== false} change={recallWeb => change({recallWeb})}/>
       <Switch title="Enviar com Enter" text={shortcut ? 'Shift + Enter insere uma nova linha.' : 'Use Ctrl + Enter para enviar.'}
         on={shortcut} change={setShortcut}/>
-      <Switch title="Usar como padrão em novos chats" text="Salva modelo, ferramentas, parâmetros e prompt do sistema neste navegador."
+      <Switch title="Usar como padrão em novos chats" text="Salva modelo, ferramentas, parâmetros e prompt do sistema no perfil atual."
         on={keep} change={setKeep}/>
       {fail && <p role="alert" className="error">Sem espaço para salvar o padrão. Desmarque a opção para aplicar só nesta conversa.</p>}
       <div className="buttons">

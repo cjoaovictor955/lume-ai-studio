@@ -1,3 +1,4 @@
+import {hasSelection} from './native.ts'
 import {useEffect,useRef,useState,type PointerEvent} from 'react'
 import {Brush,Eraser,Undo2,Redo2,Trash2,ZoomIn,ZoomOut,Contrast,Move} from 'lucide-react'
 import {Dialog,IconButton,data} from './common.tsx'
@@ -90,11 +91,12 @@ export function MaskEditor({file,apply,close}:{file:Attachment,apply:(file:Attac
       ctx.fillRect(0,0,c.width,c.height)
       ctx.globalCompositeOperation='destination-out'
       ctx.drawImage(c,0,0)
-      const mask=png(ctx)
-      const pixels=ctx.getImageData(0,0,c.width,c.height).data
+      const rows=Math.max(1,Math.floor(262144/c.width))
       let selected=false
-      for(let i=3;i<pixels.length;i+=4) if(pixels[i]<255) {selected=true;break}
+      for(let y=0;y<c.height && !selected;y+=rows)
+        selected=hasSelection(ctx.getImageData(0,y,c.width,Math.min(rows,c.height-y)).data)
       if(!selected) {fail('Pinte a região que deseja alterar.');return}
+      const mask=png(ctx)
       apply({name:file.name.replace(/\.[^.]+$/,'')+'.png',mime:'image/png',data:source,mask})
     } catch {fail('Não foi possível salvar a máscara. Reduza a imagem e tente novamente.')}
   }

@@ -3,8 +3,8 @@ import { X } from 'lucide-react'
 import { desktop } from './oauth.ts'
 import { latestRelease, version, type Release } from './updates.ts'
 
-const delay=12*3600000
-const key='lume.update.checked'
+const delay=3600000
+const key='lume.update.checked.'+version
 export function Updates({disabled}:{disabled:boolean}) {
   const [release,setRelease]=useState<Release>()
   const [status,setStatus]=useState('')
@@ -15,14 +15,21 @@ export function Updates({disabled}:{disabled:boolean}) {
 
   function run(mode:'prepare'|'install',file:Release) {
     setStatus('busy')
-    if(window.prompt('lume-update',[mode,file.version,file.hash].join(':'))!=='ok') setStatus('failed')
+    if(window.prompt('lume-update',[mode,file.version,file.hash].join(':'))!=='ok') {
+      found.current=false
+      setStatus('failed')
+    }
   }
   useEffect(()=>{
-    function receive(event:Event) {setStatus((event as CustomEvent<string>).detail)}
+    function receive(event:Event) {
+      const state=(event as CustomEvent<string>).detail
+      setStatus(state)
+      if(state==='failed' || state==='metered') found.current=false
+    }
     async function check(event?:Event) {
       const manual=event?.type==='lume-check'
       if(checking.current || (!manual && (document.hidden || found.current))) return
-      if(!manual) {
+      if(!manual && event?.type!=='online') {
         try {
           const elapsed=Date.now()-Number(localStorage.getItem(key))
           if(elapsed>=0 && elapsed<delay) return
@@ -49,12 +56,15 @@ export function Updates({disabled}:{disabled:boolean}) {
     window.addEventListener('online',check)
     document.addEventListener('visibilitychange',check)
     const timer=setInterval(check,delay)
+    const connection=(navigator as Navigator & {connection?:EventTarget}).connection
+    connection?.addEventListener('change',check)
     void check()
     return ()=>{
       window.removeEventListener('lume-update',receive)
       window.removeEventListener('lume-check',check)
       window.removeEventListener('online',check)
       document.removeEventListener('visibilitychange',check)
+      connection?.removeEventListener('change',check)
       clearInterval(timer)
     }
   },[windows])

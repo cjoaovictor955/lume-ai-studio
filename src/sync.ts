@@ -1,3 +1,4 @@
+import {profilePlan,validateProfile,importPreferences} from './profile.ts'
 import { exportParts, type Conversation } from './chat.ts'
 import { openWorkspace, type Workspace } from './workspace.ts'
 import { resolveModel } from '../shared/models.ts'
@@ -19,7 +20,7 @@ async function derive(account:Account, salt:Uint8Array<ArrayBuffer>) {
     {name:'AES-GCM',length:256},false,['encrypt','decrypt'])
 }
 const simpleHeader=utf8.encode('LUME-GZIP-1\n')
-async function pack(account:Account, chats:Conversation[]) {
+async function pack(account:Account, chats:Conversation[]|Record<string,string>,domain='lume-v1') {
   const input = new Blob([JSON.stringify(chats)])
   if (input.size>limit) throw Error('Histórico acima de 48 MiB. Seus dados locais foram preservados.')
   const content = await new Response(input.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
@@ -28,10 +29,10 @@ async function pack(account:Account, chats:Conversation[]) {
   const salt=crypto.getRandomValues(new Uint8Array(16))
   const iv=crypto.getRandomValues(new Uint8Array(12))
   const key=await derive(account,salt)
-  const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:utf8.encode('lume-v1:'+account.id)},key,content)
+  const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:utf8.encode(domain+':'+account.id)},key,content)
   return new Blob([salt,iv,data],{type:'application/octet-stream'})
 }
-async function unpack(account:Account, bytes:Uint8Array<ArrayBuffer>): Promise<Conversation[]> {
+async function decode(account:Account, bytes:Uint8Array<ArrayBuffer>,domain='lume-v1'): Promise<unknown> {
   if(bytes.length>maxFile || bytes.length<22) throw Error('Arquivo de histórico inválido.')
   let data:ArrayBuffer
   if(simpleHeader.every((byte,i)=>byte===bytes[i])) {
@@ -42,7 +43,7 @@ async function unpack(account:Account, bytes:Uint8Array<ArrayBuffer>): Promise<C
     const key=await derive(account,bytes.slice(0,16))
     try {
       data=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(16,28),
-        additionalData:utf8.encode('lume-v1:'+account.id)},key,bytes.slice(28))
+        additionalData:utf8.encode(domain+':'+account.id)},key,bytes.slice(28))
     } catch { throw Error('Senha de sincronização incorreta ou histórico danificado.') }
   }
   const reader=new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip')).getReader()
@@ -57,7 +58,10 @@ async function unpack(account:Account, bytes:Uint8Array<ArrayBuffer>): Promise<C
       chunks.push(value)
     }
   } finally { await reader.cancel() }
-  const list: unknown=JSON.parse(await new Blob(chunks).text())
+  return JSON.parse(await new Blob(chunks).text())
+}
+async function unpack(account:Account,bytes:Uint8Array<ArrayBuffer>):Promise<Conversation[]> {
+  const list=await decode(account,bytes)
   const valid=(c:Conversation)=>c && /^[a-f0-9-]{36}$/i.test(c.id) && !c.temporary &&
     Number.isSafeInteger(c.updated) && typeof c.settings?.system==='string' &&
     resolveModel(c.settings.model)?.provider===c.settings.provider && Array.isArray(c.turns) && c.turns.length &&
@@ -115,7 +119,7 @@ export async function mergeHistory(local:Conversation[], remote:Conversation[], 
 
 const api='https://www.googleapis.com'
 const root='/drive/v3'
-const name='lume-v1.enc'
+const profileFile='lume-profile-1.enc'
 const conflict='Houve outra alteração. Sincronize novamente.'
 type Version={id:string,version:string,etag?:string}
 async function request(account:Account, route:string, init:RequestInit={}) {
@@ -132,7 +136,7 @@ async function request(account:Account, route:string, init:RequestInit={}) {
     'Não foi possível sincronizar com o Drive. Tente novamente mais tarde.')
   return res
 }
-async function find(account:Account):Promise<Version|undefined> {
+async function find(account:Account,name='lume-v1.enc'):Promise<Version|undefined> {
   const query=new URLSearchParams({spaces:'appDataFolder',q:"name='"+name+"' and trashed=false",
     fields:'files(id,size,version),nextPageToken'})
   const data=await (await request(account,root+'/files?'+query)).json()
@@ -159,9 +163,9 @@ async function read(account:Account) {
   file.etag=response.headers.get('ETag') || undefined
   return {chats:await unpack(account,new Uint8Array(await response.arrayBuffer())),file}
 }
-async function write(account:Account,chats:Conversation[],file?:Version) {
-  const content=await pack(account,chats)
-  const current=await find(account)
+async function write(account:Account,chats:Conversation[]|Record<string,string>,file?:Version,name='lume-v1.enc') {
+  const content=await pack(account,chats,name===profileFile?'lume-profile-1':'lume-v1')
+  const current=await find(account,name)
   if(current?.id!==file?.id || current?.version!==file?.version) throw Error(conflict)
   const upload='/upload'+root+'/files'
   if(file) {
@@ -234,7 +238,8 @@ export async function copyLocalHistory(account:Account, local: Workspace) {
   const source=await local.cloudSnapshot()
   const before=await target.cloudSnapshot()
   const existing=new Set(before.recent.map(r=>r.id))
-  const imports=new Map(source.chats.filter(c=>!existing.has(c.id) && !before.base[c.id]).map(c=>[c.id,sharedChat(c)]))
+  const imports=new Map(source.chats.filter(c=>!existing.has(c.id) && !before.base[c.id]).map(c=>[c.id,typeof localStorage==='undefined'?sharedChat(c):c]))
+  if(typeof localStorage!=='undefined') importPreferences(localStorage,target.suffix)
   await target.applyCloud(before,imports,before.base)
 }
 
@@ -243,18 +248,44 @@ export async function connect(account:Account) {
   if(!state.file) await write(account,[])
   return account
 }
-export async function sync(db:Workspace,account:Account) {
+export async function sync(db:Workspace,account:Account,store?:Pick<Storage,'getItem'|'setItem'>) {
   if(!account.id || db.suffix!=='.'+account.id) throw Error('Conta diferente da conversa atual.')
   const remote=await read(account)
   if(!remote.file) throw Error('Histórico remoto removido. Reconecte a conta para inicializar.')
   const local=await db.cloudSnapshot()
   const plan=await mergeHistory(local.chats,remote.chats,local.base,new Set(local.recent.filter(r=>r.draft).map(r=>r.id)))
   if(plan.upload) await write(account,plan.chats,remote.file)
+  let profileChanged=false
+  let commit:(()=>void)|undefined
+  if(store) {
+    const file=await find(account,profileFile)
+    if(!file && Object.keys(JSON.parse(store.getItem('lume.syncBase.1'+db.suffix)??'{}')).length)
+      throw Error('O perfil privado foi removido do Drive. As preferências locais foram mantidas.')
+    let data={}
+    if(file) {
+      const response=await request(account,root+'/files/'+file.id+'?alt=media')
+      file.etag=response.headers.get('ETag') || undefined
+      data=validateProfile(await decode(account,new Uint8Array(await response.arrayBuffer()),'lume-profile-1'))
+    }
+    const profile=await profilePlan(store,db.suffix,local.chats,data,new Set(plan.chats.map(c=>c.id)))
+    if(profile.upload) await write(account,profile.rows,file,profileFile)
+    profile.verify()
+    plan.copies+=profile.copies
+    const original=new Map(local.chats.map(c=>[c.id,c]))
+    for(const c of plan.chats) {
+      const current=plan.changes.get(c.id) ?? original.get(c.id)
+      const folder=profile.rows['place/'+c.id]
+      if(current && folder!==current.folder) plan.changes.set(c.id,{...current,folder})
+    }
+    profileChanged=profile.changed
+    commit=profile.commit
+  }
   await db.applyCloud(local,plan.changes,plan.next)
+  commit?.()
   let warning=''
   if(account.exports) {
     try { await exportChats(account,plan.chats) }
     catch { warning='Histórico sincronizado. Não foi possível atualizar os arquivos .md. Confira as permissões e se a pasta Lume é privada.' }
   }
-  return {changes:plan.changes,copies:plan.copies,warning}
+  return {profileChanged,changes:plan.changes,copies:plan.copies,warning}
 }
