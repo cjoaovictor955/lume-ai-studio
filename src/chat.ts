@@ -155,7 +155,10 @@ export function applyEvent(answer: Answer, e: ChatEvent, elapsed: number): Answe
     case 'model': a.servedModel = e.id; break
     case 'status': a.stage = e.stage; break
     case 'text': a.text += e.delta; a.stage = 'answer'; break
-    case 'summary': a.summary += e.delta; break
+    case 'summary':
+      if (e.delta && !a.text && !a.stage) a.stage = 'reasoning'
+      a.summary += e.delta
+      break
     case 'search': a.queries = [...a.queries, e.query]; break
     case 'source': a.sources = [...a.sources, e]; break
     case 'code': a.scripts = [...a.scripts, e]; break

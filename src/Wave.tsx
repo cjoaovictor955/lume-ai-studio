@@ -1,46 +1,44 @@
 import { memo, useEffect, useRef } from 'react'
 
-// Sample ribbons across their width so the threads converge into luminous folds.
+// Draw the filaments once. Their projection creates the bright folds where lines overlap.
 function draw(canvas: HTMLCanvasElement, light: boolean) {
   const ctx = canvas.getContext('2d')
   if (!ctx) return
-  const scale = 2.5
-  canvas.width = 680 * scale
-  canvas.height = 180 * scale
-  ctx.scale(scale, scale)
+  canvas.width = 1440
+  canvas.height = 450
+  ctx.scale(2.5, 2.5)
   ctx.globalCompositeOperation = light ? 'source-over' : 'lighter'
-  const color = ctx.createLinearGradient(0, 0, 680, 0)
-  const stops = light
-    ? ['#208aff00', '#1075ff', '#303cff', '#6634fe', '#9738f5', '#bb4bec00']
-    : ['#285fff00', '#167cfe', '#3ea4ff', '#6561ff', '#984af7', '#f45cff00']
-  ;[0, 0.25, 0.39, 0.55, 0.71, 1].forEach((stop, i) => color.addColorStop(stop, stops[i]))
+  const color = ctx.createLinearGradient(75, 0, 501, 0)
+  const palette = light ? ['#138bbd', '#1765ed', '#5147fd', '#8536d7', '#b130a7']
+    : ['#16cfec', '#3873ff', '#7262ff', '#ae49ff', '#ff78cf']
+  palette.forEach((c,i) => color.addColorStop(i/4, c))
   ctx.strokeStyle = color
-
-  for (let pass = 0; pass < 3; pass++) {
-    for (let line = 0; line <= 86; line++) {
-      const f = line / 86
-      const theta = f * Math.PI
-      ctx.beginPath()
-      for (let x = 0; x <= 680; x++) {
-        const t = (x - 340) / 330
-        const envelope = Math.exp(-4.9 * t * t)
-        const phase = t * 8
-        let amp = 0
-        if (pass === 0) amp = (29 + 29 * f) * Math.sin(phase + 1.2 - theta * .87) +
-          13 * Math.sin(phase * 1.65 + theta * .33 - 1.5)
-        if (pass === 1) amp = (52 - 18 * f) * Math.sin(phase + theta * .82 - 2.85) -
-          9 * Math.sin(phase * 1.7 + 2.3 * f)
-        if (pass === 2) amp = 55 * Math.cos(phase * .94 - .66 + theta * .45) +
-          19 * Math.sin(phase * 1.56 + .9 + 2 * f)
-        const y = 94 + envelope * amp + Math.sin(phase - 1) * 6 + (pass - 1) * 3
-        if (!x) ctx.moveTo(x, y)
-        else ctx.lineTo(x, y)
-      }
-      const edge = Math.pow(Math.abs(2 * f - 1), 10)
-      ctx.globalAlpha = (pass === 2 ? .055 : .14) + edge * (pass === 2 ? .11 : .4)
-      ctx.lineWidth = .64 + edge * .24
-      ctx.stroke()
+  ctx.fillStyle = color
+  const tau = Math.PI*2
+  for (let line=0; line<=120; line++) {
+    const f = line/120
+    const twist = f*tau
+    ctx.beginPath()
+    for (let j=0; j<=320; j++) {
+      const t = tau*j/320
+      const radius = Math.cos(3*t + twist)
+      const x = 288 + (158+24*radius)*Math.cos(t) + 14*Math.sin(twist)
+      const y = 90 + 46*Math.sin(2*t+.22) + 22*Math.sin(3*t+twist) - 13*Math.cos(t+.8*twist)
+      if (!j) ctx.moveTo(x,y)
+      else ctx.lineTo(x,y)
     }
+    ctx.closePath()
+    ctx.globalAlpha = .078 + .17*Math.pow(Math.abs(Math.cos(twist)), 8)
+    ctx.lineWidth = line%10===0 ? 1.1 : .59
+    ctx.stroke()
+  }
+  for (let i=1; i<=145; i++) {
+    const x = (Math.sin(i*781.4)*.5+.5)*560+8
+    const y = 90 + 78*Math.sin(1.24*i)*Math.cos(73*i)
+    ctx.globalAlpha = .14+(i%6)*.08
+    ctx.beginPath()
+    ctx.arc(x,y,i%7===0?1:.55,0,tau)
+    ctx.fill()
   }
 }
 

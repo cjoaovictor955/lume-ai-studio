@@ -256,7 +256,7 @@ dialog input, dialog select, dialog textarea { background: var(--field); border:
 .exchange { content-visibility: auto; contain-intrinsic-size: auto 350px }
 .settings .sandbox { padding: 12px; margin-block: 8px; border: 1px solid var(--outline); border-radius: 14px }
 .exchange { padding: 0 5px 12px; margin-inline: -5px; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; color: var(--body) }
-.exchange .prompt-actions { justify-content: flex-end; margin: -14px 0 2px }
+.exchange .prompt-actions { min-height:32px; justify-content: flex-end; margin: -14px 0 2px }
 .actions .icon { min-height: 30px }
 .actions .icon[aria-pressed=true] { color: var(--accent) }
 .exchange :is(.question,.answer):focus { outline: 1px solid var(--accent); border-radius: 12px; outline-offset: 3px }
@@ -264,7 +264,7 @@ dialog input, dialog select, dialog textarea { background: var(--field); border:
 .question > :not(.files) { padding: 9px 16px; border-radius: 23px 23px 5px 23px; background: var(--panel); white-space: pre-wrap; max-width: 86% }
 .activity { color: var(--muted); margin: 4px 0 6px; font-size: 12px; font-variant-numeric: tabular-nums }
 .activity summary { display: flex; align-items: center; gap: 5px; width: fit-content; list-style: none; cursor: pointer }
-.activity[open] summary svg { transform: rotate(90deg) }
+.activity[open] summary .lucide-chevron-right { transform: rotate(90deg) }
 .activity > div { border-left: 2px solid var(--outline); padding: 3px 15px; margin: 10px 6px; color: var(--soft) }
 .activity h4 { margin: 8px 0; font-weight: 550 }
 .markdown p, .activity p { margin: 10px 0 }

@@ -176,6 +176,10 @@ function EffortSlider({ model, value, change }: { model: Model, value: Effort, c
         onChange={e => drag === undefined ? change(model.efforts[e.target.valueAsNumber]) : setDrag(e.target.valueAsNumber)}/>
     </div>
     <div className="ends"><small>{effortLabels[model.efforts[0]]}</small><small>{effortLabels[model.efforts[max]]}</small></div>
+    <small className="effort-note">{model.efforts[current] === 'auto'
+      ? 'O modelo decide e pode pular o raciocínio. Escolha um nível para solicitá-lo.'
+      : model.efforts[current] === 'none' ? 'Raciocínio desativado para os próximos envios.'
+        : 'O texto aparece no chat quando o provedor o disponibiliza.'}</small>
   </div>
 }
 

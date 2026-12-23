@@ -1,22 +1,31 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
-import { Check, ChevronRight, Copy, Download, GitBranch, Globe, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
+import { Brain, Check, ChevronRight, Code2, Copy, Download, GitBranch, Globe, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
 import type { Attachment } from '../shared/types.ts'
 import { Files, data } from './common.tsx'
 import { modelTitle, number, type Answer, type Source, type Turn } from './chat.ts'
+import { duration } from './timing.ts'
 import { IconButton } from './common.tsx'
+
+function CodeBlock({ children }: { children?: ReactNode }) {
+  const ref = useRef<HTMLPreElement>(null)
+  return <div className="code-block">
+    <CopyText label="Copiar código" value={() => ref.current?.textContent ?? ''}/>
+    <pre ref={ref}>{children}</pre>
+  </div>
+}
 
 const plugins = [gfm]
 export function Text({ text }: { text: string }) {
   return <Markdown remarkPlugins={plugins} skipHtml components={{
+    pre: CodeBlock,
     img: ({ alt }) => <em>{alt || 'Imagem externa'}</em>,
     a: ({ href, children }) => href && /^https?:\/\//i.test(href) ?
       <a href={href} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>,
   }}>{text}</Markdown>
 }
 const stages = { reasoning: 'Raciocinando', web: 'Pesquisando', code: 'Executando código', image: 'Criando imagem', answer: 'Respondendo' }
-const duration = (ms: number) => (ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + ' s'
 function Sources({ list }: { list: Source[] }) {
   if (!list.length) return null
   return <div className="sources">{list.map(s => <a key={s.url} target="_blank" rel="noreferrer" title={s.title} href={s.url}>
@@ -26,52 +35,111 @@ function Sources({ list }: { list: Source[] }) {
 const stamp = (ms: number) => new Date(ms).toLocaleString('pt-BR', {dateStyle:'short',timeStyle:'short'})
 const rate = (n: number) => n.toLocaleString('pt-BR',{maximumFractionDigits:1})
 
-function Activity({ a, start }: { a: Answer, start?: number }) {
-  const [expanded, setExpanded] = useState(false)
-  const [now, set] = useState(Date.now)
-  useEffect(() => {
-    if (!start) return
-    const id = window.setInterval(() => set(Date.now()), 500)
-    return () => clearInterval(id)
+const LiveClock = memo(function LiveClock({ start }: { start:number }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const node = ref.current!
+    let frame = 0
+    function update() {
+      const next = duration(performance.now() - start)
+      if (node.textContent !== next) node.textContent = next
+      frame = requestAnimationFrame(update)
+    }
+    update()
+    return () => cancelAnimationFrame(frame)
   }, [start])
-  const info = []
-  if (start) info.push((a.stage ? stages[a.stage] : 'Aguardando') + ' · ' + duration(Math.max(0, now - start)))
-  else {
-    if (a.finishedAt) info.push(stamp(a.finishedAt))
-    info.push(duration(a.elapsed))
-    if (a.speed) info.push('≈' + rate(a.speed.median) + ' tok/s')
-  }
-  return <details className="activity" onToggle={e => setExpanded(e.currentTarget.open)}>
-    <summary><ChevronRight size={15}/><span>{info.join(' · ')}</span></summary>
-    {expanded && <div>
-      <small>{modelTitle(a.model)}</small>
-      {a.servedModel && <p>Modelo informado · {a.servedModel}</p>}
-      {!start && <>
-        {a.firstTextMs !== undefined && <p>Primeiro texto · {duration(a.firstTextMs)}</p>}
-        {a.speed ? <>
-          <p>Mediana ≈ {rate(a.speed.median)} tok/s · Pico ≈ {rate(a.speed.peak)} tok/s</p>
-          <small>Estimativa por segundo de texto recebido, incluindo pausas. A rede pode afetar os valores.</small>
-        </> : a.finishedAt && <small>Sem amostras suficientes para medir a velocidade.</small>}
-        {a.usage && <p>Entrada · {number(a.usage.input)} tokens · Saída · {number(a.usage.output)} tokens</p>}
-        {a.reasoningMs > 0 && <p>Raciocínio · ≈{duration(a.reasoningMs)}</p>}
-      </>}
-      {a.summary && <><h4>Resumo do raciocínio</h4>{start ? <div className="stream">{a.summary}</div> : <Text text={a.summary}/>}</>}
-      {!!a.queries.length && <><h4>Pesquisas</h4><ol>{a.queries.map((q, i) => <li key={i}>{q}</li>)}</ol></>}
-      {!!a.sources.length && <><h4>Fontes consultadas</h4><Sources list={a.sources}/></>}
-      {a.scripts.map((s, i) => <div key={i}><h4>Código executado</h4><pre>{s.code}</pre>{s.output && <pre>{s.output}</pre>}</div>)}
-      {a.usage?.reasoning !== undefined && <p>{number(a.usage.reasoning)} tokens de raciocínio</p>}
-      {!start && <small>Tempo total de resposta · {duration(a.elapsed)}</small>}
-      {start && !a.summary && !a.scripts.length && !a.queries.length && <small>Aguardando detalhes do provedor…</small>}
+  return <span ref={ref} role="timer" aria-live="off" className="live-time"/>
+})
+
+function Reasoning({ a, live }: { a:Answer, live:boolean }) {
+  const [choice, choose] = useState<boolean>()
+  const open = choice ?? (live && !!a.summary)
+  // Keep a summary the reader has already seen open when streaming ends.
+  useEffect(() => {
+    if (live && open && choice === undefined) choose(true)
+  }, [live, open, choice])
+  const body = useRef<HTMLDivElement>(null)
+  const follow = useRef(true)
+  useLayoutEffect(() => {
+    const box = body.current
+    if (box && live && follow.current) box.scrollTop = box.scrollHeight
+  }, [a.summary, open, live])
+  if (!a.summary && !a.usage?.reasoning && (!a.reasoningMs || live)) return null
+  return <div className="reasoning">
+    <button aria-expanded={open} onClick={() => choose(!open)}>
+      <Brain size={16}/>Raciocínio
+      {a.reasoningMs > 0 && a.stage !== 'reasoning' && <small>≈ {duration(a.reasoningMs)}</small>}
+      <ChevronRight size={14}/>
+    </button>
+    {open && <div className="reasoning-body">
+      <div className="reasoning-head">
+        {a.summary ? 'Texto fornecido pelo modelo' : 'O provedor não enviou um resumo.'}
+        {!!a.usage?.reasoning && <span>{number(a.usage.reasoning)} tokens</span>}
+        {a.summary && <CopyText label="Copiar raciocínio" value={a.summary}/>}
+      </div>
+      {a.summary && <div className="reasoning-text" ref={body} onScroll={e => {
+        const box = e.currentTarget
+        follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 24
+      }}>{a.summary}</div>}
     </div>}
+  </div>
+}
+
+function Activity({ a, start }: { a: Answer, start?: number }) {
+  const live = start !== undefined
+  return <>
+    {live && <div className="progress"><span>{a.stage ? stages[a.stage] : 'Aguardando'}</span><LiveClock start={start}/></div>}
+    <Reasoning a={a} live={live}/>
+    {(a.queries.length > 0 || a.sources.length > 0) && <details className="activity research">
+      <summary><Globe size={14}/>Pesquisas e fontes <ChevronRight size={14}/></summary>
+      <div>
+        {!!a.queries.length && <ol>{a.queries.map((q, i) => <li key={i}>{q}</li>)}</ol>}
+        <Sources list={a.sources}/>
+      </div>
+    </details>}
+    {!!a.scripts.length && <details className="activity research">
+      <summary><Code2 size={15}/>Código executado <ChevronRight size={14}/></summary>
+      <div>{a.scripts.map((s, i) => <div key={i}><CodeBlock>{s.code}</CodeBlock>{s.output && <pre>{s.output}</pre>}</div>)}</div>
+    </details>}
+  </>
+}
+
+function Stats({ a }: { a:Answer }) {
+  const first = a.firstTextMs
+  return <details className="activity stats">
+    <summary title="Detalhes da resposta">
+      <ChevronRight size={14}/>
+      {a.finishedAt && <span>{stamp(a.finishedAt)}</span>}
+      <span>{duration(a.elapsed)}</span>
+      {a.speed && <span>≈{rate(a.speed.median)} tok/s</span>}
+    </summary>
+    <div>
+      <strong>{modelTitle(a.model)}</strong>
+      {a.servedModel && <p>Modelo informado · {a.servedModel}</p>}
+      {first !== undefined && <>
+        <div className="timeline" aria-hidden="true"><i style={{width:Math.min(100,100*first/Math.max(1,a.elapsed))+'%'}}/></div>
+        <p className="phase-labels"><span>Primeiro texto · {duration(first)}</span><span>Restante · {duration(a.elapsed-first)}</span></p>
+      </>}
+      <p>Tempo total · {duration(a.elapsed)}</p>
+      {a.speed ? <>
+        <p>Mediana ≈ {rate(a.speed.median)} tok/s · Pico ≈ {rate(a.speed.peak)} tok/s</p>
+        <small>Estimativa por segundo de texto recebido, incluindo pausas. A rede pode afetar os valores.</small>
+      </> : a.finishedAt && <small>Sem amostras suficientes para medir a velocidade.</small>}
+      {a.usage && <p>Entrada · {number(a.usage.input)} tokens · Saída · {number(a.usage.output)} tokens</p>}
+      {!a.summary && !a.reasoningMs && !a.usage?.reasoning && <p>Sem resumo de raciocínio nesta resposta.</p>}
+    </div>
   </details>
 }
 
-function CopyText({ value }: { value: string }) {
-  const [state, set] = useState('Copiar')
+function CopyText({ value, label = 'Copiar' }: { value: string | (()=>string), label?: string }) {
+  const [state, set] = useState(label)
+  const timeout = useRef<number>(undefined)
+  useEffect(() => () => clearTimeout(timeout.current), [])
   return <IconButton label={state} onClick={async () => {
-    try { await navigator.clipboard.writeText(value); set('Copiado') }
+    try { await navigator.clipboard.writeText(typeof value === 'string' ? value : value()); set('Copiado') }
     catch { set('Não foi possível copiar') }
-    setTimeout(() => set('Copiar'), 1800)
+    clearTimeout(timeout.current)
+    timeout.current = window.setTimeout(() => set(label), 1800)
   }}>{state === 'Copiado' ? <Check size={16}/> : <Copy size={16}/>}
     <span className="sr" role="status">{state}</span></IconButton>
 }
@@ -99,14 +167,14 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse }: {
   }
   return <section className="exchange" ref={ref}>
     <div className="question" tabIndex={-1}><Files files={prompt.files}/>{prompt.text && <div>{prompt.text}</div>}</div>
-    {act && <div className="actions prompt-actions">
+    <div className="actions prompt-actions">{act && <>
       {favorite(true)}
       <IconButton label="Editar mensagem" onClick={() => act(turn,'editPrompt')}><Pencil size={15}/></IconButton>
-    </div>}
+    </>}</div>
     <div className="answer" tabIndex={-1}>
-      {start && <Activity a={a} start={start}/>}
+      <Activity a={a} start={start}/>
       <div className="markdown">
-        {start ? <div className="stream">{a.text}</div> : <Formatted text={a.text}/>}
+        {start !== undefined ? <div className="stream">{a.text}</div> : <Formatted text={a.text}/>}
         {a.files?.map((f, i) => <div className="generated" key={i}>
           <img loading="lazy" decoding="async" src={data(f)} onLoad={e=>{
             const image=e.currentTarget
@@ -118,8 +186,8 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse }: {
         <Sources list={a.sources.filter(s => s.cited)}/>
       </div>
       {a.warnings.map((s, i) => <p className="warning" key={i}>{s}</p>)}
-      {!start && (turn.edited ? <small>Resposta editada{a.finishedAt && ' · ' + stamp(a.finishedAt)}</small> : <Activity a={a}/>)}
-      {!start && <div className="actions">
+      {start === undefined && (turn.edited ? <small>Resposta editada{a.finishedAt && ' · ' + stamp(a.finishedAt)}</small> : <Stats a={a}/>)}
+      {start === undefined && <div className="actions">
         {a.text && <CopyText value={a.text}/>}
         {pin && <IconButton label={turn.pinned ? 'Desafixar do contexto' : 'Fixar no contexto'} aria-pressed={!!turn.pinned}
           onClick={() => pin(turn)}><Pin size={16} fill={turn.pinned ? 'currentColor' : 'none'}/></IconButton>}

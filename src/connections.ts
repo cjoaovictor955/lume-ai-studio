@@ -84,7 +84,8 @@ async function* single(url:string,key:string,body:object,signal:AbortSignal) {
   if(!res.ok) throw new PublicError(upstreamError(res.status,res.headers.get('retry-after')))
   const answer=await res.json()
   const choice=answer.choices?.[0]
-  yield {usage:answer.usage,choices:[{delta:choice?.message,finish_reason:choice?.finish_reason}]}
+  yield {error:answer.error,usage:answer.usage,
+    choices:[{error:choice?.error,delta:choice?.message,finish_reason:choice?.finish_reason}]}
 }
 export async function* runConnection(request:ChatRequest,signal:AbortSignal):AsyncGenerator<ChatEvent> {
   const profile=saved.find(p=>p.id===request.model)
@@ -107,7 +108,10 @@ export async function* runConnection(request:ChatRequest,signal:AbortSignal):Asy
     const body={model,messages,stream:profile.stream!==false,max_tokens:request.maxTokens}
     const url=base+'/chat/completions'
     const chunks=body.stream?streamJSON(url,headers(key),body,signal):single(url,key,body,signal)
-    yield* completion(chunks,'studio',model,key)
+    for await(const event of completion(chunks,'studio',model,key)) {
+      signal.throwIfAborted()
+      yield event
+    }
   } catch(error) {
     signal.throwIfAborted()
     if(error instanceof PublicError) throw error

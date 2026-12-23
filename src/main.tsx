@@ -3,7 +3,7 @@ import { lazy, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffe
 import { prepare, previewContext } from './context.ts'
 import { createRoot } from 'react-dom/client'
 import {
-  Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
+  ArrowDown, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
   PanelLeft, Paperclip, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X,
 } from 'lucide-react'
 import { getModel, engines as providers, withModel } from '../shared/models.ts'
@@ -15,6 +15,7 @@ import {
 } from './chat.ts'
 import { Files, IconButton } from './common.tsx'
 import { ContextPanel, ExportPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './Panels.tsx'
+import { Outline } from './Outline.tsx'
 import { Library, Tree } from './Library.tsx'
 import { Reference, Revision } from './Revision.tsx'
 import { editAnswer, fork, type Folder, type Location } from './versions.ts'
@@ -38,7 +39,7 @@ import './layout.css'
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
-type Panel = 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
+type Panel = 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
 type Live = { turn: Turn, start: number, tokens: number, omitted: number }
 
@@ -118,7 +119,15 @@ function App({ initial }: { initial: Initial }) {
   const textarea = useRef<HTMLTextAreaElement>(null)
   const upload = useRef<HTMLInputElement>(null)
   const log = useRef<HTMLDivElement>(null)
+  const [away, setAway] = useState(false)
   const follow = useRef(true)
+  function toEnd() {
+    follow.current = true
+    setAway(false)
+    setJump(undefined)
+    setPage(0)
+    if (log.current) log.current.scrollTop = log.current.scrollHeight
+  }
   const controller = useRef<AbortController | null>(null)
   const s = chat.settings
   const model = getModel(s.model)
@@ -126,6 +135,8 @@ function App({ initial }: { initial: Initial }) {
   const blank = !chat.turns.length && !live
   const usage = chat.usageValid && chat.turns.at(-1)?.answer.usage
   const history = chat.turns
+  const visible = visibleTurns(history, page)
+  if (live) visible.push(live.turn)
   const ceiling = rejected?.chat === chat.id && rejected.model === s.model ? rejected.ceiling : undefined
   const previewText = useDeferredValue(draft)
   const preview = useMemo(() => previewContext(history, s, { role: 'user', text: previewText, files }, ceiling),
@@ -365,8 +376,7 @@ function App({ initial }: { initial: Initial }) {
     const abort = new AbortController()
     controller.current = abort
     follow.current = true
-    const start = Date.now()
-    const clock = performance.now()
+    const start = performance.now()
     const meter = textMeter()
     let answer = newAnswer(s.model)
     const show = () => setLive({ start, turn: { prompt, answer }, tokens: plan.tokens, omitted: plan.omitted })
@@ -376,7 +386,7 @@ function App({ initial }: { initial: Initial }) {
     let frame = 0
     try {
       for await (const event of reply({ ...s, system: plan.system, messages: [...plan.messages, plan.prompt] }, abort.signal)) {
-        const ms = performance.now() - clock
+        const ms = performance.now() - start
         if (event.type === 'text') meter.add(event.delta,ms)
         if(event.type==='image' && prompt.files?.[0]?.mask && s.picture?.preserve!==false) {
           event.file=await preserveOutside(prompt.files[0],event.file)
@@ -389,7 +399,8 @@ function App({ initial }: { initial: Initial }) {
         }
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; show() })
       }
-      answer = { ...answer, ...meter.finish() }
+      abort.signal.throwIfAborted()
+      answer = { ...answer, ...meter.finish(), elapsed: performance.now() - start }
       setPartial(undefined)
       save({ ...base, updated: Date.now(), turns: [...turns, { prompt, answer }], usageValid: true })
     } catch (e) {
@@ -411,7 +422,7 @@ function App({ initial }: { initial: Initial }) {
       cancelAnimationFrame(frame)
       controller.current = null
       setLive(undefined)
-      requestAnimationFrame(() => { if (!document.querySelector('dialog[open]')) textarea.current?.focus() })
+      requestAnimationFrame(() => { if (document.activeElement === document.body && !document.querySelector('dialog[open]')) textarea.current?.focus() })
     }
   }
   useEffect(() => {
@@ -462,9 +473,13 @@ function App({ initial }: { initial: Initial }) {
   useEffect(() => {
     const view = log.current
     if (!view) return
-    const scroll = () => { if (follow.current) view.scrollTop = view.scrollHeight }
+    const scroll = () => {
+      if (follow.current) view.scrollTop = view.scrollHeight
+      setAway(view.scrollHeight - view.clientHeight - view.scrollTop > 90)
+    }
     const observer = new ResizeObserver(scroll)
     observer.observe(view.firstElementChild!)
+    observer.observe(view)
     scroll()
     return () => observer.disconnect()
   }, [blank, chat.id, page])
@@ -552,10 +567,11 @@ function App({ initial }: { initial: Initial }) {
         <span><img src="./lume.svg" alt="" width="24" height="24"/>Lume</span>{side ? <PanelLeft/> : <Menu/>}
       </IconButton>
       <IconButton className="new" disabled={blocked} label="Nova conversa" onClick={newChat}><Plus/><span>Nova conversa</span></IconButton>
-      <IconButton label="Histórico (Ctrl + K)" disabled={blocked} onClick={() => open('history')}><Search/><span>Buscar conversas</span></IconButton>
+      <IconButton label="Histórico (Ctrl + K)" disabled={blocked} onClick={() => open('history')}><Search/><span>Buscar conversas</span><kbd>Ctrl K</kbd></IconButton>
       <IconButton label="Conversa temporária" disabled={blocked} aria-pressed={chat.temporary} onClick={toggleTemporary}>
         <MessageCircleDashed/><span>Temporária</span>
       </IconButton>
+      {!!history.length && <IconButton label="Nesta conversa" disabled={blocked} onClick={() => open('outline')}><ListTree/><span>Nesta conversa</span></IconButton>}
       {(!!chat.turns.length || chat.branch) && <IconButton label="Ramificações" disabled={blocked} onClick={() => open('tree')}><GitBranch/><span>Ramificações</span></IconButton>}
       {!!chat.turns.length && <IconButton label="Exportar conversa" onClick={() => open('export')}><Download/><span>Exportar</span></IconButton>}
       <div className="recents">
@@ -639,7 +655,11 @@ function App({ initial }: { initial: Initial }) {
         </div> :
           <div className="log" key={page} ref={log} onScroll={e => {
             const v = e.currentTarget
-            follow.current = v.scrollHeight - v.clientHeight - v.scrollTop < 90
+            const near = v.scrollHeight - v.clientHeight - v.scrollTop <= 90
+            if (near !== follow.current) {
+              follow.current = near
+              setAway(!near)
+            }
           }}>
             <div className="limit">
               <Suspense fallback={<p>Carregando conversa…</p>}>
@@ -648,14 +668,16 @@ function App({ initial }: { initial: Initial }) {
                   <small>{Math.max(1, history.length - (page+1)*pageSize + 1)}–{history.length-page*pageSize} de {history.length}</small>
                   <button disabled={!page} onClick={() => { follow.current = false; setJump(undefined); setPage(page-1) }}>Recentes</button>
                 </div>}
-                {visibleTurns(history, page).map((turn, i) =>
-                  <Exchange turn={turn} reuse={blocked?undefined:reuse} key={chat.id + '-' + (Math.max(0,history.length-(page+1)*pageSize)+i)}
+                {visible.map((turn, i) =>
+                  <Exchange turn={turn} start={live?.turn === turn ? live.start : undefined} reuse={blocked?undefined:reuse} key={chat.id + '-' + (Math.max(0,history.length-(page+1)*pageSize)+i)}
                     jump={jump && history[jump.index] === turn ? jump : undefined}
                     pin={blocked ? undefined : pin} act={blocked ? undefined : act}/>)}
-                {live && <Exchange turn={live.turn} start={live.start}/>}
               </Suspense>
             </div>
           </div>}
+        {!blank && (page > 0 || away) && <div className="jump-end">
+          <IconButton label="Ir para o fim" onClick={toEnd}><ArrowDown size={17}/></IconButton>
+        </div>}
         {!ready && <footer>
           <button disabled={!!live} onClick={() => open(s.provider==='studio'?'studio':'keys')}><KeyRound size={15}/>{s.provider==='studio'?'Conectar modelo':'Configurar chave de API'}<ArrowUpRight size={14}/></button>
         </footer>}
@@ -736,6 +758,7 @@ function App({ initial }: { initial: Initial }) {
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
     {panel === 'settings' && <SettingsPanel access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
       enter={enter} setEnter={v => { setEnter(v); remember('enter', String(v)) }} apply={configure} close={close}/>}
+    {panel === 'outline' && <Outline turns={history} close={close} select={index=>void visit(chat,{index,side:'prompt'})}/>}
     {panel === 'history' && <Library initialFavorites={onlyStars} active={chat} list={list} select={visit} remove={remove} update={organize}
       compare={showReference} close={close} folders={folders} changeFolders={value => {
         if (!remember(folderKey, JSON.stringify(value))) return false
