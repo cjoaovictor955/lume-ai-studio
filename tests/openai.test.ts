@@ -91,7 +91,7 @@ test('OpenAI transmite deltas e atividades uma vez, somente com o resumo públic
   }
   const code = { id: 'c', type: 'code_interpreter_call', code: 'print(4)', outputs: [{ type: 'logs', logs: '4' }] }
   const image = { id: 'i', type: 'image_generation_call', result: 'cG5n' }
-  const usage = { input_tokens: 512, output_tokens: 80, output_tokens_details: { reasoning_tokens: 42 } }
+  const usage = { input_tokens: 512, input_tokens_details: { cached_tokens: 384 }, output_tokens: 80, output_tokens_details: { reasoning_tokens: 42 } }
   const output = [reasoning, web, code, image, message]
   const { result, fetch } = simulate(t, [
     { type: 'response.output_item.added', item: reasoning },
@@ -124,7 +124,7 @@ test('OpenAI transmite deltas e atividades uma vez, somente com o resumo públic
   assert.ok(sources.some(e => e.url === 'https://example.net' && !e.cited))
   assert.deepEqual(events.filter(e => e.type === 'code'), [{ type: 'code', code: 'print(4)', output: '4' }])
   assert.deepEqual(events.filter(e => e.type === 'image').map(e => e.file.data), ['cG5n'])
-  assert.deepEqual(events.slice(-2), [{ type: 'usage', input: 512, output: 80, reasoning: 42 }, { type: 'done' }])
+  assert.deepEqual(events.slice(-2), [{ type: 'usage', input: 512, cached: 384, output: 80, reasoning: 42 }, { type: 'done' }])
 })
 
 test('OpenAI respeita o modo automático, relata truncamento e não inventa consumo', async t => {

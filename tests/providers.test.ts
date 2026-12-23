@@ -57,7 +57,7 @@ test('Gemini transmite resumo, código e texto e contabiliza contexto sem duplic
     { type: 'status', stage: 'reasoning' }, { type: 'summary', delta: 'Comparei os dados.' },
     { type: 'status', stage: 'code' }, { type: 'code', code: 'print(2)', output: '2' },
     { type: 'status', stage: 'answer' }, { type: 'text', delta: 'Dois.' },
-    { type: 'usage', input: 514, output: 100, reasoning: 68 }, { type: 'done' },
+    { type: 'usage', input: 514, cached: 20, output: 100, reasoning: 68 }, { type: 'done' },
   ])
   const [url, init] = sim.fetch.mock.calls[0].arguments
   assert.ok(init)
@@ -108,7 +108,7 @@ test('Claude reúne chamadas de ferramentas, distingue fontes citadas e usa o to
     { type: 'status', stage: 'answer' }, { type: 'text', delta: 'Dois.' },
     { type: 'source', ...cited, cited: true },
     { type: 'source', url: 'https://example.net', title: 'example.net', cited: false },
-    { type: 'usage', input: 100, output: 35, reasoning: 15 }, { type: 'done' },
+    { type: 'usage', input: 100, cached: 10, output: 35, reasoning: 15 }, { type: 'done' },
   ])
   const [url, init] = sim.fetch.mock.calls[0].arguments
   assert.ok(init)

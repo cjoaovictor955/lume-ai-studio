@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {catalogWithFavorite,catalogModel} from '../shared/models.ts'
+import {cacheRead} from '../server/transport.ts'
 import {placeHint} from '../src/interface.ts'
 import {applyEvent,newAnswer,sessionUsage,type Turn} from '../src/chat.ts'
 
@@ -29,6 +31,33 @@ test('distingue zero de ausência de dados e não repete a última entrada conhe
   assert.equal(both.reasoning,0)
   assert.equal(both.lastInput,0)
   assert.equal(both.partialReasoning,true)
+})
+
+test('cache é subconjunto da entrada e só agrega leituras informadas',()=>{
+  const a=turn(),b=turn()
+  a.answer=applyEvent(a.answer,{type:'usage',input:80,cached:60,output:20},20)
+  b.answer=applyEvent(b.answer,{type:'usage',input:100,cached:0,output:5},20)
+  b.answer=applyEvent(b.answer,{type:'usage',input:120,cached:80,output:1},40)
+  const totals=sessionUsage([a,b])
+  assert.equal(totals.input,300)
+  assert.equal(totals.cached,140)
+  assert.equal(totals.lastInput,220)
+  assert.equal(totals.lastCached,80)
+  b.answer=applyEvent(b.answer,{type:'usage',input:50,output:4},60)
+  assert.equal(sessionUsage([a,b]).lastCached,undefined)
+  assert.equal(sessionUsage([a,b]).partialCache,true)
+  assert.deepEqual(cacheRead(0,10),{cached:0})
+  for(const n of [undefined,null,11,-1,2.5,'8'])assert.deepEqual(cacheRead(n,10),{})
+})
+
+test('favorito permanece no topo mesmo se o catálogo mudar, sem duplicar nem trocar de empresa',()=>{
+  const favorite=catalogModel('groq','example-model')
+  const fresh=catalogModel('groq','example-model',96000)
+  const other=catalogModel('groq','another-model')
+  const different=catalogModel('openai','another-model')
+  assert.deepEqual(catalogWithFavorite([other],favorite,'groq'),[favorite,other])
+  assert.deepEqual(catalogWithFavorite([other,fresh],favorite,'groq'),[fresh,other])
+  assert.deepEqual(catalogWithFavorite([other,different],favorite,'openai'),[different])
 })
 
 test('dicas respeitam as margens e mudam de lado junto às bordas',()=>{

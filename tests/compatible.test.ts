@@ -17,7 +17,7 @@ const seek: ChatRequest = { ...router, provider: 'deepseek', model: '@deepseek:d
 const signal = new AbortController().signal
 const fixture = 'fixture-router-test'
 const other = 'fixture-seek-test'
-const usage = { prompt_tokens: 45, completion_tokens: 21, completion_tokens_details: { reasoning_tokens: 17 } }
+const usage = { prompt_tokens: 45, prompt_tokens_details:{cached_tokens:0}, completion_tokens: 21, completion_tokens_details: { reasoning_tokens: 17 } }
 const answer = { choices: [{ delta: { content: 'OK' } }] }
 const stop = { choices: [{ finish_reason: 'stop' }] }
 const limit = { choices: [{ finish_reason: 'length' }] }
@@ -52,7 +52,7 @@ test('Pages separa chaves, opções e raciocínios publicados em conversas simul
   const expected = (delta: string) => [
     { type: 'status', stage: 'reasoning' }, { type: 'summary', delta },
     { type: 'status', stage: 'answer' }, { type: 'text', delta: 'OK' },
-    { type: 'usage', input: 45, output: 21, reasoning: 17 }, { type: 'done' },
+    { type: 'usage', input: 45, cached: 0, output: 21, reasoning: 17 }, { type: 'done' },
   ]
   assert.deepEqual(events, [[{ type: 'model', id: model }, ...expected('Resumo')], expected('Análise')])
   session('deepseek')
