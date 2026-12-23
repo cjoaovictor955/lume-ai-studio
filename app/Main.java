@@ -133,6 +133,7 @@ public final class Main extends Activity {
                 String mime;
                 switch(ext) {
                     case "txt": mime="text/plain"; break;
+                    case "json": mime="application/json"; break;
                     case "md": mime="text/markdown"; break;
                     case "png": mime="image/png"; break;
                     case "jpg": case "jpeg": mime="image/jpeg"; break;
