@@ -32,7 +32,7 @@ const ranges={
   leading:[()=>t('Entrelinhas', 'Line spacing', 'Interlineado'),1.2,2.2,.05],
   gap:[()=>t('Espaço entre mensagens', 'Message spacing', 'Espacio entre mensajes'),4,64,2],
 } as const
-export const original={title:'Como posso ajudar?',placeholder:'Mensagem…',font:fonts[0],size:16,width:690,radius:22,leading:1.65,gap:28,
+export const original={title:'Como posso ajudar?',placeholder:'Mensagem…',font:fonts[0],size:16,width:690,fluid:true,radius:22,leading:1.65,gap:28,
   wave:true,motion:true,quick:true,stats:true,bubbles:true,tools:false,dense:false,palette:{} as Record<string,string>}
 export type Look=typeof original
 export function appearance(raw:string|null) {
@@ -44,6 +44,7 @@ export function appearance(raw:string|null) {
       const [,min,max]=ranges[k]
       if(Number.isFinite(data[k]) && data[k]>=min && data[k]<=max)result[k]=data[k]
     }
+    result.fluid=typeof data.fluid==='boolean'?data.fluid:result.width===original.width
     for(const k of ['title','placeholder'] as const) if(typeof data[k]==='string')result[k]=data[k]
     if(fonts.includes(data.font))result.font=data.font
     for(const k of Object.keys(colors))if(/^#[0-9a-f]{6}$/i.test(data.palette?.[k]))result.palette[k]=data.palette[k]
@@ -51,7 +52,7 @@ export function appearance(raw:string|null) {
   return result
 }
 export function themeStyle(v:Look) {
-  return {fontFamily:v.font+', system-ui, sans-serif','--width':v.width+'px','--reading':v.size+'px','--curve':v.radius+'px',
+  return {fontFamily:v.font+', system-ui, sans-serif','--width':v.fluid?'92%':v.width+'px','--reading':v.size+'px','--curve':v.radius+'px',
     '--leading':v.leading,'--gap':v.gap+'px',...Object.fromEntries(Object.entries(v.palette).map(([k,val])=>['--'+k,val]))} as CSSProperties
 }
 export function Personal({value,preview,apply,close}:{value:Look,preview:(v:Look)=>void,apply:(v:Look)=>void,close:()=>void}) {
@@ -65,15 +66,18 @@ export function Personal({value,preview,apply,close}:{value:Look,preview:(v:Look
       <button onClick={()=>preview(original)}>{t('Padrão', 'Default', 'Predeterminado')}</button>
       <button onClick={()=>patch({palette:{base:'#000000',rail:'#070707',panel:'#161616',accent:'#c0adff',button:'#c0adff',body:'#e5e1ed',ink:'#ffffff',soft:'#cdc5da',muted:'#a19aa9'}})}>OLED</button>
       <button onClick={()=>patch({palette:{base:'#101c20',rail:'#0e181c',panel:'#1d3035',body:'#e0efed',ink:'#ffffff',soft:'#c1dfda',accent:'#85e5cc',button:'#85e5cc'}})}>{t('Maré', 'Tide', 'Marea')}</button>
-      <button onClick={()=>patch({font:'Georgia',quick:false,wave:false,stats:false,gap:40,size:18,width:720})}>{t('Leitura', 'Reading', 'Lectura')}</button>
+      <button onClick={()=>patch({font:'Georgia',quick:false,wave:false,stats:false,gap:40,size:18,width:720,fluid:false})}>{t('Leitura', 'Reading', 'Lectura')}</button>
     </div>
     <div className="work-sample" style={themeStyle(value)}><strong>{title}</strong><p>{t('Uma prévia da sua conversa.', 'A preview of your chat.', 'Una vista previa de tu conversación.')}</p></div>
     <label className="field">{t('Saudação', 'Greeting', 'Saludo')}<input value={title} onChange={e=>patch({title:e.target.value})}/></label>
     <label className="field">{t('Dica do editor', 'Editor hint', 'Sugerencia del editor')}<input value={placeholder} onChange={e=>patch({placeholder:e.target.value})}/></label>
     <details open><summary>{t('Tipografia e espaço', 'Typography and spacing', 'Tipografía y espaciado')}</summary>
+      <Switch title={t('Usar a largura disponível','Use available width','Usar el ancho disponible')}
+        on={value.fluid} change={fluid=>patch({fluid})}/>
       <div className="duo"><label className="field">{t('Fonte', 'Font', 'Fuente')}<select value={value.font} onChange={e=>patch({font:e.target.value})}>
         {fonts.map(f=><option key={f}>{f}</option>)}</select></label>
         {(Object.keys(ranges) as (keyof typeof ranges)[]).map(k=>{
+          if(k==='width' && value.fluid)return null
           const [label,min,max,step]=ranges[k]
           return <label key={k} className="field">{label()} · {value[k]}<input type="range" min={min} max={max} step={step}
             value={value[k]} onChange={e=>patch({[k]:Number(e.target.value)})}/></label>

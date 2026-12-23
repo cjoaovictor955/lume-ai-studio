@@ -1,5 +1,5 @@
 /* Keep account and model controls visible even with a long model name. */
-.app { --width:760px; --open-rail:248px }
+.app { --width:92%; --open-rail:248px }
 header { height:68px }
 .model { background:none; padding-inline:10px; border-radius:12px; font-size:15px; font-weight:540 }
 header .system-btn { border:0;color:var(--soft);padding-inline:10px }
