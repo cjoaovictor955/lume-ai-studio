@@ -4,7 +4,13 @@ Estúdio de IA minimalista com OpenAI, Gemini, Claude, Groq, OpenRouter e DeepSe
 
 ## Aplicativos
 
-[Baixar para Windows e Android](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Guia de instalação, Google Drive e compilação](app/README.md). O login Google é opcional e requer OAuth. No Drive, a pasta Lume reúne os chats em Markdown. A partir da versão 1.1, o Android prepara atualizações em redes sem franquia e o Windows avisa quando há uma nova versão. A sincronização é exclusiva dos aplicativos instalados.
+[Baixar para Windows e Android](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Guia de instalação, Google Drive e compilação](app/README.md). O login Google é opcional e requer OAuth. No Drive, a pasta Lume reúne os chats em Markdown. A partir da versão 1.1, o Android prepara atualizações em redes sem franquia e o Windows avisa quando há uma nova versão. Desde a versão 1.3.0, a sincronização também está disponível no site oficial para contas de teste.
+
+## Entrar com Google
+
+Clique em **Entrar com Google** no canto superior direito. Em telas pequenas, procure o ícone do Google com **Entrar**. Escolha se deseja incluir os chats já concluídos, clique em **Continuar com Google** e autorize o Drive na janela do Google. O projeto está em teste. Só os usuários de teste cadastrados no Google Cloud conseguem entrar.
+
+O Lume sincroniza o histórico da conta entre o site publicado, o Android e o Windows. O app Windows pede o arquivo de configuração OAuth do computador na primeira conexão. No site, o [Google Identity Services](https://developers.google.com/identity/oauth2/web/guides/use-token-model) é carregado ao abrir o painel de conta. Se a sessão expirar, clique em **Minha conta → Reconectar com Google** e escolha a mesma conta. O token e a senha extra, quando usada, ficam no cofre do perfil. O login é opcional. Para detalhes sobre armazenamento, permissões, saída e cópias em Markdown, consulte o [guia de privacidade](app/README.md#privacidade).
 
 ## Acessar pelo GitHub Pages
 
@@ -41,7 +47,7 @@ Cada aba lembra a conversa selecionada. Uma nova aba usa a última seleção. O 
 
 Se um envio for interrompido, o Lume recupera a pergunta sem fazer uma nova chamada. Durante a geração, salva trechos do texto recebido com intervalo mínimo de 1,5 segundo. Os últimos trechos podem se perder. Uma **Resposta parcial** fica fora do contexto e da exportação até você decidir como usar o texto. Você pode descartá-la ou trazê-la para o rascunho.
 
-Conversas, rascunhos e anexos são dados locais sem criptografia adicional. Não há sincronização entre dispositivos. A conversa temporária fica fora do salvamento e da busca. Limpar os dados do site apaga o histórico. Exporte o que quiser conservar antes disso.
+Conversas, rascunhos e anexos são dados locais sem criptografia adicional. Sem login, cada aparelho usa seu próprio histórico. A conversa temporária fica fora do salvamento e da busca. Limpar os dados do site apaga o histórico. Exporte o que quiser conservar antes disso.
 
 ## Histórico, versões e comparação
 
