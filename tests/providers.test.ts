@@ -134,6 +134,14 @@ test('Claude reúne chamadas de ferramentas, distingue fontes citadas e usa o to
 })
 
 for (const [name, adapter] of [['Gemini', gemini], ['Claude', anthropic]] as const) {
+  test(name + ' não conclui uma resposta só com espaços', async t => {
+    const chunks = adapter === gemini
+      ? [part({ text: ' \n' }), { candidates: [{ finishReason: 'STOP' }] }]
+      : [change(0, { type: 'text_delta', text: ' \n' }), ...finish('end_turn')]
+    const { events } = simulate(t, adapter, chunks)
+    await assert.rejects(events, e => e instanceof PublicError && /não concluiu/.test(e.message))
+  })
+
   test(name + ' não sinaliza sucesso se o fluxo for interrompido', async t => {
     const chunks = adapter === gemini ? [part({ text: 'Parcial' })] : [change(0, { type: 'text_delta', text: 'Parcial' })]
     const { events } = simulate(t, adapter, chunks)

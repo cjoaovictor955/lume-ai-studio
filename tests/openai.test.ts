@@ -3,6 +3,7 @@ import { test, type TestContext } from 'node:test'
 import type { ChatEvent, ChatRequest } from '../shared/types.ts'
 import { openai } from '../server/openai.ts'
 import { PublicError } from '../server/transport.ts'
+import { direct, session } from '../src/direct.ts'
 
 const settings: ChatRequest = {
   model: 'gpt-5.4-mini', provider: 'openai', system: '', effort: 'auto',
@@ -263,5 +264,53 @@ test('OpenAI não trata resumo como resposta nem repete a chamada vazia', async 
     { type: 'response.completed', response: { output: [{ type: 'reasoning' }] } },
   ])
   await assert.rejects(result, /raciocínio/)
+  assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('OpenAI completa o único trecho parcial com o texto agregado do evento final', async t => {
+  const { result } = simulate(t, [
+    { type: 'response.output_text.delta', item_id: 'a', delta: 'Bom' },
+    { type: 'response.completed', response: { output_text: 'Bom dia!' } },
+  ])
+  assert.deepEqual((await result).filter(e => e.type === 'text').map(e => e.delta), ['Bom', ' dia!'])
+})
+
+test('OpenAI não duplica o texto quando o id chega depois do índice de saída', async t => {
+  const { result } = simulate(t, [
+    { type: 'response.output_text.delta', output_index: 0, delta: 'Veja ' },
+    { type: 'response.output_item.done', output_index: 0, item: message },
+    { type: 'response.completed', response: { output: [message] } },
+  ])
+  assert.equal((await result).filter(e => e.type === 'text').map(e => e.delta).join(''), message.content[0].text)
+})
+
+test('OpenAI rejeita resposta sem conteúdo visível mesmo após deltas de espaço', async t => {
+  const { result } = simulate(t, [
+    { type: 'response.output_text.delta', item_id: 'a', delta: ' \n' },
+    { type: 'response.completed', response: { output: [] } },
+  ])
+  await assert.rejects(result, e => e instanceof PublicError && /sem conteúdo visível/.test(e.message))
+})
+
+test('OpenAI preserva itens com ids distintos quando o evento final traz apenas a última mensagem', async t => {
+  const { result } = simulate(t, [
+    { type: 'response.output_text.delta', item_id: 'intro', output_index: 0, delta: 'Introdução' },
+    { type: 'response.completed', response: { output: [message] } },
+  ])
+  const text = (await result).filter(e => e.type === 'text').map(e => e.delta).join('')
+  assert.equal(text, 'Introdução\n\n' + message.content[0].text)
+})
+
+test('Pages interrompe eventos já recebidos quando o usuário cancela a resposta', async t => {
+  session('openai', 'fixture-openai')
+  t.after(() => { session('openai') })
+  const abort = new AbortController()
+  const event = { type: 'response.completed', response: { output: [message] } }
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('data: ' + JSON.stringify(event) + '\n\n'))
+  const stream = direct(settings, abort.signal)
+  assert.equal((await stream.next()).value?.type, 'text')
+  abort.abort()
+  await assert.rejects(stream.next(), { name: 'AbortError' })
+  await assert.rejects(direct(settings, abort.signal).next(), { name: 'AbortError' })
   assert.equal(fetch.mock.callCount(), 1)
 })

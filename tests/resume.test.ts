@@ -1,5 +1,5 @@
 import { IDBFactory } from 'fake-indexeddb'
-import { empty, openWorkspace, pointTo, summarize } from '../src/workspace.ts'
+import { empty, openWorkspace, pointTo, summarize, WorkspaceConflict } from '../src/workspace.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { conversation, newAnswer, readDefaults } from '../src/chat.ts'
@@ -105,12 +105,33 @@ test('Outra aba não sobrescreve uma edição mais nova ou recria um chat exclu�
   await one.save(initial)
   const old = (await two.read(initial.chat.id))!
   await one.save({...initial,text:'b'},initial)
+  await two.list()
   await assert.rejects(two.save({...old,text:'c'},old))
   const latest = (await two.read(initial.chat.id))!
   assert.equal(latest.text,'b')
   await one.remove(initial.chat.id)
   await assert.rejects(two.save({...latest,text:'d'},latest))
   assert.deepEqual(await one.recent(),[])
+})
+
+test('A biblioteca desatualizada não renomeia nem exclui um rascunho alterado em outra aba',async () => {
+  setup()
+  const one = await open(), two = await open()
+  const draft = {...fresh(),text:'Anterior'}
+  await one.save(draft)
+  const [old] = await two.list()
+  const files: typeof draft.files = [{name:'nota.txt',mime:'text/plain',data:'nova'}]
+  await one.save({...draft,text:'Atual',files},draft)
+  await assert.rejects(two.organize({...old,name:'Título antigo'}),WorkspaceConflict)
+  await assert.rejects(two.remove(old.id),WorkspaceConflict)
+  const saved = (await one.read(old.id))!
+  assert.equal(saved.text,'Atual')
+  assert.deepEqual(saved.files,files)
+  assert.equal(saved.chat.name,undefined)
+  const [latest] = await two.list()
+  await two.organize({...latest,name:'Título novo'})
+  await two.remove(latest.id)
+  assert.equal(await one.read(latest.id),undefined)
 })
 
 test('Digitação rápida mantém a última escrita e rascunhos independentes',async () => {

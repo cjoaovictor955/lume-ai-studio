@@ -5,7 +5,7 @@ import { conversation, newAnswer } from '../src/chat.ts'
 import { getModel, withModel } from '../shared/models.ts'
 import { empty, openWorkspace } from '../src/workspace.ts'
 import { login, renew } from '../src/oauth.ts'
-import { connect, copyLocalHistory, sync } from '../src/sync.ts'
+import { connect, copyLocalHistory, mergeHistory, sync } from '../src/sync.ts'
 
 const credentials=()=>({expires:Date.now()+600000,token:'fixture-only-token',pass:'senha de teste isolada',id:''})
 async function device() {
@@ -104,6 +104,51 @@ test('PC e celular compartilham respostas concluídas e favoritos, sem rascunhos
   assert.equal(remote.puts,3)
 })
 
+test('Pastas são locais e sobrevivem à atualização de uma conversa por outro dispositivo',async t=>{
+  const remote=simulate(t)
+  const account=await connect({...credentials(),pass:''})
+  const a=await device(),b=await device()
+  const original=sample()
+  original.chat.folder='pasta-pc'
+  const id=original.chat.id
+  await a.save(original)
+  await sync(a,account)
+  await sync(b,account)
+  assert.equal((await b.read(id))!.chat.folder,undefined)
+  const [entry]=await b.list()
+  await b.organize({...entry,folder:'pasta-celular'})
+  const writes=remote.puts
+  await sync(b,account)
+  assert.equal(remote.puts,writes)
+  await b.organize({...entry,folder:'pasta-celular',name:'Novo título'})
+  await sync(b,account)
+  assert.equal((await sync(a,account)).copies,0)
+  const saved=(await a.read(id))!
+  assert.equal(saved.chat.name,'Novo título')
+  assert.equal(saved.chat.folder,'pasta-pc')
+  assert.equal(saved.text,original.text)
+  assert.equal((await b.read(id))!.chat.folder,'pasta-celular')
+  await sync(a,account)
+  assert.equal(remote.puts,writes+1)
+})
+
+test('Uma base antiga com pasta reconhece alterações e exclusões sem criar cópias falsas',async()=>{
+  const {chat}=sample()
+  chat.folder='pasta-antiga'
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(chat)))
+  const base={[chat.id]:Buffer.from(digest).toString('base64')}
+  const edited={...chat,name:'Alterada',folder:'outra-pasta'}
+  const plan=await mergeHistory([chat],[edited],base,new Set())
+  assert.equal(plan.copies,0)
+  assert.equal(plan.upload,false)
+  assert.equal(plan.changes.get(chat.id)?.folder,chat.folder)
+  assert.equal(plan.changes.get(chat.id)?.name,'Alterada')
+  assert.equal(plan.chats[0].folder,undefined)
+  const deleted=await mergeHistory([],[chat],base,new Set())
+  assert.equal(deleted.upload,true)
+  assert.deepEqual(deleted.chats,[])
+})
+
 test('Históricos divergentes conservam as duas variantes e convergem',async t=>{
   const remote=simulate(t)
   const account=await connect(credentials())
@@ -152,6 +197,7 @@ test('Importar por opção preserva as conversas locais e ignora os rascunhos da
   const profile=await device()
   const local=await openWorkspace(()=>assert.fail('blocked'))
   const original=sample()
+  original.chat.folder='pasta-local'
   await local.save(original)
   await local.save({...empty(conversation(original.chat.settings)),text:'oculto'})
   const account=await connect(credentials())
@@ -160,6 +206,8 @@ test('Importar por opção preserva as conversas locais e ignora os rascunhos da
   await copyLocalHistory(account,local)
   assert.equal((await profile.list()).length,1)
   assert.equal((await profile.read(original.chat.id))?.text,'')
+  assert.equal((await profile.read(original.chat.id))?.chat.folder,undefined)
+  assert.equal((await local.read(original.chat.id))?.chat.folder,'pasta-local')
   assert.equal((await local.read(original.chat.id))?.text,original.text)
   await sync(profile,account)
   const second=await device()

@@ -52,6 +52,31 @@ test('SSE entrega JSON completo ao fechar a conexão mesmo sem linha final', asy
   assert.equal((await stream.next()).done, true)
 })
 
+test('SSE separa eventos por CR e aceita CRLF dividido entre blocos', async t => {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of ['data: 1\r\rdata: {\r', '\ndata: "x": 2}\r', '\n\r\ndata: [DONE]\r\r']) {
+        controller.enqueue(new TextEncoder().encode(chunk))
+      }
+      controller.close()
+    },
+  })
+  t.mock.method(globalThis, 'fetch', async () => new Response(body))
+  const items = []
+  for await (const item of request()) items.push(item)
+  assert.deepEqual(items, [1, { x: 2 }])
+})
+
+test('SSE distingue JSON truncado de erro de rede e preserva os eventos anteriores', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () =>
+    new Response('data: 1\n\ndata: {"texto":"' + marker))
+  const stream = request()
+  assert.deepEqual(await stream.next(), { done: false, value: 1 })
+  await assert.rejects(stream.next(), e => e instanceof PublicError &&
+    /inválida/.test(e.message) && !e.message.includes(marker))
+  assert.equal(fetch.mock.callCount(), 1)
+})
+
 test('SSE cancela a leitura no provedor quando o consumidor encerra o fluxo', { timeout: 2000 }, async t => {
   let cancelled = false
   const body = new ReadableStream<Uint8Array>({

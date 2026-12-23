@@ -134,7 +134,10 @@ test('Anexos de texto aceitam UTF-8 e rejeitam dados vazios, inválidos ou sem s
     assert.deepEqual(await readFile(new File(['ação'], name)), { name, mime: 'text/plain', data: 'ação' })
   }
   await assert.rejects(readFile(new File([], 'vazio.csv')), /vazio/)
-  await assert.rejects(readFile(new File([Uint8Array.of(0xff)], 'ruim.csv')))
+  await assert.rejects(readFile(new File([Uint8Array.of(0xff)], 'ruim.csv')), /ruim\.csv.*UTF-8/)
+  await assert.rejects(readFile(new File(['a\0b'], 'binário.txt')), /binário\.txt/)
+  await assert.rejects(readFile(new File(['   \n'], 'espaços.txt')), /vazio/)
+  assert.equal((await readFile(new File(['let a = 1'], 'modulo.mjs'))).data, 'let a = 1')
   await assert.rejects(readFile(new File(['arquivo'], 'dados.zip', { type: 'application/zip' })), /PNG/)
   const chat = conversation(settings)
   chat.turns.push({ prompt: { role: 'user', text: '', files: [image] }, answer: newAnswer(settings.model) })
@@ -231,4 +234,25 @@ test('Cancelar uma resposta repassa o sinal ao fetch e encerra a leitura', async
   assert.deepEqual((await stream.next()).value, { type: 'text', delta: 'oi' })
   controller.abort()
   await assert.rejects(stream.next(), { name: 'AbortError' })
+})
+
+test('Uma resposta local pode terminar sem quebra de linha e uma falha não expõe a carga', async t => {
+  const responses = [
+    new Response('{"type":"text","delta":"ok"}\r\n{"type":"done"}'),
+    new Response('{"type":"text","delta":"privado"\n'),
+    new Response('<h1>privado</h1>', {status:502}),
+  ]
+  t.mock.method(globalThis, 'fetch', async () => responses.shift())
+  assert.deepEqual(await receive(), [{type:'text', delta:'ok'}, {type:'done'}])
+  await assert.rejects(receive(), {message:'O servidor enviou uma resposta inválida ou incompleta.'})
+  await assert.rejects(receive(), {message:'Falha no servidor local (HTTP 502).'})
+})
+
+test('Cancelar entre eventos do mesmo bloco impede a entrega do restante', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('{"type":"text","delta":"uma"}\n{"type":"done"}\n'))
+  const controller = new AbortController()
+  const stream = reply(request,controller.signal)
+  assert.equal((await stream.next()).value?.type, 'text')
+  controller.abort()
+  await assert.rejects(stream.next(), {name:'AbortError'})
 })

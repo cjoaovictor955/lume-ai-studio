@@ -147,3 +147,63 @@ test('Após recusa do provedor, a meta menor força nova seleção mesmo abaixo 
     assert.ok(reduced.omitted > 0 && reduced.tokens <= 12000)
   }
 })
+
+test('Um par recente que cabe com o aviso de histórico tem prioridade sobre trechos opcionais', () => {
+  const turns = sample(40)
+  for (const mode of [{compact:true}, {rolling:true}]) {
+    const plan = prepare(turns, {...config,...mode}, prompt, 2930)
+    assert.equal(plan.omitted,39)
+    assert.equal(plan.messages[0].text,'39')
+    assert.equal(plan.messages[1].text,turns[39].answer.text)
+    assert.match(plan.system,/Histórico parcial/)
+    assert.ok(plan.tokens <= plan.budget && !plan.tooLarge)
+  }
+})
+
+test('Compactação encontra anexo antigo por nome e acentos mesmo sem reutilizar a web', () => {
+  const turns = sample(40)
+  turns[3].prompt.files = [{name:'Orçamento.csv',mime:'text/plain',data:'total,42'}]
+  const request = {...prompt,text:'Confirme o orcamento.csv.'}
+  const plan = prepare(turns, {...config,compact:true,recallWeb:false}, request)
+  assert.ok(plan.messages.some(message => message.files?.[0].data === 'total,42'))
+})
+
+test('Registros de um modelo desconhecido não são atribuídos ao provedor padrão', () => {
+  const turns = sample(1)
+  const answer = turns[0].answer
+  answer.model = 'modelo-removido'
+  answer.queries.push('consulta antiga')
+  answer.scripts.push({type:'code',code:'print(42)'})
+  const plan = prepare(turns, {...config,code:true,reuseCode:true}, prompt)
+  assert.equal(plan.webNotes,0)
+  assert.equal(plan.messages[1].text,answer.text)
+})
+
+test('Pouco espaço para pesquisa preserva a consulta curta e deixa de fora o link grande', () => {
+  const turns = sample(1)
+  turns[0].answer.queries.push('orçamento')
+  turns[0].answer.sources.push({type:'source',title:'Arquivo',url:'https://example.org/'+'a'.repeat(500)})
+  const ceiling = prepare(turns,{...config,recallWeb:false},prompt).tokens + 50
+  const plan = prepare(turns,config,prompt,ceiling)
+  assert.equal(plan.webNotes,1)
+  assert.match(plan.messages[1].text,/orçamento/)
+  assert.ok(!plan.messages[1].text.includes('example.org'))
+  assert.ok(plan.tokens <= ceiling)
+  assert.equal(previewContext(turns,config,prompt,ceiling).tokens,plan.tokens)
+})
+
+test('O limite do pedido inclui máscaras de edição do histórico e do anexo atual', () => {
+  const turns = sample(1)
+  const data = 'A'.repeat(12 * 1024 * 1024)
+  const file = {name:'foto.png',mime:'image/png' as const,data}
+  turns[0].prompt.files = [{...file,mask:data}]
+  const request = {...prompt,files:[file]}
+  assert.equal(prepare(turns,config,request).needsChoice,true)
+  const plan = prepare(turns,{...config,rolling:true},request)
+  assert.equal(plan.omitted,1)
+  assert.equal(plan.tooLarge,false)
+  assert.equal(plan.prompt,request)
+  const image = withModel(getModel('@paint:openai:gpt-image-2.5-sunburst'))
+  const large = 'A'.repeat(14 * 1024 * 1024)
+  assert.equal(prepare([],image,{...prompt,files:[{...file,data:large,mask:large}]}).tooLarge,true)
+})
