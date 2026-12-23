@@ -152,7 +152,16 @@ export const anthropic: Adapter = async function* (request, key, signal) {
       pending.delete(index)
     } else if (type === 'message_delta') {
       // The final counts are cumulative and can include additional tool inputs.
-      if (isRecord(event.usage)) usage = { ...usage, ...event.usage }
+      if (isRecord(event.usage)) {
+        const deltaUsage=event.usage
+        for (const key of ['input_tokens','output_tokens','cache_read_input_tokens','cache_creation_input_tokens']) {
+          if(count(deltaUsage[key])!==undefined) usage[key]=deltaUsage[key]
+        }
+        const details=deltaUsage.output_tokens_details
+        const tools=deltaUsage.server_tool_use
+        if(isRecord(details) && count(details.thinking_tokens)!==undefined) usage.output_tokens_details=details
+        if(isRecord(tools) && count(tools.web_search_requests)!==undefined) usage.server_tool_use=tools
+      }
       if (isRecord(delta) && typeof delta.stop_reason === 'string') stop = delta.stop_reason
     } else if (type === 'message_stop') {
       yield* sources.values()
@@ -162,7 +171,12 @@ export const anthropic: Adapter = async function* (request, key, signal) {
         const input = prompt + (count(usage.cache_creation_input_tokens) ?? 0) + (count(usage.cache_read_input_tokens) ?? 0)
         const details = usage.output_tokens_details
         const reasoning = isRecord(details) ? count(details.thinking_tokens) : undefined
-        yield { type: 'usage', input, ...cacheRead(usage.cache_read_input_tokens,input), output, reasoning }
+        const webCalls = isRecord(usage.server_tool_use) ? count(usage.server_tool_use.web_search_requests) : undefined
+        if (Number.isSafeInteger(input)) yield {
+          type:'usage',input,...cacheRead(usage.cache_read_input_tokens,input),output,
+          reasoning:reasoning!==undefined && reasoning<=output ? reasoning : undefined,
+          ...(webCalls!==undefined && {webCalls}),
+        }
       }
       for (const code of commands.values()) yield { type: 'code', code }
       if (stop === 'max_tokens' || stop === 'model_context_window_exceeded') {

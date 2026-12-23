@@ -1,5 +1,5 @@
 import { resolveModel } from '../shared/models.ts'
-import type { Adapter, Attachment, ChatEvent } from '../shared/types.ts'
+import type { Adapter, Attachment } from '../shared/types.ts'
 import { cacheRead, isRecord, PublicError, streamJSON } from './transport.ts'
 
 // Unknown catalog models can reject thinkingConfig. Only opt in on chat models
@@ -46,7 +46,8 @@ export const gemini: Adapter = async function* (request, key, signal) {
   let stage: 'reasoning' | 'answer' | 'code' | undefined
   let code = ''
   let finish: string | undefined
-  let usage: ChatEvent | undefined
+  let prompt:number|undefined, tokens:number|undefined, reasoning:number|undefined
+  let cached:number|undefined, total:number|undefined, toolTokens=0
   let hasAnswer = false,hasCall=false
   for await (const chunk of streamJSON(url, { 'x-goog-api-key': key }, body, signal)) {
     if (!isRecord(chunk) || chunk.error) throw new PublicError('O Gemini interrompeu a resposta.')
@@ -55,14 +56,18 @@ export const gemini: Adapter = async function* (request, key, signal) {
     }
     const meta = chunk.usageMetadata
     if (isRecord(meta)) {
-      const prompt = count(meta.promptTokenCount)
-      const tokens = count(meta.candidatesTokenCount)
-      const reasoning = count(meta.thoughtsTokenCount)
-      if (prompt !== undefined && tokens !== undefined) {
-        // Cached tokens are already included in promptTokenCount.
-        const input = prompt + (count(meta.toolUsePromptTokenCount) ?? 0)
-        usage = { type: 'usage', input, ...cacheRead(meta.cachedContentTokenCount,input), output: tokens + (reasoning ?? 0), reasoning }
-      }
+      // Some streams send the prompt, output and tool usage in separate snapshots.
+      const nextPrompt=count(meta.promptTokenCount)
+      const nextTokens=count(meta.candidatesTokenCount)
+      const revisedPrompt=nextPrompt!==undefined && prompt!==undefined && nextPrompt!==prompt
+      if(revisedPrompt) cached=undefined
+      prompt=nextPrompt ?? prompt
+      cached=count(meta.cachedContentTokenCount) ?? cached
+      tokens=nextTokens ?? tokens
+      reasoning=count(meta.thoughtsTokenCount) ?? reasoning
+      toolTokens=count(meta.toolUsePromptTokenCount) ?? toolTokens
+      // A new output snapshot supersedes an old total. Breakdown-only events do not.
+      total=count(meta.totalTokenCount) ?? (nextTokens!==undefined || revisedPrompt ? undefined : total)
     }
     const candidate = Array.isArray(chunk.candidates) ? chunk.candidates[0] : undefined
     if (!isRecord(candidate)) continue
@@ -100,7 +105,16 @@ export const gemini: Adapter = async function* (request, key, signal) {
 
   if (!finish) return // The proxy treats a stream without a terminal event as interrupted.
   if (code) yield { type: 'code', code }
-  if (usage) yield usage
+  if (prompt!==undefined) {
+    // Cache reads are a subset of the prompt. Total includes tool inputs and thoughts.
+    const input=prompt+toolTokens
+    const detailed=tokens!==undefined ? tokens+(reasoning??0) : undefined
+    const output=total!==undefined && total-input>=(detailed??0) ? total-input : detailed
+    if(output!==undefined && output>=(reasoning??0) && (tokens!==undefined || output>0) &&
+       Number.isSafeInteger(input) && Number.isSafeInteger(output)) {
+      yield {type:'usage',input,...cacheRead(cached,prompt),output,reasoning}
+    }
+  }
   if (finish === 'MAX_TOKENS' || finish === 'CONTINUATION') {
     const message = 'O Gemini atingiu o limite de saída. Aumente o limite ou reduza o raciocínio.'
     if (!hasAnswer) throw new PublicError(message)

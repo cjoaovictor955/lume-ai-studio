@@ -89,13 +89,12 @@ function stage(type: unknown) {
   }
 }
 
-function* searches(action: Item): Generator<ChatEvent> {
+function* searches(action: Item, seen:Set<string>): Generator<ChatEvent> {
   const queries = Array.isArray(action.queries) && action.queries.length ? action.queries : [action.query]
-  for (const query of queries) {
-    if (typeof query === 'string' && query) yield { type: 'search', query }
-  }
-  if (action.type === 'find_in_page' && typeof action.pattern === 'string') {
-    yield { type: 'search', query: action.pattern }
+  for (const query of action.type==='find_in_page' ? [action.pattern] : queries) {
+    if (typeof query !== 'string' || !query.trim() || seen.has(query)) continue
+    seen.add(query)
+    yield { type: 'search', query }
   }
 }
 
@@ -104,6 +103,7 @@ export const openai: Adapter = async function* (request, key, signal) {
   const stream = streamJSON('https://api.openai.com/v1/responses', headers, requestBody(request), signal)
   const sources = new Map<string, Source>()
   const finished = new Set<string>()
+  const web = new Map<string,{queries:Set<string>,search?:boolean}>()
   const streamed = { text: new Map<string, string>(), summary: new Map<string, string>() }
   const itemIds = new Map<number, string>()
   const aliases = new Map<string, string>()
@@ -148,17 +148,27 @@ export const openai: Adapter = async function* (request, key, signal) {
 
   // The final response repeats output_item.done, which in turn repeats streamed text.
   function* finish(item: Item, index: unknown): Generator<ChatEvent> {
+    const id = itemKey(item.id, index)
     // Merge sources even when the provider adds them only at completion.
-    if (item.type === 'web_search_call' && isRecord(item.action)) {
-      source(item.action)
-      for (const entry of records(item.action.sources)) source(entry)
+    if (item.type === 'web_search_call') {
+      // One search action may carry several queries, or none. Page visits are separate.
+      const call = web.get(id) ?? {queries:new Set<string>()}
+      web.set(id,call)
+      if (isRecord(item.action)) {
+        const {action}=item
+        if(action.type==='search') call.search=true
+        if(action.type==='open_page' || action.type==='find_in_page') call.search=false
+        source(action)
+        for (const entry of records(action.sources)) source(entry)
+        yield* searches(action,call.queries)
+      }
+      if(item.status!=null && item.status!=='completed') call.search=undefined
     }
     if (item.type === 'message') {
       for (const part of records(item.content)) {
         for (const a of records(part.annotations)) if (a.type === 'url_citation') source(a, true)
       }
     }
-    const id = itemKey(item.id, index)
     if (item.type === 'message' || item.type === 'reasoning') {
       const summary = item.type === 'reasoning'
       for (const [i, part] of records(summary ? item.summary : item.content).entries()) {
@@ -176,9 +186,8 @@ export const openai: Adapter = async function* (request, key, signal) {
       yield {type:'invoke',name:item.name,args:item.arguments}
       return
     }
-    if (item.type === 'web_search_call' && isRecord(item.action)) {
+    if (item.type === 'web_search_call') {
       finished.add(id)
-      yield* searches(item.action)
     } else if (item.type === 'code_interpreter_call' && typeof item.code === 'string') {
       finished.add(id)
       const logs = records(item.outputs).flatMap(o => o.type === 'logs' && typeof o.logs === 'string' ? [o.logs] : [])
@@ -240,7 +249,13 @@ export const openai: Adapter = async function* (request, key, signal) {
         const output = count(usage.output_tokens)
         const breakdown = usage.output_tokens_details
         const reasoning = isRecord(breakdown) ? count(breakdown.reasoning_tokens) : undefined
-        if (input !== undefined && output !== undefined) yield { type: 'usage', input, ...cacheRead(isRecord(usage.input_tokens_details) ? usage.input_tokens_details.cached_tokens : undefined,input), output, reasoning }
+        const actions=[...web.values()]
+        const known=(web.size>0 || (request.web && Array.isArray(event.response.output))) && actions.every(a=>a.search!==undefined)
+        if (input !== undefined && output !== undefined) yield {
+          type: 'usage', input, ...cacheRead(isRecord(usage.input_tokens_details) ? usage.input_tokens_details.cached_tokens : undefined,input),
+          output, reasoning:reasoning!==undefined && reasoning<=output ? reasoning : undefined,
+          ...(known && {webCalls:actions.filter(a=>a.search).length}),
+        }
       }
       if (event.type === 'response.incomplete') {
         const message = isRecord(details) && details.reason === 'max_output_tokens'

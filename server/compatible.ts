@@ -36,10 +36,17 @@ function tokens(value: unknown): value is number {
 // A stream reports snapshots of one request, sometimes split across events.
 // Keep a breakdown only while its corresponding total is unchanged.
 type Usage = Extract<ChatEvent, { type: 'usage' }>
-function updateUsage(state: Partial<Usage>, value: unknown) {
+function updateUsage(state: Partial<Usage>, value: unknown, router=false) {
   if (!isRecord(value)) return
   const { prompt_tokens: input, completion_tokens: output } = value
   if ((input != null && !tokens(input)) || (output != null && !tokens(output))) return
+  if (router) {
+    // usage.cost already covers router tools. Upstream cost is not a second charge.
+    if ((tokens(input) && state.input!==undefined && input!==state.input) ||
+        (tokens(output) && state.output!==undefined && output!==state.output)) delete state.costUsd
+    if (typeof value.cost==='number' && value.cost>=0 && value.cost<=Number.MAX_SAFE_INTEGER) state.costUsd=value.cost
+    if (typeof value.is_byok==='boolean') state.byok=value.is_byok
+  }
   if (tokens(input) && input !== state.input) {
     state.input = input
     delete state.cached
@@ -127,7 +134,7 @@ export async function* completion(
       yield { type: 'text', delta: delta.content }
     }
     if (provider === 'groq' && isRecord(chunk.x_groq)) updateUsage(usage, chunk.x_groq.usage)
-    updateUsage(usage, chunk.usage)
+    updateUsage(usage, chunk.usage,provider==='openrouter')
   }
   if (!finish) throw new PublicError('A transmissão foi interrompida antes da conclusão.')
   if (usage.input !== undefined && usage.output !== undefined) {
