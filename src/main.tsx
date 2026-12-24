@@ -179,6 +179,7 @@ function App({ initial }: { initial: Initial }) {
     } catch { /* The browser may block saved preferences. */ }
     return []
   })
+  const [quota,setQuota]=useState<{model:string,time:number,requests?:number,tokens?:number}>()
   const [access, setAccess] = useState<Keys>({ openai: false, anthropic: false, gemini: false, groq: false, openrouter: false, deepseek: false })
   const keyCheck=useRef(0)
   const [partial, setPartial] = useState(initial.state.partial)
@@ -626,6 +627,7 @@ function App({ initial }: { initial: Initial }) {
       for await (const event of stream) {
         abort.signal.throwIfAborted()
         const ms = performance.now() - start
+        if(event.type==='quota'){setQuota({...event,model:s.model,time:Date.now()});continue}
         if (event.type === 'text') meter.add(event.delta,ms)
         if(event.type==='image' && prompt.files?.[0]?.mask && s.picture?.preserve!==false) {
           event.file=await preserveOutside(prompt.files[0],event.file)
@@ -1177,7 +1179,7 @@ function App({ initial }: { initial: Initial }) {
       take={text => { setDraft(old => old ? old + '\n\n' + text : text); textarea.current?.focus() }}/>}
     {notice && <div className="toast" role="status">{notice}</div>}
     {drag && <div className="drag" onDragLeave={() => setDrag(false)}>{t('Solte os arquivos aqui','Drop files here','Suelta los archivos aquí')}</div>}
-    {panel==='costs' && <Costs turns={history} active={s.model} custom={rates} save={saveRate}
+    {panel==='costs' && <Costs storageId={chat.temporary?undefined:suffix+'.'+chat.id} quota={quota?.model===s.model?quota:undefined} turns={history} active={s.model} custom={rates} save={saveRate}
       close={close} nextInput={live?undefined:preview.tokens}/>}
     {panel==='personal' && <Personal value={look} preview={previewLook} close={()=>{
       previewLook(appearance(preference('appearance.1'+suffix)))
@@ -1229,7 +1231,7 @@ function App({ initial }: { initial: Initial }) {
         masked={files.some(f=>!!f.mask)} defaultId={defaults.model} favorite={m=>saveDefaults(withModel(m,defaults))}
         apply={selectEngine} close={close}/>}
     </Suspense>
-    {panel === 'keys' && <KeyPanel selected={s.provider==='studio'?'openai':s.provider} state={access} update={a => { keyCheck.current++; setAccess(a); setError('') }} close={close}/>}
+    {panel === 'keys' && <KeyPanel selected={s.provider==='studio'?'openai':s.provider} state={access} update={a => { keyCheck.current++; setQuota(undefined); setAccess(a); setError('') }} close={close}/>}
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
     {panel === 'settings' && <SettingsPanel access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
       enter={enter} setEnter={v => { setEnter(v); remember('enter', String(v)) }} apply={configure} close={close}/>}

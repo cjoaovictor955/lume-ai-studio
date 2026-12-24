@@ -1,4 +1,5 @@
 import type { ChatEvent, ChatRequest, Provider } from '../shared/types.ts'
+import {queryBalance} from '../server/balance.ts'
 import { catalog } from '../shared/catalog.ts'
 import { resolveModel } from '../shared/models.ts'
 import { images } from '../server/images.ts'
@@ -54,6 +55,12 @@ export async function manageKeys(provider?: Provider, key?: string, remember = f
   const state = session()
   for (const p of Object.keys(adapters) as Provider[]) state[p] ||= saved.includes(p)
   return state
+}
+
+export async function balance(provider:Provider,signal:AbortSignal){
+  const key=credentials.get(provider)??await unlock(provider)
+  signal.throwIfAborted()
+  return queryBalance(provider,key??'',signal)
 }
 
 export async function listModels(provider: Provider, signal: AbortSignal) {

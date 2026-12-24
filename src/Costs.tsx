@@ -4,13 +4,15 @@ import {Dialog} from './common.tsx'
 import {generations,modelTitle,number,pageSize,type Turn} from './chat.ts'
 import {t} from './i18n.ts'
 import {conversationCost,costLabel,dollars,incomplete,listedRates,rateFor,validRates,type Cost,type Overrides,type Rates} from './pricing.ts'
+import {Available,type AccountProps} from './Balance.tsx'
+import {resolveModel} from '../shared/models.ts'
 import './costs.css'
 
 export function Spending({turns,custom,open}:{turns:Turn[],custom:Overrides,open:()=>void}) {
   const {last,total}=useMemo(()=>conversationCost(turns,custom),[turns,custom])
   return <button className="spending" onClick={open} aria-haspopup="dialog">
     <ReceiptText size={16} aria-hidden/>
-    <span>{t('Custo da conversa','Chat cost','Costo del chat')} · USD
+    <span>{t('Custo e saldo','Cost & balance','Costo y saldo')} · USD
       {turns.length>1 && <small>{t('Último turno','Last turn','Último turno')} {costLabel(last)}</small>}
     </span>
     <strong>{total.priced?costLabel(total):t('Ver tarifas','View rates','Ver tarifas')}</strong>
@@ -102,12 +104,13 @@ function TurnCosts({turns,model,custom}:{turns:Turn[],model:string,custom:Overri
   </details>
 }
 
-export function Costs({turns,active,custom,save,close,nextInput}:{
+export function Costs({turns,active,custom,save,close,nextInput,storageId,quota}:AccountProps & {
   turns:Turn[],active:string,custom:Overrides,save:(id:string,rate?:Rates)=>boolean,close:()=>void,nextInput?:number
 }) {
   const {models,total}=useMemo(()=>conversationCost(turns,custom),[turns,custom])
   const ids=[active,...[...models.keys()].filter(id=>id!==active)]
   const [selected,select]=useState(active)
+  const provider=resolveModel(active)?.provider
   const row=models.get(selected)
   const rate=rateFor(active,nextInput??0,custom,Date.now())
   return <Dialog className="costs" heading={t('Custo da conversa','Chat cost','Costo del chat')} close={close}>
@@ -115,6 +118,7 @@ export function Costs({turns,active,custom,save,close,nextInput}:{
       <strong>{costLabel(total)} <small>USD</small></strong>
       <span>{number(total.priced)} {total.priced===1?t('chamada com preço','priced call','llamada con precio'):t('chamadas com preço','priced calls','llamadas con precio')}</span>
     </div>
+    {provider && provider!=='studio' && <Available key={provider+storageId} provider={provider} storageId={storageId} quota={quota} models={models}/>}
     <Lines row={total}/>
     {total.saved>0 && <p className="cache-savings">{t('Economia estimada com cache','Estimated cache savings','Ahorro estimado con caché')} · {dollars(total.saved)}</p>}
     {incomplete(total) && <p className="cost-warning">{t('* Parcial. Pode faltar uso, tarifa ou cobrança de ferramentas e chaves próprias.','* Partial. Usage, pricing, tools or BYOK charges may be missing.','* Parcial. Pueden faltar datos, tarifas o cargos de herramientas y claves propias.')}</p>}

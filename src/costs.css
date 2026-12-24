@@ -46,3 +46,11 @@ dialog.costs { width:min(490px,calc(100% - 26px));font-variant-numeric:tabular-n
   @keyframes rate-entry { from { opacity:0;translate:0 -3px } }
 }
 .costs .cache-savings { color:var(--accent) }
+.funds { background:var(--hover);padding:14px;border-radius:15px;display:grid;gap:10px;font-size:13px }
+.funds-row,.funds form { display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap }
+.funds-row strong { color:var(--accent);overflow-wrap:anywhere }
+.funds summary { cursor:pointer;color:var(--soft);font-size:12px }
+.funds details small,.funds form { margin-top:9px }
+.funds input { flex:1;min-width:76px;width:100px;background:var(--field);border:1px solid var(--outline);padding:9px;border-radius:10px }
+.funds-check { background:var(--touch);color:var(--accent) }
+.funds [role=status]:empty { display:none }
