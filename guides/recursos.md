@@ -2,6 +2,14 @@
 
 [Início](../README.md) · [Uso](README.md) · [Recursos](recursos.md) · [Desenvolvimento](desenvolvimento.md)
 
+## Atalhos e revisão
+
+- Abra **Comandos** na lateral ou pressione **Ctrl + .** (no Mac, **⌘ + .**). Digite uma ação ou o título de um prompt salvo, escolha com as setas e confirme com Enter. A busca aceita termos sem acentos. Procure por “saldo” para abrir os custos ou “MCP” para abrir a oficina.
+- Em **Ampliar mensagem**, Enter insere uma linha. **Voltar ao chat** mantém o mesmo rascunho e a citação, sem enviar. O botão também aparece no campo quando o texto passa de 120 caracteres ou contém uma quebra de linha.
+- Nos blocos de código, use o nome da linguagem para recolher o trecho. Os botões permitem alternar a quebra de linha e copiar o código original.
+- No VCS, amplie as instruções para editar e ver a estimativa de tokens. Em **Documentos**, faça uma busca local antes de salvar, inclusive em anexos novos. A busca mostra um trecho por fonte, até oito fontes, e pode ser interrompida. Funciona em texto e PDFs com texto extraível. A prévia não faz OCR nem envia arquivos ao modelo.
+- No **Modo Teste**, compare as respostas já obtidas com critérios diferentes, sem repetir a chamada à API. É possível ignorar diferenças de caixa e espaços, ou comparar linhas em qualquer ordem, preservando as repetições. O critério acompanha a exportação.
+
 ## Conversa e prompt do sistema
 
 Cada conversa nova começa sem prompt do sistema e sem VCS, mesmo com padrões de versões anteriores. **Usar como padrão em novos chats** salva o modelo, as ferramentas e os parâmetros. Para reutilizar as instruções, aplique um VCS. O Lume mantém o prompt próprio de cada conversa existente. Antes do primeiro envio, um prompt aplicado fica como rascunho local, exceto em conversas temporárias.
