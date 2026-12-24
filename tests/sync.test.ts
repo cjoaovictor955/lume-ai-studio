@@ -4,6 +4,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { conversation, newAnswer } from '../src/chat.ts'
 import { getModel, withModel } from '../shared/models.ts'
 import { empty, openWorkspace } from '../src/workspace.ts'
+import {automaticVersion, editAnswer, fork, lineage} from '../src/versions.ts'
 import { login, renew } from '../src/oauth.ts'
 import { connect, copyLocalHistory, mergeHistory, remoteChanged, sync } from '../src/sync.ts'
 
@@ -120,6 +121,33 @@ test('PC e celular compartilham respostas concluídas e favoritos, sem rascunhos
   await sync(b,account)
   assert.deepEqual(await b.list(),[])
   assert.equal(remote.puts,3)
+})
+
+test('Drive mantém prompts individuais, ramos manuais e versões automáticas depois de trocar de dispositivo',async t=>{
+  simulate(t)
+  const pc=await device(),phone=await device()
+  const base=sample().chat
+  base.settings.system='Original'
+  const edit=editAnswer(base,0,'Revisado',false)
+  edit.settings.system='Edição'
+  const manual=fork(edit,0,'Branch',1,true)
+  manual.settings.system='Manual'
+  const vcs=fork(manual,0,'Ramo')
+  vcs.settings.system='Apenas VCS'
+  const local=conversation(withModel(getModel()))
+  local.settings.system='Antes da primeira pergunta'
+  for(const chat of [base,edit,manual,vcs,local])await pc.save(empty(chat))
+  await sync(pc,await connect(credentials()))
+  await sync(phone,await connect(credentials()))
+  const list=await phone.list()
+  assert.equal(list.length,4)
+  assert.equal(lineage(base,list).length,4)
+  for(const c of [base,edit,manual,vcs]){
+    assert.equal((await phone.read(c.id))!.chat.settings.system,c.settings.system)
+    assert.equal(automaticVersion(list.find(row=>row.id===c.id)!),c===edit || c===vcs)
+  }
+  const recent=await phone.recent()
+  assert.deepEqual(new Set(recent.filter(c=>!c.automatic).map(c=>c.id)),new Set([base.id,manual.id]))
 })
 
 test('Reconexão a outro arquivo privado preserva chats locais e novos chats do Drive',async t=>{

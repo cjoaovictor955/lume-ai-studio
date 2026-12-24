@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { conversation, newAnswer, readDefaults } from '../src/chat.ts'
 import { prepare, previewContext } from '../src/context.ts'
+import { automaticVersion, fork } from '../src/versions.ts'
 import { getModel, withModel } from '../shared/models.ts'
 
 test('O favorito do catálogo restaura os limites informados pela conta', t => {
@@ -40,6 +41,30 @@ function setup() {
 const open = () => openWorkspace(() => assert.fail('Banco bloqueado'))
 const fresh = () => empty(conversation(withModel(getModel())))
 
+test('Cada chat preserva seu próprio sistema antes do primeiro envio e depois de reabrir',async()=>{
+  setup()
+  const db=await open()
+  const defaults=withModel(getModel())
+  const a=conversation(defaults), b=conversation(defaults)
+  a.settings.system='Instruções A'
+  assert.equal(b.settings.system,'')
+  b.settings.system='Instruções B'
+  await db.save(empty(a))
+  await db.save(empty(b))
+  const reopened=await open()
+  assert.equal((await reopened.recent()).length,2)
+  assert.doesNotMatch(JSON.stringify(await reopened.list()),/Instruções/)
+  const one=(await reopened.read(a.id))!.chat
+  const two=(await reopened.read(b.id))!.chat
+  const prompt={role:'user' as const,text:'Oi'}
+  assert.equal(prepare([],one.settings,prompt).system,'Instruções A')
+  assert.equal(prepare([],two.settings,prompt).system,'Instruções B')
+  await reopened.save(empty({...one,settings:{...one.settings,system:''}}))
+  assert.equal((await reopened.read(a.id))!.chat.settings.system,'')
+  assert.equal((await reopened.read(b.id))!.chat.settings.system,'Instruções B')
+  assert.equal(defaults.system,'')
+})
+
 test('Citação fica separada do rascunho, inclusive na recuperação de um envio',async()=>{
   setup()
   const db=await open()
@@ -59,6 +84,43 @@ test('Citação fica separada do rascunho, inclusive na recuperação de um envi
   assert.equal(splitCitation(sent,Number.MAX_SAFE_INTEGER).text,sent)
   await db.save({...draft,citation:undefined},sending)
   assert.equal((await db.read(draft.chat.id))?.citation,undefined)
+})
+
+test('Índice antigo separa ramos em três idiomas sem alterar os chats nem os rascunhos',async()=>{
+  setup()
+  const {chat}=fresh()
+  chat.turns.push({prompt:{role:'user',text:'Base'},answer:newAnswer(chat.settings.model)})
+  const labels=['Ramo','Branch','Rama',...Array(12).fill('Nova resposta'),'Pergunta editada','VCS']
+  const legacy=labels.map(label=>{
+    const c=fork(chat,0,label)
+    delete c.branch!.manual
+    return c
+  })
+  await new Promise<void>((resolve,reject)=>{
+    const req=indexedDB.open('lume-local',2)
+    req.onupgradeneeded=()=>{
+      const chats=req.result.createObjectStore('chats',{keyPath:'id'})
+      const recent=req.result.createObjectStore('recent',{keyPath:'id'})
+      const drafts=req.result.createObjectStore('drafts')
+      for(const c of [chat,...legacy]){
+        chats.put(c)
+        recent.put({id:c.id,branch:!!c.branch,label:'Renomeada',updated:1,draft:true,pending:false,version:'abc'})
+        drafts.put({text:'em andamento'},c.id)
+      }
+    }
+    req.onsuccess=()=>{req.result.close();resolve()}
+    req.onerror=()=>reject(req.error)
+  })
+  const db=await open()
+  const rows=await db.recent()
+  assert.equal(rows.length,18)
+  assert.deepEqual(new Set(rows.filter(r=>!r.automatic).map(r=>r.id)),new Set([chat,...legacy.slice(0,3)].map(c=>c.id)))
+  assert.deepEqual(await (await open()).recent(),rows)
+  assert.equal((await db.list()).filter(automaticVersion).length,14)
+  const restored=await db.read(legacy[7].id)
+  assert.deepEqual(restored!.chat,legacy[7])
+  assert.equal(restored!.text,'em andamento')
+  assert.ok((await db.cloudSnapshot()).recent.every(row=>row.version==='abc'))
 })
 
 test('A migração preserva o chat anterior e constrói os títulos para a lateral', async () => {

@@ -141,7 +141,10 @@ test('Novas conversas respeitam o modelo escolhido e recuperam os padrões se o 
     if (original) Object.defineProperty(globalThis, 'localStorage', original)
     else Reflect.deleteProperty(globalThis, 'localStorage')
   })
-  assert.deepEqual(conversation(readDefaults()).settings, saved)
+  // Older profiles included the active chat's instructions and VCS in the defaults.
+  assert.deepEqual(conversation(readDefaults()).settings, {...saved,system:''})
+  stored=JSON.stringify({...saved,vcs:{id:'a',name:'Privado',locked:true}})
+  assert.deepEqual(readDefaults(),{...saved,system:''})
   stored = '{'
   assert.deepEqual(readDefaults(), settings)
 })
