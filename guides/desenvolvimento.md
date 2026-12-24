@@ -16,7 +16,7 @@ Abra [127.0.0.1:4317](http://127.0.0.1:4317). Mantenha o processo ativo enquanto
 
 1. Clique em **Configurar chave de API**. Escolha [OpenAI](https://platform.openai.com/api-keys), [Gemini](https://aistudio.google.com/apikey), [Groq](https://console.groq.com/keys), [Anthropic](https://platform.claude.com/settings/keys), [OpenRouter](https://openrouter.ai/settings/keys) ou [DeepSeek](https://platform.deepseek.com/api_keys). Cole a chave apenas nesse campo. Ela será validada no primeiro pedido.
 2. Escolha o modelo no topo. Clique na estrela para marcar o padrão de novas conversas. A seleção inicial é GPT-5.4 mini e o tema inicial é preto.
-3. Abra **Prompt do sistema** para definir as instruções da conversa. O editor não impõe limite de caracteres. Em **Configurações**, você pode salvar instruções, ferramentas e parâmetros como padrão neste navegador.
+3. Abra **Prompt do sistema** para definir as instruções desta conversa. O editor não impõe limite de caracteres. Em **Configurações**, você pode salvar modelo, ferramentas e parâmetros como padrão. Novas conversas começam com o prompt vazio.
 4. Envie com Enter e quebre a linha com Shift+Enter. Se desativar o envio com Enter, use Ctrl+Enter. Para buscar conversas, use Ctrl+K.
 
 ## Desenvolvimento

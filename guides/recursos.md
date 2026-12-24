@@ -4,6 +4,8 @@
 
 ## Conversa e prompt do sistema
 
+Cada conversa nova começa sem prompt do sistema e sem VCS, mesmo com padrões de versões anteriores. **Usar como padrão em novos chats** salva o modelo, as ferramentas e os parâmetros. Para reutilizar as instruções, aplique um VCS. O Lume mantém o prompt próprio de cada conversa existente. Antes do primeiro envio, um prompt aplicado fica como rascunho local, exceto em conversas temporárias.
+
 - Durante a resposta, o Lume atualiza o Markdown em intervalos curtos. Tabelas, links e outros elementos podem mudar de forma até a sintaxe ficar completa. O indicador acompanha a etapa informada pelo provedor. Para desligar as animações, desative **Personalizar → Transições** ou use a preferência de movimento reduzido do sistema.
 
 - A caixa de mensagem começa em uma linha. Quando o texto quebra, os controles descem e a mensagem ganha a largura inteira. Use **Shift + Enter** para inserir uma nova linha.
@@ -55,6 +57,8 @@ Use apenas mídia que você tenha permissão de compartilhar com os provedores s
 - Toque em uma imagem anexada ou gerada para ampliar e baixar. **Ajustar** volta à visão completa e **Esc** fecha a visualização. O clipe ao lado da mensagem continua disponível para anexar arquivos.
 
 ## Histórico, versões e comparação
+
+**Conversas** mostra os chats originais e os ramos criados com **Ramificar daqui**. Edições, regenerações e trocas de VCS com histórico ficam em **Histórico → Versões automáticas**. O filtro aparece quando há versões na pasta ou em suas subpastas. A busca e os favoritos respeitam a seção selecionada. **Ramificações** continua mostrando a árvore completa. Cada ramo recebe uma cópia independente das instruções ao ser criado.
 
 - Use **Ctrl + K** (ou **⌘ + K**) para pesquisar títulos e o texto das perguntas e respostas. A busca ignora acentos e maiúsculas e abre a mensagem encontrada, inclusive nas páginas antigas. Dentro de uma pasta, a busca inclui as subpastas. Use **…** para mover ou renomear uma conversa.
 - A busca local usa **Rust e Tantivy** no navegador. O índice em memória começa a ser montado ao abrir o histórico e é liberado ao fechar. Digite, por exemplo, `revis relator` para encontrar “revisão do relatório”. Cada termo precisa aparecer no mesmo título ou mensagem. Termos exatos recebem peso adicional. Em conversas sem envio, a busca cobre o título do rascunho. O conteúdo de anexos e os registros de ferramentas ficam fora do índice.

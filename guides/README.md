@@ -52,9 +52,9 @@ Conversas, rascunhos e anexos são dados locais sem criptografia adicional. Sem 
 
 Na versão local, o servidor Node escuta somente em `127.0.0.1`. Cada chave fica na memória do processo, associada a uma sessão por cookie HttpOnly. A sessão expira após quatro horas sem uso. Para apagar uma chave, use **Chaves de API → Remover chave** ou pare o servidor. Essa sessão em memória se aplica aos provedores integrados. As conexões pessoais em **Meus modelos** usam o cofre local do navegador, conforme descrito acima.
 
-O histórico normal, incluindo instruções e anexos, fica no IndexedDB do navegador. As preferências e os padrões escolhidos ficam no armazenamento local e, ao entrar, também no perfil privado do Drive. Confira os dados incluídos no [guia de sincronização](../app/README.md#privacidade). Em um computador compartilhado, use **Conversa temporária** e evite salvar instruções sensíveis como padrão. A conversa temporária dispensa o histórico local. As políticas de retenção do provedor ainda se aplicam.
+O histórico normal, incluindo instruções e anexos, fica no IndexedDB do navegador. As preferências e os padrões escolhidos ficam no armazenamento local e, ao entrar, também no perfil privado do Drive. Confira os dados incluídos no [guia de sincronização](../app/README.md#privacidade). Em um computador compartilhado, use **Conversa temporária** e evite salvar instruções sensíveis na biblioteca de prompts. A conversa temporária dispensa o histórico local. As políticas de retenção do provedor ainda se aplicam.
 
-Cada envio inclui o prompt, as mensagens selecionadas e os anexos correspondentes. Trocar de provedor nessa conversa repassa esse contexto no próximo envio. Para começar com contexto vazio, abra uma nova conversa e confira as instruções padrão.
+Cada envio inclui o prompt, as mensagens selecionadas e os anexos correspondentes. Trocar de provedor nessa conversa repassa esse contexto no próximo envio. Para começar com contexto vazio, abra uma nova conversa. O prompt do sistema começa vazio em cada novo chat.
 
 ### Projetos longos
 
