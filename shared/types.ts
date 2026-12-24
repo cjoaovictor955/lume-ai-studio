@@ -74,8 +74,8 @@ export type ChatEvent =
   | { type: 'search', query: string }
   | { type: 'source', url: string, title: string, cited?: boolean }
   | { type: 'code', code: string, output?: string }
-  | { type: 'image', file: Attachment }
-  | { type: 'usage', input: number, output: number, reasoning?: number, cached?: number, costUsd?:number, byok?:boolean, webCalls?:number }
+  | { type: 'image', file: Attachment, expense?:import('./media.ts').Expense }
+  | { type: 'usage', input: number, output: number, reasoning?: number, cached?: number, costUsd?:number, byok?:boolean, webCalls?:number, media?:import('./media.ts').Meter }
   | { type: 'warning', message: string }
   | { type: 'error', message: string }
   | { type: 'done', partialUsage?: boolean }
