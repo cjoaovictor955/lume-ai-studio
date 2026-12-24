@@ -1,13 +1,30 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { site, webLogin, webEnabled, loadGoogle } from '../src/googleWeb.ts'
+import { resumeGoogle, site, webLogin, webEnabled, loadGoogle } from '../src/googleWeb.ts'
+import { IDBFactory } from 'fake-indexeddb'
+import {persist,rotateLogin,unlock} from '../src/vault.ts'
 import { login, renew } from '../src/oauth.ts'
 
+test('Renovação web usa a conta fixada e agrupa cliques sem recorrer à seleção de conta',async t=>{
+  let calls=0
+  browser(t,c=>{
+    calls++
+    assert.equal(c.prompt,'none')
+    assert.equal(c.login_hint,'fixture@example.org')
+    c.callback(grant)
+  })
+  const account={id:'42',email:'fixture@example.org',token:'expired',web:true,expires:0}
+  const [a,b]=await Promise.all([resumeGoogle(account),resumeGoogle(account)])
+  assert.equal(a.token,grant.access_token)
+  assert.equal(a,b)
+  assert.equal(account.token,'expired')
+  assert.equal(calls,1)
+})
 const privateScope='https://www.googleapis.com/auth/drive.appdata'
 const fileScope='https://www.googleapis.com/auth/drive.file'
 const grant={token_type:'Bearer',access_token:'test-fixture',expires_in:'3600',scope:privateScope+' '+fileScope}
 type Config={
-  client_id:string,scope:string,include_granted_scopes:boolean,prompt:string
+  login_hint?:string,client_id:string,scope:string,include_granted_scopes:boolean,prompt:string
   callback:(data:unknown)=>void,error_callback:(error:{type:string})=>void
 }
 function browser(t:TestContext,respond:(c:Config)=>void) {
@@ -56,4 +73,25 @@ test('Google web não aceita permissão parcial, resposta inválida, cancelament
   respond=c=>c.error_callback({type:'popup_failed_to_open'})
   await assert.rejects(login(),/pop-ups/)
   assert.equal(calls.mock.callCount(),0)
+})
+
+test('Renovação atrasada não restaura login removido nem substitui outra conta',async t=>{
+  Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true})
+  t.after(()=>{Reflect.deleteProperty(globalThis,'indexedDB')})
+  await persist('history-sync','a')
+  assert.equal(await rotateLogin('a','b'),true)
+  assert.equal(await unlock('history-sync'),'b')
+  assert.equal(await rotateLogin('a','c'),false)
+  assert.equal(await unlock('history-sync'),'b')
+  await persist('history-sync')
+  assert.equal(await rotateLogin('b','c'),false)
+  assert.equal(await unlock('history-sync'),undefined)
+})
+test('Falha de autorização sem consentimento não tenta outro login',async t=>{
+  let attempts=0
+  browser(t,c=>{attempts++;c.callback({error:'interaction_required'})})
+  const a={web:true,email:'fixture@example.org',token:'fixture',expires:0,id:'42'}
+  await assert.rejects(resumeGoogle(a),/permissões/)
+  assert.equal(a.expires,0)
+  assert.equal(attempts,1)
 })

@@ -614,3 +614,19 @@ test('Um arquivo com senha não é regravado pelo login simplificado e a exporta
   assert.equal(remote.puts,2)
   assert.equal(remote.folder,false)
 })
+
+test('Título, favorito, transcrições e custos de voz chegam ao outro dispositivo',async t=>{
+  simulate(t)
+  const a=await device(),b=await device()
+  const account=await connect(credentials())
+  const row=sample()
+  row.chat.turns[0].voiceSession='test'
+  row.chat.expenses=[{model:'whisper-1',finishedAt:123,usage:(await import('../shared/media.ts')).timed(10)}]
+  await a.save(row)
+  const id=row.chat.id
+  await a.organize({...await a.card(id),name:'Projeto',starred:true})
+  await sync(a,account)
+  await sync(b,await connect(credentials()))
+  assert.equal((await b.recent())[0].starred,true)
+  assert.deepEqual((await b.read(id))!.chat,{...row.chat,name:'Projeto',starred:true})
+})
