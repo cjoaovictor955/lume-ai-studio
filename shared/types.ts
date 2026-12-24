@@ -61,6 +61,7 @@ export interface ChatRequest extends Settings {
 }
 
 export type ChatEvent =
+  | {type:'quota',requests?:number,tokens?:number}
   | {type:'invoke',name:string,args:string}
   | {type:'activity',label:string}
   | { type: 'model', id: string }
