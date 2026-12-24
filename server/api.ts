@@ -4,7 +4,7 @@ import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http
 import type { Adapter, ChatRequest, Message, Provider } from '../shared/types.ts'
 import {queryBalance,supported} from './balance.ts'
 import { catalog } from '../shared/catalog.ts'
-import { resolveModel, providers, type Model } from '../shared/models.ts'
+import { resolveModel, supportsPro, providers, type Model } from '../shared/models.ts'
 import { isRecord, PublicError } from './transport.ts'
 import { images, validPicture } from './images.ts'
 import { openai } from './openai.ts'
@@ -39,6 +39,7 @@ function validChat(input: unknown, list: Map<string,Model>): input is ChatReques
   const model = typeof input.model === 'string' && list.get(input.model) || resolveModel(input.model)
   if (model?.provider !== input.provider || model?.unavailable) return false
   if (!model || typeof input.system !== 'string' || !model.efforts.some(level => level === input.effort)) return false
+  if (input.pro!==undefined && (typeof input.pro!=='boolean' || (input.pro && !supportsPro(model)))) return false
   for (const flag of ['code', 'web', 'image'] as const) {
     if (typeof input[flag] !== 'boolean' || (input[flag] && !model[flag])) return false
   }

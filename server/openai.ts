@@ -1,4 +1,4 @@
-import { resolveModel } from '../shared/models.ts'
+import { resolveModel, supportsPro } from '../shared/models.ts'
 import type { Adapter, Attachment, ChatEvent, ChatRequest, Message } from '../shared/types.ts'
 import { cacheRead, isRecord, PublicError, streamJSON } from './transport.ts'
 
@@ -43,6 +43,8 @@ function requestBody(request: ChatRequest) {
   const preset = resolveModel(base)
   const supportsSummary = (preset?.provider === 'openai' && preset.efforts.includes('low')) ||
     base === 'o3' || base === 'o4-mini'
+  const selected=resolveModel(model)
+  const mode=request.pro===true && selected && supportsPro(selected) ? 'pro' : undefined
   const tools = []
   for(const fn of request.capabilities??[])tools.push({type:'function',name:fn.name,description:fn.description,parameters:fn.parameters,strict:false})
   const include = []
@@ -63,8 +65,8 @@ function requestBody(request: ChatRequest) {
     top_p: effort==='none' ? request.topP : undefined,
     temperature: effort === 'none' ? temperature : undefined,
     reasoning: effort === 'auto'
-      ? (supportsSummary ? { summary: 'auto' } : undefined)
-      : { effort, summary: effort === 'none' ? undefined : 'auto' },
+      ? (supportsSummary || mode ? { mode, summary: supportsSummary ? 'auto' : undefined } : undefined)
+      : { effort, mode, summary: effort === 'none' ? undefined : 'auto' },
   }
 }
 
