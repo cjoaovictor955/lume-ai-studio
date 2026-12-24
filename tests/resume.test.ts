@@ -94,6 +94,7 @@ test('Índice antigo separa ramos em três idiomas sem alterar os chats nem os r
   const legacy=labels.map(label=>{
     const c=fork(chat,0,label)
     delete c.branch!.manual
+    delete c.branch!.change
     return c
   })
   await new Promise<void>((resolve,reject)=>{
@@ -114,6 +115,9 @@ test('Índice antigo separa ramos em três idiomas sem alterar os chats nem os r
   const db=await open()
   const rows=await db.recent()
   assert.equal(rows.length,18)
+  assert.equal(rows.filter(row=>row.link?.side==='answer').length,12)
+  assert.equal(rows.find(row=>row.id===legacy.at(-2)?.id)?.link?.side,'prompt')
+  assert.equal(rows.find(row=>row.id===legacy.at(-1)?.id)?.link,null)
   assert.deepEqual(new Set(rows.filter(r=>!r.automatic).map(r=>r.id)),new Set([chat,...legacy.slice(0,3)].map(c=>c.id)))
   assert.deepEqual(await (await open()).recent(),rows)
   assert.equal((await db.list()).filter(automaticVersion).length,14)

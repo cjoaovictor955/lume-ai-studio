@@ -5,8 +5,9 @@ import { conversation, newAnswer } from '../src/chat.ts'
 import { getModel, withModel } from '../shared/models.ts'
 import { empty, openWorkspace } from '../src/workspace.ts'
 import {automaticVersion, editAnswer, fork, lineage} from '../src/versions.ts'
+import {versionIndex} from '../src/messageVersions.ts'
 import { login, renew } from '../src/oauth.ts'
-import { connect, copyLocalHistory, mergeHistory, remoteChanged, sync } from '../src/sync.ts'
+import { connect, copyLocalHistory, mergeHistory, remoteChanged, sync, watchDrive } from '../src/sync.ts'
 
 const credentials=()=>({expires:Date.now()+600000,token:'fixture-only-token',pass:'senha de teste isolada',id:''})
 async function device() {
@@ -22,11 +23,12 @@ function sample() {
 function simulate(t:TestContext) {
   const exports=new Map<string,{text:string,hash:string,chat:string}>()
   const profile={version:0,content:new Blob()}
-  const state={user:'42',fileId:'doc',content:new Blob(),puts:0,conflict:false,folder:false,shared:false,exports,edits:0,mediaReads:0}
+  const state={user:'42',fileId:'doc',content:new Blob(),puts:0,conflict:false,folder:false,shared:false,exports,edits:0,mediaReads:0,expired:false}
   t.mock.method(globalThis,'fetch',async (url:string,init:RequestInit)=>{
     assert.equal(init.redirect,'error')
     assert.equal(init.credentials,'omit')
     const headers=new Headers(init.headers)
+    if(state.expired && headers.get('Authorization')==='Bearer stale')return new Response('',{status:401})
     assert.equal(headers.get('Authorization'),'Bearer fixture-only-token')
     const root='https://www.googleapis.com/drive/v3'
     if(url.endsWith('?alt=media')) state.mediaReads++
@@ -148,6 +150,8 @@ test('Drive mantém prompts individuais, ramos manuais e versões automáticas d
   }
   const recent=await phone.recent()
   assert.deepEqual(new Set(recent.filter(c=>!c.automatic).map(c=>c.id)),new Set([base.id,manual.id]))
+  assert.equal(versionIndex(recent)(base.id,0)?.answer?.next?.id,edit.id)
+  assert.equal(versionIndex(recent)(manual.id,0),undefined)
 })
 
 test('Reconexão a outro arquivo privado preserva chats locais e novos chats do Drive',async t=>{
@@ -204,6 +208,131 @@ test('Verificação leve consulta apenas metadados e detecta mudanças de perfil
   assert.equal(await remoteChanged(account),false)
   account.expires=0
   assert.equal(await remoteChanged(account),true)
+})
+
+function lifecycle(t:TestContext){
+  const host=new EventTarget()
+  const page=Object.assign(new EventTarget(),{hidden:false})
+  Object.defineProperties(globalThis,{
+    window:{value:host,configurable:true},document:{value:page,configurable:true}
+  })
+  t.after(()=>{Reflect.deleteProperty(globalThis,'window');Reflect.deleteProperty(globalThis,'document')})
+  t.mock.timers.enable({apis:['Date','setInterval','setTimeout']})
+  return {host,page}
+}
+
+test('Duas instalações recebem conversas em ambos os sentidos por atualização automática',async t=>{
+  const remote=simulate(t)
+  const pc=await device(),phone=await device()
+  const desktop=await connect({...credentials(),pass:''})
+  const mobile=await connect({...credentials(),pass:''})
+  const cleanup:(()=>void)[]=[]
+  t.after(()=>{for(const dispose of cleanup) dispose()})
+  const {page}=lifecycle(t)
+  const tasks:Promise<void>[]=[]
+  function watch(db:typeof pc,account:typeof desktop){
+    const map=new Map<string,string>()
+    const store={getItem:(k:string)=>map.get(k)??null,setItem:(k:string,v:string)=>map.set(k,v)}
+    const driver=watchDrive(probe=>tasks.push((async()=>{
+      if(!probe || await remoteChanged(account))await sync(db,account,store)
+    })()))
+    cleanup.push(driver.dispose)
+    return driver
+  }
+  const first=watch(pc,desktop),second=watch(phone,mobile)
+  async function advance(ms:number){
+    t.mock.timers.tick(ms)
+    await Promise.all(tasks.splice(0))
+  }
+  await advance(150)
+  const original=sample()
+  await pc.save(original)
+  first.schedule()
+  await advance(650)
+  assert.equal(await phone.read(original.chat.id),undefined)
+  await advance(14200)
+  const received=(await phone.read(original.chat.id))!
+  assert.deepEqual(received.chat,original.chat)
+  assert.equal(received.text,'')
+  await phone.save({...received,chat:{...received.chat,name:'Alterado no celular'}},received)
+  second.schedule()
+  page.hidden=true
+  page.dispatchEvent(new Event('visibilitychange'))
+  await advance(50)
+  page.hidden=false
+  page.dispatchEvent(new Event('visibilitychange'))
+  await advance(50)
+  const back=await pc.read(original.chat.id)
+  assert.equal(back?.chat.name,'Alterado no celular')
+  assert.equal(back?.text,original.text)
+  assert.equal(remote.puts,3)
+})
+
+test('Ao ocultar envia o pendente uma vez, ao voltar verifica de imediato e dispensa consultas em segundo plano',async t=>{
+  const {host,page}=lifecycle(t)
+  const events:boolean[]=[]
+  const drive=watchDrive(probe=>events.push(probe))
+  t.mock.timers.tick(150)
+  drive.schedule()
+  drive.schedule()
+  t.mock.timers.tick(200)
+  assert.deepEqual(events,[false])
+  page.hidden=true
+  page.dispatchEvent(new Event('visibilitychange'))
+  host.dispatchEvent(new Event('pagehide'))
+  assert.deepEqual(events,[false,false])
+  t.mock.timers.tick(15000)
+  assert.equal(events.length,2)
+  page.hidden=false
+  page.dispatchEvent(new Event('visibilitychange'))
+  host.dispatchEvent(new Event('focus'))
+  host.dispatchEvent(new Event('pageshow'))
+  assert.deepEqual(events,[false,false,true])
+  t.mock.timers.tick(15000)
+  assert.equal(events.at(-1),true)
+  drive.schedule()
+  host.dispatchEvent(new Event('online'))
+  t.mock.timers.tick(1000)
+  assert.deepEqual(events,[false,false,true,true,false])
+  drive.schedule()
+  drive.dispose()
+  host.dispatchEvent(new Event('online'))
+  t.mock.timers.tick(30000)
+  assert.equal(events.length,5)
+})
+
+test('Uma sessão nativa revogada antes do prazo renova no primeiro ciclo e confere a identidade',async t=>{
+  const remote=simulate(t)
+  const account=await connect({...credentials(),pass:'',client:{client_id:'fake',client_secret:'local'},refresh:'test'})
+  const db=await device()
+  const storage={getItem:()=>null,setItem:()=>{}}
+  await sync(db,account,storage)
+  const original=globalThis.fetch
+  let refreshes=0
+  t.mock.method(globalThis,'fetch',async(url:string,init:RequestInit)=>{
+    if(url!=='https://oauth2.googleapis.com/token')return original(url,init)
+    refreshes++
+    return Response.json({access_token:'fixture-only-token',expires_in:3600})
+  })
+  remote.expired=true
+  account.token='stale'
+  assert.equal(await remoteChanged(account),true)
+  await sync(db,account,storage)
+  assert.equal(refreshes,1)
+  assert.equal(await remoteChanged(account),false)
+  account.token='stale'
+  remote.user='43'
+  const reads=remote.mediaReads
+  await assert.rejects(sync(db,account,storage),/Conta Google diferente/)
+  assert.equal(refreshes,2)
+  assert.equal(remote.mediaReads,reads)
+})
+
+test('Uma sessão web expirada aguarda reconexão e nunca aciona o aplicativo nativo',async t=>{
+  const account={...credentials(),id:'42',expires:0,web:true}
+  const network=t.mock.method(globalThis,'fetch',async()=>{throw Error('Não deve acessar a rede')})
+  await assert.rejects(sync(await device(),account),/expirou/)
+  assert.equal(network.mock.callCount(),0)
 })
 
 test('Perfil do Drive sincroniza pastas aninhadas, conversa, favoritos, padrões, prompts e exclusões',async t=>{
@@ -337,8 +466,10 @@ test('Importar por opção preserva as conversas locais e ignora os rascunhos da
   await local.save({...empty(conversation(original.chat.settings)),text:'oculto'})
   const account=await connect(credentials())
   assert.deepEqual(await profile.list(),[])
+  await assert.rejects(copyLocalHistory(account,local,await openWorkspace(()=>assert.fail('blocked'),'.43')),/inválido/)
+  await assert.rejects(copyLocalHistory(account,profile,profile),/inválido/)
   await copyLocalHistory(account,local)
-  await copyLocalHistory(account,local)
+  await copyLocalHistory(account,local,profile)
   assert.equal((await profile.list()).length,1)
   assert.equal((await profile.read(original.chat.id))?.text,'')
   assert.equal((await profile.read(original.chat.id))?.chat.folder,undefined)
