@@ -21,6 +21,7 @@ ComPtr<ICoreWebView2Controller> controller;
 ComPtr<ICoreWebView2> web;
 HWND window;
 bool testing;
+bool generating=false,closeAfterSave=false;
 int result = 1;
 
 constexpr UINT oauthMessage=WM_APP+1;
@@ -109,7 +110,20 @@ LRESULT CALLBACK dispatch(HWND h,UINT msg,WPARAM w,LPARAM l) {
         authorizing=false;
         return 0;
     }
-    case WM_SIZE: resize(); return 0;
+    case WM_CLOSE:
+        if(generating){
+            closeAfterSave=true;
+            if(!testing)ShowWindow(h,SW_MINIMIZE);
+            SetWindowTextW(h,L"Lume · Concluindo resposta…");
+            return 0;
+        }
+        break;
+    case WM_SIZE:
+        if(w!=SIZE_MINIMIZED){
+            if(closeAfterSave){closeAfterSave=false;SetWindowTextW(h,L"Lume · AI Studio");}
+            resize();
+        }
+        return 0;
     case WM_SETFOCUS:
         if(controller) controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         return 0;
@@ -118,7 +132,14 @@ LRESULT CALLBACK dispatch(HWND h,UINT msg,WPARAM w,LPARAM l) {
         SetWindowPos(h,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
         return 0;
     }
-    case WM_TIMER: if(testing) PostMessageW(h,WM_CLOSE,0,0); return 0;
+    case WM_TIMER:
+        if(testing){generating=false;PostMessageW(h,WM_CLOSE,0,0);}
+        if(w==2 && generating){
+            KillTimer(h,2);
+            generating=false;
+            if(closeAfterSave) ShowWindow(h,SW_RESTORE);
+        }
+        return 0;
     case WM_DESTROY:
         if (controller) controller->Close();
         web.Reset(); controller.Reset(); PostQuitMessage(result); return 0;
@@ -196,7 +217,7 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
                 ShellExecuteW(window,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
             return e->put_Handled(TRUE);
         }).Get(),&token));
-    if (!testing) {
+    {
         CHECK(web->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>(
             [](auto*,auto* e){
                 LPWSTR origin=nullptr,raw=nullptr;
@@ -206,7 +227,22 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
                 if(!trusted || FAILED(e->TryGetWebMessageAsString(&raw)) || !raw) return S_OK;
                 std::wstring msg(raw);
                 CoTaskMemFree(raw);
-                if(msg.starts_with(L"google:") && !authorizing.exchange(true)) {
+                if(msg==L"reply:start"){
+                    generating=true;
+                    SetTimer(window,2,20*60*1000,nullptr);
+                    if(testing)SendMessageW(window,WM_CLOSE,0,0);
+                }else if(msg==L"reply:saved" || msg==L"reply:failed"){
+                    KillTimer(window,2);
+                    generating=false;
+                    if(closeAfterSave){
+                        if(msg==L"reply:saved") {
+                            if(testing)result=0;
+                            PostMessageW(window,WM_CLOSE,0,0);
+                        }
+                        else ShowWindow(window,SW_RESTORE);
+                    }
+                }
+                if(!testing && msg.starts_with(L"google:") && !authorizing.exchange(true)) {
                     std::thread([msg]{
                         const auto answer=authorize(msg);
                         std::lock_guard guard(replyLock);
@@ -232,13 +268,14 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
                     document.querySelector('.account [aria-label="Fechar"]').click();
                     await wait(()=>!document.querySelector('.account'));
                     const set=(el,v)=>{Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,v);el.dispatchEvent(new Event('input',{bubbles:true}))};
+                    window.chrome.webview.postMessage('reply:start')
                     set(box(),'Autoteste de busca local');
                     await wait(()=>document.body.innerText.includes('Rascunho salvo'));
                     document.querySelector('[aria-label="Histórico (Ctrl + K)"]').click();
                     await wait(()=>document.querySelector('input[type=search]'));
                     set(document.querySelector('input[type=search]'),'busc autot');
                     await wait(()=>document.body.innerText.includes('Busca local · Tantivy') && document.querySelector('.hit'));
-                    window.chrome.webview.postMessage('lume-ready')
+                    window.chrome.webview.postMessage('reply:saved')
                   })().catch(()=>window.chrome.webview.postMessage('failed'))
                 )JS",nullptr);
             }).Get(),&token));
@@ -246,9 +283,9 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
             [](auto*,auto* e){
                 LPWSTR value=nullptr;
                 if(SUCCEEDED(e->TryGetWebMessageAsString(&value)) && value) {
-                    result=wcscmp(value,L"lume-ready")==0?0:2;
+                    const bool error=wcscmp(value,L"failed")==0;
                     CoTaskMemFree(value);
-                    PostMessageW(window,WM_CLOSE,0,0);
+                    if(error){result=2;generating=false;PostMessageW(window,WM_CLOSE,0,0);}
                 }
                 return S_OK;
             }).Get(),&token));

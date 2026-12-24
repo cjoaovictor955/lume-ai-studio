@@ -1,6 +1,11 @@
 package studio.lume.app;
 
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
 import android.content.*;
 import android.graphics.Insets;
 import android.net.Uri;
@@ -25,6 +30,52 @@ public final class Main extends Activity {
     private Updater updater;
     private ValueCallback<Uri[]> chooser;
     private byte[] saving;
+    // Owned on the main thread only. A removed task can hand its active
+    // renderer to the service until IndexedDB confirms the final write.
+    private static WebView running;
+    public static final class ReplyService extends Service {
+        private final Handler timer=new Handler(Looper.getMainLooper());
+        private final Runnable expire=()->stopSelf();
+        @Override public IBinder onBind(Intent intent){return null;}
+        @Override public int onStartCommand(Intent intent,int flags,int id){
+            String channel="reply";
+            getSystemService(NotificationManager.class).createNotificationChannel(
+                new NotificationChannel(channel,"Respostas em andamento",NotificationManager.IMPORTANCE_LOW));
+            PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,Main.class),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification note=new Notification.Builder(this,channel)
+                .setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setContentTitle("Lume").setContentText("Recebendo e salvando a resposta…")
+                .setContentIntent(open).setOngoing(true).build();
+            try {startForeground(7,note);}
+            catch(RuntimeException denied){stopSelf();return START_NOT_STICKY;}
+            timer.removeCallbacks(expire);
+            timer.postDelayed(expire,20*60*1000L);
+            if(running==null)stopSelf();
+            return START_NOT_STICKY;
+        }
+        @Override public void onTimeout(int id,int type){stopSelf();}
+        @Override public void onDestroy(){
+            timer.removeCallbacks(expire);
+            if(running!=null && running.getParent()==null)running.destroy();
+            running=null;
+            super.onDestroy();
+        }
+    }
+    private boolean reply(String state,WebView sender){
+        if("start".equals(state)){
+            try {
+                startForegroundService(new Intent(this,ReplyService.class));
+                running=sender;
+                return true;
+            }catch(RuntimeException unavailable){return false;}
+        }
+        if(sender!=running || !("saved".equals(state)||"failed".equals(state)))return false;
+        running=null;
+        stopService(new Intent(this,ReplyService.class));
+        new Handler(Looper.getMainLooper()).post(()->{if(sender.getParent()==null && sender!=running)sender.destroy();});
+        return true;
+    }
 
     private static String type(String path) {
         if (path.endsWith(".html")) return "text/html";
@@ -51,17 +102,20 @@ public final class Main extends Activity {
             .setRequestedScopes(Arrays.asList(new Scope("https://www.googleapis.com/auth/drive.appdata"),
                 new Scope("https://www.googleapis.com/auth/drive.file"))).build();
         Identity.getAuthorizationClient(this).authorize(request)
-            .addOnSuccessListener(this,result->{
+            .addOnSuccessListener(result->{
+                if(isDestroyed())return;
                 if(!result.hasResolution()) finishLogin(result.getAccessToken());
                 else if(interactive && result.getPendingIntent()!=null) {
                     try { startIntentSenderForResult(result.getPendingIntent().getIntentSender(),3,null,0,0,0); }
                     catch(IntentSender.SendIntentException e) { finishLogin(null); }
                 } else finishLogin(null);
-            }).addOnFailureListener(this,error->finishLogin(null));
+            }).addOnFailureListener(error->finishLogin(null));
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        view = new WebView(this);
+        boolean resume=running!=null && running.getParent()==null;
+        view = resume ? running : new WebView(new MutableContextWrapper(this));
+        if(resume)((MutableContextWrapper)view.getContext()).setBaseContext(this);
         updater=new Updater(this,status->{
             if (!isDestroyed() && HOME.equals(view.getUrl()))
                 view.evaluateJavascript("window.dispatchEvent(new CustomEvent('lume-update',{detail:"+JSONObject.quote(status)+"}))",null);
@@ -115,6 +169,10 @@ public final class Main extends Activity {
                 return true;
             }
             @Override public boolean onJsPrompt(WebView v,String url,String message,String data,JsPromptResult response) {
+                if(HOME.equals(url) && HOME.equals(v.getUrl()) && "lume-reply".equals(message)){
+                    response.confirm(reply(data,v)?"ok":"error");
+                    return true;
+                }
                 if (HOME.equals(url) && HOME.equals(v.getUrl()) && "lume-update".equals(message)) {
                     response.confirm(updater.start(data)?"ok":"error");
                     return true;
@@ -152,7 +210,7 @@ public final class Main extends Activity {
                 return true;
             }
         });
-        view.loadUrl(HOME);
+        if(!resume)view.loadUrl(HOME);
     }
     @Override protected void onActivityResult(int code,int status,Intent data) {
         super.onActivityResult(code,status,data);
@@ -189,14 +247,15 @@ public final class Main extends Activity {
         }
     }
     @Override public void onBackPressed() {
-        view.evaluateJavascript("(function(){const d=document.querySelector('dialog[open]');if(d){d.dispatchEvent(new Event('cancel'));return true}const p=document.querySelector('.shade,.popup');if(p){if(p.classList.contains('shade'))p.click();else document.body.dispatchEvent(new Event('pointerdown',{bubbles:true}));return true}return false})()", result -> {
+        view.evaluateJavascript("(function(){const d=document.querySelector('dialog[open]');if(d){d.dispatchEvent(new Event('cancel'));return true}const p=document.querySelector('.shade:not([inert]),.popup');if(p){if(p.classList.contains('shade'))p.click();else document.body.dispatchEvent(new Event('pointerdown',{bubbles:true}));return true}return false})()", result -> {
             if(!"true".equals(result)) moveTaskToBack(true);
         });
     }
     @Override protected void onDestroy() {
         if (chooser!=null) chooser.onReceiveValue(null);
         ((ViewGroup)view.getParent()).removeView(view);
-        view.destroy();
+        if(view==running)((MutableContextWrapper)view.getContext()).setBaseContext(getApplicationContext());
+        else view.destroy();
         super.onDestroy();
     }
 }
