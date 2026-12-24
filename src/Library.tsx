@@ -120,6 +120,7 @@ export function Library({ initialFavorites, active, list, select, compare, close
     {(action || edit) && <form className="organize" onSubmit={e => { e.preventDefault(); submit() }}>
       <label className="field">{edit ? t("Nome da conversa", "Chat name", "Nombre de la conversación") : action === 'new' ? t("Nova pasta", "New folder", "Nueva carpeta") : t("Nome da pasta", "Folder name", "Nombre de carpeta")}
         <input autoFocus required value={name} onChange={e => setName(e.target.value)}/></label>
+      {edit && <button type="button" aria-pressed={!!edit.starred} onClick={()=>setEdit({...edit,starred:!edit.starred})}><Star size={16} fill={edit.starred?'currentColor':'none'}/>{t('Favoritar conversa','Star chat','Marcar como favorita')}</button>}
       {edit && <label className="field">{t("Mover para", "Move to", "Mover a")}<select value={dest} onChange={e => setDest(e.target.value)}>
         <option value="">{t("Sem pasta", "No folder", "Sin carpeta")}</option>
         {folders.map(f => <option key={f.id} value={f.id}>{folderPath(folders, f.id).map(p => p.name).join(' / ')}</option>)}
@@ -143,7 +144,7 @@ export function Library({ initialFavorites, active, list, select, compare, close
         </button>) :
         chats.slice(0,count).map(c => <div className="row history-item" key={c.id}>
           <button className="go" onClick={() => select(c)}>
-            {c.branch ? <GitBranch size={16}/> : <MessageSquare size={16}/>}
+            {c.starred?<Star size={16} fill="currentColor"/>:c.branch ? <GitBranch size={16}/> : <MessageSquare size={16}/>}
             <span>{title(c)}<small>{[...folderPath(folders,c.folder).map(f => f.name), new Date(c.updated).toLocaleDateString(locale())].join(' / ')}</small></span>
           </button>
           {!!active.turns.length && !!c.turns.length && active.id !== c.id && <IconButton label={t("Comparar com ", "Compare with ", "Comparar con ") + title(c)} onClick={() => compare(c)}><Columns2 size={16}/></IconButton>}

@@ -1,5 +1,7 @@
+import {mediaCost} from './mediaRates.ts'
+import type {Expense} from '../shared/media.ts'
 import {resolveModel} from '../shared/models.ts'
-import {generations,validUsage,type Turn} from './chat.ts'
+import {generations,validUsage,type Generation,type Turn} from './chat.ts'
 import {locale} from './i18n.ts'
 
 // USD per million tokens, standard service, 2026-12-23. Sources in guides/recursos.md.
@@ -9,6 +11,9 @@ type Listed=Rates & {long?:boolean,peak?:boolean}
 export type Overrides=Record<string,Rates>
 const price=(input:number,cached:number,output:number,web=0,long=false):Listed=>({input,cached,output,web,long})
 const standard=new Map<string,Listed>([
+  ['text-embedding-3-small',price(.02,.02,0)],
+  ['text-embedding-3-large',price(.13,.13,0)],
+  ['text-embedding-ada-002',price(.10,.10,0)],
   ['gpt-5.4-mini',price(.75,.075,4.5,.01)],
   ['gpt-5.4-nano',price(.2,.02,1.25,.01)],
   ['gpt-5.4',price(2.5,.25,15,.01,true)],
@@ -63,7 +68,7 @@ export function rateFor(id:string,input:number,custom:Overrides,time?:number) {
 }
 
 function emptyCost(){
-  return {input:0,cached:0,output:0,web:0,reported:0,total:0,requests:0,priced:0,
+  return {audio:0,image:0,input:0,cached:0,output:0,web:0,reported:0,total:0,requests:0,priced:0,
     saved:0,calls:0,missing:0,unknownCache:false,unpricedTools:false,byok:false,unknownRate:false,reportedCount:0}
 }
 export type Cost=ReturnType<typeof emptyCost>
@@ -71,13 +76,14 @@ export function incomplete(row:Cost) {
   return row.missing>0 || row.unknownRate || row.unpricedTools || row.byok
 }
 
-export function conversationCost(turns:Turn[],custom:Overrides={}) {
+export function conversationCost(turns:Turn[],custom:Overrides={},expenses:Expense[]=[]) {
   const models=new Map<string,Cost>()
   const total=emptyCost(),last=emptyCost()
-  for(const [i,turn] of turns.entries()) for(const a of generations(turn)){
+  function add(a:Generation,recent:boolean){
+    if(!a || typeof a.model!=='string'){total.missing++;return}
     const model=models.get(a.model)??emptyCost()
     models.set(a.model,model)
-    const groups=i===turns.length-1?[model,total,last]:[model,total]
+    const groups=recent?[model,total,last]:[model,total]
     for(const g of groups){
       if(a.partialUsage) g.missing++
       if(a.unpricedTools) g.unpricedTools=true
@@ -97,11 +103,17 @@ export function conversationCost(turns:Turn[],custom:Overrides={}) {
         g.calls+=calls
         // OpenRouter reports the charge for this entire request. Do not add
         // token or search fees again. A zero charge is still a reported amount.
-        if(a.model?.startsWith('@openrouter:') && typeof item.costUsd==='number' &&
+        if((a.model?.startsWith('@openrouter:') || a.model?.startsWith('@paint:openrouter:')) && typeof item.costUsd==='number' &&
             Number.isFinite(item.costUsd) && item.costUsd>=0 && item.costUsd<=Number.MAX_SAFE_INTEGER){
           g.reported+=item.costUsd
           g.reportedCount++
           if(item.byok)g.byok=true
+        } else if(item.media){
+          const value=mediaCost(a.model,item)
+          if(value===undefined || !Number.isFinite(value) || value<0){g.unknownRate=true;continue}
+          if(item.media.kind==='image')g.image+=value
+          else g.audio+=value
+          if(item.media.partial)g.missing++
         } else if(rates){
           if(item.input>0 && !valid && rates.input!==rates.cached)g.unknownCache=true
           g.input+=(item.input-cached)*rates.input/1e6
@@ -115,10 +127,18 @@ export function conversationCost(turns:Turn[],custom:Overrides={}) {
           continue
         }
         g.priced++
-        g.total=g.input+g.cached+g.output+g.web+g.reported
+        g.total=g.audio+g.image+g.input+g.cached+g.output+g.web+g.reported
       }
     }
   }
+  for(const [i,turn] of turns.entries()){
+    for(const a of generations(turn)){
+      if(turn.voiceSession && a.model.startsWith('gpt-live-1.') && !a.usage)continue
+      add(a,i===turns.length-1)
+    }
+    if(Array.isArray(turn.answer.expenses))for(const a of turn.answer.expenses)add(a,i===turns.length-1)
+  }
+  if(Array.isArray(expenses))for(const a of expenses)add(a,false)
   return {total,last,models}
 }
 

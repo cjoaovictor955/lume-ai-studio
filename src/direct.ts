@@ -58,6 +58,12 @@ export async function manageKeys(provider?: Provider, key?: string, remember = f
   return state
 }
 
+export async function directSpecial(request:import('../shared/special.ts').SpecialRequest,signal:AbortSignal){
+  const key=credentials.get('openai')??await unlock('openai')
+  if(!key)throw new PublicError('Configure a chave da OpenAI.')
+  return (await import('../server/special.ts')).runSpecial(request,key,signal)
+}
+
 export async function directAudio(request:AudioRequest,signal:AbortSignal){
   const key=credentials.get('openai')??await unlock('openai')
   if(!key)throw new PublicError('Configure a chave da OpenAI.')

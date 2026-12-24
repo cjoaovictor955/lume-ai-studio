@@ -213,7 +213,7 @@ async function find(account:Account,name='lume-v1.enc'):Promise<Version|undefine
     throw Error('Arquivo de histórico inválido ou maior que 16 MiB.')
   return {id:file.id,version:file.version}
 }
-async function read(account:Account) {
+export async function verifyDriveIdentity(account:Account) {
   if(account.pass && account.pass.length<12) throw Error('Use pelo menos 12 caracteres na senha.')
   const canRefresh=account.id && !account.web && account.expires>Date.now()
   await renew(account)
@@ -229,6 +229,10 @@ async function read(account:Account) {
     (account.id && account.id!==user.permissionId)) throw Error('Conta Google diferente. Reconecte a conta original.')
   account.id=user.permissionId
   account.email=user.emailAddress
+}
+
+async function read(account:Account) {
+  await verifyDriveIdentity(account)
   const file=await find(account)
   if(!file) return {chats:[] as Conversation[],file}
   const media=await request(account,root+'/files/'+file.id+'?alt=media')

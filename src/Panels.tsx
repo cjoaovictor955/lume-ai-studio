@@ -1,3 +1,4 @@
+import {specialMode,specialModels} from '../shared/special.ts'
 import {audioMode,speechModels} from '../shared/audio.ts'
 import {AudioLines} from 'lucide-react'
 import {LanguagePicker} from './LanguagePicker.tsx'
@@ -134,7 +135,7 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
   },[brand,connected,refresh])
   const clean = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '')
   const favorite = getModel(defaultId)
-  const audio=voice && (!brand || brand==='openai') ? Object.values(speechModels).flat()
+  const audio=voice && (!brand || brand==='openai') ? [...Object.values(speechModels).flat(),...specialModels]
     .filter(id=>id!=='gpt-6.3-astra').map(id=>catalogModel('openai',id)) : []
   const list = catalogWithFavorite(remote ?? [...models,...audio], favorite, brand)
   const term = clean(query)
@@ -167,12 +168,12 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
     {(brand || searching) && <>
       {!matches.length && <small className="footnote">{t('Nenhum modelo encontrado.', 'No models found.', 'No se encontraron modelos.')}</small>}
       {matches.map(m => {
-        const mode=m.provider==='openai' && m.apiId && audioMode(m.apiId)
+        const mode=m.provider==='openai' && m.apiId && (specialMode(m.apiId)??audioMode(m.apiId))
         const route=voice && mode && m.unavailable
         return <div className="row model-entry" key={m.id}>
         <button disabled={!!m.unavailable&&!route} data-hint={m.apiId ?? m.id} aria-pressed={m.id === current.id} onClick={() => route ? voice(m.apiId) : select(m)}>
           {!brand && <Logo provider={m.provider}/>}<span>{brand ? m.label.replace(/^(Groq|OpenRouter|DeepSeek) · /,'') : modelTitle(m.id)}</span>
-          <small>{route ? mode==='realtime'?'Realtime':t('Áudio','Audio','Audio') : m.unavailable ? t('Fora do chat', 'Unavailable in chat', 'No disponible en el chat') : m.picture ? t('Imagem', 'Image', 'Imagen') : m.estimated ? '—' : number(m.context)}</small>{m.id === current.id && <Check size={15}/>}
+          <small>{route ? mode==='embed'?'Embeddings':mode==='moderate'?t('Moderação','Moderation','Moderación'):mode==='realtime'?'Realtime':t('Áudio','Audio','Audio') : m.unavailable ? t('Fora do chat', 'Unavailable in chat', 'No disponible en el chat') : m.picture ? t('Imagem', 'Image', 'Imagen') : m.estimated ? '—' : number(m.context)}</small>{m.id === current.id && <Check size={15}/>}
         </button>
         {!m.unavailable && <IconButton label={m.id === defaultId ? modelTitle(m.id) + t(' é o padrão', ' is the default', ' es el predeterminado') : t('Definir ', 'Set ', 'Establecer ') + modelTitle(m.id) + t(' como padrão', ' as default', ' como predeterminado')}
           aria-pressed={m.id === defaultId} onClick={() => setDefault(m)}>
@@ -259,8 +260,8 @@ export function ToolsPanel({ value, apply, more, images, prompts,workshop,lab,re
   const change = (patch: Partial<Settings>) => apply(withModel(model, { ...value, ...patch }))
   return <div className="popup toolbox" role="group" id="tools" aria-label={t('Ferramentas', 'Tools', 'Herramientas')} ref={box}>
     {recover && <button onClick={recover}><RefreshCw size={17}/>{t('Recuperar texto interrompido','Recover interrupted text','Recuperar texto interrumpido')}<ChevronRight size={14}/></button>}
-    <button onClick={images}><Image size={18}/>{t('Criar ou editar imagem', 'Create or edit an image', 'Crear o editar una imagen')}<ChevronRight size={14}/></button>
-    <button onClick={voice}><AudioLines size={18}/>{t('Áudio e voz','Audio & voice','Audio y voz')}<ChevronRight size={14}/></button>
+    <div className="tool-primary"><button onClick={images}><Image size={19}/>{t('Criar ou editar imagem', 'Create or edit an image', 'Crear o editar una imagen')}</button>
+    <button onClick={voice}><AudioLines size={18}/>{t('Áudio e voz','Audio & voice','Audio y voz')}</button></div>
     <ProMode model={model} settings={value} change={change}/>
     {!model.picture && !value.vcs?.locked && <EffortSlider model={model} value={value.effort} change={effort => change({effort})}/>}
     <div className="tool-divider"/>
@@ -270,10 +271,10 @@ export function ToolsPanel({ value, apply, more, images, prompts,workshop,lab,re
         <Icon size={17}/>{name}<span className="switch"/>
       </button>)}
     <div className="tool-divider"/>
-    <button onClick={prompts}><TextQuote size={17}/>Prompts<kbd>Ctrl /</kbd></button>
-    <button onClick={lab}><FlaskConical size={17}/>{t('Modo Teste', 'Test mode', 'Modo de prueba')}<ChevronRight size={14}/></button>
-    <button onClick={workshop}><Blocks size={17}/>{t('VCS e extensões', 'VCS and extensions', 'VCS y extensiones')}<ChevronRight size={14}/></button>
-    <button onClick={more}><Settings2 size={17}/>{t('Mais ajustes', 'More settings', 'Más ajustes')}</button>
+    <div className="tool-shortcuts"><button onClick={prompts}><TextQuote size={17}/>Prompts</button>
+    <button onClick={lab}><FlaskConical size={17}/>{t('Modo Teste', 'Test mode', 'Modo de prueba')}</button>
+    <button onClick={workshop}><Blocks size={17}/>{t('VCS e extensões', 'VCS and extensions', 'VCS y extensiones')}</button>
+    <button onClick={more}><Settings2 size={17}/>{t('Mais ajustes', 'More settings', 'Más ajustes')}</button></div>
   </div>
 }
 

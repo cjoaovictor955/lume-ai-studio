@@ -1,4 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
+import {audioMode} from '../shared/audio.ts'
+import {specialMode} from '../shared/special.ts'
 import {providers,resolveModel} from '../shared/models.ts'
 import type {Provider} from '../shared/types.ts'
 import type {Balance} from '../server/balance.ts'
@@ -71,7 +73,7 @@ export function Available({provider,models,storageId,quota}:AccountProps & {prov
   const key=storageId && 'lume.balance.1.'+provider+'.'+storageId
   const [base,save]=useState(()=>restore(key))
   const [failed,fail]=useState(false)
-  const rows=[...models].filter(([id])=>resolveModel(id)?.provider===provider)
+  const rows=[...models].filter(([id])=>resolveModel(id)?.provider===provider || provider==='openai' && !!(audioMode(id)||specialMode(id)||id.startsWith('gpt-image-')))
   const spent=rows.reduce((sum,[,row])=>sum+row.total,0)
   const left=base && estimateAvailable(base,spent)
   function change(value?:Baseline){

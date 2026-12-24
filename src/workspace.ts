@@ -5,13 +5,13 @@ import {t} from './i18n.ts'
 import { conversation, restoreSettings, storedSettings, title, type Conversation, type HistoryEntry, type ListedMessage } from './chat.ts'
 
 export type Snapshot = { citation?:string, chat: Conversation, text: string, files: Attachment[], partial?: string, pending: boolean }
-export type Recent = { id: string, updated: number, label: string, branch: boolean, automatic?:boolean, link?:Link|null, draft: boolean, pending: boolean }
+export type Recent = { topicVersion?:number, starred?:boolean, id: string, updated: number, label: string, branch: boolean, automatic?:boolean, link?:Link|null, draft: boolean, pending: boolean }
 export const empty = (chat: Conversation): Snapshot => ({ chat, text:'', files:[], pending:false })
 export function summarize({chat,text,files,pending,partial,citation}: Snapshot): Recent | undefined {
   const configured=!chat.turns.length && !!(chat.settings.system || chat.settings.vcs)
-  if (chat.temporary || !(chat.turns.length || text || citation || files.length || chat.branch || partial || configured)) return
-  const fallback=configured ? chat.settings.vcs?.name || t('Prompt do sistema','System prompt','Prompt del sistema') : t('Rascunho','Draft','Borrador')
-  return { id:chat.id, updated:chat.updated, label:chat.turns.length || chat.name ? title(chat) :
+  if (chat.temporary || !(chat.turns.length || chat.expenses?.length || text || citation || files.length || chat.branch || partial || configured)) return
+  const fallback=chat.expenses?.length?t('Uso de ferramentas','Tool usage','Uso de herramientas'):configured ? chat.settings.vcs?.name || t('Prompt do sistema','System prompt','Prompt del sistema') : t('Rascunho','Draft','Borrador')
+  return { topicVersion:1,...(chat.starred && {starred:true}),id:chat.id, updated:chat.updated, label:chat.turns.length || chat.name ? title(chat) :
     text.slice(0,80).trim() || files[0]?.name || fallback, branch:!!chat.branch,
     ...(chat.branch && {automatic:automaticVersion(chat),link:versionLink(chat)}),draft:!!(text || citation || files.length || partial || configured), pending }
 }
@@ -140,15 +140,21 @@ export class Workspace {
     })
     // Old sidebar rows only have a branch flag. Resolve each once without
     // rewriting conversations, draft bodies or revision tokens from other tabs.
+    // Refresh legacy titles a few rows at a time without retaining attachment bodies.
     const missing=rows.filter(row=>row.branch && (row.automatic===undefined || (row.automatic && row.link===undefined)))
+    const queue=new Set(missing)
+    for(const row of rows){
+      if(missing.length>=40)break
+      if(!row.topicVersion && !queue.has(row))missing.push(row)
+    }
     for(let i=0;i<missing.length;i+=12){
       await transaction(this.db,['recent','chats'],'readwrite',tx=>{
         const index=tx.objectStore('recent')
         for(const row of missing.slice(i,i+12)){
           const current=index.get(row.id)
           current.onsuccess=()=>{
-            if(!current.result?.branch)return
-            if(current.result.link!==undefined){
+            if(!current.result)return
+            if(current.result.topicVersion && current.result.link!==undefined){
               row.automatic=current.result.automatic
               row.link=current.result.link
               return
@@ -156,9 +162,14 @@ export class Workspace {
             const chat=tx.objectStore('chats').get(row.id)
             chat.onsuccess=()=>{
               if(!chat.result)return
-              row.automatic=automaticVersion(chat.result)
-              row.link=versionLink(chat.result)
-              index.put({...current.result,automatic:row.automatic,link:row.link})
+              const entry=current.result
+              if(entry.branch){
+                row.automatic=entry.automatic=automaticVersion(chat.result)
+                row.link=entry.link=versionLink(chat.result)
+              }
+              if(!entry.topicVersion && chat.result.turns.length && !chat.result.name)row.label=entry.label=title(chat.result)
+              row.topicVersion=entry.topicVersion=1
+              index.put(entry)
             }
           }
         }
@@ -178,8 +189,8 @@ export class Workspace {
       scan.onsuccess = () => {
         const cursor = scan.result
         if (!cursor) return
-        const {id,name,folder,updated,temporary,branch,turns}: Conversation = cursor.value
-        entries.push({id,name,folder,updated,temporary,branch,
+        const {id,name,folder,updated,temporary,branch,turns,starred}: Conversation = cursor.value
+        entries.push({id,name,folder,updated,temporary,branch,starred,
           turns:turns.map(t => ({ prompt:message(t.prompt),answer:message(t.answer),
             favoritePrompt:t.favoritePrompt, favoriteAnswer:t.favoriteAnswer })) })
         cursor.continue()
@@ -276,6 +287,18 @@ export class Workspace {
       }
     })
   }
+  card(id:string) {
+    return transaction(this.db,['chats','recent'],'readonly',tx=>{
+      const row=tx.objectStore('recent').get(id)
+      const chat=tx.objectStore('chats').get(id)
+      return ():HistoryEntry=>{
+        if(!row.result || !chat.result)throw new WorkspaceConflict()
+        this.listedVersions.set(id,row.result.version ?? 'legacy')
+        const {name,updated,branch,folder,temporary,turns,starred}:Conversation=chat.result
+        return {id,name,updated,branch,folder,temporary,turns:turns.slice(0,5),starred,draftTitle:row.result.label}
+      }
+    })
+  }
   organize(chat: HistoryEntry) {
     const version = crypto.randomUUID()
     return this.write(chat.id,'library',(tx,request) => {
@@ -283,8 +306,8 @@ export class Workspace {
       const get = tx.objectStore('chats').get(chat.id)
       get.onsuccess = () => {
         if (!request.result || !get.result) { tx.abort(); return }
-        recent.put({ ...request.result,label:title(chat),version })
-        tx.objectStore('chats').put({...get.result,folder:chat.folder,name:chat.name})
+        recent.put({ ...request.result,label:title(chat),starred:chat.starred,version })
+        tx.objectStore('chats').put({...get.result,folder:chat.folder,name:chat.name,...(chat.starred!==undefined && {starred:chat.starred})})
       }
       return () => { this.listedVersions.set(chat.id,version) }
     })

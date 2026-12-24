@@ -6,10 +6,11 @@ import {t} from './i18n.ts'
 import {conversationCost,costLabel,dollars,incomplete,listedRates,rateFor,validRates,type Cost,type Overrides,type Rates} from './pricing.ts'
 import {Available,type AccountProps} from './Balance.tsx'
 import {resolveModel} from '../shared/models.ts'
+import type {Expense} from '../shared/media.ts'
 import './costs.css'
 
-export function Spending({turns,custom,open}:{turns:Turn[],custom:Overrides,open:()=>void}) {
-  const {last,total}=useMemo(()=>conversationCost(turns,custom),[turns,custom])
+export function Spending({turns,custom,open,expenses}:{expenses?:Expense[],turns:Turn[],custom:Overrides,open:()=>void}) {
+  const {last,total}=useMemo(()=>conversationCost(turns,custom,expenses),[turns,custom,expenses])
   return <button className="spending" onClick={open} aria-haspopup="dialog">
     <ReceiptText size={16} aria-hidden/>
     <span>{t('Custo e saldo','Cost & balance','Costo y saldo')} · USD
@@ -28,6 +29,8 @@ function Lines({row}:{row:Cost}){
       <dt>{t('Entrada em cache','Cached input','Entrada en caché')}</dt><dd>{dollars(row.cached)}</dd>
       <dt>{t('Saída com raciocínio','Output incl. reasoning','Salida con razonamiento')}</dt><dd>{dollars(row.output)}</dd>
     </>}
+    {row.audio>0 && <><dt>{t('Áudio e voz','Audio & voice','Audio y voz')}</dt><dd>{dollars(row.audio)}</dd></>}
+    {row.image>0 && <><dt>{t('Geração de imagens','Image generation','Generación de imágenes')}</dt><dd>{dollars(row.image)}</dd></>}
     {!!row.calls && <><dt>{t('Chamadas de busca','Search calls','Llamadas de búsqueda')} ({number(row.calls)})</dt><dd>{dollars(row.web)}</dd></>}
     {row.reportedCount>0 && <><dt>OpenRouter · {t('informado','reported','informado')}</dt><dd>{dollars(row.reported)}</dd></>}
   </dl>
@@ -89,7 +92,8 @@ function TurnCosts({turns,model,custom}:{turns:Turn[],model:string,custom:Overri
     {expanded && <>
       <ol>{matches.slice(page*pageSize,(page+1)*pageSize).map(index=>{
         const turn=turns[index]
-        const cost=conversationCost([turn],custom).models.get(model)!
+        const cost=conversationCost([turn],custom).models.get(model)
+        if(!cost)return null
         return <li key={index}>
           <span>#{number(index+1)}</span>
           <bdi>{turn.prompt.text.trimStart().slice(0,100)||t('Anexo','Attachment','Adjunto')}</bdi>
@@ -104,10 +108,10 @@ function TurnCosts({turns,model,custom}:{turns:Turn[],model:string,custom:Overri
   </details>
 }
 
-export function Costs({turns,active,custom,save,close,nextInput,storageId,quota}:AccountProps & {
-  turns:Turn[],active:string,custom:Overrides,save:(id:string,rate?:Rates)=>boolean,close:()=>void,nextInput?:number
+export function Costs({turns,expenses,active,custom,save,close,nextInput,storageId,quota}:AccountProps & {
+  expenses?:Expense[],turns:Turn[],active:string,custom:Overrides,save:(id:string,rate?:Rates)=>boolean,close:()=>void,nextInput?:number
 }) {
-  const {models,total}=useMemo(()=>conversationCost(turns,custom),[turns,custom])
+  const {models,total}=useMemo(()=>conversationCost(turns,custom,expenses),[turns,custom,expenses])
   const ids=[active,...[...models.keys()].filter(id=>id!==active)]
   const [selected,select]=useState(active)
   const provider=resolveModel(active)?.provider
@@ -130,10 +134,10 @@ export function Costs({turns,active,custom,save,close,nextInput,storageId,quota}
       </button>)}
     </div>
     {row && ids.length>1 && <Lines row={row}/>}
-    {row && turns.length>1 && <TurnCosts key={selected} turns={turns} model={selected} custom={custom}/>}
+    {row && turns.length>1 && turns.some(turn=>generations(turn).some(g=>g.model===selected&&g.usage)) && <TurnCosts key={selected} turns={turns} model={selected} custom={custom}/>}
     {selected===active && rate && nextInput!==undefined && nextInput>0 &&
       <p>{t('Próxima entrada sem cache','Next uncached input','Próxima entrada sin caché')} · ≈ {dollars(rate.input*nextInput/1e6)}</p>}
-    {selected && <RatesEditor key={'rate-'+selected} id={selected} custom={custom[selected]} save={rates=>save(selected,rates)}/>}
+    {selected && !row?.audio && !row?.image && <RatesEditor key={'rate-'+selected} id={selected} custom={custom[selected]} save={rates=>save(selected,rates)}/>}
     <p>{t('Estimativa pelas tarifas atuais para os turnos salvos neste ramo, incluindo chamadas do VCS. Confira a fatura no provedor.','Current-rate estimate for saved turns in this branch, including VCS calls. Check the provider’s invoice.','Estimación a tarifas actuales para los turnos guardados en esta rama, incluidas las llamadas de VCS. Consulta la factura del proveedor.')}</p>
   </Dialog>
 }

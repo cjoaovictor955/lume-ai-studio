@@ -19,6 +19,19 @@
 .app.expanded .rail > .new svg { color:var(--accent) }
 .app.expanded .rail .chat-nav { margin:2px 0 0;padding:6px 0 0;gap:2px }
 .app.expanded .rail .chat-nav .icon { padding:4px 2px;min-height:40px }
+.app.expanded .rail .chat-link {display:flex;align-items:center;border-radius:12px;min-width:0;margin:2px 0}
+.app.expanded .rail .chat-link:has([aria-current=true]),.rail .chat-link:hover {background:var(--touch)}
+.app.expanded .rail .chat-link button {height:39px;min-height:0;margin:0;padding:0 8px;gap:6px;background:none}
+.app.expanded .rail .chat-link button:first-child {min-width:0;flex:1;justify-content:flex-start;font-size:13px}
+.chat-link span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.chat-link svg {flex-shrink:0}
+.app.expanded .rail .chat-link button:last-child {width:36px;justify-content:center;color:var(--soft)}
+.app.expanded .rail .chat-link button:last-child:hover {background:var(--hover);color:var(--ink)}
+@media(hover:hover) and (pointer:fine){.chat-link:not(:hover,:focus-within) button:last-child{opacity:.42}}
+.special-form {display:grid;gap:12px;min-width:0}
+.special-form input,.special-form select {max-width:100%}
+.chat-options input {min-width:0;width:100%}
+.chat-options .dialog-body > button {justify-content:flex-start}
 .rail .recents > small { font-size:12px;margin:12px 7px;line-height:1.55 }
 .rail :is(.commands-launch,.new) svg { flex:none }
 @media(min-width:540px) and (max-width:920px) {
@@ -86,7 +99,13 @@
 }
 
 /* Keep the editable line clear of the thumb controls while typing. */
-.app .composer[data-touch=true] { padding:6px;gap:3px }
+.app .composer[data-touch=true] { padding:7px;gap:3px;border-radius:26px }
+.app .composer[data-touch=true] > textarea {padding-inline:9px}
+.app .composer .voice-start {background:var(--ink);color:var(--panel)}
+.app .composer .voice-start:hover {background:var(--accent);color:var(--panel)}
+.app .composer[data-touch=true] .popup.toolbox {width:100%;max-width:100%;bottom:calc(100% + 6px);border-radius:21px}
+.app .composer[data-touch=true] .tool-anchor {position:static}
+.app .composer[data-touch=true] .popup.toolbox button {min-height:43px}
 .app .composer[data-touch=true] .composer-actions .icon { width:42px;height:42px;min-height:42px }
 .app .composer[data-touch=true] .composer-actions .send { border-radius:50% }
 .app .composer[data-touch=true] .composer-actions .expand-draft { margin-left:auto }
@@ -104,3 +123,14 @@
 @media (max-height:330px) {
   .app:not([data-sized-editor]) .composer[data-touch=true] textarea[data-expanded] { max-height:48px }
 }
+
+.app .composer .popup.toolbox {width:min(342px,calc(100vw - 28px));padding:9px;border-radius:21px;scrollbar-width:thin;box-shadow:0 12px 45px #0004}
+.toolbox .tool-primary,.toolbox .tool-shortcuts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+.app .popup.toolbox .tool-primary button {background:var(--hover);flex-direction:column;justify-content:center;padding:10px 3px;gap:7px;font-size:12px;white-space:normal;text-align:center}
+.app .popup.toolbox .tool-primary button:first-child svg {color:var(--accent)}
+.app .popup.toolbox .tool-primary button:last-child svg {color:#b48af4}
+.app .popup.toolbox .tool-primary button:hover {background:var(--tint)}
+.app .popup.toolbox .tool-shortcuts button {white-space:normal;font-size:12px;padding:5px;text-align:left;gap:7px}
+.app .popup.toolbox .tool-shortcuts svg {flex-shrink:0}
+.app .popup.toolbox .effort-slider {padding:9px 10px;margin:3px 0}
+.app .popup.toolbox button[aria-checked=true] {background:var(--tint);color:var(--accent)}

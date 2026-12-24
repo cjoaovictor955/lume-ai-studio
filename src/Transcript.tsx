@@ -1,9 +1,10 @@
+import {CodeReader} from './CodeReader.tsx'
 import {splitCitation} from './drafts.ts'
 import { locale, t } from './i18n.ts'
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
 import gfm from 'remark-gfm'
-import { Ellipsis, Brain, Check, ChevronLeft, ChevronRight, Code2, Copy, Download, TextQuote, TextWrap, GitBranch, Globe, Image, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
+import { Maximize2, Ellipsis, Brain, Check, ChevronLeft, ChevronRight, Code2, Copy, Download, TextQuote, TextWrap, GitBranch, Globe, Image, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
 import type { Choices, Step, VersionTarget } from './messageVersions.ts'
 import './navigation.css'
 import type { Attachment } from '../shared/types.ts'
@@ -15,6 +16,7 @@ import './activity.css'
 
 function CodeBlock({ children, node }: ExtraProps & { children?: ReactNode }) {
   const ref = useRef<HTMLPreElement>(null)
+  const [expanded,expand]=useState(false)
   const [folded,fold]=useState(false)
   const [wrap,setWrap]=useState(false)
   const code=node?.children[0]
@@ -22,15 +24,23 @@ function CodeBlock({ children, node }: ExtraProps & { children?: ReactNode }) {
   const lang=Array.isArray(classes) && classes[0]
   const name=(typeof lang==='string' && lang.startsWith('language-') && lang.slice(9,49)) || t('Código','Code','Código')
   const toggle=folded?t('Expandir código','Expand code','Expandir código'):t('Recolher código','Collapse code','Contraer código')
+  const raw=code?.type==='element'?code.children.map(c=>c.type==='text'?c.value:'').join(''):typeof children==='string'?children:''
+  const follow=useRef(true)
+  useLayoutEffect(()=>{
+    const el=ref.current
+    if(el && follow.current && el.closest('[aria-busy=true]'))el.scrollTop=el.scrollHeight
+  },[raw])
   return <div className="code-block">
+    {expanded && <CodeReader text={raw} name={name} close={()=>expand(false)}/>}
     <div className="code-controls">
       <button className="code-fold" type="button" aria-expanded={!folded} aria-label={toggle+' · '+name}
         data-hint={toggle} onClick={()=>fold(!folded)}><ChevronRight size={14} aria-hidden/><bdi>{name}</bdi></button>
+      <IconButton label={t('Ampliar código','Expand code viewer','Ampliar código')} onClick={()=>expand(true)}><Maximize2 size={15}/></IconButton>
       {!folded && <IconButton label={t('Quebrar linhas','Wrap lines','Ajustar líneas')} aria-pressed={wrap}
         onClick={()=>setWrap(!wrap)}><TextWrap size={16}/></IconButton>}
       <CopyText label={t("Copiar código", "Copy code", "Copiar código")} value={() => ref.current?.textContent ?? ''}/>
     </div>
-    <pre ref={ref} hidden={folded} data-wrap={wrap} tabIndex={0} role="region" aria-label={name}>{children}</pre>
+    <pre ref={ref} onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.clientHeight-el.scrollTop<32}} hidden={folded} data-wrap={wrap} tabIndex={0} role="region" aria-label={name}>{children}</pre>
   </div>
 }
 
@@ -295,7 +305,7 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
   }
   return <section className="exchange" ref={ref} data-turn-index={turnIndex} data-fresh={fresh || undefined}
     data-stream={start===undefined ? undefined : a.stage ?? 'waiting'}>
-    <div className="question" tabIndex={-1}><Files files={prompt.files} preview={preview}/>{prompt.text && <div>{parts.citation && <details className="sent-citation"><summary>{parts.citation}</summary><blockquote>{parts.citation}</blockquote></details>}{parts.text}</div>}</div>
+    <div className="question" tabIndex={-1}><Files files={prompt.files} preview={preview}/>{turn.voiceSession && !prompt.text && <small>{t('Voz · sem transcrição','Voice · no transcript','Voz · sin transcripción')}</small>}{prompt.text && <div>{parts.citation && <details className="sent-citation"><summary>{parts.citation}</summary><blockquote>{parts.citation}</blockquote></details>}{parts.text}</div>}</div>
     <div className="actions prompt-actions">
       {choices?.prompt && <VersionArrows question step={choices.prompt} select={selectVersion}/>}
       {act && <>
@@ -306,6 +316,7 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
     <div className="answer" tabIndex={-1}>
       <Activity a={a} start={start}/>
       <div className="markdown" aria-busy={start!==undefined}>
+        {turn.voiceSession && !a.text && <small>{t('Sem resposta transcrita','No transcribed reply','Sin respuesta transcrita')}</small>}
         <LiveMarkdown language={locale()} text={a.text} live={start!==undefined}/>
         {a.files?.map((f, i) => <div className="generated" key={i}>
           <button className="image-open" aria-label={t("Ampliar imagem gerada ", "Enlarge generated image ", "Ampliar imagen generada ") + (i+1)} onClick={()=>preview(f)}>
@@ -338,7 +349,7 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
         </>}
         </span>
         </div>
-        {turn.edited ? <small>{t("Resposta editada", "Edited response", "Respuesta editada")}{a.finishedAt && ' · ' + stamp(a.finishedAt)}</small> : <Stats a={a}/>}
+        {turn.edited ? <small>{t("Resposta editada", "Edited response", "Respuesta editada")}{a.finishedAt && ' · ' + stamp(a.finishedAt)}</small> : turn.voiceSession?<small>{t('Voz','Voice','Voz')} · {modelTitle(a.model)}{a.finishedAt && ' · '+stamp(a.finishedAt)}</small>:<Stats a={a}/>}
       </div>}
     </div>
   </section>

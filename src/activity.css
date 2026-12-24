@@ -117,3 +117,13 @@
   .app[data-motion=true] .exchange[data-stream] .web-research { animation:fade-in .18s ease-out }
   .app[data-motion=true] .web-research a { transition:background-color .15s }
 }
+
+.app dialog.code-reader {width:min(1100px,96vw);max-width:96vw}
+.code-reader input {min-width:0}
+.app .code-reader pre {height:66dvh;overflow:auto;white-space:pre;tab-size:4;padding:8px;font:13px/1.65 Consolas,monospace;background:var(--field);color:var(--ink);text-align:left}
+.code-reader .code-row {display:block;width:max-content;min-width:100%;min-height:1.65em;padding-inline-start:5ch}
+.code-reader .code-row:before {content:attr(data-line);display:inline-block;width:4ch;text-align:right;margin-inline:-5ch 1ch;user-select:none;color:var(--soft);opacity:.66}
+.code-reader .code-row.found {background:var(--tint)}
+.app .code-reader pre[data-wrap=true],.code-reader pre[data-wrap=true] .code-row {white-space:pre-wrap;overflow-wrap:anywhere;width:auto}
+.syntax-keyword {color:#c3a3ff}.syntax-string {color:#8fd6b1}.syntax-number {color:#efbd80}.syntax-comment {color:var(--soft)}
+.light .syntax-keyword {color:#713cc1}.light .syntax-string {color:#08724c}.light .syntax-number {color:#984700}

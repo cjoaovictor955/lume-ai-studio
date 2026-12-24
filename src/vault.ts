@@ -59,6 +59,22 @@ export async function persist(provider: Provider | 'history-sync' | 'connections
   }
 }
 
+// Never restore a login another tab has removed or replaced while GIS was open.
+export async function rotateLogin(previous:string,updated:string) {
+  const key='history-sync'
+  const old=await run<Entry|undefined>('readonly',store=>store.get(key))
+  if(!old || await unseal(key,old)!==previous)return false
+  const next=await seal(key,updated)
+  const check=await run<Entry|undefined>('readwrite',store=>{
+    const req=store.get(key)
+    req.addEventListener('success',()=>{
+      if(req.result && String(req.result.iv)===String(old.iv))store.put(next,key)
+    })
+    return req
+  })
+  return !!check && String(check.iv)===String(old.iv)
+}
+
 export async function unlock(provider: Provider | 'history-sync' | 'connections') {
   if (typeof indexedDB === 'undefined') return
   try {

@@ -8,7 +8,7 @@ const scopes=['https://www.googleapis.com/auth/drive.appdata','https://www.googl
 type Grant={access_token?:string,expires_in?:number|string,scope?:string,error?:string,token_type?:string}
 type GoogleOAuth={
   initTokenClient:(options:{
-    client_id:string,scope:string,include_granted_scopes:boolean,prompt:string,
+    client_id:string,scope:string,include_granted_scopes:boolean,prompt:string,login_hint?:string,
     callback:(response:Grant)=>void,error_callback:(error:{type:string})=>void
   })=>{requestAccessToken:()=>void}
 }
@@ -39,15 +39,25 @@ export function loadGoogle():Promise<void> {
   return pending
 }
 // Called directly from the explicit user gesture. GIS owns the popup and checks its response.
-export function webLogin():Promise<Session> {
+const pendingRenewals=new WeakMap<Session,Promise<Session>>()
+// Called synchronously on a real user gesture. Never silently select a different account.
+export function resumeGoogle(account:Session & {id:string,email?:string}){
+  if(!account.web || !account.id || !account.email)return Promise.reject(Error(loadError))
+  const current=pendingRenewals.get(account)
+  if(current)return current
+  const attempt=webLogin(account.email).finally(()=>pendingRenewals.delete(account))
+  pendingRenewals.set(account,attempt)
+  return attempt
+}
+export function webLogin(hint?:string):Promise<Session> {
   return new Promise((resolve,reject)=>{
     const google=sdk()
     if(!webEnabled() || !google) return reject(Error(loadError))
-    const timer=setTimeout(()=>fail('Login expirado. Tente novamente.'),180000)
+    const timer=setTimeout(()=>fail('Login expirado. Tente novamente.'),hint?20000:180000)
     function fail(message:string) {clearTimeout(timer);reject(Error(message))}
     try {
       google.initTokenClient({
-        client_id:clientId,scope:scopes.join(' '),include_granted_scopes:false,prompt:'select_account',
+        client_id:clientId,scope:scopes.join(' '),include_granted_scopes:false,prompt:hint?'none':'select_account',...(hint && {login_hint:hint}),
         callback:grant=>{
           const allowed=grant.scope?.split(/\s+/) ?? []
           const seconds=Number(grant.expires_in)

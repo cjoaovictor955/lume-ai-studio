@@ -17,6 +17,9 @@ export function fork(chat: Conversation, at: number, kind: string, keep = at + 1
     ...conversation(chat.settings, chat.temporary), folder: chat.folder,
     branch: { parent: chat.id, root: chat.branch?.root ?? chat.id, at, kind, manual, change:'context' },
     name: kind + ' · ' + (at + 1) + ' · ' + (chat.turns[at].prompt.text.trim().slice(0, 44) || 'Anexo'),
+    ...(chat.expenses?.length && {expenses:chat.expenses.filter(e=>e.session
+      ?chat.turns.slice(0,keep).some(t=>t.voiceSession===e.session)
+      :e.finishedAt<=(chat.turns[keep-1]?.answer.finishedAt??0))}),
     turns: chat.turns.slice(0, keep).map(t => t.favoritePrompt || t.favoriteAnswer
       ? { ...t, favoritePrompt: false, favoriteAnswer: false } : t),
   }
@@ -32,7 +35,7 @@ export function editAnswer(chat: Conversation, at: number, text: string, partial
   const version = revisionBranch(chat, at, partial ? 'Trecho regenerado' : 'Resposta editada','answer',at+1)
   const previous = version.turns[at]
   // Old searches, logs and usage describe the original generation only.
-  const answer = { ...newAnswer(previous.answer.model), text, finishedAt: Date.now(), files: previous.answer.files }
+  const answer = { ...newAnswer(previous.answer.model), text, finishedAt: Date.now(), files: previous.answer.files, ...(previous.answer.expenses && {expenses:previous.answer.expenses}) }
   version.turns[at] = { ...previous, answer, edited: true, generations:[...generations(previous),...revisions] }
   return version
 }

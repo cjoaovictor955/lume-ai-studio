@@ -1,3 +1,5 @@
+import {inputPart,measured,timed,type Expense} from '../shared/media.ts'
+import {voiceJournal,type SessionUpdate} from './voiceHistory.ts'
 import {type AudioRequest,type AudioResult} from '../shared/audio.ts'
 import {isRecord,PublicError} from '../server/transport.ts'
 import {pages} from './chat.ts'
@@ -33,18 +35,38 @@ export function caption(event:unknown){
 
 type Session=Omit<Extract<AudioRequest,{mode:'realtime'}>,'sdp'>
 export async function connectVoice(config:Session,stream:MediaStream,player:HTMLAudioElement,signal:AbortSignal,
-  connected:(finish?:()=>void)=>void,ended:(failure:boolean)=>void,transcript:(text:string,replace?:boolean)=>void) {
+  connected:(finish?:()=>void)=>void,ended:(failure:boolean)=>void,transcript:(text:string,replace?:boolean)=>void,
+  save:(update:SessionUpdate)=>void,charge:(expense:Expense)=>void) {
   signal.throwIfAborted()
   const pc=new RTCPeerConnection()
   const channel=pc.createDataChannel('oai-events')
   const dictation=config.model==='gpt-live-transcribe'
   let finishing=false
-  let last='',opened=false
+  const pendingInputs=new Set<string>()
+  const pendingResponses=new Set<string>()
+  const live=config.model.startsWith('gpt-live-1.')
+  const journal=voiceJournal(config.model)
+  const seen=new Set<string>()
+  let opened=false,started=0,dirty=false,lastSeed='',finalized=false
+  let pending:ReturnType<typeof setTimeout>|undefined
+  const flush=()=>{
+    clearTimeout(pending);pending=undefined
+    if(dictation || !dirty && !(live && signal.aborted && started))return
+    dirty=false
+    const update=journal.snapshot(started?(performance.now()-started)/1000:undefined)
+    if(live && !finalized)for(const e of update.expenses)if(e.usage?.media)e.usage.media.partial=true
+    if(update.turns.length||update.expenses.length)save(update)
+    if(!signal.aborted)transcript(update.turns.flatMap(row=>[
+      row.prompt.text && t('Você','You','Tú')+' · '+row.prompt.text,
+      row.answer.text && t('IA','AI','IA')+' · '+row.answer.text
+    ].filter(Boolean)).join('\n'),true)
+  }
   let timeout=setTimeout(()=>ended(true),45000)
   signal.addEventListener('abort',()=>{
     clearTimeout(timeout)
     try{
-      if(channel.readyState==='open' && config.model.startsWith('gpt-live-1.'))channel.send('{"type":"session.close"}')
+      flush()
+      if(channel.readyState==='open' && live && !finishing)channel.send('{"type":"session.close"}')
     }finally{
       pc.close()
       player.srcObject=null
@@ -53,18 +75,67 @@ export async function connectVoice(config:Session,stream:MediaStream,player:HTML
   pc.onconnectionstatechange=()=>{
     if(!signal.aborted && ['failed','closed','disconnected'].includes(pc.connectionState))ended(true)
   }
-  channel.onopen=()=>{
+  // Keep actual microphone samples out of the session until history is acknowledged.
+  const tracks=stream.getAudioTracks()
+  tracks.forEach(track=>track.enabled=false)
+  function listen(){
     if(signal.aborted)return
     clearTimeout(timeout)
+    if(opened)return
     opened=true
-    connected(dictation?()=>{
+    started=performance.now()
+    tracks.forEach(track=>track.enabled=true)
+    connected(live?()=>{
+      if(finishing||signal.aborted)return
+      finishing=true
+      tracks.forEach(track=>track.stop())
+      if(channel.readyState!=='open'){ended(true);return}
+      channel.send('{"type":"session.close"}')
+      timeout=setTimeout(()=>ended(true),15000)
+    }:dictation?()=>{
       if(signal.aborted||finishing)return
       finishing=true
       stream.getAudioTracks().forEach(track=>track.enabled=false)
       if(channel.readyState!=='open'){ended(true);return}
       channel.send('{"type":"input_audio_buffer.commit"}')
       timeout=setTimeout(()=>ended(true),10000)
-    }:undefined)
+    }:()=>{
+      if(finishing||signal.aborted)return
+      finishing=true
+      tracks.forEach(track=>track.stop())
+      player.pause()
+      // Already committed speech can complete after playback stops.
+      if(!pendingInputs.size && !pendingResponses.size)ended(false)
+      else timeout=setTimeout(()=>ended(true),4000)
+    })
+  }
+  channel.onopen=()=>{
+    if(signal.aborted)return
+    if(live || dictation || !config.history?.length){listen();return}
+    const queue=config.history.flatMap(m=>{
+      const parts=[]
+      let text=m.text
+      while(text){
+        let end=Math.min(text.length,10000)
+        if(end<text.length && /[\ud800-\udbff]/.test(text[end-1]))end--
+        parts.push({...m,text:text.slice(0,end)})
+        text=text.slice(end)
+      }
+      return parts
+    })
+    channel.bufferedAmountLowThreshold=65536
+    let index=0
+    const pump=()=>{
+      try{
+        while(index<queue.length && channel.bufferedAmount<131072 && channel.readyState==='open'){
+          const item={...inputPart(queue[index++]),id:'hist'+index}
+          if(index===queue.length)lastSeed=item.id
+          channel.send(JSON.stringify({type:'conversation.item.create',item}))
+        }
+      }catch{ended(true)}
+    }
+    channel.onbufferedamountlow=pump
+    pump()
   }
   channel.onclose=()=>{if(!signal.aborted)ended(!opened)}
   channel.onerror=()=>{if(!signal.aborted)ended(true)}
@@ -73,21 +144,41 @@ export async function connectVoice(config:Session,stream:MediaStream,player:HTML
     let event
     try{event=JSON.parse(e.data)}catch{return}
     if(!isRecord(event))return
-    if(event.type==='error'||event.type==='session.closed'){ended(event.type==='error');return}
+    if(typeof event.event_id==='string'){
+      if(seen.has(event.event_id))return
+      seen.add(event.event_id)
+    }
+    if(event.type==='error'){ended(true);return}
+    if(lastSeed && isRecord(event.item) && event.item.id===lastSeed &&
+      ['conversation.item.added','conversation.item.created','conversation.item.done'].includes(String(event.type))){
+      lastSeed='';listen();return
+    }
     if(dictation){
       if(event.type==='conversation.item.input_audio_transcription.delta' && typeof event.delta==='string')transcript(event.delta)
       if(event.type==='conversation.item.input_audio_transcription.failed')ended(true)
       if(event.type==='conversation.item.input_audio_transcription.completed' && typeof event.transcript==='string'){
+        const usage=measured('audio',event.usage)
+        charge({model:config.model,usage:usage?.media?.seconds!==undefined?usage:timed((performance.now()-started)/1000,true),finishedAt:Date.now()})
         transcript(event.transcript,true)
         ended(false)
       }
       return
     }
-    const line=caption(event)
-    if(!line)return
-    const label=line.speaker==='user'?t('Você','You','Tú'):t('IA','AI','IA')
-    transcript((last===line.speaker && line.fragment?'':(last?'\n':'')+label+' · ')+line.text)
-    last=line.speaker
+    if(typeof event.item_id==='string'){
+      if(event.type==='input_audio_buffer.committed')pendingInputs.add(event.item_id)
+      if(event.type==='conversation.item.input_audio_transcription.completed'||event.type==='conversation.item.input_audio_transcription.failed')pendingInputs.delete(event.item_id)
+    }
+    if(isRecord(event.response) && typeof event.response.id==='string'){
+      if(event.type==='response.created')pendingResponses.add(event.response.id)
+      if(event.type==='response.done')pendingResponses.delete(event.response.id)
+    }
+    if(event.type==='session.closed' && isRecord(event.usage))finalized=true
+    if(journal.ingest(event)){
+      dirty=true
+      if(String(event.type).endsWith('.delta'))pending??=setTimeout(flush,550)
+      else flush()
+    }
+    if(event.type==='session.closed'||finishing&&!live&&!pendingInputs.size&&!pendingResponses.size)ended(false)
   }
   pc.ontrack=e=>{
     if(signal.aborted)return
@@ -96,12 +187,12 @@ export async function connectVoice(config:Session,stream:MediaStream,player:HTML
   }
   stream.getAudioTracks().forEach(track=>{
     pc.addTrack(track,stream)
-    track.onended=()=>{if(!signal.aborted)ended(true)}
+    track.onended=()=>{if(!signal.aborted&&!finishing)ended(true)}
   })
   const offer=await pc.createOffer()
   await pc.setLocalDescription(offer)
   signal.throwIfAborted()
-  const result=await requestAudio({...config,sdp:offer.sdp!},signal)
+  const result=await requestAudio({...config,history:live?config.history:undefined,sdp:offer.sdp!},signal)
   signal.throwIfAborted()
   if(!('sdp' in result))throw Error('SDP')
   await pc.setRemoteDescription({type:'answer',sdp:result.sdp})

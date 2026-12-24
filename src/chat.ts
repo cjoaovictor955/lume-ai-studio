@@ -1,3 +1,4 @@
+import {topic} from './topic.ts'
 import {locale,t} from './i18n.ts'
 import { runConnection } from './connections.ts'
 import { speedStats } from './native.ts'
@@ -16,6 +17,7 @@ export type Source = Extract<ChatEvent, { type: 'source' }>
 export interface Answer extends Message {
   role: 'assistant'
   model: string
+  expenses?:import('../shared/media.ts').Expense[]
   servedModel?: string
   usage?: Extract<ChatEvent, { type: 'usage' }>
   priorUsage?: Extract<ChatEvent, { type: 'usage' }>[]
@@ -43,7 +45,7 @@ export function generation(answer:Answer):Generation {
   const {model,usage,priorUsage,partialUsage,finishedAt}=answer
   const hasSearchCount=validTokens(usage?.webCalls) &&
     (!Array.isArray(priorUsage) || priorUsage.every(item=>validTokens(item?.webCalls)))
-  const unpricedTools=!!(answer.files?.length || answer.scripts?.length ||
+  const unpricedTools=!!((answer.files?.length && usage?.media?.kind!=='image' && answer.files.length!==(answer.expenses?.length??0) && usage?.costUsd===undefined) || answer.scripts?.length ||
     ((answer.queries?.length || answer.sources?.length) && !hasSearchCount))
   return {model:typeof model==='string'?model:'',usage,priorUsage,partialUsage,finishedAt,unpricedTools}
 }
@@ -53,6 +55,7 @@ export function generations(turn:Turn):Generation[] {
 }
 
 export interface Turn {
+  voiceSession?:string
   // Edited answers keep accounting separate from the replacement's metadata.
   generations?: Generation[]
   quoteSize?: number
@@ -129,6 +132,8 @@ export interface Conversation {
   updated: number
   settings: Settings
   turns: Turn[]
+  expenses?:import('../shared/media.ts').Expense[]
+  starred?:boolean
   usageValid?: boolean
   draftTitle?: string
   name?: string
@@ -152,7 +157,7 @@ export type HistoryEntry = Omit<Conversation,'settings' | 'turns'> & {
 export function title(chat: HistoryEntry) {
   if (chat.name) return chat.name
   const first = chat.turns[0]?.prompt
-  return first?.text.trim().slice(0, 80) || first?.files?.[0]?.name || chat.draftTitle || t('Nova conversa','New chat','Nuevo chat')
+  return topic(chat.turns) || first?.files?.[0]?.name || first?.text.trim().slice(0,60) || chat.draftTitle || t('Nova conversa','New chat','Nuevo chat')
 }
 interface StoredSettings extends Settings {
   limits?: { context?: number, maxOutput: number, efforts?: unknown }
@@ -294,7 +299,7 @@ export function applyEvent(answer: Answer, e: ChatEvent, elapsed: number): Answe
     case 'search': a.queries = [...a.queries, e.query]; break
     case 'source': a.sources = [...a.sources, e]; break
     case 'code': a.scripts = [...a.scripts, e]; break
-    case 'image': a.files = [...(a.files ?? []), e.file]; break
+    case 'image': if(e.expense)a.expenses=[...a.expenses??[],e.expense]; a.files = [...(a.files ?? []), e.file]; break
     case 'usage':
       if(!validUsage(e)){a.partialUsage=true;break}
       if(a.usage)a.priorUsage=[...a.priorUsage??[],a.usage]
@@ -427,7 +432,7 @@ export function exportParts(chat: Conversation, options: ExportOptions = plainOp
       if (options.scripts) add(t('Código executado','Executed code','Código ejecutado'), s.code)
       if (options.outputs) add(t('Saída','Output','Salida'), s.output)
     }
-    if (options.replies) add(markdown ? getModel(answer.model).label : t('Assistente','Assistant','Asistente'), answer.text)
+    if (options.replies) add(markdown ? resolveModel(answer.model)?.label??answer.model : t('Assistente','Assistant','Asistente'), answer.text)
     if (options.attachments) for (const f of answer.files ?? []) add(t('Imagem gerada','Generated image','Imagen generada'), f.name)
   }
   return parts

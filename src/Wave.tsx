@@ -90,5 +90,9 @@ export const Wave = memo(function Wave({ light }: { light: boolean }) {
       layers.forEach(layer => layer.removeEventListener('contextrestored',restore))
     }
   }, [light])
-  return <div aria-hidden="true" className="wave" ref={ref}><canvas/><canvas/></div>
+  return <div aria-hidden="true" className="wave" ref={ref}><canvas/><canvas/>
+    <svg viewBox="0 0 576 180" preserveAspectRatio="none">
+      <path pathLength="100" d="M288 90C197 -6 105 16 113 77S203 175 288 90S464 -6 463 84S375 175 288 90Z"/>
+      <path pathLength="100" d="M288 90C194 -4 131 36 125 91S199 161 288 90S451 13 455 91S371 166 288 90Z"/>
+    </svg></div>
 })

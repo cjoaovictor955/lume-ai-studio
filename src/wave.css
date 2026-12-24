@@ -1,14 +1,23 @@
-/* The app resolves the system preference and device override in one place. */
+/* Two cached meshes plus small travelling glints. The path repeats seamlessly. */
+.wave svg {position:absolute;width:min(100%,540px);height:100%;pointer-events:none;overflow:visible;display:none}
+.wave path {fill:none;stroke-linecap:round;stroke:#84deff;stroke-width:2;stroke-dasharray:.38 99.62;filter:drop-shadow(0 0 4px #70baff)}
+.wave path+path {stroke:#f4a0ff;filter:drop-shadow(0 0 4px #d872ff)}
+@keyframes orbit-light {from{stroke-dashoffset:0}to{stroke-dashoffset:-100}}
+@keyframes wave-rear {
+  0%,100% {transform:translate(-1%,1%) rotate(-2deg) scale(.96,.91);opacity:.76}
+  32% {transform:translate(1%,0) rotate(2deg) scale(1.035,1.03);opacity:1}
+  67% {transform:translate(0,-1%) skewX(-7deg) scale(1,.84);opacity:.84}
+}
+@keyframes wave-front {
+  0%,100% {transform:translate(1%,-1%) skewX(-6deg) scale(1.03,.98)}
+  36% {transform:translate(-1%,1%) rotate(-3deg) scale(.94,.85)}
+  70% {transform:translate(0,0) skewX(7deg) scale(.99,1.045)}
+}
 @media screen {
-  @keyframes wave-rear {
-    0%,100% { transform:translate(-1%,1%) rotate(-1deg) }
-    50% { transform:translate(1%,-1%) rotate(1deg) scale(1.025,.94) }
-  }
-  @keyframes wave-front {
-    0%,100% { transform:translate(.6%,-1%) skewX(-2deg) }
-    50% { transform:translate(-.6%,1%) skewX(2deg) scale(.97,1.04) }
-  }
-  .app[data-motion=true] .wave canvas:first-child { animation:wave-rear 9s ease-in-out infinite }
-  .app[data-motion=true] .wave canvas:last-child { animation:wave-front 6.5s ease-in-out infinite }
-  .app[data-motion=true]:has(dialog[open]) .wave canvas { animation-play-state:paused }
+  .app[data-motion=true] .wave svg {display:block}
+  .app[data-motion=true] .wave path {animation:orbit-light 4.8s linear infinite}
+  .app[data-motion=true] .wave path+path {animation-duration:6s;animation-delay:-3s;animation-direction:reverse}
+  .app[data-motion=true] .wave canvas:first-child {animation:wave-rear 5.6s ease-in-out infinite}
+  .app[data-motion=true] .wave canvas:nth-child(2) {animation:wave-front 4.4s ease-in-out infinite}
+  .app[data-motion=true]:has(dialog[open]) .wave :is(canvas,path) {animation-play-state:paused}
 }

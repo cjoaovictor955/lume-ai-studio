@@ -1,3 +1,5 @@
+import {withVoice} from './voiceHistory.ts'
+import type {Expense} from '../shared/media.ts'
 import {Costs,Spending} from './Costs.tsx'
 import {overrides,type Rates} from './pricing.ts'
 import {locale,t} from './i18n.ts'
@@ -8,7 +10,7 @@ import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { checkpoints, replyTask } from './replyTask.ts'
 import {
-  FlaskConical, FolderKanban, Blocks, Palette, ArrowDown, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
+  AudioLines, Ellipsis, Trash2, FlaskConical, FolderKanban, Blocks, Palette, ArrowDown, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
   PanelLeft, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X, Command, Maximize2, Monitor, Smartphone,
 } from 'lucide-react'
 import { getModel, resolveModel, engines as providers, withModel } from '../shared/models.ts'
@@ -31,6 +33,7 @@ import { useSwipes } from './useSwipes.ts'
 import type { Action } from './Transcript.tsx'
 import { Updates } from './Updates.tsx'
 import google from '@lobehub/icons-static-svg/icons/google-color.svg'
+import {driveSession} from './driveSession.ts'
 import { webEnabled } from './googleWeb.ts'
 import { remoteChanged, sync, watchDrive, type Account } from './sync.ts'
 import { unlock } from './vault.ts'
@@ -50,6 +53,8 @@ import {ask,bindHints,touchComposer,sendOnEnter} from './interface.ts'
 import {appearance,themeStyle,Personal,motionMode,type MotionMode} from './Personal.tsx'
 const Lab=lazy(()=>import('./Lab.tsx'))
 const References=lazy(()=>import('./References.tsx'))
+import {specialMode} from '../shared/special.ts'
+const Special=lazy(()=>import('./Special.tsx'))
 const Voice=lazy(()=>import('./Voice.tsx'))
 const Workshop=lazy(()=>import('./Workshop.tsx'))
 const Library=lazy(()=>import('./Library.tsx').then(m=>({default:m.Library})))
@@ -61,7 +66,7 @@ const MaskEditor=lazy(()=>import('./MaskEditor.tsx').then(m=>({default:m.MaskEdi
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
-type Panel = 'voice' | 'voiceKeys' | 'recovery' | 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'projects' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
+type Panel = 'manage' | 'voice' | 'voiceKeys' | 'recovery' | 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'projects' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
 type Live = { original:string, citation:string, turn: Turn, start: number, tokens: number, omitted: number }
 
@@ -76,7 +81,7 @@ function resizeEditor(box: HTMLTextAreaElement) {
   // Measure at the single-line width first so wrapping cannot oscillate between layouts.
   box.setAttribute('data-measuring','')
   box.style.height = '0px'
-  const multiple = touchInput ? !!box.value : box.value.includes('\n')
+  const multiple = touchInput || box.value.includes('\n')
   box.toggleAttribute('data-expanded', multiple)
   if (!multiple && box.value && box.scrollHeight > box.clientHeight + 1)
     box.setAttribute('data-expanded','')
@@ -99,13 +104,14 @@ function DraftStatus({writing,live}:{writing:boolean,live:boolean}) {
     : t('Rascunho salvo neste dispositivo','Draft saved on this device','Borrador guardado en este dispositivo')}</small>
 }
 
-const RecentButton=memo(function RecentButton({row,blocked,active,visit}:{
-  row:Recent,blocked:boolean,active:boolean,visit:(row:Recent)=>void,language:string
+const RecentButton=memo(function RecentButton({row,blocked,active,visit,manage}:{
+  row:Recent,blocked:boolean,active:boolean,manage:(row:Recent)=>void,visit:(row:Recent)=>void,language:string
 }){
-  return <button disabled={blocked} aria-current={active} data-hint={row.label} onClick={()=>visit(row)}>
+  return <div className="chat-link"><button disabled={blocked} aria-current={active} data-hint={row.label} onClick={()=>visit(row)}>
     {row.draft ? <FilePenLine size={14} aria-label={t('Rascunho','Draft','Borrador')}/> : row.branch && <GitBranch size={14} aria-label={t('Ramo','Branch','Rama')}/>}
-    <span>{row.label}</span>
+    {row.starred && <Star size={13} fill="currentColor"/>}<span>{row.label}</span>
   </button>
+  <button disabled={blocked} aria-label={t('Opções de ','Options for ','Opciones de ')+row.label} aria-haspopup="dialog" onClick={()=>manage(row)}><Ellipsis size={17}/></button></div>
 })
 
 function App({ initial }: { initial: Initial }) {
@@ -159,6 +165,7 @@ function App({ initial }: { initial: Initial }) {
   const [libraryRevision,reloadLibrary]=useState(0)
   const finishUpload=useRef<(()=>void)|undefined>(undefined)
   function syncProblem(message:string){setSyncIssue(true);setSyncState(message)}
+  const renewal=useRef<ReturnType<typeof driveSession>|undefined>(undefined)
   const running = useRef(false)
   const queued = useRef<'sync'|'probe'|undefined>(undefined)
   const watcher = useRef<ReturnType<typeof watchDrive>|undefined>(undefined)
@@ -166,12 +173,14 @@ function App({ initial }: { initial: Initial }) {
   const [syncTick,tick] = useState(0)
   const [allRecent, setRecent] = useState(initial.recent)
   const recent=useMemo(()=>{
-    const rows:Recent[]=[]
+    const stars:Recent[]=[],rows:Recent[]=[]
     for(const row of allRecent){
-      if(!row.automatic)rows.push(row)
-      if(rows.length>40)break // One extra row determines whether to show “View all”.
+      if(row.automatic)continue
+      if(row.starred)stars.push(row)
+      else if(rows.length<=40)rows.push(row)
+      if(stars.length>40)break
     }
-    return rows
+    return stars.concat(rows)
   },[allRecent])
   const [onlyStars, setOnlyStars] = useState(false)
   const [moving, setMoving] = useState(false)
@@ -348,6 +357,7 @@ function App({ initial }: { initial: Initial }) {
     last.current = current
     if (chat.temporary) {
       tempDrafts.current.set(chat.id,current)
+      if(chat.turns.length && chat!==previous.chat)setTemporary(old=>[chat,...old.filter(c=>c.id!==chat.id)])
       return
     }
     if (!db || (previous.chat === chat && previous.text === current.text && previous.citation===current.citation &&
@@ -358,7 +368,7 @@ function App({ initial }: { initial: Initial }) {
     setRecent(old => {
       const first = old[0]
       if (row && first?.id === row.id && first.draft === row.draft && first.pending === row.pending &&
-          first.label === row.label && first.updated === row.updated) return old
+          first.starred===row.starred && first.label === row.label && first.updated === row.updated) return old
       const others = old.filter(c => c.id !== chat.id)
       return row ? [row, ...others] : others
     })
@@ -382,6 +392,10 @@ function App({ initial }: { initial: Initial }) {
     setChat(value)
     if (value.temporary && value.turns.length) setTemporary(old => [value, ...old.filter(c => c.id !== value.id)])
   }
+  function charge(expense:Expense) {
+    setChat(current=>current.id!==chat.id?current:{...current,updated:Date.now(),
+      expenses:[...Array.isArray(current.expenses)?current.expenses:[],expense]})
+  }
   function changeFolders(value:Folder[]) {
     const stored=preference(folderKey)??'[]'
     if(stored!==JSON.stringify(folders)) {
@@ -393,14 +407,14 @@ function App({ initial }: { initial: Initial }) {
     return true
   }
   function organize(value: HistoryEntry) {
-    const patch = {name:value.name,folder:value.folder}
+    const patch = {name:value.name,folder:value.folder,...(value.starred!==undefined && {starred:value.starred})}
     setList(old => old.map(c => c.id === value.id ? value : c))
     if (value.id === chat.id) setChat({...chat,...patch})
     else if (db) {
       void db.organize(value).then(() => {
         compare(current => current?.id === value.id ? {...current,...patch} : current)
         if (account) tick(n=>n+1)
-        setRecent(old => old.map(c => c.id === value.id ? {...c,label:title(value)} : c))
+        setRecent(old => old.map(c => c.id === value.id ? {...c,starred:value.starred,label:title(value)} : c))
       }).catch(error => {
         setError(error instanceof WorkspaceConflict ? t('Outra aba alterou a conversa. Reabra o histórico antes de organizar.','Another tab changed this chat. Reopen history before organizing.','Otra pestaña modificó el chat. Abre el historial de nuevo antes de organizar.') :
           t('Não foi possível organizar a conversa.','Could not organize this chat.','No se pudo organizar el chat.'))
@@ -589,6 +603,19 @@ function App({ initial }: { initial: Initial }) {
   function toggleTemporary() {
     void visit(conversation(defaults, !chat.temporary),undefined,false,true)
   }
+  const [managed,manage]=useState<HistoryEntry>()
+  const manageRef=useRef<(r:Recent)=>void>(()=>{})
+  useLayoutEffect(()=>{manageRef.current=async row=>{
+    if(!db || moving || live || failed)return
+    setMoving(true)
+    try{
+      if(pendingWrite.current && !await pendingWrite.current)throw new WorkspaceConflict()
+      const entry=row.id===chat.id?chat:await db.card(row.id)
+      manage(entry);open('manage')
+    }catch{setError(t('Reabra o histórico para atualizar esta conversa.','Reopen history to refresh this chat.','Vuelve a abrir el historial.'))}
+    finally{setMoving(false)}
+  }})
+  const manageRecent=useCallback((row:Recent)=>manageRef.current(row),[])
   async function remove(c: HistoryEntry) {
     if (!db || moving) return
     setMoving(true)
@@ -851,7 +878,8 @@ function App({ initial }: { initial: Initial }) {
   async function refresh(probe=false) {
     if (!db || !account) return
     if (account.web && account.expires<=Date.now()) {
-      syncProblem(t('Sessão expirada. Reconecte o Google para sincronizar.','Session expired. Reconnect Google to sync.','Sesión caducada. Vuelve a conectar Google para sincronizar.'))
+      if(!probe)queued.current='sync'
+      void renewal.current?.restore()
       return
     }
     // A suspended WebView can miss the online event. A local save must
@@ -949,9 +977,14 @@ function App({ initial }: { initial: Initial }) {
   },[syncing,live,reading,writing,moving,failed,chat.temporary,panel])
   useEffect(()=>{
     if (!account) return
+    if(account.web){
+      renewal.current=driveSession(account,()=>{setSyncIssue(false);void refreshRef.current()},
+        ()=>syncProblem(t('O Google pediu confirmação. Abra Conta para reconectar.','Google needs confirmation. Reconnect in Account.','Google pide confirmación. Vuelve a conectar en Cuenta.')),
+        ()=>running.current || panelRef.current==='account')
+    }
     const drive=watchDrive(probe=>void refreshRef.current(probe))
     watcher.current=drive
-    return ()=>{drive.dispose();watcher.current=undefined}
+    return ()=>{renewal.current?.dispose();renewal.current=undefined;drive.dispose();watcher.current=undefined}
   },[account])
   useEffect(()=>{if(syncTick)watcher.current?.schedule()},[syncTick])
 
@@ -1027,7 +1060,7 @@ function App({ initial }: { initial: Initial }) {
           </div>
           {!recent.length && <small>{t('Seus chats aparecerão aqui.','Your chats will appear here.','Tus chats aparecerán aquí.')}</small>}
           {recent.slice(0,40).map(c =>
-            <RecentButton key={c.id} row={c} active={c.id===chat.id} blocked={blocked} language={language} visit={visitRecent}/>)}
+            <RecentButton key={c.id} row={c} active={c.id===chat.id} blocked={blocked} language={language} visit={visitRecent} manage={manageRecent}/>)}
           {recent.length > 40 && <button onClick={() => open('history')} disabled={blocked}>{t('Ver todas','View all','Ver todos')}</button>}
         </>}
       </div>
@@ -1095,7 +1128,7 @@ function App({ initial }: { initial: Initial }) {
               </table>
               {totals.partial && <small>{t('* Dados parciais do provedor','* Partial provider data','* Datos parciales del proveedor')}</small>}
             </>}
-            <Spending turns={history} custom={rates} open={()=>open('costs')}/>
+            <Spending expenses={chat.expenses} turns={history} custom={rates} open={()=>open('costs')}/>
             <button className="context-link" disabled={!!live} onClick={() => manageContext()}>{t('Gerenciar contexto','Manage context','Gestionar contexto')}<ArrowUpRight size={15}/></button>
           </div>}
         </div>
@@ -1221,7 +1254,9 @@ function App({ initial }: { initial: Initial }) {
             {(touchInput ? !!draft : draft.length>120 || draft.includes('\n')) && <IconButton className="expand-draft"
               label={t('Ampliar mensagem','Expand message','Ampliar mensaje')} onClick={()=>open('write')}><Maximize2 size={16}/></IconButton>}
             {live ? <IconButton key="stop" label={t('Parar resposta','Stop response','Detener respuesta')} className="send stop" onClick={() => controller.current?.abort()}><Square size={16} fill="currentColor"/></IconButton> :
-              <IconButton key="submit" className="send" label={t('Enviar mensagem','Send message','Enviar mensaje')} disabled={reading || (!composed.trim() && !files.length)} onClick={() => void send()}><ArrowUp/></IconButton>}
+              !composed.trim() && !files.length && !reading && !model.picture ?
+              <IconButton key="voice" className="send voice-start" label={t('Conversar por voz','Voice chat','Conversar por voz')} onClick={()=>openVoice()}><AudioLines size={20}/></IconButton> :
+              <IconButton key="submit"  className="send" label={t('Enviar mensagem','Send message','Enviar mensaje')} disabled={reading || (!composed.trim() && !files.length)} onClick={() => void send()}><ArrowUp/></IconButton>}
             </div>
           </div>
           {!chat.temporary && !failed && (!!composed || !!files.length) &&
@@ -1234,7 +1269,7 @@ function App({ initial }: { initial: Initial }) {
       take={text => { setDraft(old => old ? old + '\n\n' + text : text); textarea.current?.focus() }}/>}
     {notice && <div className="toast" role="status">{notice}</div>}
     {drag && <div className="drag" onDragLeave={() => setDrag(false)}>{t('Solte os arquivos aqui','Drop files here','Suelta los archivos aquí')}</div>}
-    {panel==='costs' && <Costs storageId={chat.temporary?undefined:suffix+'.'+chat.id} quota={quota?.model===s.model?quota:undefined} turns={history} active={s.model} custom={rates} save={saveRate}
+    {panel==='costs' && <Costs expenses={chat.expenses} storageId={chat.temporary?undefined:suffix+'.'+chat.id} quota={quota?.model===s.model?quota:undefined} turns={history} active={s.model} custom={rates} save={saveRate}
       close={close} nextInput={live?undefined:preview.tokens}/>}
     {panel==='personal' && <Personal value={look} mode={mode} setMode={previewMotion} reduced={reduced} preview={previewLook} close={()=>{
       previewMotion(undefined)
@@ -1277,9 +1312,27 @@ function App({ initial }: { initial: Initial }) {
     {panel==='references' && s.vcs && <Suspense fallback={<Dialog heading={t('Referências','References','Referencias')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       <References suffix={suffix} settings={s} query={composed} room={preview.inputRoom} bytes={preview.remainingBytes} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
     </Suspense>}
+    {panel==='manage' && managed && <Dialog heading={t('Conversa','Chat','Conversación')} close={close} className="chat-options">
+      <form className="row" onSubmit={e=>{
+        e.preventDefault()
+        const name=String(new FormData(e.currentTarget).get('name')??'').trim()
+        organize({...managed,name:name||undefined});close()
+      }}>
+        <input name="name" className="space" aria-label={t('Título','Title','Título')} defaultValue={title(managed)} maxLength={180} data-focus/>
+        <button className="primary">{t('Renomear','Rename','Renombrar')}</button>
+      </form>
+      <button onClick={()=>{organize({...managed,starred:!managed.starred});close()}}>
+        <Star size={17}/>{managed.starred?t('Remover dos favoritos','Unstar','Quitar de favoritos'):t('Favoritar conversa','Star chat','Marcar como favorita')}</button>
+      <button className="danger" onClick={async()=>{
+        if(await ask(t('Excluir esta conversa do histórico e dos aparelhos sincronizados?','Delete this chat from history and synced devices?','¿Eliminar el chat del historial y los dispositivos sincronizados?'),t('Excluir','Delete','Eliminar'),title(managed))){close();await remove(managed)}
+      }}><Trash2 size={17}/>{t('Excluir conversa','Delete chat','Eliminar conversación')}</button>
+    </Dialog>}
     {panel==='voice' && <Suspense fallback={<Dialog heading="OpenAI" close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
-      <Voice initial={voiceModel} initialFile={voiceFile} ready={access.openai} keys={()=>open('voiceKeys')} close={close}
-        insert={text=>{setDraft(prev=>joinDraft(prev,text));close();focusEnd()}}/>
+      {voiceModel && specialMode(voiceModel)?<Special initial={voiceModel} ready={access.openai} charge={charge} keys={()=>open('voiceKeys')} close={close}/>:
+      <Voice key={chat.id} chat={chat} suffix={suffix} charge={charge}
+        save={update=>{follow.current=true;setPage(0);setChat(current=>current.id===chat.id?withVoice(current,update):current)}}
+        initial={voiceModel} initialFile={voiceFile} ready={access.openai} keys={()=>open('voiceKeys')} close={close}
+        insert={text=>{setDraft(prev=>joinDraft(prev,text));close();focusEnd()}}/>}
     </Suspense>}
     {(panel==='workshop'||panel==='projects') && <Suspense fallback={<Dialog heading={t('Oficina','Workshop','Taller')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       <Workshop projects={panel==='projects'?{
