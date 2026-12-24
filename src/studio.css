@@ -43,3 +43,7 @@ dialog.mask-editor { width:min(780px,calc(100% - 16px)); max-height:96dvh }
   .studio .picture-grid { gap:8px }
   .mask-editor .buttons { margin-top:12px }
 }
+
+.image-sizes { display:flex;flex-wrap:wrap;gap:5px }
+.image-sizes button { border:1px solid var(--border);border-radius:12px;padding:8px 10px;min-height:38px;font-size:13px;font-variant-numeric:tabular-nums }
+.image-sizes button[aria-pressed=true] { background:var(--tint);color:var(--accent);border-color:var(--accent) }

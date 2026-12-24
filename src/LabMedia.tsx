@@ -5,7 +5,7 @@ import {envelope,movement,wav,type Mode,type Sample} from './experiments.ts'
 import {Switch} from './common.tsx'
 
 export type Capture=(signal:AbortSignal,live?:boolean)=>Promise<Sample>
-type Props={bridge:RefObject<Capture|null>,title:string,level:number,mode:Mode,gemini:boolean,seed:number}
+type Props={bridge:RefObject<Capture|null>,title:string,level:number,mode:Mode,nativeAudio:boolean,seed:number}
 const whole={x:0,y:0,w:1,h:1}
 type Box=typeof whole
 function canvas(w:number,h:number){
@@ -38,7 +38,7 @@ function pattern(title:string,level:number){
   return {c,expected:String(n)}
 }
 
-function Sound({bridge,gemini,title}:Props) {
+function Sound({bridge,nativeAudio,title}:Props) {
   const [file,set]=useState<File>()
   const [url,link]=useState('')
   const [buffer,decoded]=useState<AudioBuffer>()
@@ -48,7 +48,7 @@ function Sound({bridge,gemini,title}:Props) {
   const [signalOnly,toggle]=useState(false)
   const plot=useRef<HTMLCanvasElement>(null)
   const player=useRef<HTMLAudioElement>(null)
-  const native=gemini && !signalOnly
+  const native=nativeAudio && !signalOnly
   useEffect(()=>{
     if(!file)return
     const uri=URL.createObjectURL(file)
@@ -82,7 +82,7 @@ function Sound({bridge,gemini,title}:Props) {
     const span=start.toFixed(1)+' – '+(start+frames/buffer.sampleRate).toFixed(1)+' s'
     bridge.current=async()=>{
       if(!native && title!=='Ritmo e pausas' && title!=='Personalizado')
-        throw Error(t('Este desafio precisa do som. Escolha Gemini ou use Ritmo e pausas.','This task requires sound. Choose Gemini or use Rhythm and pauses.','Este ejercicio requiere sonido. Elige Gemini o usa Ritmo y pausas.'))
+        throw Error(t('Este desafio precisa do som. Escolha Gemini ou GPT-6.3 Astra ou use Ritmo e pausas.','This task requires sound. Choose Gemini or GPT-6.3 Astra or use Rhythm and pauses.','Este ejercicio requiere sonido. Elige Gemini o GPT-6.3 Astra o usa Ritmo y pausas.'))
       return native?{span,text:t('Trecho de áudio ','Audio clip ','Fragmento de audio ')+span+'.',audioWav:wav(mono,buffer.sampleRate)}:
         {span,text:t('Sem áudio. Apenas energia RMS × 1000 a cada 0,1 s a partir de ','No audio. Only RMS energy × 1000 every 0.1 s starting at ','Sin audio. Solo energía RMS × 1000 cada 0,1 s a partir de ')+start+t(' s. Não deduza palavras. ',' s. Do not infer words. ',' s. No deduzcas palabras. ')+envelope(mono,buffer.sampleRate/10).join(',')}
     }
@@ -112,8 +112,8 @@ function Sound({bridge,gemini,title}:Props) {
       }}/></label>
       <label className="field">{t('Duração · até','Duration · up to','Duración · hasta')} {seconds} s<input type="range" min={1} max={30} value={seconds} onChange={e=>duration(e.target.valueAsNumber)}/></label>
     </>}
-    {gemini && <Switch title={t('Enviar somente energia','Send energy only','Enviar solo energía')} on={signalOnly} change={toggle}/>}
-    <small>{native?t('O Gemini recebe o recorte em WAV mono.','Gemini receives the clip as mono WAV.','Gemini recibe el fragmento en WAV mono.'):t('Só as medidas de energia são enviadas. Para análise de fala, escolha Gemini nos dois lados ou desative a comparação.','Only energy measurements are sent. For speech analysis, select Gemini on both sides or disable comparison.','Solo se envían mediciones de energía. Para analizar el habla, elige Gemini en ambos lados o desactiva la comparación.')}</small>
+    {nativeAudio && <Switch title={t('Enviar somente energia','Send energy only','Enviar solo energía')} on={signalOnly} change={toggle}/>}
+    <small>{native?t('O modelo recebe o recorte em WAV mono.','The model receives the clip as mono WAV.','El modelo recibe el fragmento en WAV mono.'):t('Só as medidas de energia são enviadas. Para análise de fala, escolha Gemini ou GPT-6.3 Astra nos dois lados ou desative a comparação.','Only energy measurements are sent. For speech analysis, select Gemini or GPT-6.3 Astra on both sides or disable comparison.','Solo se envían mediciones de energía. Para analizar el habla, elige Gemini o GPT-6.3 Astra en ambos lados o desactiva la comparación.')}</small>
   </>
 }
 

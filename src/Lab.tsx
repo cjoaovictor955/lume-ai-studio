@@ -3,7 +3,7 @@ import {useEffect,useMemo,useRef,useState} from 'react'
 import {AudioLines,ChevronDown,FlaskConical,Image,Play,RefreshCw,Square,Text,Video} from 'lucide-react'
 import {Dialog,Switch} from './common.tsx'
 import {estimate,modelTitle,type Keys} from './chat.ts'
-import {resolveModel,models} from '../shared/models.ts'
+import {resolveModel,acceptsWav,models} from '../shared/models.ts'
 import {profiles} from './connections.ts'
 import {answerKey,exerciseLabel,challenge,exercises,compareSample,gradeTrial,resultsByModel,supportsVision,trialCosts,trialReport,type Grading,type Mode,type Trial} from './experiments.ts'
 import {costLabel,incomplete,overrides} from './pricing.ts'
@@ -182,7 +182,7 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
           <button onClick={()=>choose(mode,title)}><RefreshCw size={15}/>{t('Nova amostra','New sample','Nueva muestra')}</button>
         </div>}
         {mode!=='Texto' && <LabMedia mode={mode} title={title} seed={seed} level={level} bridge={capture} key={mode}
-          gemini={targets.every(k=>resolveModel(k)?.provider==='gemini')}/>}
+          nativeAudio={targets.every(k=>{const m=resolveModel(k);return !!m && acceptsWav(m)})}/>}
         <label className="field">{t('Tarefa','Task','Tarea')}<textarea value={taskText} rows={mode==='Texto'?6:3} placeholder={t('Escreva o que quer testar…','Describe what you want to test…','Escribe lo que quieres probar…')} onChange={e=>edit(e.target.value)}/></label>
         {mode==='Texto' && <small>{taskText.length.toLocaleString(locale())} {t('caracteres · ≈','characters · ≈','caracteres · ≈')} {tokens.toLocaleString(locale())} tokens</small>}
         <details><summary>{t('Gabarito local','Local answer key','Solución local')} {auto?t('· automático','· automatic','· automática'):expected?t('· ativo','· active','· activa'):generated?t('· desativado','· off','· desactivada'):''}</summary>

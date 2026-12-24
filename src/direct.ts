@@ -1,4 +1,5 @@
 import type { ChatEvent, ChatRequest, Provider } from '../shared/types.ts'
+import type {AudioRequest} from '../shared/audio.ts'
 import {queryBalance} from '../server/balance.ts'
 import { catalog } from '../shared/catalog.ts'
 import { resolveModel } from '../shared/models.ts'
@@ -55,6 +56,12 @@ export async function manageKeys(provider?: Provider, key?: string, remember = f
   const state = session()
   for (const p of Object.keys(adapters) as Provider[]) state[p] ||= saved.includes(p)
   return state
+}
+
+export async function directAudio(request:AudioRequest,signal:AbortSignal){
+  const key=credentials.get('openai')??await unlock('openai')
+  if(!key)throw new PublicError('Configure a chave da OpenAI.')
+  return (await import('../server/audio.ts')).runAudio(request,key,signal)
 }
 
 export async function balance(provider:Provider,signal:AbortSignal){

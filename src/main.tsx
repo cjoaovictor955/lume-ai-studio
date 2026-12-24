@@ -50,6 +50,7 @@ import {ask,bindHints,touchComposer,sendOnEnter} from './interface.ts'
 import {appearance,themeStyle,Personal,motionMode,type MotionMode} from './Personal.tsx'
 const Lab=lazy(()=>import('./Lab.tsx'))
 const References=lazy(()=>import('./References.tsx'))
+const Voice=lazy(()=>import('./Voice.tsx'))
 const Workshop=lazy(()=>import('./Workshop.tsx'))
 const Library=lazy(()=>import('./Library.tsx').then(m=>({default:m.Library})))
 const Tree=lazy(()=>import('./Library.tsx').then(m=>({default:m.Tree})))
@@ -60,7 +61,7 @@ const MaskEditor=lazy(()=>import('./MaskEditor.tsx').then(m=>({default:m.MaskEdi
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
-type Panel = 'recovery' | 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'projects' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
+type Panel = 'voice' | 'voiceKeys' | 'recovery' | 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'projects' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
 type Live = { original:string, citation:string, turn: Turn, start: number, tokens: number, omitted: number }
 
@@ -303,12 +304,13 @@ function App({ initial }: { initial: Initial }) {
   const ceiling = rejected?.chat === chat.id && rejected.model === s.model ? rejected.ceiling : undefined
   const previewText = useDeferredValue(live ? '' : composed)
   const preview = useMemo(() => previewContext(history, s, { role: 'user', text: previewText, files }, ceiling),
-    [history, s, files, ceiling, previewText])
+    [history, s, files, ceiling, previewText, model.context, model.maxOutput])
   const needsChoice = preview.needsChoice
   const tokens = live ? live.tokens + estimate('',live.turn.answer.files) : preview.tokens
   const {remaining,percent}=contextWindow(tokens,model.context)
   const omitted = live?.omitted ?? preview.omitted
-  const fraction = Math.min(tokens / model.context, 1)
+  const fraction = model.estimated ? 0 : Math.min(tokens / model.context, 1)
+  const windowLabel=model.picture?t('Imagem','Image','Imagen'):model.estimated?t('Não informada','Unknown','Desconocida'):number(model.context)
 
   useEffect(()=>{
     const changed=()=>{if(account) tick(n=>n+1)}
@@ -417,7 +419,15 @@ function App({ initial }: { initial: Initial }) {
   const pin = useCallback((turn: Turn) => {
     save({ ...chat, usageValid: false, turns: chat.turns.map(t => t === turn ? { ...t, pinned: !t.pinned } : t) })
   }, [chat])
+  const [voiceModel,setVoiceModel]=useState<string>()
+  const [voiceFile,setVoiceFile]=useState<File>()
+  function openVoice(id?:string,file?:File){
+    open('voice')
+    setVoiceModel(id)
+    setVoiceFile(file)
+  }
   function open(value: Panel) {
+    if(value==='voice'){setVoiceModel(undefined);setVoiceFile(undefined)}
     setPopup(undefined); setDrawer(false); setPanel(value)
   }
   async function selectEngine(value:Settings) {
@@ -440,7 +450,7 @@ function App({ initial }: { initial: Initial }) {
     open('limit')
   }
   function toggle(value: Popup) { setPopup(p => p === value ? undefined : value) }
-  function close() { setPanel(undefined); setOnlyStars(false); setList([]) }
+  function close() { setVoiceFile(undefined);setPanel(undefined); setOnlyStars(false); setList([]) }
   function switchChat(state: Snapshot, location?: Location, swapping = false) {
     const value = state.chat
     const changing = value.id !== chat.id || conflict
@@ -599,6 +609,11 @@ function App({ initial }: { initial: Initial }) {
   async function attach(input: File[]) {
     if (reading || live || !input.length) return
     setError('')
+    const audio=input.filter(file=>file.type.startsWith('audio/') || /\.(wav|mp3|m4a|webm|ogg|flac|mpga)$/i.test(file.name))
+    if(audio.length){
+      if(input.length!==1)return setError(t('Abra um áudio de cada vez.','Open one audio file at a time.','Abre un audio a la vez.'))
+      return openVoice('gpt-transcribe',audio[0])
+    }
     if (input.reduce((sum, f) => sum + f.size, 0) > 16 * 1024 * 1024) {
       setError(t('Selecione até 16 MB por vez.','Select up to 16 MB at a time.','Selecciona hasta 16 MB a la vez.')); return
     }
@@ -1040,28 +1055,30 @@ function App({ initial }: { initial: Initial }) {
               <span className="model-provider">{providers[s.provider]}</span>}{model.label.replace(/^(Groq|OpenRouter) · /,'')}{s.pro?' Pro':''}</span>
             <ChevronDown size={16}/>
           </button>
-          {popup === 'models' && <div className="popup"><ModelList studio={()=>open('studio')} images={()=>open('image')} access={access} current={model} defaultId={defaults.model}
+          {popup === 'models' && <div className="popup"><ModelList voice={openVoice} studio={()=>open('studio')} images={()=>open('image')} access={access} current={model} defaultId={defaults.model}
             select={m => selectEngine(withModel(m,s))} setDefault={m => saveDefaults(withModel(m, defaults))}/></div>}
         </div>
         <div className="space"/>
         <div data-popup className="anchor meter">
-          <button aria-label={`${t('Janela de contexto','Context window','Ventana de contexto')} · ${tokens>0?t('aproximadamente ','about ','aproximadamente '):''}${number(tokens)} ${t('de','of','de')} ${number(model.context)} tokens`} aria-expanded={popup === 'context'} data-hint={t('Janela de contexto','Context window','Ventana de contexto')} onClick={() => toggle('context')} className={fraction > .9 ? 'warning' : ''}>
+          <button aria-label={`${t('Janela de contexto','Context window','Ventana de contexto')} · ${tokens>0?t('aproximadamente ','about ','aproximadamente '):''}${number(tokens)} ${t('de','of','de')} ${windowLabel}`} aria-expanded={popup === 'context'} data-hint={t('Janela de contexto','Context window','Ventana de contexto')} onClick={() => toggle('context')} className={fraction > .9 ? 'warning' : ''}>
             <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="10" cy="10" r="7.6" fill="none" stroke="currentColor" opacity=".35" strokeWidth="2.4"/>
               <circle cx="10" cy="10" r="7.6" fill="none" stroke="var(--accent)" strokeWidth="2.4" pathLength="100" strokeDasharray={fraction * 100 + ' 100'} transform="rotate(-90 10 10)"/>
             </svg>
-            <span>{tokens > 0 ? '≈' : ''}{short(tokens)} <span>/ {model.estimated && "≈"}{short(model.context)}</span></span>
+            <span>{tokens > 0 ? '≈' : ''}{short(tokens)} <span>/ {model.picture?t('Imagem','Image','Imagen'):model.estimated?'—':short(model.context)}</span></span>
             <span className="token-word">tokens</span>
           </button>
           {totals && <div className="popup context">
-            <h3>{t('Janela de contexto','Context window','Ventana de contexto')}<span>{number(percent)}%</span></h3>
-            <progress aria-label={t('Contexto usado','Context used','Contexto usado')} max={model.context} value={tokens}/>
+            <h3>{t('Janela de contexto','Context window','Ventana de contexto')}{!model.estimated && <span>{number(percent)}%</span>}</h3>
+            {!model.estimated && <progress aria-label={t('Contexto usado','Context used','Contexto usado')} max={model.context} value={tokens}/>}
+            {model.estimated && <small>{model.picture?t('Envio de imagem sem histórico.','Image request without history.','Imagen sin historial.'):t('Limite desconhecido. Orçamento local','Unknown limit. Local budget','Límite desconocido. Presupuesto local')+' · '+number(model.context)}</small>}
             <dl>
               <dt>{live?t('Gerando','Generating','Generando'):t('Próximo envio','Next input','Próximo envío')}</dt>
-              <dd>{tokens>0?'≈ ':''}{number(tokens)} / {model.estimated?'≈ ':''}{number(model.context)}</dd>
-              <dt>{t('Janela livre','Free window','Ventana libre')}</dt><dd>≈ {number(remaining)}</dd>
-              {!live && !!preview.reserved && <><dt>{t('Reserva de saída','Reserved output','Reserva de salida')}</dt><dd>{number(preview.reserved)}</dd></>}
-              {!live && <><dt>{t('Margem de entrada','Input headroom','Margen de entrada')}</dt><dd>≈ {number(preview.inputRoom)}</dd></>}
+              <dd>{tokens>0?'≈ ':''}{number(tokens)} / {windowLabel}</dd>
+              {!model.estimated && <><dt>{t('Janela livre','Free window','Ventana libre')}</dt><dd>≈ {number(remaining)}</dd></>}
+              {!model.picture && <><dt>{t('Saída máxima','Max output','Salida máxima')}</dt><dd>{model.estimatedOutput || model.estimated?'—':number(model.maxOutput)}</dd></>}
+              {!model.picture && !live && !!preview.reserved && <><dt>{t('Reserva de saída','Reserved output','Reserva de salida')}</dt><dd>{number(preview.reserved)}</dd></>}
+              {!model.picture && !live && <><dt>{t('Margem de entrada','Input headroom','Margen de entrada')}</dt><dd>≈ {number(preview.inputRoom)}</dd></>}
               {omitted>0 && <><dt>{t('Turnos no contexto','Turns in context','Turnos en contexto')}</dt><dd>{history.length-omitted} / {history.length}</dd></>}
               {!live && !!preview.webNotes && <><dt>{t('Turnos com buscas','Turns with searches','Turnos con búsquedas')}</dt><dd>{preview.webNotes}</dd></>}
             </dl>
@@ -1167,7 +1184,7 @@ function App({ initial }: { initial: Initial }) {
               <Resize part="editor" suffix={suffix} onReset={resizeEditor}/>
             </>}
             <Files files={files} preview={previewImage} edit={blocked?undefined:i=>{chooseMask(i);open('mask')}} remove={i => setFiles(files.filter((_, idx) => i !== idx))}/>
-            <input ref={upload} type="file" accept={acceptFiles} multiple hidden onChange={e => {
+            <input ref={upload} type="file" accept={acceptFiles+',audio/*'} multiple hidden onChange={e => {
               void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''
             }}/>
             {citation && <div className="draft-citation">
@@ -1199,7 +1216,7 @@ function App({ initial }: { initial: Initial }) {
               <IconButton className={activeTools || popup === 'tools' ? 'on' : ''} label={t('Ferramentas','Tools','Herramientas')}
                 aria-expanded={popup === 'tools'} aria-controls={popup === 'tools' ? 'tools' : undefined}
                 disabled={!!live} onClick={() => toggle('tools')}><SlidersHorizontal size={18}/></IconButton>
-              {popup === 'tools' && <ToolsPanel recover={partial?.trim()?()=>open('recovery'):undefined} lab={()=>open('lab')} workshop={()=>open('workshop')} images={()=>open('image')} prompts={()=>open('prompts')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
+              {popup === 'tools' && <ToolsPanel voice={()=>openVoice()} recover={partial?.trim()?()=>open('recovery'):undefined} lab={()=>open('lab')} workshop={()=>open('workshop')} images={()=>open('image')} prompts={()=>open('prompts')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
             </div>
             {(touchInput ? !!draft : draft.length>120 || draft.includes('\n')) && <IconButton className="expand-draft"
               label={t('Ampliar mensagem','Expand message','Ampliar mensaje')} onClick={()=>open('write')}><Maximize2 size={16}/></IconButton>}
@@ -1260,6 +1277,10 @@ function App({ initial }: { initial: Initial }) {
     {panel==='references' && s.vcs && <Suspense fallback={<Dialog heading={t('Referências','References','Referencias')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       <References suffix={suffix} settings={s} query={composed} room={preview.inputRoom} bytes={preview.remainingBytes} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
     </Suspense>}
+    {panel==='voice' && <Suspense fallback={<Dialog heading="OpenAI" close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
+      <Voice initial={voiceModel} initialFile={voiceFile} ready={access.openai} keys={()=>open('voiceKeys')} close={close}
+        insert={text=>{setDraft(prev=>joinDraft(prev,text));close();focusEnd()}}/>
+    </Suspense>}
     {(panel==='workshop'||panel==='projects') && <Suspense fallback={<Dialog heading={t('Oficina','Workshop','Taller')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       <Workshop projects={panel==='projects'?{
         folders,history:list,visit,store:changeFolders,
@@ -1293,6 +1314,7 @@ function App({ initial }: { initial: Initial }) {
       {(panel==='studio'||panel==='image') && <Studio current={s} images={panel==='image'} access={access}
         masked={files.some(f=>!!f.mask)} defaultId={defaults.model} favorite={m=>saveDefaults(withModel(m,defaults))}
         apply={selectEngine} close={close}/>}
+    {panel==='voiceKeys' && <KeyPanel selected="openai" state={access} update={a=>{keyCheck.current++;setAccess(a);setError('')}} close={()=>setPanel('voice')}/>}
     {panel === 'keys' && <KeyPanel selected={s.provider==='studio'?'openai':s.provider} state={access} update={a => { keyCheck.current++; setQuota(undefined); setAccess(a); setError('') }} close={close}/>}
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
     {panel === 'settings' && <SettingsPanel access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}

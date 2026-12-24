@@ -1,12 +1,14 @@
+import {audioMode,speechModels} from '../shared/audio.ts'
+import {AudioLines} from 'lucide-react'
 import {LanguagePicker} from './LanguagePicker.tsx'
 import {locale, t} from './i18n.ts'
 import {ask} from './interface.ts'
 import {profiles} from './connections.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FlaskConical, Blocks, TextQuote, Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
-import { catalogWithFavorite, supportsPro, rememberModels, effortLabels, getModel, models, engines as providers, withModel, type Model } from '../shared/models.ts'
+import { catalogModel, catalogWithFavorite, supportsPro, rememberModels, effortLabels, getModel, models, engines as providers, withModel, type Model } from '../shared/models.ts'
 import type { Effort, Provider, Settings } from '../shared/types.ts'
-import { download, exportFields, exportParts, plainOptions, modelTitle, type ExportOptions, keys, number, pages, short, type Conversation, type Keys } from './chat.ts'
+import { download, exportFields, exportParts, plainOptions, modelTitle, type ExportOptions, keys, number, pages, type Conversation, type Keys } from './chat.ts'
 import { Dialog, IconButton, Logo, Switch } from './common.tsx'
 
 interface Modal { close: () => void }
@@ -109,7 +111,8 @@ async function discover(provider: Provider, signal: AbortSignal): Promise<Model[
   return response.json()
 }
 
-export function ModelList({ current, defaultId, select, setDefault, access, studio, images }: {
+export function ModelList({ current, defaultId, select, setDefault, access, studio, images, voice }: {
+  voice?:(id?:string)=>void
   studio?:()=>void, images?:()=>void
   current: Model, defaultId: string, select: (v: Model) => void, setDefault: (v: Model) => void, access: Keys
 }) {
@@ -131,7 +134,9 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
   },[brand,connected,refresh])
   const clean = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '')
   const favorite = getModel(defaultId)
-  const list = catalogWithFavorite(remote ?? models, favorite, brand)
+  const audio=voice && (!brand || brand==='openai') ? Object.values(speechModels).flat()
+    .filter(id=>id!=='gpt-6.3-astra').map(id=>catalogModel('openai',id)) : []
+  const list = catalogWithFavorite(remote ?? [...models,...audio], favorite, brand)
   const term = clean(query)
   const matches = term ? list.filter(m => clean(providers[m.provider] + m.label + (m.apiId ?? m.id)).includes(term)) : list
   const searching = !!query.trim()
@@ -151,6 +156,7 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
       <Star size={16} fill="currentColor"/><span>{modelTitle(favorite.id)}</span><small>{t('Favorito · Padrão', 'Favorite · Default', 'Favorito · Predeterminado')}</small>
     </button>}
     {!brand && studio && <button className="brand-option" onClick={studio}><Server size={18}/>{t('Modelos locais e APIs', 'Local models and APIs', 'Modelos locales y API')}<ChevronRight size={15}/></button>}
+    {voice && brand==='openai' && !searching && <button className="brand-option" onClick={()=>voice()}><AudioLines size={17}/>{t('Áudio e voz','Audio & voice','Audio y voz')}<ChevronRight size={15}/></button>}
     {!brand && images && <button className="brand-option" onClick={images}><Image size={18}/>{t('Criar ou editar imagem', 'Create or edit an image', 'Crear o editar una imagen')}<ChevronRight size={15}/></button>}
     {!brand && (Object.keys(brands) as Provider[]).filter(p => !searching || clean(providers[p]).includes(term)).map(p =>
       <button className="brand-option" key={p} onClick={() => { choose(p); setQuery('') }}>
@@ -160,16 +166,19 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
       failed ? t('Falha na consulta. Mostrando a lista local.', 'Could not load the catalog. Showing the local list.', 'Error al consultar el catálogo. Se muestra la lista local.') : remote ? remote.length + (remote.length === 1 ? t(' modelo da conta', ' model in your account', ' modelo en tu cuenta') : t(' modelos da conta', ' models in your account', ' modelos en tu cuenta')) : t('Consultando a conta…', 'Checking your account…', 'Consultando tu cuenta…')}</small>}
     {(brand || searching) && <>
       {!matches.length && <small className="footnote">{t('Nenhum modelo encontrado.', 'No models found.', 'No se encontraron modelos.')}</small>}
-      {matches.map(m => <div className="row model-entry" key={m.id}>
-        <button disabled={m.unavailable} data-hint={m.apiId ?? m.id} aria-pressed={m.id === current.id} onClick={() => select(m)}>
+      {matches.map(m => {
+        const mode=m.provider==='openai' && m.apiId && audioMode(m.apiId)
+        const route=voice && mode && m.unavailable
+        return <div className="row model-entry" key={m.id}>
+        <button disabled={!!m.unavailable&&!route} data-hint={m.apiId ?? m.id} aria-pressed={m.id === current.id} onClick={() => route ? voice(m.apiId) : select(m)}>
           {!brand && <Logo provider={m.provider}/>}<span>{brand ? m.label.replace(/^(Groq|OpenRouter|DeepSeek) · /,'') : modelTitle(m.id)}</span>
-          <small>{m.unavailable ? t('Fora do chat', 'Unavailable in chat', 'No disponible en el chat') : m.picture ? t('Imagem', 'Image', 'Imagen') : m.estimated ? '≈' + short(m.context) : short(m.context)}</small>{m.id === current.id && <Check size={15}/>}
+          <small>{route ? mode==='realtime'?'Realtime':t('Áudio','Audio','Audio') : m.unavailable ? t('Fora do chat', 'Unavailable in chat', 'No disponible en el chat') : m.picture ? t('Imagem', 'Image', 'Imagen') : m.estimated ? '—' : number(m.context)}</small>{m.id === current.id && <Check size={15}/>}
         </button>
         {!m.unavailable && <IconButton label={m.id === defaultId ? modelTitle(m.id) + t(' é o padrão', ' is the default', ' es el predeterminado') : t('Definir ', 'Set ', 'Establecer ') + modelTitle(m.id) + t(' como padrão', ' as default', ' como predeterminado')}
           aria-pressed={m.id === defaultId} onClick={() => setDefault(m)}>
           <Star size={16} fill={m.id === defaultId ? 'currentColor' : 'none'}/>
         </IconButton>}
-      </div>)}
+      </div>})}
       <small className="footnote">{t('A estrela define o padrão das novas conversas.', 'Use the star to set the default model for new chats.', 'Usa la estrella para elegir el modelo predeterminado de las nuevas conversaciones.')}</small>
     </>}
   </div>
@@ -214,7 +223,8 @@ export function EffortSlider({ model, value, change }: { model: Model, value: Ef
   </div>
 }
 
-export function ToolsPanel({ value, apply, more, images, prompts,workshop,lab,recover }: {
+export function ToolsPanel({ value, apply, more, images, prompts,workshop,lab,recover,voice }: {
+  voice:()=>void
   recover?:()=>void
   lab:()=>void
   workshop:()=>void
@@ -250,6 +260,7 @@ export function ToolsPanel({ value, apply, more, images, prompts,workshop,lab,re
   return <div className="popup toolbox" role="group" id="tools" aria-label={t('Ferramentas', 'Tools', 'Herramientas')} ref={box}>
     {recover && <button onClick={recover}><RefreshCw size={17}/>{t('Recuperar texto interrompido','Recover interrupted text','Recuperar texto interrumpido')}<ChevronRight size={14}/></button>}
     <button onClick={images}><Image size={18}/>{t('Criar ou editar imagem', 'Create or edit an image', 'Crear o editar una imagen')}<ChevronRight size={14}/></button>
+    <button onClick={voice}><AudioLines size={18}/>{t('Áudio e voz','Audio & voice','Audio y voz')}<ChevronRight size={14}/></button>
     <ProMode model={model} settings={value} change={change}/>
     {!model.picture && !value.vcs?.locked && <EffortSlider model={model} value={value.effort} change={effort => change({effort})}/>}
     <div className="tool-divider"/>

@@ -4,7 +4,7 @@ import {useRef,useState,useEffect} from 'react'
 import {ChevronRight,ImagePlus,Plus,Server,Trash2,Star} from 'lucide-react'
 import {getModel,imageDefaults,imageModels,engines,isModelId,pictureModel,withModel,type Model} from '../shared/models.ts'
 import type {ImageOptions,Settings} from '../shared/types.ts'
-import {validPicture} from '../server/images.ts'
+import {validPicture,allowedImageSize} from '../server/images.ts'
 import {PublicError} from '../server/transport.ts'
 import {Dialog,IconButton,Switch} from './common.tsx'
 import type {Keys} from './chat.ts'
@@ -37,6 +37,8 @@ export function Studio({images,current,access,apply,close,defaultId,favorite,mas
   function confirm() {
     if(active==='manual' && !isModelId(custom.trim())) return fail(t('Confira o ID do modelo.', 'Check the model ID.', 'Revisa el ID del modelo.'))
     if(!validPicture(options)) return fail(t('Confira a resolução e os parâmetros avançados.', 'Check the resolution and advanced settings.', 'Revisa la resolución y los ajustes avanzados.'))
+    if(model.provider==='openai' && options.width && options.height && !allowedImageSize(options.width,options.height))
+      return fail(t('Use múltiplos de 16, até 3840 px por lado, proporção máxima 3:1 e de 655.360 a 8.294.400 pixels.','Use multiples of 16, at most 3840 px per side, ratio up to 3:1 and 655,360–8,294,400 pixels.','Usa múltiplos de 16, hasta 3840 px por lado, proporción máxima 3:1 y de 655.360 a 8.294.400 píxeles.'))
     if(masked && !precise) return fail(t('Para editar uma seleção, use GPT Image, WebUI ou uma API compatível com máscaras.', 'To edit a selection, use GPT Image, WebUI or an API that supports masks.', 'Para editar una selección, usa GPT Image, WebUI o una API compatible con máscaras.'))
     apply({...withModel(model,current),picture:options})
   }
@@ -87,7 +89,7 @@ export function Studio({images,current,access,apply,close,defaultId,favorite,mas
         {(['auto','1:1','3:2','2:3','16:9','9:16'] as const).filter(r=>!legacy || !r.includes('9')).map(r=>{
           const [w,h]=r.split(':').map(Number)
           return <button key={r} data-hint={r==='auto'?t('Proporção automática', 'Automatic aspect ratio', 'Relación de aspecto automática'):t('Proporção ', 'Aspect ratio ', 'Relación de aspecto ')+r}
-            aria-pressed={!options.width && options.ratio===r} onClick={()=>update({ratio:r,width:undefined,height:undefined})}>
+            aria-pressed={!options.width && options.ratio===r} onClick={()=>{update({ratio:r,width:undefined,height:undefined});fail('')}}>
             {r==='auto'?<ImagePlus size={17}/>:<i style={{width:21*w/Math.max(w,h),height:21*h/Math.max(w,h)}}/>}
             {r==='auto'?'Auto':r}</button>
         })}
@@ -101,6 +103,19 @@ export function Studio({images,current,access,apply,close,defaultId,favorite,mas
         {precise && !legacy && <label className="field">{t('Resolução', 'Resolution', 'Resolución')}<select value={options.width!==undefined?'manual':'auto'} onChange={e=>update(e.target.value==='manual'?{width:1024,height:1024}:{width:undefined,height:undefined})}>
           <option value="auto">{t('Automática', 'Automatic', 'Automática')}</option><option value="manual">{t('Personalizada', 'Custom', 'Personalizada')}</option></select></label>}
       </div>
+      {model.provider==='openai' && !legacy && <div className="image-sizes">
+        {[[1024,1024],[2048,1152],[2560,1440],[3840,2160]].map(([w,h])=>{
+          const vertical=options.width && options.height ? options.height>options.width : ['9:16','2:3'].includes(options.ratio)
+          const [width,height]=vertical?[h,w]:[w,h]
+          return <button key={w} aria-pressed={options.width===width && options.height===height}
+            onClick={()=>{update({width,height});fail('')}}>{width} × {height}</button>
+        })}
+        {options.width && options.height && options.width!==options.height?<button onClick={()=>update({width:options.height,height:options.width})}>{t('Inverter','Swap','Invertir')}</button>:null}
+      </div>}
+      {model.provider==='openai' && options.width!==undefined && options.height!==undefined && <small>
+        {options.width} × {options.height} px · {(options.width*options.height/1e6).toFixed(2)} MP
+        {options.width*options.height>3686400 && model.apiId?.startsWith('gpt-image-2.5-')?' · Experimental':''}
+      </small>}
       {options.width!==undefined && <div className="picture-grid">
         {(['width','height'] as const).map(k=><label className="field" key={k}>{k==='width'?t('Largura', 'Width', 'Ancho'):t('Altura', 'Height', 'Alto')} (px)
           <input type="number" min={64} step={sd?8:16} value={options[k]||''} onChange={e=>update({[k]:+e.target.value})}/></label>)}
@@ -112,17 +127,25 @@ export function Studio({images,current,access,apply,close,defaultId,favorite,mas
         </div>
         <label className="field">{t('Intensidade na edição ·', 'Edit strength ·', 'Intensidad de edición ·')} {Math.round((options.strength??.55)*100)}%<input type="range" min={0} max={1} step={.01} value={options.strength??.55} onChange={e=>update({strength:+e.target.value})}/></label>
         <label className="field">{t('Prompt negativo', 'Negative prompt', 'Prompt negativo')}<textarea placeholder={t('O que evitar', 'What to avoid', 'Qué evitar')} value={options.negative??''} onChange={e=>update({negative:e.target.value})}/></label></>:<>
-        {model.apiId?.startsWith('gpt-image-2.5-') && <label className="field" data-hint={t('Ajusta o planejamento antes de renderizar a imagem', 'Adjusts planning before rendering the image', 'Ajusta la planificación antes de renderizar la imagen')}>{t('Complexidade', 'Complexity', 'Complejidad')}<select value={options.complexity??''} onChange={e=>update({complexity:e.target.value as ImageOptions['complexity'] || undefined})}>
+        {model.provider==='openai' && <label className="field">{t('Imagens por pedido','Images per request','Imágenes por solicitud')}
+          <select value={options.variants??1} onChange={e=>update({variants:+e.target.value})}>{[1,2,3,4].map(n=><option key={n}>{n}</option>)}</select>
+          {(options.variants??1)>1 && <small>{t('Cada imagem pode gerar cobrança.','Each image can incur a charge.','Cada imagen puede tener coste.')}</small>}
+        </label>}
+        {model.apiId && /^gpt-image-2\.[56]-/.test(model.apiId) && <label className="field" data-hint={t('Ajusta o planejamento antes de renderizar a imagem', 'Adjusts planning before rendering the image', 'Ajusta la planificación antes de renderizar la imagen')}>{t('Complexidade', 'Complexity', 'Complejidad')}<select value={options.complexity??''} onChange={e=>update({complexity:e.target.value as ImageOptions['complexity'] || undefined})}>
           <option value="">{t('Automática', 'Automatic', 'Automática')}</option><option value="low">{t('Baixa', 'Low', 'Baja')}</option><option value="medium">{t('Média', 'Medium', 'Media')}</option><option value="high">{t('Alta', 'High', 'Alta')}</option>
         </select></label>}
         <label className="field">{t('Formato', 'Format', 'Formato')}<select value={options.format??'png'} onChange={e=>update({format:e.target.value as ImageOptions['format'],transparent:false})}>
           <option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select></label>
-        <Switch title={t('Fundo transparente', 'Transparent background', 'Fondo transparente')} on={!!options.transparent} change={transparent=>update({transparent})} disabled={options.format==='jpeg'}/>
+        {model.provider==='openai' && (options.format==='webp'||options.format==='jpeg') && <label className="field">{t('Compressão','Compression','Compresión')} · {options.compression??100}%
+          <input type="range" min={0} max={100} value={options.compression??100} onChange={e=>update({compression:+e.target.value})}/>
+        </label>}
+        <Switch title={t('Fundo transparente', 'Transparent background', 'Fondo transparente')} on={!!options.transparent} change={transparent=>update({transparent})} disabled={options.format==='jpeg'||model.apiId==='gpt-image-2'}/>
         </>}
         <Switch title={t('Preservar fora da seleção', 'Preserve outside selection', 'Conservar el área fuera de la selección')} text={t('Com máscara, mantém as dimensões originais e salva em PNG.', 'With a mask, keeps the original dimensions and saves as PNG.', 'Con una máscara, mantiene las dimensiones originales y guarda en PNG.')} on={options.preserve!==false} change={preserve=>update({preserve})}/>
       </details>}
       <small>{precise?t('Use um modelo com suporte a máscaras para editar uma área.', 'Use a model that supports masks to edit a specific area.', 'Usa un modelo compatible con máscaras para editar un área.'):t('Edição com referência inteira, sem máscara.', 'Edits use the entire reference image without a mask.', 'La edición usa toda la imagen de referencia sin máscara.')} {t('Só a mensagem atual, o prompt do sistema e os anexos atuais serão enviados.', 'Only the current message, system prompt and current attachments will be sent.', 'Solo se enviarán el mensaje actual, el prompt del sistema y los archivos adjuntos actuales.')}</small>
       <div className="buttons">
+        <button onClick={()=>{setOptions(imageDefaults);fail('')}}>{t('Restaurar','Reset','Restaurar')}</button>
         <button onClick={()=>go('models')}>{t('Meus modelos', 'My models', 'Mis modelos')}</button>
         <button className="primary" onClick={confirm}>{t('Usar no chat', 'Use in chat', 'Usar en el chat')}</button>
       </div>

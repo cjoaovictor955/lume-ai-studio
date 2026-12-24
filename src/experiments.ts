@@ -1,5 +1,5 @@
 import {t} from './i18n.ts'
-import {resolveModel,withModel} from '../shared/models.ts'
+import {resolveModel,acceptsWav,withModel} from '../shared/models.ts'
 import {estimate,newAnswer,reply,validUsage,type Generation} from './chat.ts'
 import {conversationCost,incomplete,type Overrides} from './pricing.ts'
 import type {Attachment,ChatRequest} from '../shared/types.ts'
@@ -170,7 +170,7 @@ export function supportsVision(id:string) {
 function requestFor(model:string,sample:Sample):ChatRequest {
   const selected=resolveModel(model)
   if(!selected || selected.picture || selected.unavailable)throw Error(t('Escolha um modelo de conversa.','Choose a chat model.','Elige un modelo de chat.'))
-  if(sample.audioWav && selected.provider!=='gemini')throw Error(t('O envio de áudio neste modo precisa de Gemini.','Audio input in this mode requires Gemini.','El envío de audio en este modo requiere Gemini.'))
+  if(sample.audioWav && !acceptsWav(selected))throw Error(t('O envio de áudio neste modo precisa de Gemini ou GPT-6.3 Astra.','Audio input in this mode requires Gemini or GPT-6.3 Astra.','El envío de audio en este modo requiere Gemini o GPT-6.3 Astra.'))
   if(sample.files?.length && !supportsVision(model))throw Error(t('Escolha um modelo com visão.','Choose a vision model.','Elige un modelo con visión.'))
   // Keep the usual headroom without excluding small local context windows.
   const reserve=Math.min(512,Math.ceil(selected.context*.15))

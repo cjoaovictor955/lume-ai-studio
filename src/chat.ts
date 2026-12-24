@@ -168,12 +168,12 @@ export function restoreSettings(value: StoredSettings) {
   const m = resolveModel(value.model)
   const limits = value.limits
   const valid = (n: number) => Number.isSafeInteger(n) && n > 0 && n <= 100_000_000
-  if (m?.apiId && m.provider!=='studio' && !m.picture && (m.estimated || models.includes(m)) && !m.unavailable && limits && valid(limits.maxOutput) &&
+  if (m && (m.apiId || limits?.context!==undefined) && m.provider!=='studio' && !m.picture && (m.estimated || models.includes(m)) && !m.unavailable && limits && valid(limits.maxOutput) &&
     (limits.context === undefined || valid(limits.context))) {
     const levels = limits.efforts
     const efforts = m.provider === 'openrouter' || m.provider === 'deepseek'
       ? modelEfforts(m.provider,levels,Array.isArray(levels) && levels.includes('none')) : undefined
-    rememberModels([catalogModel(m.provider,m.apiId,limits.context,limits.maxOutput,false,efforts)])
+    rememberModels([catalogModel(m.provider,m.apiId??m.id,limits.context,limits.maxOutput,false,efforts)])
   }
   return withModel(getModel(value.model), value)
 }
