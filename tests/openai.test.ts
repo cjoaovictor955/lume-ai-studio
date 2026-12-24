@@ -371,3 +371,15 @@ test('Pages interrompe eventos já recebidos quando o usuário cancela a respost
   await assert.rejects(direct(settings, abort.signal).next(), { name: 'AbortError' })
   assert.equal(fetch.mock.callCount(), 1)
 })
+
+for(const model of ['gpt-5.6-sol','gpt-6.2-sol','gpt-6.3-astra','gpt-5.4-mini']){
+  test('Modo Pro independente do esforço · '+model,async t=>{
+    const effort=model==='gpt-5.6-sol'?'auto':'high'
+    const {fetch,result}=simulate(t,[{type:'response.completed',response:{output:[message]}}],{model,pro:true,effort})
+    await result
+    const {reasoning}=JSON.parse(String(fetch.mock.calls[0].arguments[1]?.body))
+    assert.equal(reasoning.mode,model.endsWith('-sol')?'pro':undefined)
+    assert.equal(reasoning.effort,effort==='auto'?undefined:effort)
+    assert.equal(reasoning.summary,'auto')
+  })
+}
