@@ -272,3 +272,24 @@ test('Conexões locais ficam no aparelho e isolam as chaves do catálogo e do ch
   assert.equal(calls[2].headers.get('authorization'),'Bearer fixture-api')
   assert.ok(calls.every(r=>r.redirect==='error' && r.credentials==='omit'))
 })
+
+test('GPT Image 2.6 preserva variantes, compressão zero e dimensões 4K em geração e edição',async t=>{
+  const calls:Request[]=[]
+  t.mock.method(globalThis,'fetch',async(url:string,init:RequestInit)=>{
+    calls.push(new Request(url,init))
+    return Response.json({data:[{b64_json:png},{b64_json:png}]})
+  })
+  const picture={...request.picture!,width:3840,height:2160,format:'webp' as const,compression:0,variants:2}
+  assert.equal(validPicture({...picture,variants:0}),false)
+  assert.equal(validPicture({...picture,compression:101}),false)
+  const result=await collect(images({...request,picture},'fixture',signal))
+  assert.equal(result.filter(event=>event.type==='image').length,2)
+  const body=await calls[0].json()
+  assert.equal(body.size,'3840x2160')
+  assert.equal(body.output_compression,0)
+  assert.equal(body.n,2)
+  await collect(images({...request,picture,messages:[{...prompt,files:[source]}]},'fixture',signal))
+  const parts=await calls[1].formData()
+  assert.equal(parts.get('output_compression'),'0')
+  assert.equal(parts.get('n'),'2')
+})
