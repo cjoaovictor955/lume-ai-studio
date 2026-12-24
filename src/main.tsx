@@ -10,7 +10,7 @@ import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { checkpoints, replyTask } from './replyTask.ts'
 import {
-  AudioLines, Ellipsis, Trash2, FlaskConical, FolderKanban, Blocks, Palette, ArrowDown, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
+  AudioLines, Ellipsis, Trash2, FlaskConical, FolderKanban, Blocks, Palette, ArrowDown, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, Star,
   PanelLeft, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X, Command, Maximize2, Monitor, Smartphone,
 } from 'lucide-react'
 import { getModel, resolveModel, engines as providers, withModel } from '../shared/models.ts'
@@ -39,7 +39,7 @@ import { remoteChanged, sync, watchDrive, type Account } from './sync.ts'
 import { unlock } from './vault.ts'
 import { Wave } from './Wave.tsx'
 import '@fontsource-variable/inter'
-import { WorkspaceConflict, empty, openWorkspace, pointTo, summarize, type Recent, type Snapshot, type Workspace } from './workspace.ts'
+import { WorkspaceConflict, empty, openWorkspace, pointTo, sidebarRows, summarize, type Recent, type Snapshot, type Workspace } from './workspace.ts'
 import {loadConnections,profiles} from './connections.ts'
 import './style.css'
 import './resume.css'
@@ -109,7 +109,7 @@ const RecentButton=memo(function RecentButton({row,blocked,active,visit,manage,p
 }){
   const preview=row.opening && row.opening!==row.label?row.opening:''
   return <div className="chat-link"><button disabled={blocked} aria-current={active} data-hint={preview?row.label+' · '+preview:row.label} onClick={()=>visit(row)}>
-    {row.draft ? <FilePenLine size={14} aria-label={t('Rascunho','Draft','Borrador')}/> : row.branch && <GitBranch size={14} aria-label={t('Ramo','Branch','Rama')}/>}
+    {row.branch && <GitBranch size={14} aria-label={t('Ramo','Branch','Rama')}/>}
     {row.starred && <Star size={13} fill="currentColor"/>}<span>{row.label}{previews && preview && <small>{preview}</small>}</span>
   </button>
   <button disabled={blocked} aria-label={t('Opções de ','Options for ','Opciones de ')+row.label} aria-haspopup="dialog" onClick={()=>manage(row)}><Ellipsis size={17}/></button></div>
@@ -175,20 +175,7 @@ function App({ initial }: { initial: Initial }) {
   const [allRecent, setRecent] = useState(initial.recent)
   const [recentLimit,setRecentLimit]=useState(40)
   const groups=useMemo(()=>versionGroups(allRecent,chat.id),[allRecent,chat.id])
-  const recent=useMemo(()=>{
-    const {visible,base,metadata,hasDraft}=groups
-    return visible.map(row=>{
-      const meta=metadata(row.id)
-      const original=base(row.id)
-      const legacy=/^(Edição|Edit|Edición|Resposta editada|Nova resposta|New response|Nueva respuesta|Trecho regenerado|VCS) · /.test(row.label)
-      const label=meta?.label??(legacy && original?original.label:row.label)
-      const starred=meta?meta.starred:row.starred
-      const draft=hasDraft(row.id)
-      const branch=!!original?.branch && !original.automatic
-      return row.label===label && starred===row.starred && draft===row.draft && branch===row.branch
-        ?row:{...row,branch,label,starred,draft}
-    }).sort((a,b)=>Number(!!b.starred)-Number(!!a.starred))
-  },[groups])
+  const recent=useMemo(()=>sidebarRows(groups),[groups])
   const [previews,showPreviews]=useState(()=>preference('openings.1'+suffix)==='true')
   const [onlyStars, setOnlyStars] = useState(false)
   const [moving, setMoving] = useState(false)
@@ -202,6 +189,7 @@ function App({ initial }: { initial: Initial }) {
   const tempDrafts = useRef(new Map<string, Snapshot>())
   const revision = useRef(0)
   const [list, setList] = useState<HistoryEntry[]>([])
+  const [listReady,setListReady]=useState(false)
   const [temporary, setTemporary] = useState<Conversation[]>([])
   const [reference, compare] = useState<Conversation>()
   const [target, setTarget] = useState<Location>()
@@ -318,7 +306,7 @@ function App({ initial }: { initial: Initial }) {
   const hasTurns=visible.length>0
   const versionAt = useMemo(()=>hasTurns && versionIndex(chat.temporary
     ? temporary.map(c=>({id:c.id,link:versionLink(c)}))
-    : allRecent),[hasTurns,chat.temporary,temporary,allRecent])
+    : allRecent.map(row=>row.thread ? row : {id:row.id})),[hasTurns,chat.temporary,temporary,allRecent])
   const shown=variant && !live && history[variant.slot]===variant.origin &&
     (chat.temporary?temporary:allRecent).some(row=>row.id===variant.to.id)?variant:undefined
   const steps = useMemo(()=>!versionAt?[]:Array.from({length:visible.length},(_,i)=>{
@@ -344,8 +332,10 @@ function App({ initial }: { initial: Initial }) {
   },[account])
   function remember(key: string, value: string) {
     try {
-      localStorage.setItem('lume.'+key+(key===folderKey?'':suffix),value)
-      if(account) tick(n=>n+1)
+      const storageKey='lume.'+key+(key===folderKey?'':suffix)
+      if(localStorage.getItem(storageKey)===value)return true
+      localStorage.setItem(storageKey,value)
+      if(account && key!=='motion.1' && key!=='openings.1') tick(n=>n+1)
       return true
     }
     catch { setNotice(t('Não foi possível salvar a preferência neste navegador.','Could not save this preference in this browser.','No se pudo guardar la preferencia en este navegador.')); return false }
@@ -489,7 +479,7 @@ function App({ initial }: { initial: Initial }) {
     open('limit')
   }
   function toggle(value: Popup) { setPopup(p => p === value ? undefined : value) }
-  function close() { setVoiceFile(undefined);setPanel(undefined); setOnlyStars(false); setList([]) }
+  function close() { setVoiceFile(undefined);setPanel(undefined); setOnlyStars(false); setList([]); setListReady(false) }
   function switchChat(state: Snapshot, location?: Location, swapping = false) {
     navigation.current++
     showVariant(undefined)
@@ -638,7 +628,7 @@ function App({ initial }: { initial: Initial }) {
   function toggleTemporary() {
     void visit(conversation(defaults, !chat.temporary),undefined,false,true)
   }
-  const [managed,manage]=useState<HistoryEntry>()
+  const [managed,manage]=useState<(HistoryEntry & {displayTitle:string})>()
   const manageRef=useRef<(r:Recent)=>void>(()=>{})
   useLayoutEffect(()=>{manageRef.current=async row=>{
     if(!db || moving || live || failed)return
@@ -647,7 +637,10 @@ function App({ initial }: { initial: Initial }) {
       if(pendingWrite.current && !await pendingWrite.current)throw new WorkspaceConflict()
       const entry=row.id===chat.id?chat:await db.card(row.id)
       if(!entry)throw new WorkspaceConflict()
-      manage({...entry,starred:row.starred,...(groups.metadata(row.id) && {name:row.label})});open('manage')
+      const source=groups.metadata(row.id)
+      const shared=source && source.id!==row.id ? await db.card(source.id) : entry
+      manage({...entry,starred:row.starred,displayTitle:row.label,name:shared.name,folder:shared.folder,autoTitle:row.label})
+      open('manage')
     }catch{setError(t('Reabra o histórico para atualizar esta conversa.','Reopen history to refresh this chat.','Vuelve a abrir el historial.'))}
     finally{setMoving(false)}
   }})
@@ -843,7 +836,7 @@ function App({ initial }: { initial: Initial }) {
     if (!db || (panel !== 'history' && panel !== 'projects' && panel !== 'tree') || (panel === 'tree' && chat.temporary)) return
     let cancelled = false
     void db.list().then(chats => {
-      if (!cancelled) setList(chats)
+      if (!cancelled) { setList(chats); setListReady(true) }
     }).catch(() => {
       if (!cancelled) { setError(t('Histórico indisponível neste navegador.','History unavailable in this browser.','Historial no disponible en este navegador.')); close() }
     })
@@ -960,7 +953,7 @@ function App({ initial }: { initial: Initial }) {
       const release=finishUpload.current
       const result = await sync(db,account,localStorage,async (changes,count,code)=>{
         if(release && release===finishUpload.current)release()
-        setSyncSummary({count,code})
+        setSyncSummary(old=>old?.count===count && old.code===code ? old : {count,code})
         if(changes.size)reloadLibrary(v=>v+1)
         const fresh = await db.recent()
         if (atStart === revision.current) {
@@ -987,7 +980,8 @@ function App({ initial }: { initial: Initial }) {
             const active=last.current.chat.id
             return [...old.filter(row=>row.id===active),...fresh.filter(row=>row.id!==active)]
           })
-          tick(n=>n+1)
+          // Navigation and private drafts also advance revision. Only actual
+          // writes schedule another upload, via their own save callbacks.
         }
       })
       window.dispatchEvent(new Event('lume-synced'))
@@ -1224,9 +1218,9 @@ function App({ initial }: { initial: Initial }) {
         </button>
         <IconButton label={t('Nova conversa','New chat','Nuevo chat')} className="mobile fresh" disabled={blocked} onClick={newChat}><SquarePen/></IconButton>
         <button data-problem={syncIssue || undefined} className="profile-btn" onClick={openAccount} disabled={blocked} aria-haspopup="dialog"
-          aria-label={account?t('Minha conta Google','My Google account','Mi cuenta de Google'):t('Entrar com Google','Sign in with Google','Acceder con Google')} data-hint={account ? syncState : t('Entrar com Google','Sign in with Google','Acceder con Google')}>
+          aria-label={account?t('Minha conta Google','My Google account','Mi cuenta de Google'):t('Entrar com Google','Sign in with Google','Acceder con Google')} data-hint={account ? syncIssue ? syncState : t('Minha conta','My account','Mi cuenta') : t('Entrar com Google','Sign in with Google','Acceder con Google')}>
           {account?<><span className="avatar">{account.email?.slice(0,1).toUpperCase() || <Cloud size={17}/>}</span>
-            <span className="account-name">{syncing?t('Sincronizando…','Syncing…','Sincronizando…'):account.expires<=Date.now() && account.web?t('Reconectar','Reconnect','Reconectar'):t('Minha conta','My account','Mi cuenta')}</span></>:
+            <span className="account-name">{t('Minha conta','My account','Mi cuenta')}</span></>:
             <><img alt="" src={google} width="16" height="16"/><span>{t('Entrar','Sign in','Acceder')}<span className="long-login">{t(' com Google',' with Google',' con Google')}</span></span></>}
         </button>
       </header>
@@ -1400,21 +1394,21 @@ function App({ initial }: { initial: Initial }) {
       <References suffix={suffix} settings={s} query={composed} room={preview.inputRoom} bytes={preview.remainingBytes} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
     </Suspense>}
     {panel==='manage' && managed && <Dialog heading={t('Conversa','Chat','Conversación')} close={close} className="chat-options">
-      <form className="row" onSubmit={e=>{
+      <form key={managed.id} className="row" onSubmit={e=>{
         e.preventDefault()
         const name=String(new FormData(e.currentTarget).get('name')??'').trim()
         organize({...managed,name:name||undefined});close()
       }}>
-        <input name="name" className="space" aria-label={t('Título','Title','Título')} defaultValue={title(managed)} maxLength={180} data-focus/>
+        <input name="name" className="space" aria-label={t('Título','Title','Título')} defaultValue={managed.displayTitle} maxLength={180} data-focus/>
         <button className="primary">{t('Renomear','Rename','Renombrar')}</button>
       </form>
-      {opening(managed) && opening(managed)!==title(managed) && <small className="chat-opening">{opening(managed)}</small>}
+      {opening(managed) && opening(managed)!==managed.displayTitle && <small className="chat-opening">{opening(managed)}</small>}
       <button onClick={()=>{organize({...managed,starred:!managed.starred});close()}}>
         <Star size={17}/>{managed.starred?t('Remover dos favoritos','Unstar','Quitar de favoritos'):t('Favoritar conversa','Star chat','Marcar como favorita')}</button>
       <button className="danger" onClick={async()=>{
         if(await ask(groups.multiple(managed.id)
           ? t('Excluir só esta versão dos aparelhos sincronizados? As demais continuam no histórico.','Delete only this version from synced devices? Other versions stay in history.','¿Eliminar solo esta versión en los dispositivos sincronizados? Las demás seguirán en el historial.')
-          : t('Excluir esta conversa do histórico e dos aparelhos sincronizados?','Delete this chat from history and synced devices?','¿Eliminar el chat del historial y los dispositivos sincronizados?'),t('Excluir','Delete','Eliminar'),title(managed))){close();await remove(managed)}
+          : t('Excluir esta conversa do histórico e dos aparelhos sincronizados?','Delete this chat from history and synced devices?','¿Eliminar el chat del historial y los dispositivos sincronizados?'),t('Excluir','Delete','Eliminar'),managed.displayTitle)){close();await remove(managed)}
       }}><Trash2 size={17}/>{groups.multiple(managed.id)?t('Excluir esta versão','Delete this version','Eliminar esta versión'):t('Excluir conversa','Delete chat','Eliminar conversación')}</button>
     </Dialog>}
     {panel==='voice' && <Suspense fallback={<Dialog heading="OpenAI" close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
@@ -1464,7 +1458,7 @@ function App({ initial }: { initial: Initial }) {
     {panel === 'outline' && <Outline turns={history} close={close} select={index=>void visit(chat,{index,side:'prompt'})}/>}
     {panel === 'history' && <Library initialFavorites={onlyStars} active={chat} list={list} select={visit} remove={remove} update={organize}
       compare={showReference} close={close} folders={folders} changeFolders={changeFolders}/>}
-    {panel === 'tree' && <Tree active={chat} list={chat.temporary ? temporary : list} select={visit}
+    {panel === 'tree' && <Tree loading={!!db && !chat.temporary && !listReady} active={chat} list={chat.temporary ? temporary : list} select={visit}
       compare={showReference} close={close} branch={()=>branchHere(chat.turns.length-1)}/>}
     {panel === 'revision' && target && <Revision chat={chat} target={target} close={close} connected={ready}
       submit={(prompt,fresh) => resend(target.index,prompt,fresh)}

@@ -6,7 +6,7 @@ import {t} from './i18n.ts'
 import { conversation, restoreSettings, storedSettings, opening, title, type Conversation, type HistoryEntry, type ListedMessage } from './chat.ts'
 
 export type Snapshot = { edit?:{id:string,text:string,partial?:string}, citation?:string, chat: Conversation, text: string, files: Attachment[], partial?: string, pending: boolean }
-export type Recent = { organizedAt?:number, opening?:string, topicVersion?:number, starred?:boolean, id: string, updated: number, label: string, branch: boolean, parent?:string, automatic?:boolean, link?:Link|null, draft: boolean, pending: boolean }
+export type Recent = { organizedAt?:number, opening?:string, topicVersion?:number, starred?:boolean, id: string, updated: number, label: string, branch: boolean, parent?:string, thread?:string|null, automatic?:boolean, link?:Link|null, draft: boolean, pending: boolean }
 export const empty = (chat: Conversation): Snapshot => ({ chat, text:'', files:[], pending:false })
 export function summarize({chat,text,files,pending,partial,citation}: Snapshot): Recent | undefined {
   const configured=!chat.turns.length && !!(chat.settings.system || chat.settings.vcs)
@@ -14,8 +14,21 @@ export function summarize({chat,text,files,pending,partial,citation}: Snapshot):
   const fallback=chat.expenses?.length?t('Uso de ferramentas','Tool usage','Uso de herramientas'):configured ? chat.settings.vcs?.name || t('Prompt do sistema','System prompt','Prompt del sistema') : t('Rascunho','Draft','Borrador')
   return { ...(chat.organizedAt && {organizedAt:chat.organizedAt}),topicVersion:2,opening:opening(chat),...(chat.starred && {starred:true}),id:chat.id, updated:chat.updated, label:chat.turns.length || chat.name ? title(chat) :
     text.slice(0,80).trim() || files[0]?.name || fallback, branch:!!chat.branch,
-    ...(chat.branch && {parent:chat.branch.thread||chat.branch.parent,automatic:automaticVersion(chat),link:versionLink(chat)}),draft:!!(text || citation || files.length || partial || configured), pending }
+    ...(chat.branch && {parent:chat.branch.parent,thread:chat.branch.thread??null,automatic:automaticVersion(chat),link:versionLink(chat)}),draft:!!(text || citation || files.length || partial || configured), pending }
 }
+// Keep drafts private to the selected snapshot. A draft on a sibling is
+// still protected in storage, but is not the state of this row.
+export function sidebarRows(groups:ReturnType<typeof versionGroups<Recent>>){
+  return groups.visible.map(row=>{
+    const meta=groups.metadata(row.id)
+    const label=meta?.label??row.label
+    const starred=meta?meta.starred:row.starred
+    const branch=!!groups.base(row.id)?.branch
+    return row.label===label && starred===row.starred && branch===row.branch
+      ? row : {...row,branch,label,starred}
+  }).sort((a,b)=>Number(!!b.starred)-Number(!!a.starred))
+}
+
 const pointer = 'lume.active.1'
 export function activeId(suffix = '') {
   try { return sessionStorage.getItem(pointer+suffix) ?? localStorage.getItem(pointer+suffix) }
@@ -143,7 +156,7 @@ export class Workspace {
     // Old sidebar rows only have a branch flag. Resolve each once without
     // rewriting conversations, draft bodies or revision tokens from other tabs.
     // Backfill opening previews without replacing familiar sidebar titles.
-    const missing=rows.filter(row=>row.branch && (!row.parent || row.automatic===undefined || (row.automatic && row.link===undefined)))
+    const missing=rows.filter(row=>row.branch && (row.thread===undefined || !row.parent || row.automatic===undefined || (row.automatic && row.link===undefined)))
     const queue=new Set(missing)
     for(const row of rows){
       if(missing.length>=40)break
@@ -156,10 +169,11 @@ export class Workspace {
           const current=index.get(row.id)
           current.onsuccess=()=>{
             if(!current.result)return
-            if(current.result.topicVersion===2 && (!current.result.branch || (current.result.parent && current.result.link!==undefined))){
+            if(current.result.topicVersion===2 && (!current.result.branch || (current.result.parent && current.result.thread!==undefined && current.result.link!==undefined))){
               row.opening=current.result.opening
               row.topicVersion=2
               row.parent=current.result.parent
+              row.thread=current.result.thread
               row.automatic=current.result.automatic
               row.link=current.result.link
               return
@@ -169,7 +183,8 @@ export class Workspace {
               if(!chat.result)return
               const entry=current.result
               if(entry.branch){
-                row.parent=entry.parent=chat.result.branch?.thread||chat.result.branch?.parent
+                row.parent=entry.parent=chat.result.branch?.parent
+                row.thread=entry.thread=chat.result.branch?.thread??null
                 row.automatic=entry.automatic=automaticVersion(chat.result)
                 row.link=entry.link=versionLink(chat.result)
               }
@@ -209,6 +224,7 @@ export class Workspace {
           if (!row) continue
           this.listedVersions.set(entry.id,row.version ?? 'legacy')
           if (!entry.turns.length) entry.draftTitle = row.label
+          else if(!entry.name && row.label)entry.autoTitle=row.label
           entry.updated = row.updated
         }
         return organizedHistory(entries).sort((a,b) => b.updated-a.updated)
@@ -249,7 +265,7 @@ export class Workspace {
     const pointer=activeId(this.suffix)
     const groups=versionGroups(recent)
     const current=recent.find(c=>c.id===pointer)
-    const id = current?.automatic && !current.link && !current.draft
+    const id = current?.thread && !current.link && !current.draft
       ? groups.head(current.id)?.id : pointer ?? groups.visible[0]?.id
     const state = id ? await this.read(id) : undefined
     return { state:state ?? empty(conversation(defaults)), recent, db:this }
@@ -325,7 +341,7 @@ export class Workspace {
         if(!row.result || !chat.result)throw new WorkspaceConflict()
         this.listedVersions.set(id,row.result.version ?? 'legacy')
         const {name,autoTitle,updated,branch,folder,temporary,turns,starred}:Conversation=chat.result
-        return {id,name,...(autoTitle && {autoTitle}),updated,branch,folder,temporary,turns:turns.slice(0,5),starred,draftTitle:row.result.label}
+        return {id,name,autoTitle:row.result.label||autoTitle,updated,branch,folder,temporary,turns:turns.slice(0,5),starred,draftTitle:row.result.label}
       }
     })
   }

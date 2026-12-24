@@ -15,10 +15,17 @@ interface Navigation {
   close: () => void
 }
 
-export function Tree({ active, list, select, compare, close, branch }: Navigation & { branch: () => void }) {
-  const rows = branchTree(active, list)
+export function Tree({ active, list, select, compare, close, branch, loading }: Navigation & { branch: () => void, loading:boolean }) {
+  const [include,showVersions]=useState(false)
+  const root=active.branch?.root??active.id
+  const hasVersions=active.branch?.thread || list.some(c=>c.branch?.thread && c.branch.root===root)
+  const rows = loading ? [] : branchTree(active, list,include)
   return <Dialog heading={t("Ramificações", "Branches", "Ramas")} close={close} className="tree">
-    <p>{t("Use as setas na mensagem para ver edições e outras respostas. Aqui ficam os ramos criados por você.", "Use message arrows to see edits and other answers. Your manual branches appear here.", "Usa las flechas del mensaje para ver ediciones y otras respuestas. Aquí aparecen tus ramas manuales.")}</p>
+    {loading ? <p role="status">{t('Carregando ramos…','Loading branches…','Cargando ramas…')}</p> :
+      hasVersions && <div className="history-filter">
+        <button aria-pressed={!include} onClick={()=>showVersions(false)}>{t('Ramos','Branches','Ramas')}</button>
+        <button aria-pressed={include} onClick={()=>showVersions(true)}>{t('Ramos e versões','Branches and versions','Ramas y versiones')}</button>
+      </div>}
     <div className="nodes">
       {rows.map(({chat,branch:source,level,rails},index) => <div key={chat.id} className="node row" style={{marginLeft: rails.length * 18}}>
         {rails.map((more,i) => <i key={i} aria-hidden="true" style={{left: (i - rails.length) * 18}}

@@ -2,30 +2,20 @@ import {documentFile,documentMark,type Doc} from './extensions.ts'
 import {profilePlan,validateProfile,importPreferences} from './profile.ts'
 import { exportParts, type Conversation } from './chat.ts'
 import { openWorkspace, type Workspace } from './workspace.ts'
-import { resolveModel } from '../shared/models.ts'
+import {base64,compress,decompress,maxFile,prepareHistory,sharedChat,unpack,type HistoryJob,type HistoryResult} from './syncHistory.ts'
+export {mergeHistory} from './syncHistory.ts'
 
 import { renew, type Session } from './oauth.ts'
 
 export type Account = Session & { pass:string, id:string, email?:string, exports?:boolean, folder?:string }
 const utf8 = new TextEncoder()
-const limit = 48 * 1024 * 1024
-const maxFile = 16 * 1024 * 1024
-function base64(bytes:Uint8Array) {
-  let result = ''
-  for(let i=0;i<bytes.length;i+=32768) result+=String.fromCharCode(...bytes.subarray(i,i+32768))
-  return btoa(result)
-}
 async function derive(account:Account, salt:Uint8Array<ArrayBuffer>) {
   const key = await crypto.subtle.importKey('raw',utf8.encode(account.pass),'PBKDF2',false,['deriveKey'])
   return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},key,
     {name:'AES-GCM',length:256},false,['encrypt','decrypt'])
 }
 const simpleHeader=utf8.encode('LUME-GZIP-1\n')
-async function pack(account:Account, chats:Conversation[]|Record<string,string>,domain='lume-v1') {
-  const input = new Blob([JSON.stringify(chats)])
-  if (input.size>limit) throw Error('Histórico acima de 48 MiB. Seus dados locais foram preservados.')
-  const content = await new Response(input.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
-  if (content.byteLength>maxFile-48) throw Error('Histórico compactado acima de 16 MiB.')
+async function pack(account:Account, content:ArrayBuffer,domain='lume-v1') {
   if(!account.pass) return new Blob([simpleHeader,content],{type:'application/octet-stream'})
   const salt=crypto.getRandomValues(new Uint8Array(16))
   const iv=crypto.getRandomValues(new Uint8Array(12))
@@ -33,7 +23,7 @@ async function pack(account:Account, chats:Conversation[]|Record<string,string>,
   const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:utf8.encode(domain+':'+account.id)},key,content)
   return new Blob([salt,iv,data],{type:'application/octet-stream'})
 }
-async function decode(account:Account, bytes:Uint8Array<ArrayBuffer>,domain='lume-v1'): Promise<unknown> {
+async function decrypt(account:Account, bytes:Uint8Array<ArrayBuffer>,domain='lume-v1') {
   if(bytes.length>maxFile || bytes.length<22) throw Error('Arquivo de histórico inválido.')
   let data:ArrayBuffer
   if(simpleHeader.every((byte,i)=>byte===bytes[i])) {
@@ -47,75 +37,37 @@ async function decode(account:Account, bytes:Uint8Array<ArrayBuffer>,domain='lum
         additionalData:utf8.encode(domain+':'+account.id)},key,bytes.slice(28))
     } catch { throw Error('Senha de sincronização incorreta ou histórico danificado.') }
   }
-  const reader=new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip')).getReader()
-  const chunks:Uint8Array<ArrayBuffer>[]=[]
-  let size=0
-  try {
-    while(true) {
-      const {done,value}=await reader.read()
-      if(done) break
-      size+=value.length
-      if(size>limit) throw Error('Arquivo de histórico grande demais.')
-      chunks.push(value)
-    }
-  } finally { await reader.cancel() }
-  return JSON.parse(await new Blob(chunks).text())
+  return data
 }
-async function unpack(account:Account,bytes:Uint8Array<ArrayBuffer>):Promise<Conversation[]> {
-  const list=await decode(account,bytes)
-  const valid=(c:Conversation)=>c && /^[a-f0-9-]{36}$/i.test(c.id) && !c.temporary &&
-    Number.isSafeInteger(c.updated) && typeof c.settings?.system==='string' &&
-    resolveModel(c.settings.model)?.provider===c.settings.provider && Array.isArray(c.turns) && c.turns.length &&
-    c.turns.every(t=>t.prompt?.role==='user' && typeof t.prompt.text==='string' &&
-      t.answer?.role==='assistant' && typeof t.answer.text==='string')
-  if(!Array.isArray(list) || !list.every(valid) || new Set(list.map(c=>c.id)).size!==list.length)
-    throw Error('O histórico não é compatível com esta versão.')
-  return list
+async function decode(account:Account,bytes:Uint8Array<ArrayBuffer>,domain:string) {
+  return decompress(await decrypt(account,bytes,domain))
 }
 
-async function hash(c:Conversation) {
-  return base64(new Uint8Array(await crypto.subtle.digest('SHA-256',utf8.encode(JSON.stringify(c)))))
-}
-function sharedChat({folder: _folder, ...chat}:Conversation):Conversation {
-  return chat
-}
-async function unchanged(chat:Conversation|undefined, digest:string|undefined, base:string|undefined) {
-  // Older clients included the device's folder ID in the saved digest.
-  return digest===base || (base!==undefined && chat?.folder!==undefined && await hash(chat)===base)
-}
-export async function mergeHistory(local:Conversation[], remote:Conversation[], base:Record<string,string>, drafts:Set<string>) {
-  const here=new Map(local.map(c=>[c.id,c]))
-  const there=new Map(remote.map(c=>[c.id,c]))
-  const changes=new Map<string,Conversation|undefined>()
-  const next:Record<string,string>={}
-  let copies=0, upload=false
-  for (const id of new Set([...here.keys(),...there.keys()])) {
-    const a=here.get(id), b=there.get(id)
-    const left=a && await hash(sharedChat(a)), right=b && await hash(sharedChat(b))
-    if (left!==undefined && left===right) {
-      next[id]=left
-      continue
-    }
-    if (await unchanged(b,right,base[id])) { upload=true; continue }
-    const localUnchanged=await unchanged(a,left,base[id])
-    if (!b && (drafts.has(id) || !localUnchanged)) { upload=true; continue }
-    if (localUnchanged || !a) {
-      const incoming=b && sharedChat(b)
-      if (incoming && a?.folder!==undefined) incoming.folder=a.folder
-      if (incoming) here.set(id,incoming)
-      else here.delete(id)
-      changes.set(id,incoming)
-    } else if (b) {
-      const copy={...sharedChat(b),id:crypto.randomUUID(),name:'Outra versão · '+(b.name || b.turns[0].prompt.text.slice(0,55))}
-      here.set(copy.id,copy)
-      changes.set(copy.id,copy)
-      copies++
-      upload=true
-    }
+// The worker has no network role. Its only input is the compressed payload
+// and identifiers for the same local snapshot. Never retry a validation error.
+async function historyPlan(db:Workspace,job:HistoryJob) {
+  if(typeof Worker==='undefined')return prepareHistory(db,job)
+  let worker:Worker
+  try { worker=new Worker(new URL('./history.worker.ts',import.meta.url),{type:'module'}) }
+  catch { return prepareHistory(db,job) }
+  let timer:ReturnType<typeof setTimeout>|undefined
+  try {
+    const result=await new Promise<HistoryResult|undefined>((resolve,reject)=>{
+      timer=setTimeout(()=>reject(Error('A leitura do histórico demorou demais. Tente novamente.')),90000)
+      worker.onerror=worker.onmessageerror=()=>resolve(undefined)
+      worker.onmessage=({data}:MessageEvent<{result?:HistoryResult,error?:string}>)=>{
+        if(data.error)reject(Error(data.error))
+        else resolve(data.result)
+      }
+      worker.postMessage(job)
+    })
+    if(result)return result
+  } finally {
+    clearTimeout(timer)
+    worker.terminate()
   }
-  const chats=[...here.values()].map(sharedChat)
-  for(const chat of chats) next[chat.id]??=await hash(chat)
-  return {chats,next,changes,copies,upload}
+  // Some embedded browsers block workers. The fallback checks the same snapshot.
+  return prepareHistory(db,job)
 }
 
 const api='https://www.googleapis.com'
@@ -234,13 +186,13 @@ export async function verifyDriveIdentity(account:Account) {
 async function read(account:Account) {
   await verifyDriveIdentity(account)
   const file=await find(account)
-  if(!file) return {chats:[] as Conversation[],file}
+  if(!file) return
   const media=await request(account,root+'/files/'+file.id+'?alt=media')
   file.etag=media.headers.get('ETag') || undefined
-  return {chats:await unpack(account,new Uint8Array(await media.arrayBuffer())),file}
+  return {data:await decrypt(account,new Uint8Array(await media.arrayBuffer())),file}
 }
-async function write(account:Account,chats:Conversation[]|Record<string,string>,file?:Version,name='lume-v1.enc') {
-  const content=await pack(account,chats,name===profileFile?'lume-profile-1':name==='lume-v1.enc'?'lume-v1':name)
+async function write(account:Account,chats:Conversation[]|Record<string,string>|ArrayBuffer,file?:Version,name='lume-v1.enc') {
+  const content=await pack(account,chats instanceof ArrayBuffer?chats:await compress(chats),name===profileFile?'lume-profile-1':name==='lume-v1.enc'?'lume-v1':name)
   const current=await find(account,name)
   if(current?.id!==file?.id || current?.version!==file?.version) throw Error(conflict)
   const upload='/upload'+root+'/files'
@@ -397,7 +349,8 @@ export async function copyLocalHistory(account:Account, local: Workspace, connec
 
 export async function connect(account:Account) {
   const state=await read(account)
-  if(!state.file) await write(account,[])
+  if(!state) await write(account,[])
+  else await unpack(state.data)
   return account
 }
 type Updates=Map<string,Conversation|undefined>
@@ -406,14 +359,9 @@ export async function sync(db:Workspace,account:Account,store?:StoragePair,
   if(!account.id || db.suffix!=='.'+account.id) throw Error('Conta diferente da conversa atual.')
   lastRead.delete(account)
   const remote=await read(account)
-  if(!remote.file) throw Error('Histórico remoto removido. Reconecte a conta para inicializar.')
-  const local=await db.cloudSnapshot()
-  // Absence only means deletion relative to the same Drive file. Older clients
-  // stored no ID. An empty first revision is a newly initialized history.
-  const replaced=local.file!==undefined ? local.file!==remote.file.id :
-    remote.file.version==='1' && remote.chats.length===0
-  const plan=await mergeHistory(local.chats,remote.chats,replaced?{}:local.base,new Set(local.recent.filter(r=>r.draft).map(r=>r.id)))
-  if(plan.upload) await write(account,plan.chats,remote.file)
+  if(!remote) throw Error('Histórico remoto removido. Reconecte a conta para inicializar.')
+  const {local,plan,packed}=await historyPlan(db,{suffix:db.suffix,file:remote.file,data:remote.data})
+  if(packed) await write(account,packed,remote.file)
   // Commit chats before optional data. Broken profile JSON, document transfers
   // and Markdown exports must never hide a successful history merge.
   const applied=await db.applyCloud(local,plan.changes,plan.next,remote.file.id)

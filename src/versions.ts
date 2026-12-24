@@ -14,33 +14,21 @@ export function automaticVersion({branch}:Pick<Conversation,'branch'>) {
 
 type RecordRow = Pick<HistoryEntry,'id'|'updated'|'branch'|'organizedAt'|'turns'> | {
   organizedAt?:number, draft?:boolean, link?:unknown,
-  id:string, updated:number, branch:boolean, automatic?:boolean, parent?:string
+  id:string, updated:number, branch:boolean, automatic?:boolean, thread?:string|null
 }
 
-// Keep compatible snapshots on disk and Drive. Only explicit branches start
-// a separate conversation. Resolve old parent chains once, even out of order.
+// Parent describes the tree, thread identifies versions of the SAME chat.
+// Records predating thread IDs were separately navigable and can have their
+// own title, drafts and continuations. Never infer membership from a label.
 export function versionGroups<T extends RecordRow>(list:readonly T[],active?:string){
   const byId=new Map(list.map(row=>[row.id,row]))
-  const owners=new Map<string,string>()
   function owner(id:string){
-    const path=new Set<string>()
-    while(!owners.has(id)){
-      if(path.has(id)){
-        id=[...path].slice([...path].indexOf(id)).sort()[0]
-        break
-      }
-      const row=byId.get(id)
-      if(!row)break
-      const parent=typeof row.branch==='boolean'
-        ? row.automatic && row.parent
-        : row.branch && automaticVersion({branch:row.branch}) && (row.branch.thread || row.branch.parent)
-      if(!parent)break
-      path.add(id)
-      id=parent
-    }
-    const root=owners.get(id)??id
-    for(const key of path)owners.set(key,root)
-    return root
+    const row=byId.get(id)
+    if(!row)return id
+    const thread=typeof row.branch==='boolean'
+      ? row.automatic && row.thread
+      : row.branch && automaticVersion({branch:row.branch}) && row.branch.thread
+    return typeof thread==='string' && thread ? thread : id
   }
   function incomplete(row:T){
     if('turns' in row)return automaticVersion(row) && !versionLink(row)
@@ -72,20 +60,22 @@ export function organizedHistory(list:HistoryEntry[]){
   return list.map(row=>{
     const source=groups.metadata(row.id)
     if(!source || source===row)return row
-    return {...row,name:source.name,starred:source.starred,folder:source.folder,organizedAt:source.organizedAt}
+    return {...row,name:source.name,autoTitle:source.autoTitle??row.autoTitle,starred:source.starred,folder:source.folder,organizedAt:source.organizedAt}
   })
 }
 
-export function branchTree(active:Conversation,list:HistoryEntry[]){
+export function branchTree(active:Conversation,list:HistoryEntry[],includeVersions=false){
   const root=active.branch?.root??active.id
   const members=list.filter(c=>c.id!==active.id && (c.branch?.root??c.id)===root)
   const current=list.find(c=>c.id===active.id)
-  const selected=current?.organizedAt && current.organizedAt>(active.organizedAt??0)
-    ? {...active,name:current.name,starred:current.starred,organizedAt:current.organizedAt}:active
-  const {visible,base,head}=versionGroups([selected,...members],active.id)
+  const selected=current && (current.organizedAt??0)>=(active.organizedAt??0)
+    ? {...active,name:current.name,autoTitle:current.autoTitle,starred:current.starred,organizedAt:current.organizedAt}:active
+  const family=[selected,...members]
+  if(includeVersions)return treeRows(family).map(row=>({...row,branch:row.chat.branch}))
+  const {visible,base,head}=versionGroups(family,active.id)
   function project<T extends HistoryEntry>(row:T):T{
     const origin=base(row.id)
-    const branch=origin && !automaticVersion(origin)?origin.branch:undefined
+    const branch=origin?.branch
     const parent=branch && head(branch.parent)
     return {...row,branch:branch && {...branch,parent:parent?.id??branch.parent}}
   }
