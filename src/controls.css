@@ -7,7 +7,7 @@
   max-width:min(286px,calc(100vw - 20px));overflow-wrap:anywhere;
   --hint-bg:color-mix(in srgb,var(--sheet),var(--ink) 8%);
   color:var(--ink);background:var(--hint-bg);border:1px solid var(--outline);
-  border-radius:10px;box-shadow:0 4px 18px #0004;user-select:none
+  border-radius:10px;box-shadow:0 4px 18px #0004;user-select:none;pointer-events:none
 }
 .lume-hint::before { content:'';position:absolute;width:8px;height:8px;left:calc(var(--tip) - 5px);background:inherit;transform:rotate(45deg) }
 .lume-hint[data-side=top]::before { bottom:-5px;border-right:inherit;border-bottom:inherit }

@@ -1,0 +1,86 @@
+/* Free up vertical space for recent chats. The collapsed rail stays a column. */
+.rail-controls { display:flex;flex-direction:column;gap:4px;align-items:center;flex:none }
+.app .rail-controls .icon { padding:0;justify-content:center;border-radius:12px;position:relative }
+.app .rail-controls .icon span { display:none }
+.rail-controls .icon svg { width:18px;height:18px }
+.app.expanded .rail-controls {
+  width:100%;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;
+  border-top:1px solid var(--border);padding-top:9px
+}
+.app.expanded .rail-controls:not(:has(.get-lume)) { grid-template-columns:repeat(4,minmax(0,1fr)) }
+.app.expanded .rail-controls .icon { width:100%;min-width:0;height:40px }
+.app .rail-controls .connected::after { top:7px;left:calc(50% + 4px) }
+.rail .recent-head { margin:10px 0 5px;position:sticky;top:0;background:var(--rail);z-index:1 }
+.rail .recents > button { margin:1px 0;font-size:13px }
+.app.expanded .rail .recents >button[aria-current=true] { background:var(--touch);color:var(--ink);box-shadow:none }
+.rail .commands-launch { flex:none }
+.app.expanded .rail > .icon { text-align:left;flex-shrink:0 }
+.app.expanded .rail > .new { background:var(--touch);color:var(--ink);margin:5px 0 }
+.app.expanded .rail > .new svg { color:var(--accent) }
+.app.expanded .rail .chat-nav { margin:2px 0 0;padding:6px 0 0;gap:2px }
+.app.expanded .rail .chat-nav .icon { padding:4px 2px;min-height:40px }
+.rail .recents > small { font-size:12px;margin:12px 7px;line-height:1.55 }
+.rail :is(.commands-launch,.new) svg { flex:none }
+@media(min-width:540px) and (max-width:920px) {
+  .app.expanded .rail > .icon:not(.rail-toggle) { padding:0 7px;gap:7px;font-size:12px }
+  .app.expanded .rail-controls { grid-template-columns:repeat(3,minmax(0,1fr));gap:3px }
+  .app.expanded .rail-controls .icon { height:35px;min-height:34px }
+}
+@media(max-width:539px){
+  .app.expanded .rail > .icon,.app.expanded .rail-controls .icon { min-height:42px }
+  .app.expanded .rail { gap:2px }
+  .app.expanded .rail .recents > button { height:41px }
+}
+@media(max-height:680px){
+  .app.expanded .rail { gap:1px }
+  .app.expanded .rail > .icon { min-height:34px;height:34px }
+  .app.expanded .rail .chat-nav .icon span { display:none }
+  .app.expanded .rail .chat-nav .icon { min-height:34px }
+}
+.app .stage .quick-start button { border:1px solid var(--border);background:var(--rail);border-radius:22px;padding-inline:16px }
+.app .stage .quick-start button:hover { border-color:var(--outline);background:var(--touch) }
+.app .composer { background:color-mix(in srgb,var(--panel),var(--ink) 2%);border-color:var(--outline) }
+.app .composer:focus-within { border-color:color-mix(in srgb,var(--outline),var(--soft) 34%) }
+.app .composer:has(> textarea:not([data-expanded])):has(.expand-draft) { grid-template-columns:auto minmax(0,1fr) auto auto auto }
+.app .composer .popup.toolbox { max-width:100%;left:0;max-height:min(510px,60dvh);overscroll-behavior:contain }
+.app .composer:has(> textarea:not([data-expanded])) .popup.toolbox { left:auto;right:0 }
+.app .composer .send:disabled { background:var(--touch);color:var(--muted) }
+.app .composer .icon:not(.send):hover { color:var(--ink);background:var(--touch) }
+.app :is(dialog,.popup,.rail,.recents) { overscroll-behavior:contain }
+.app dialog { max-height:calc(94dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)) }
+.app dialog::backdrop { background:rgba(0,0,0,.52);backdrop-filter:blur(3px) }
+.app.light dialog::backdrop { background:#1c1f2c4f }
+.app .dialog-title h2 { min-width:0;overflow-wrap:anywhere }
+.app .dialog-title .icon { flex:none }
+.app .dialog-title .icon:focus-visible { outline-offset:0 }
+@media(max-width:539px){
+  .app dialog::backdrop { backdrop-filter:none;background:#000a }
+  .app.light dialog::backdrop { background:#11152170 }
+  .app .stage .quick-start button { padding-inline:12px }
+}
+.app .command-box { width:min(510px,calc(100% - 24px));margin-block-start:max(6dvh,env(safe-area-inset-top)) }
+.command-box .dialog-body { padding:14px 16px }
+.command-box .dialog-title { margin:0 0 10px 5px }
+.command-box h2 { font-size:17px }
+.command-field { display:flex;align-items:center;padding-inline:13px;border:1px solid var(--outline);border-radius:14px;background:var(--field);color:var(--muted) }
+.command-field:focus-within { border-color:var(--accent) }
+.app .command-field input { background:none;border:0;outline:none;color:var(--ink);min-width:0;padding-right:0 }
+.command-options { display:grid;grid-template-columns:minmax(0,1fr);margin-top:10px;max-height:min(430px,calc(82dvh - 135px));overflow:auto;overscroll-behavior:contain }
+.command-options button { gap:12px;justify-content:flex-start;min-height:44px;min-width:0;color:var(--soft);text-align:left }
+.command-options span { margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis }
+.command-options button[aria-selected=true] { background:var(--touch);color:var(--ink);box-shadow:inset 3px 0 var(--accent) }
+.command-options kbd { font:inherit;font-size:11px;color:var(--muted);white-space:nowrap }
+.command-options svg:last-child { opacity:.55 }
+.app dialog.writing-room { width:min(880px,calc(100% - 22px)) }
+.writing-room .dialog-body { display:flex;flex-direction:column;height:min(82dvh,880px) }
+.app .writing-room textarea { flex:1;min-height:64px;padding:15px;resize:none;font-size:var(--reading,16px);line-height:var(--leading,1.65);border:1px solid var(--outline);overscroll-behavior:contain }
+.app .writing-room textarea:focus { outline:none;border-color:var(--soft) }
+.writing-room .buttons { margin-top:14px }
+.downloads a { display:flex;gap:14px;align-items:center;text-decoration:none;border:1px solid var(--border);border-radius:16px;padding:16px;margin-top:12px;color:var(--ink);font-weight:540 }
+.downloads a:hover { background:var(--hover);border-color:var(--outline) }
+.downloads a svg { color:var(--accent) }
+.downloads a span { margin-right:auto }
+.downloads a small { font-size:11px;margin-top:2px }
+@media(prefers-reduced-motion:no-preference) {
+  .app[data-motion=true] :is(.rail-controls button,.quick-start button,.command-options button,.downloads a) { transition:background-color .14s,color .14s,border-color .14s }
+}

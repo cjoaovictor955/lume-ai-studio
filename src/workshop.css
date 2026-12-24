@@ -51,8 +51,7 @@ dialog.workshop { max-height:min(88dvh,840px);scrollbar-gutter:stable;overscroll
 .workshop :is(select,input):not([type=range],[type=color]) { min-height:43px;padding:10px 12px }
 .workshop .office-nav,.step-tabs { display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;background:var(--field);border:1px solid var(--border);border-radius:16px;padding:5px }
 .workshop .office-nav button,.step-tabs button { min-width:0;flex-direction:column;gap:6px;min-height:55px;font-size:12px;color:var(--soft);padding:5px 0;border-radius:11px;letter-spacing:-.01em }
-.step-tabs { grid-template-columns:1fr 1fr 1.6fr 1fr 1fr;position:sticky;top:0;z-index:2 }
-.step-tabs button { min-height:36px;font-size:13px }
+.step-tabs { position:sticky;top:0;z-index:2 }
 .workshop .vcs-test { margin:0;padding:0;border:0;min-width:0 }
 .workshop .instruction-history pre { max-height:27dvh;overflow:auto;resize:none;margin:0;font-family:inherit }
 .workshop .instruction-history button { align-self:flex-start;background:var(--tint);color:var(--accent) }
@@ -88,6 +87,32 @@ dialog.workshop { max-height:min(88dvh,840px);scrollbar-gutter:stable;overscroll
 .reference-choice summary { padding:9px 0;min-height:42px }
 .reference-choice pre { max-height:32dvh;overflow:auto;resize:none;margin:0 0 8px }
 .workshop .work-card.active { border-color:var(--accent) }
+.workshop.vcs-editor { width:min(720px,calc(100vw - 22px));scroll-padding-block:68px 86px }
+.workshop.vcs-editor .duo { margin-top:0 }
+.workshop .instruction-box { display:grid;gap:6px;min-width:0 }
+.workshop .instruction-box .row { justify-content:space-between;line-height:1.4;font-size:13px;font-variant-numeric:tabular-nums }
+.workshop .instruction-box .icon { width:32px;height:32px;min-height:32px }
+.workshop .instruction-box textarea {
+  display:block;line-height:1.65;padding:13px 15px;min-height:112px;resize:vertical;
+  background:var(--field);scroll-margin-block:18px
+}
+.workshop .instruction-box textarea[data-wide=true] { height:clamp(150px,calc(100dvh - 280px),555px);resize:none }
+.workshop .vcs-probe {
+  padding:14px;border:1px solid var(--border);border-radius:16px;
+  display:grid;grid-template-columns:minmax(0,1fr);gap:10px
+}
+.workshop .vcs-query { display:flex;align-items:center;gap:8px }
+.workshop .vcs-query button { flex:none;min-height:43px;background:var(--tint);color:var(--accent);font-size:13px }
+.workshop .vcs-probe details { padding:9px 0 0;gap:9px }
+.workshop .vcs-probe summary { font-size:13px;overflow-wrap:anywhere }
+.workshop .vcs-probe summary small { display:inline;font-variant-numeric:tabular-nums;margin-left:5px;white-space:nowrap }
+.workshop .vcs-probe .vcs-readout { font:inherit;font-size:13px;line-height:1.55 }
+.workshop .vcs-probe .vcs-insert { align-self:stretch }
+.workshop :is(.step-tabs,.office-nav) button { transition:color .14s,background-color .14s }
+.workshop .step-tabs { grid-template-columns:repeat(5,minmax(max-content,1fr));overflow-x:auto;overscroll-behavior-x:contain }
+.workshop .step-tabs button { padding-inline:7px;white-space:nowrap;min-height:40px;font-size:13px }
+.workshop .work-card > strong { font-size:15px;font-weight:550;letter-spacing:-.02em }
+.workshop .work-card>.row>.icon { width:38px;min-height:38px }
 .workshop [hidden] { display:none!important }
 .app .popup.toolbox { width:min(304px,calc(100vw - 26px));padding:7px;scrollbar-gutter:stable;overscroll-behavior:contain;background:var(--sheet);border:1px solid var(--outline);border-radius:19px;box-shadow:0 12px 40px #0004 }
 .app .popup.toolbox button { font-size:13px;min-height:42px;margin:0;gap:11px;color:var(--body);background:transparent;border-radius:11px }
@@ -105,16 +130,20 @@ dialog.workshop { max-height:min(88dvh,840px);scrollbar-gutter:stable;overscroll
   .workshop .dialog-body { padding:15px;gap:13px }
   .workshop .office-nav { grid-template-columns:repeat(3,minmax(0,1fr)) }
   .workshop .office-nav button { min-height:51px }
-  .step-tabs button { font-size:11.5px;white-space:normal;overflow-wrap:normal }
-  .step-tabs { gap:2px;padding:4px;grid-template-columns:1fr 1.1fr 1.65fr 1fr 1fr }
+  .workshop .step-tabs button { font-size:12px;padding-inline:6px }
+  .workshop .step-tabs { gap:2px;padding:3px }
   .workshop .work-card>.row { justify-content:flex-end }
   .workshop :is(input,select,textarea) { font-size:16px }
   .workshop .drop-files { padding:16px 12px;gap:12px }
   .workshop .work-card { padding:11px }
   .workshop .switch-row { font-size:13px }
   .workshop .duo { grid-template-columns:1fr }
+  .workshop .work-card>.row>button:first-child:not(.icon) { flex:1 1 100% }
+  .workshop .work-card>.row>.icon { flex:1;min-height:42px;border-radius:12px }
+  .workshop .vcs-probe { padding:10px }
+  .workshop .instruction-box textarea { padding:11px 12px }
 }
-@media(max-width:350px) {
-  .workshop .step-tabs { grid-template-columns:repeat(5,minmax(max-content,1fr));overflow-x:auto }
-  .step-tabs button { padding-inline:5px }
+@media(max-height:420px) {
+  .workshop.vcs-editor .sticky-actions { position:static }
+  .workshop.vcs-editor { scroll-padding-bottom:12px }
 }

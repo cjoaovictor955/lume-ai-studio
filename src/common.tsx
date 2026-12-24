@@ -1,5 +1,5 @@
 import { t } from './i18n.ts'
-import { useId, useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { Component, useId, useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { FileText, Server, X } from 'lucide-react'
 import openai from '@lobehub/icons-static-svg/icons/openai.svg'
 import anthropic from '@lobehub/icons-static-svg/icons/claude-color.svg'
@@ -43,6 +43,20 @@ export function Dialog({ heading, close, children, className = '' }: {
       {children}
     </div>
   </dialog>
+}
+
+// A failed on-demand import must not take down the chat or its draft.
+export class PanelBoundary extends Component<{close:()=>void,children:ReactNode}> {
+  state={failed:false}
+  static getDerivedStateFromError(){return {failed:true}}
+  render(){
+    if(!this.state.failed)return this.props.children
+    return <Dialog close={this.props.close} heading={t('Painel indisponível','Panel unavailable','Panel no disponible')}>
+      <p role="alert">{t('Não foi possível abrir este painel. Confira a conexão e recarregue o Lume quando for seguro sair da conversa.',
+        'Could not open this panel. Check your connection and reload Lume when it is safe to leave the chat.',
+        'No se pudo abrir este panel. Comprueba la conexión y recarga Lume cuando sea seguro salir del chat.')}</p>
+    </Dialog>
+  }
 }
 
 export function Switch({ title, text, on, change, disabled }: {

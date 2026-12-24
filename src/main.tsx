@@ -9,7 +9,7 @@ import { flushSync } from 'react-dom'
 import { checkpoints, replyTask } from './replyTask.ts'
 import {
   FlaskConical, Blocks, Palette, ArrowDown, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
-  PanelLeft, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X,
+  PanelLeft, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X, Command, Maximize2, Monitor, Smartphone,
 } from 'lucide-react'
 import { getModel, resolveModel, engines as providers, withModel } from '../shared/models.ts'
 import type { Message, Settings, Attachment } from '../shared/types.ts'
@@ -18,13 +18,11 @@ import {
   keys, pages, modelTitle, newAnswer, textMeter, number, contextWindow, usageTable, chatDefaults, readDefaults, readFile, reply, short, title,
   type Conversation, type HistoryEntry, type Keys, type Turn,
 } from './chat.ts'
-import { Dialog, Files, IconButton } from './common.tsx'
+import { Dialog, Files, IconButton, PanelBoundary } from './common.tsx'
 import { ContextPanel, ExportPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './Panels.tsx'
-import { Prompts } from './Prompts.tsx'
 import { Picture, SelectionQuote } from './Details.tsx'
 import { joinDraft, quoteText, splitCitation, useTemplate } from './drafts.ts'
 import { Outline } from './Outline.tsx'
-import { Library, Tree } from './Library.tsx'
 import { Reference, Revision } from './Revision.tsx'
 import { editAnswer, fork, revisionBranch, type Folder, type Location } from './versions.ts'
 import { versionIndex, versionLink, type VersionTarget } from './messageVersions.ts'
@@ -34,7 +32,6 @@ import type { Action } from './Transcript.tsx'
 import { Updates } from './Updates.tsx'
 import google from '@lobehub/icons-static-svg/icons/google-color.svg'
 import { webEnabled } from './googleWeb.ts'
-import { AccountPanel } from './Account.tsx'
 import { remoteChanged, sync, watchDrive, type Account } from './sync.ts'
 import { unlock } from './vault.ts'
 import { Wave } from './Wave.tsx'
@@ -47,17 +44,23 @@ import './studio.css'
 import './layout.css'
 import './workshop.css'
 import './controls.css'
+import {Commands,WritingRoom} from './Commands.tsx'
+import './shell.css'
 import {ask,bindHints} from './interface.ts'
 import {appearance,themeStyle,Personal} from './Personal.tsx'
 const Lab=lazy(()=>import('./Lab.tsx'))
 const References=lazy(()=>import('./References.tsx'))
 const Workshop=lazy(()=>import('./Workshop.tsx'))
+const Library=lazy(()=>import('./Library.tsx').then(m=>({default:m.Library})))
+const Tree=lazy(()=>import('./Library.tsx').then(m=>({default:m.Tree})))
+const AccountPanel=lazy(()=>import('./Account.tsx').then(m=>({default:m.AccountPanel})))
+const Prompts=lazy(()=>import('./Prompts.tsx').then(m=>({default:m.Prompts})))
 const Studio=lazy(()=>import('./Studio.tsx').then(m=>({default:m.Studio})))
 const MaskEditor=lazy(()=>import('./MaskEditor.tsx').then(m=>({default:m.MaskEditor})))
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
-type Panel = 'costs' | 'lab' | 'references' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
+type Panel = 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
 type Live = { original:string, citation:string, turn: Turn, start: number, tokens: number, omitted: number }
 
@@ -202,7 +205,15 @@ function App({ initial }: { initial: Initial }) {
   }, [drawer])
   function toggleSide() {
     if (mobile) setDrawer(!drawer)
-    else { remember('sidebar.1',String(!pinnedSide)); pinSide(!pinnedSide) }
+    else {
+      remember('sidebar.1',String(!pinnedSide))
+      pinSide(!pinnedSide)
+      requestAnimationFrame(()=>{
+        const toggle=document.querySelector<HTMLButtonElement>('.rail-toggle')
+        if(toggle?.getClientRects().length)toggle.focus({preventScroll:true})
+        else document.querySelector<HTMLButtonElement>('.menu-btn')?.focus({preventScroll:true})
+      })
+    }
   }
   useEffect(() => {
     const resize = () => { setMobile(narrow.matches); setDrawer(false) }
@@ -732,12 +743,15 @@ function App({ initial }: { initial: Initial }) {
       if (!(e.target instanceof Element && e.target.closest('[data-popup]'))) setPopup(undefined)
     }
     const keyboard = (e: KeyboardEvent) => {
-      if (panel || moving) return
+      if (panel || moving || e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return
       if (e.key === 'Escape') {
         if (popup) document.querySelector<HTMLButtonElement>('[data-popup] > button[aria-expanded="true"]')?.focus()
         setPopup(undefined); setDrawer(false)
       }
-      if (document.querySelector('dialog[open]') || e.isComposing || e.repeat) return
+      if (e.repeat) return
+      if ((e.ctrlKey || e.metaKey) && e.key==='.' && !e.altKey && !live && !reading) {
+        e.preventDefault(); open('commands')
+      }
       if ((e.ctrlKey || e.metaKey) && (e.key === '/' || e.code === 'Slash') && !live && !reading) {
         e.preventDefault(); open('prompts')
       }
@@ -971,20 +985,23 @@ function App({ initial }: { initial: Initial }) {
           {recent.length > 40 && <button onClick={() => open('history')} disabled={blocked}>{t('Ver todas','View all','Ver todos')}</button>}
         </>}
       </div>
-      <button type="button" className="icon rail-account" aria-label={t('Conta e histórico','Account and history','Cuenta e historial')} data-hint={t('Conta e histórico','Account and history','Cuenta e historial')} disabled={blocked}
-        onClick={openAccount}>{account?<Cloud/>:<img src={google} width="17" height="17" alt=""/>}<span>{account?t('Minha conta','My account','Mi cuenta'):t('Entrar com Google','Sign in with Google','Acceder con Google')}</span></button>
+      <IconButton label={t('Comandos','Commands','Comandos')} className="commands-launch" aria-keyshortcuts="Control+. Meta+." disabled={blocked} onClick={()=>open('commands')}>
+        <Command/><span>{t('Comandos','Commands','Comandos')}</span><kbd>Ctrl .</kbd>
+      </IconButton>
+      <div className="rail-controls" role="group" aria-label={t('Preferências','Preferences','Preferencias')}>
       <IconButton label={t('Chaves de API','API keys','Claves de API')} className={access[s.provider] ? 'connected' : ''} disabled={!!live} onClick={() => open('keys')}><KeyRound/><span>{t('Chaves de API','API keys','Claves de API')}</span></IconButton>
       {!nativeApp && <IconButton label={t('Baixar Lume','Download Lume','Descargar Lume')} className="get-lume" onClick={()=>open('download')}><Download size={16}/><span>{t('Baixar Lume','Download Lume','Descargar Lume')}</span></IconButton>}
       <IconButton label={t('Personalizar','Customize','Personalizar')} onClick={()=>open('personal')}><Palette/><span>{t('Personalizar','Customize','Personalizar')}</span></IconButton>
       <IconButton label={light ? t('Tema escuro','Dark theme','Tema oscuro') : t('Tema claro','Light theme','Tema claro')} onClick={theme}>{light ? <Moon/> : <Sun/>}<span>{light ? t('Tema escuro','Dark theme','Tema oscuro') : t('Tema claro','Light theme','Tema claro')}</span></IconButton>
       <IconButton label={t('Configurações','Settings','Configuración')} disabled={!!live} onClick={() => open('settings')}><Settings2/><span>{t('Configurações','Settings','Configuración')}</span></IconButton>
+      </div>
     </aside>
     {look.handles && mobile && <Resize part="rail" suffix={suffix}/>}
     <main inert={drawer}>
       {look.handles && side && !mobile && <Resize part="rail" suffix={suffix}/>}
       {reference && <Resize key={reference.id} part="comparison" suffix={suffix}/>}
       <header>
-        <IconButton label={t('Abrir menu','Open menu','Abrir menú')} className="mobile menu-btn" onClick={() => setDrawer(true)}><Menu/></IconButton>
+        <IconButton label={t('Abrir menu','Open menu','Abrir menú')} className="mobile menu-btn" onClick={toggleSide}><Menu/></IconButton>
         {!side && <div className="brand">Lume</div>}
         <div data-popup className="anchor choose">
           <button className="model" data-hint={modelTitle(s.model)} aria-label={modelTitle(s.model)} disabled={!!live} onClick={() => toggle('models')} aria-expanded={popup === 'models'}>
@@ -1165,6 +1182,8 @@ function App({ initial }: { initial: Initial }) {
                 disabled={!!live} onClick={() => toggle('tools')}><SlidersHorizontal size={18}/></IconButton>
               {popup === 'tools' && <ToolsPanel lab={()=>open('lab')} workshop={()=>open('workshop')} images={()=>open('image')} prompts={()=>open('prompts')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
             </div>
+            {(draft.length>120 || draft.includes('\n')) && <IconButton className="expand-draft"
+              label={t('Ampliar mensagem','Expand message','Ampliar mensaje')} onClick={()=>open('write')}><Maximize2 size={16}/></IconButton>}
             {live ? <IconButton key="stop" label={t('Parar resposta','Stop response','Detener respuesta')} className="send stop" onClick={() => controller.current?.abort()}><Square size={16} fill="currentColor"/></IconButton> :
               <IconButton key="submit" className="send" label={t('Enviar mensagem','Send message','Enviar mensaje')} disabled={reading || (!composed.trim() && !files.length)} onClick={() => void send()}><ArrowUp/></IconButton>}
             </div>
@@ -1187,12 +1206,17 @@ function App({ initial }: { initial: Initial }) {
     }} apply={value=>{
       if(remember('appearance.1',JSON.stringify(value))) close()
     }}/>}
-    {panel==='download' && <Dialog heading={t('Baixar Lume','Download Lume','Descargar Lume')} className="workshop" close={close}>
+    {panel==='commands' && <Commands suffix={suffix} hasTurns={!!history.length} native={nativeApp} close={close}
+      open={open} insert={text=>{setDraft(current=>useTemplate(text,current));close();focusEnd()}}/>}
+    {panel==='write' && <WritingRoom value={draft} change={setDraft} close={()=>{close();focusEnd()}}/>}
+    {panel==='download' && <Dialog heading={t('Baixar Lume','Download Lume','Descargar Lume')} className="downloads" close={close}>
       <small>{t('Última versão estável no GitHub','Latest stable version on GitHub','Última versión estable en GitHub')}</small>
-      {['apk','exe'].map(ext=><a key={ext} className="work-card"
+      {['apk','exe'].map(ext=><a key={ext}
         href={'https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.'+ext}>
-        {ext==='apk'?'Android · APK':'Windows x64 · EXE'}</a>)}
+        {ext==='apk'?<Smartphone/>:<Monitor/>}<span>{ext==='apk'?'Android':'Windows x64'}<small>{ext.toUpperCase()}</small></span><Download size={18}/></a>)}
     </Dialog>}
+    {panel && <PanelBoundary key={panel} close={close}>
+    <Suspense fallback={<Dialog heading={t('Abrindo…','Opening…','Abriendo…')} close={close}>{null}</Dialog>}>
     {panel==='lab' && <Suspense fallback={<Dialog heading={t('Modo Teste','Test Mode','Modo de prueba')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       <Lab suffix={suffix} initial={s.model} access={access} close={close}/>
     </Suspense>}
@@ -1220,7 +1244,6 @@ function App({ initial }: { initial: Initial }) {
       budget={preview.budget} apply={value => { configure(value); setError('') }} onExport={() => open('export')} close={close}/>}
     {panel === 'export' && <ExportPanel chat={chat} close={close}/>}
     {panel === 'account' && db && <AccountPanel summary={syncSummary} issue={syncIssue} db={db} account={account} close={close} refresh={()=>void refresh()} syncing={syncing} status={syncState}/>}
-    <Suspense fallback={<Dialog heading={t('Abrindo…','Opening…','Abriendo…')} close={close}>{null}</Dialog>}>
       {panel==='mask' && files[maskIndex] && <MaskEditor file={files[maskIndex]} close={close}
         apply={file=>{
           setFiles(old=>old.map((f,i)=>i===maskIndex?file:f))
@@ -1230,7 +1253,6 @@ function App({ initial }: { initial: Initial }) {
       {(panel==='studio'||panel==='image') && <Studio current={s} images={panel==='image'} access={access}
         masked={files.some(f=>!!f.mask)} defaultId={defaults.model} favorite={m=>saveDefaults(withModel(m,defaults))}
         apply={selectEngine} close={close}/>}
-    </Suspense>
     {panel === 'keys' && <KeyPanel selected={s.provider==='studio'?'openai':s.provider} state={access} update={a => { keyCheck.current++; setQuota(undefined); setAccess(a); setError('') }} close={close}/>}
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
     {panel === 'settings' && <SettingsPanel access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
@@ -1246,6 +1268,8 @@ function App({ initial }: { initial: Initial }) {
     {panel === 'revision' && target && <Revision chat={chat} target={target} close={close} connected={ready}
       submit={(prompt,fresh) => resend(target.index,prompt,fresh)}
       apply={(text,partial,revisions) => activate(editAnswer(chat,target.index,text,partial,revisions))}/>}
+    </Suspense>
+    </PanelBoundary>}
     <span className="sr" role="status">{responseStatus}</span>
   </div>
 }

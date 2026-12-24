@@ -1,16 +1,19 @@
 import {t,locale} from './i18n.ts'
 import {ask} from './interface.ts'
-import {useEffect,useState,useMemo} from 'react'
+import {useEffect,useState,useMemo,useRef} from 'react'
 import {Documents,PickFiles} from './Documents.tsx'
 import {permission,permissionKey,readOnly,actionBounds} from './automation.ts'
-import {Blocks,FolderOpen,BookOpen,Plug,Network,PanelsTopLeft,Plus,Copy,Pencil,Trash2,ChevronRight,FileText} from 'lucide-react'
+import {Blocks,FolderOpen,BookOpen,Plug,Network,PanelsTopLeft,Plus,Copy,Pencil,Trash2,ChevronRight,FileText,Maximize2,Minimize2} from 'lucide-react'
 import {getModel, sampling, withModel, engines} from '../shared/models.ts'
 import type {Settings} from '../shared/types.ts'
 import {Dialog,IconButton,Switch} from './common.tsx'
 import {EffortSlider,ModelList} from './Panels.tsx'
 import {profiles} from './connections.ts'
-import {readFile,restoreSettings,storedSettings,type Keys,type Conversation} from './chat.ts'
-import {artifacts,connectMcp,documentFile,list,passages,replace,tool,type Extension,type Doc} from './extensions.ts'
+import {estimate,number,readFile,restoreSettings,storedSettings,type Keys,type Conversation} from './chat.ts'
+import {artifacts,connectMcp,documentFile,list,replace,tool,type Extension,type Doc} from './extensions.ts'
+import {DocumentProbe} from './vcsProbe.tsx'
+import {excerpts} from './vcsSearch.ts'
+import {outputReserve} from './context.ts'
 import {joinDraft,useTemplate} from './drafts.ts'
 import {fold} from './versions.ts'
 import {Guide,Preview} from './VcsTools.tsx'
@@ -69,10 +72,21 @@ export default function Workshop(p:Props) {
   const [original,remember]=useState('')
   const [discard,askDiscard]=useState(false)
   const [tested,showPreview]=useState(false)
+  const [wide,expand]=useState(false)
+  const pendingGuide=useRef<HTMLButtonElement>(null)
+  const instructions=useRef<HTMLTextAreaElement>(null)
+  const system=edit?.settings.system??''
+  const tokens=useMemo(()=>estimate(system),[system])
+  // Loading the same large skill bodies for each keystroke used to stall the editor.
+  const libraries=useMemo(()=>edit?{
+    skills:list<Extension>('lume.skills.1'+p.suffix),
+    plugins:list<Extension>('lume.plugins.1'+p.suffix)
+  }:undefined,[edit?.id,p.suffix])
   function begin(a:Agent) {
     fail('')
     move(0)
     showPreview(false)
+    expand(false)
     remember(JSON.stringify(a))
     select(a)
   }
@@ -96,7 +110,7 @@ export default function Workshop(p:Props) {
   function cancel() {
     if(saving)return
     if(!edit) return p.close()
-    if(JSON.stringify(edit)!==original){askDiscard(true);return}
+    if(JSON.stringify(edit)!==original || pendingGuide.current){askDiscard(true);return}
     exitEditor()
   }
   function exitEditor(){
@@ -111,21 +125,31 @@ export default function Workshop(p:Props) {
     const update=(patch:Partial<Agent>)=>select({...agent,...patch})
     const change=(patch:Partial<Settings>)=>update({settings:withModel(model,{...s,...patch})})
     const old=agents.find(a=>a.id===agent.id)
-    if(discard)return <Dialog key="discard" heading={t('Descartar alterações?','Discard changes?','¿Descartar cambios?')} className="discard-editor" close={()=>askDiscard(false)}>
+    const overlay=discard?<Dialog key="discard" heading={t('Descartar alterações?','Discard changes?','¿Descartar cambios?')} className="discard-editor" close={()=>askDiscard(false)}>
       <p>{t('As alterações em','Changes to','Los cambios en')} <strong>{agent.name.trim()||t('Novo VCS','New VCS','Nuevo VCS')}</strong> {t('ainda não foram salvas.','have not been saved yet.','aún no se han guardado.')}{pending.size>0?t(' Os novos anexos também serão descartados.',' New attachments will also be discarded.',' También se descartarán los archivos adjuntos nuevos.'):''}</p>
       <div className="buttons"><button className="discard" onClick={exitEditor}>{t('Descartar','Discard','Descartar')}</button>
         <button className="primary" data-focus onClick={()=>askDiscard(false)}>{t('Continuar editando','Keep editing','Seguir editando')}</button></div>
     </Dialog>
-    if(choosing) return <Dialog key="model" heading={t('Modelo do VCS','VCS model','Modelo del VCS')} close={()=>choose(false)}>
+    :choosing?<Dialog key="model" heading={t('Modelo do VCS','VCS model','Modelo del VCS')} close={()=>choose(false)}>
       {profiles().filter(m=>m.kind==='chat').map(m=><button key={m.id} className="brand-option" onClick={()=>{
         update({settings:withModel(getModel(m.id),s)}); choose(false)
       }}>{m.name} · {m.model}</button>)}
       <ModelList current={model} defaultId={s.model} access={p.access} select={m=>{
         update({settings:withModel(m,s)}); choose(false)
       }} setDefault={m=>{update({settings:withModel(m,s)});choose(false)}}/>
-    </Dialog>
+    </Dialog>:null
     async function finish() {
-      if(saving)return
+      if(saving || !agent.name.trim())return
+      if(pendingGuide.current && !await ask(t('O guia tem texto ainda não adicionado às instruções. Salvar sem ele?',
+        'The guide contains text that hasn’t been added to the instructions. Save without it?',
+        'Hay texto de la guía sin añadir a las instrucciones. ¿Guardar sin él?'),
+        t('Salvar sem o guia','Save without guide','Guardar sin la guía'))){
+        move(0)
+        const details=pendingGuide.current?.closest('details')
+        if(details)details.open=true
+        requestAnimationFrame(()=>pendingGuide.current?.focus())
+        return
+      }
       busy(true)
       const value={...agent,name:agent.name.trim(),settings:storedSettings(s),starters:agent.starters?.filter(line=>line.trim())}
       try {
@@ -138,7 +162,8 @@ export default function Workshop(p:Props) {
         await discardUnused(old?.docs??[],next)
       } catch(e){fail(message(e))} finally {busy(false)}
     }
-    return <Dialog key="editor" heading={old?t('Editar VCS','Edit VCS','Editar VCS'):t('Criar VCS','Create VCS','Crear VCS')} close={cancel} className="workshop">
+    // Keep draft fields, previews and scroll state mounted behind short-lived dialogs.
+    return <><Dialog key="editor" heading={old?t('Editar VCS','Edit VCS','Editar VCS'):t('Criar VCS','Create VCS','Crear VCS')} close={cancel} className="workshop vcs-editor">
       {saving && <small role="status">{t('Salvando VCS…','Saving VCS…','Guardando VCS…')}</small>}
       <form inert={saving} onInvalidCapture={e=>{
         const input=e.target as HTMLInputElement
@@ -153,20 +178,40 @@ export default function Workshop(p:Props) {
           requestAnimationFrame(()=>{if(input.isConnected && input.getClientRects().length)input.reportValidity()})
         }
       }} onSubmit={e=>{e.preventDefault();void finish()}}>
-        <div className="step-tabs">{sections.map((name,i)=><button key={name} type="button" aria-pressed={i===section}
+        <div className="step-tabs" role="group" aria-label={t('Seções do VCS','VCS sections','Secciones del VCS')}>{sections.map((name,i)=><button key={name} type="button" aria-pressed={i===section}
           onClick={e=>{
             if(i===4)showPreview(true)
             move(i)
+            e.currentTarget.scrollIntoView({inline:'nearest',block:'nearest'})
             e.currentTarget.closest('dialog')?.scrollTo(0,0)
           }}>{name}{i===2 && agent.docs.length>0?' ('+agent.docs.length+')':''}</button>)}</div>
         <section data-step="0" hidden={section!==0}>
         <div className="duo">
-          <label className="field">{t('Nome','Name','Nombre')}<input data-focus required value={agent.name} onChange={e=>update({name:e.target.value})} placeholder={t('Meu assistente','My assistant','Mi asistente')}/></label>
+          <label className="field">{t('Nome','Name','Nombre')}<input data-focus required pattern=".*\S.*" value={agent.name} onChange={e=>update({name:e.target.value})} placeholder={t('Meu assistente','My assistant','Mi asistente')}/></label>
           <label className="field">{t('Descrição','Description','Descripción')}<input value={agent.description} onChange={e=>update({description:e.target.value})} placeholder={t('Para que serve?','What does it do?','¿Para qué sirve?')}/></label>
         </div>
-        <label className="field">{t('Instruções do sistema','System instructions','Instrucciones del sistema')}<textarea rows={7} value={s.system} onChange={e=>change({system:e.target.value})}/></label>
-        <small>{s.system.length.toLocaleString(locale())} {t('caracteres · Somente este texto vai no campo de sistema. Em branco, o campo é omitido.','characters · Only this text goes in the system field. If blank, the field is omitted.','caracteres · Solo este texto se incluye en el campo del sistema. Si está vacío, se omite.')}</small>
-        <Guide apply={text=>change({system:text})} system={s.system}/>
+        <div className="instruction-box">
+          <div className="row">
+            <label htmlFor="vcs-instructions">{t('Instruções do sistema','System instructions','Instrucciones del sistema')}</label>
+            <IconButton label={wide?t('Reduzir editor','Shrink editor','Reducir editor'):t('Ampliar editor','Expand editor','Ampliar editor')}
+              aria-pressed={wide} onClick={()=>{
+                expand(!wide)
+                requestAnimationFrame(()=>{
+                  instructions.current?.focus({preventScroll:true})
+                  instructions.current?.scrollIntoView({block:'center'})
+                })
+              }}>{wide?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</IconButton>
+          </div>
+          <textarea ref={instructions} id="vcs-instructions" dir="auto" rows={7} data-wide={wide}
+            value={s.system} onChange={e=>change({system:e.target.value})}/>
+          <div className="row">
+            <small>{number(s.system.length)} {t('caracteres','characters','caracteres')}</small>
+            <small>≈ {number(tokens)} / {number(model.context)} tokens</small>
+          </div>
+          {tokens+outputReserve(s)>=model.context && <small role="alert">{t('Instruções e saída ocupam o contexto. Revise o texto ou o limite de saída.','Instructions and output fill the context. Check the text or output limit.','Instrucciones y salida llenan el contexto. Revisa el texto o el límite de salida.')}</small>}
+          <small>{t('Só este texto vai no campo de sistema. Em branco, o campo é omitido.','Only this text goes in the system field. If blank, the field is omitted.','Solo este texto va en el campo del sistema. Si está vacío, se omite.')}</small>
+        </div>
+        <Guide pending={pendingGuide} apply={text=>change({system:text})} system={s.system}/>
         <details>
           <summary>{t('Iniciadores de conversa','Conversation starters','Iniciadores de conversación')}</summary>
           <label className="field">{t('Uma sugestão por linha','One suggestion per line','Una sugerencia por línea')}
@@ -205,6 +250,7 @@ export default function Workshop(p:Props) {
           {agent.retrieve && <small>{agent.automatic?t('O Lume seleciona trechos, páginas ou imagens sem enviar o PDF inteiro.','Lume selects excerpts, pages or images without sending the whole PDF.','Lume selecciona fragmentos, páginas o imágenes sin enviar el PDF completo.'):t('Escolha os anexos antes de enviar.','Choose attachments before sending.','Elige los archivos adjuntos antes de enviar.')} {t('A leitura de imagens exige um modelo com visão.','Reading images requires a vision model.','Para leer imágenes se necesita un modelo con visión.')}</small>}
           {agent.retrieve && agent.automatic && <Switch title={t('Aprofundar consulta','Deeper search','Profundizar en la consulta')} text={t('Permite ao modelo pedir novos trechos ou páginas. Usa ações e rodadas. Exige chamadas de função.','Lets the model request more excerpts or pages. Uses actions and rounds. Requires function calling.','Permite al modelo solicitar más fragmentos o páginas. Usa acciones y rondas. Requiere llamadas a funciones.')} on={!!agent.deep} change={deep=>update({deep})}/>}
           <Documents suffix={p.suffix} docs={agent.docs} pending={pending} change={(docs,next)=>{stage(next);update({docs})}} fail={fail}/>
+          {agent.docs.length>0 && <DocumentProbe suffix={p.suffix} docs={agent.docs} pending={pending} active={section===2 && !discard && !saving}/>}
         </section>
         <section data-step="3" hidden={section!==3}>
           <Switch title={t('Uso automático','Automatic use','Uso automático')} text={t('O modelo pode chamar as Skills e os plugins selecionados. Cada rodada adicional pode consumir tokens.','The model can call selected Skills and plugins. Each additional round may use tokens.','El modelo puede llamar a las Skills y los plugins seleccionados. Cada ronda adicional puede consumir tokens.')} on={!!agent.automate} change={automate=>update({automate})}/>
@@ -217,8 +263,8 @@ export default function Workshop(p:Props) {
           <small>{t('Por pergunta, até 100 ações e 50 rodadas extras. Zero em qualquer campo desliga as ações automáticas, inclusive MCP e consultas adicionais. Vazio usa os valores sugeridos.','Up to 100 actions and 50 extra rounds per question. Zero in either field disables automatic actions, including MCP and extra lookups. Leave blank to use suggested values.','Hasta 100 acciones y 50 rondas adicionales por pregunta. Un cero en cualquier campo desactiva las acciones automáticas, incluidas las de MCP y las consultas adicionales. Deja los campos vacíos para usar los valores sugeridos.')}</small>
           <small>{t('Importe os itens na Oficina e selecione-os abaixo. A autorização automática de ferramentas MCP fica na aba MCP deste aparelho.','Import items in the Workshop and select them below. Manage automatic MCP permissions in the MCP tab on this device.','Importa los elementos en el Taller y selecciónalos abajo. Los permisos automáticos de las herramientas MCP se gestionan en la pestaña MCP de este dispositivo.')}</small>
           {(['skills','plugins'] as const).map(k=><div key={k}><h3>{k}</h3>
-            {!list<Extension>('lume.'+k+'.1'+p.suffix).length && <small>{t('Nenhum item importado.','No items imported.','No hay elementos importados.')}</small>}
-            {list<Extension>('lume.'+k+'.1'+p.suffix).map(x=><Switch key={x.id} title={x.name} on={!!agent[k]?.includes(x.id)}
+            {!libraries?.[k].length && <small>{t('Nenhum item importado.','No items imported.','No hay elementos importados.')}</small>}
+            {libraries?.[k].map(x=><Switch key={x.id} title={x.name} on={!!agent[k]?.includes(x.id)}
               change={on=>update({[k]:on?[...agent[k]??[],x.id]:agent[k]?.filter(id=>id!==x.id)})}/>)}</div>)}
         </section>
         {tested && <section data-step="4" hidden={section!==4}>
@@ -227,11 +273,11 @@ export default function Workshop(p:Props) {
           </fieldset>
         </section>}
         {error && <p role="alert">{error}</p>}
-        {model.unavailable && <p role="alert">{t('Modelo indisponível neste aparelho. Escolha outro em Modelo.','Model unavailable on this device. Choose another in Model.','Modelo no disponible en este dispositivo. Elige otro en Modelo.')}</p>}
+        {(model.unavailable || model.picture) && <p role="alert">{t('Escolha um modelo de conversa disponível na aba Modelo.','Choose an available chat model in the Model tab.','Elige un modelo de chat disponible en la pestaña Modelo.')}</p>}
         <div className="buttons sticky-actions"><button type="button" onClick={cancel}>{t('Cancelar','Cancel','Cancelar')}</button>
-          <button className="primary" disabled={!agent.name.trim() || model.picture || model.unavailable}>{t('Salvar VCS','Save VCS','Guardar VCS')}</button></div>
+          <button className="primary" disabled={model.picture || model.unavailable}>{t('Salvar VCS','Save VCS','Guardar VCS')}</button></div>
       </form>
-    </Dialog>
+    </Dialog>{overlay}</>
   }
   function useAgent(a:Agent) {
     p.apply({...restoreSettings(a.settings),vcs:{id:a.id,name:a.name,locked:a.locked,automatic:a.automatic===true,retrieve:!!a.retrieve && !!a.docs.length}})
@@ -318,14 +364,14 @@ function Bench({suffix,chat,tab,target,draft,insert,attach}:Props & {tab:Tab,tar
   }
   return <>
     {tab==='Documentos' && <>
-      <label className="field">{t('Encontrar trechos','Find excerpts','Encontrar fragmentos')}<input value={query} onChange={e=>search(e.target.value)} placeholder={t('Palavras ou pergunta','Keywords or question','Palabras o pregunta')}/></label>
-      <small>{t('Busque em textos e PDFs com texto selecionável. Para imagens, use Anexar com um modelo com visão.','Search text files and PDFs with selectable text. For images, use Attach with a vision model.','Busca en textos y PDF con texto seleccionable. Para imágenes, usa Adjuntar con un modelo con visión.')}</small>
+      {!!target?.docs.length && <DocumentProbe suffix={suffix} docs={target.docs} initial={draft} onQuery={search}
+        useExcerpt={text=>show(current=>joinDraft(current,text))}/>}
+      <small>{t('Para imagens, use Anexar com um modelo com visão.','For images, use Attach with a vision model.','Para imágenes, usa Adjuntar con un modelo con visión.')}</small>
       {!target?.docs.length && <p>{t('Adicione arquivos no editor de um VCS.','Add files in the VCS editor.','Añade archivos en el editor de un VCS.')}</p>}
       {target?.docs.map(d=><div key={d.id} className="work-card"><strong>{d.name}</strong><div className="row">
         <button disabled={busy || /\.(png|webp|jpe?g)$/i.test(d.name)} onClick={()=>run(async()=>{
           const f=await file(d)
-          const found=f.type==='application/pdf' || /\.pdf$/i.test(d.name)?
-            await (await import('./pdf.ts')).pdfPassages(f,query,abort.signal,false):await passages(f,query,abort.signal)
+          const found=await excerpts(f,d.name,query,abort.signal)
           if(!found.length)throw Error(t('Nenhum trecho encontrado.','No excerpts found.','No se encontraron fragmentos.'))
           show(d.name+'\n\n'+found.join('\n\n…\n\n'))
         })}>{t('Buscar trechos','Search excerpts','Buscar fragmentos')}</button>

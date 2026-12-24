@@ -151,12 +151,13 @@ function Visual({mode,title,bridge,level,seed}:Props){
   const [signal,delta]=useState(0)
   const image=useRef<HTMLImageElement>(null),movie=useRef<HTMLVideoElement>(null)
   const guide=useRef<HTMLCanvasElement>(null)
+  const motionGrid=useRef<HTMLCanvasElement|null>(null)
   const expected=useRef('')
-  const drag=useRef<{x:number,y:number}|null>(null)
+  const drag=useRef<{id:number,x:number,y:number}|null>(null)
   const recipe=generated?title+level+'-'+seed:''
   useEffect(()=>{
     loaded(false)
-    select(whole);fail('');expected.current=''
+    select(whole);fail('');expected.current='';delta(0)
     if(generated){
       const sample=pattern(title,level)
       expected.current=sample.expected
@@ -175,10 +176,13 @@ function Visual({mode,title,bridge,level,seed}:Props){
     if(!ready || !source || !overlay || error)return
     const [w,h]=dimensions(source)
     const ctx=overlay.getContext('2d')!
-    overlay.width=880;overlay.height=Math.max(1,Math.min(1600,Math.round(h*880/w)))
+    // Assigning the same dimensions on each pointer move clears and reallocates the canvas.
+    const height=Math.max(1,Math.min(1600,Math.round(h*880/w)))
+    if(overlay.width!==880)overlay.width=880
+    if(overlay.height!==height)overlay.height=height
     const x=box.x*overlay.width,y=box.y*overlay.height,bw=box.w*overlay.width,bh=box.h*overlay.height
-    const grid=canvas(48,24)
-    const pixels=grid.getContext('2d',{willReadFrequently:true})!
+    const grid=v?(motionGrid.current??=canvas(48,24)):null
+    const pixels=grid?.getContext('2d',{willReadFrequently:true})
     let previous:Uint8ClampedArray|undefined
     let last=-1,clock=0,active=true
     const drawGuide=()=>{
@@ -188,7 +192,7 @@ function Visual({mode,title,bridge,level,seed}:Props){
         ctx.clearRect(x,y,bw,bh)
         ctx.strokeStyle='#85f8de';ctx.lineWidth=3;ctx.strokeRect(x,y,bw,bh)
       }
-      if(v && v.readyState>=2){
+      if(v && grid && pixels && v.readyState>=2 && !v.seeking){
         draw(grid,v,box)
         const data=pixels.getImageData(0,0,48,24).data
         if(previous){
@@ -211,9 +215,11 @@ function Visual({mode,title,bridge,level,seed}:Props){
       if(!v.paused)clock=requestAnimationFrame(tick)
     }
     const resume=()=>{cancelAnimationFrame(clock);tick()}
+    // A jump in the timeline is not motion in the scene.
+    const resetMotion=()=>{last=-1;previous=undefined;delta(0);resume()}
     if(v){
-      v.playbackRate=rate;tick()
-      v.addEventListener('play',resume);v.addEventListener('seeked',resume)
+      v.playbackRate=rate;resetMotion()
+      v.addEventListener('play',resume);v.addEventListener('seeked',resetMotion)
     }else drawGuide()
     bridge.current=async (abort,live)=>{
       abort.throwIfAborted()
@@ -258,7 +264,7 @@ function Visual({mode,title,bridge,level,seed}:Props){
     }
     return ()=>{
       active=false;bridge.current=null;cancelAnimationFrame(clock)
-      v?.removeEventListener('play',resume);v?.removeEventListener('seeked',resume)
+      v?.removeEventListener('play',resume);v?.removeEventListener('seeked',resetMotion)
     }
   },[ready,box,bridge,video,filter,rate,count,error])
   return <>
@@ -267,15 +273,16 @@ function Visual({mode,title,bridge,level,seed}:Props){
       {video?<video key={src} playsInline muted ref={movie} src={src} onLoadedData={()=>loaded(true)} onError={()=>fail(t('Não foi possível abrir o vídeo.','Could not open video.','No se pudo abrir el vídeo.'))}/>:
         <img ref={image} src={src} alt={t('Amostra do teste','Test sample','Muestra de prueba')} style={{filter}} onLoad={()=>loaded(true)} onError={()=>fail(t('Não foi possível abrir a imagem.','Could not open image.','No se pudo abrir la imagen.'))}/>}
       <canvas ref={guide} aria-label={t('Selecione um retângulo para análise','Select a rectangle to analyze','Selecciona un rectángulo para analizar')} onPointerDown={e=>{
+        if(!e.isPrimary || e.button!==0 || drag.current)return
         const c=e.currentTarget,r=c.getBoundingClientRect()
-        c.setPointerCapture(e.pointerId);drag.current={x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height}
+        c.setPointerCapture(e.pointerId);drag.current={id:e.pointerId,x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height}
       }} onPointerMove={e=>{
         const p=drag.current
-        if(!p)return
+        if(!p || e.pointerId!==p.id)return
         const r=e.currentTarget.getBoundingClientRect()
         const x=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),y=Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))
         if(Math.abs(x-p.x)>.025 && Math.abs(y-p.y)>.025)select({x:Math.min(x,p.x),y:Math.min(y,p.y),w:Math.abs(x-p.x),h:Math.abs(y-p.y)})
-      }} onLostPointerCapture={()=>{drag.current=null}}/>
+      }} onLostPointerCapture={e=>{if(drag.current?.id===e.pointerId)drag.current=null}}/>
     </div>}
     {error && <p role="alert">{error}</p>}
     {ready && !error && <>

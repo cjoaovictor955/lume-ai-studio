@@ -6,9 +6,29 @@ import type {Attachment,ChatRequest} from '../shared/types.ts'
 import {vision} from '../server/compatible.ts'
 
 export type Sample={text:string,files?:Attachment[],audioWav?:string,expected?:string,span?:string}
+export type Grading='exact'|'flexible'|'lines'
 export type Trial=Pick<Generation,'model'|'usage'|'finishedAt'|'partialUsage'> & {
-  alias?:string,vote?:boolean,batch?:number,title:string,span?:string,response:string,expected?:string,match?:boolean,
+  alias?:string,vote?:boolean,batch?:number,title:string,span?:string,response:string,expected?:string,match?:boolean,grading?:Grading,
   elapsed:number,first?:number,input?:number,output?:number,warning?:string}
+
+// undefined means automatic. Explicitly clearing the field opts out of grading.
+export function answerKey(task:string,original:string,manual?:string,automatic?:string){
+  const expected=manual??(task.trim()===original.trim()?automatic:undefined)
+  return expected?.trim()||undefined
+}
+
+function comparable(text:string,grading:Grading){
+  if(grading==='flexible')return text.trim().normalize('NFC').toLowerCase().replace(/\s+/gu,' ')
+  if(grading==='lines')return text.split(/\r\n?|\n/).map(row=>row.trim()).filter(Boolean).sort().join('\n')
+  return text.trim()
+}
+
+// Reapply the selected rubric locally, retaining the original answer and key.
+export function gradeTrial(trial:Trial,grading:Grading):Trial{
+  if(!trial.expected?.trim() || trial.grading===grading)return trial
+  const match=comparable(trial.response,grading)===comparable(trial.expected,grading)
+  return {...trial,match,grading}
+}
 export const exercises={
   Texto:['Memória longa','Conta encadeada','Ordenação','Regras concorrentes','JSON exato','Palavra inversa','Rastreamento','Leitura crítica','Personalizado'],
   Imagem:['Contar formas','Código minúsculo','Ler uma região','Procurar anomalias','Geometria','Descrever cores','Personalizado'],
@@ -160,7 +180,7 @@ async function measure(request:ChatRequest,title:string,sample:Sample,signal:Abo
   let done=false
   for await(const event of send(request,signal)){
     signal.throwIfAborted()
-    if(event.type==='text'){
+    if(event.type==='text' && event.delta){
       trial.first??=performance.now()-start
       trial.response+=event.delta
       progress(trial.response)
@@ -177,8 +197,7 @@ async function measure(request:ChatRequest,title:string,sample:Sample,signal:Abo
   if(!done || !trial.response.trim())throw Error(t('Teste interrompido ou sem resposta.','Test interrupted or no response received.','Prueba interrumpida o sin respuesta.'))
   trial.elapsed=performance.now()-start
   trial.finishedAt=Date.now()
-  if(sample.expected?.trim())trial.match=sample.expected.trim()===trial.response.trim()
-  return trial
+  return gradeTrial(trial,'exact')
 }
 
 export function trialCosts(rows:readonly Trial[],custom:Overrides){
@@ -191,8 +210,8 @@ export function trialReport(rows:readonly Trial[],custom:Overrides,revealed:bool
   return rows.map(row=>{
     if(row.alias && !revealed){
       // Keep the blind export independent of provider-specific metadata.
-      const {alias,batch,vote,title,span,response,expected,match,elapsed,first,input,output}=row
-      return {alias,model:alias,batch,vote,title,span,response,expected,match,elapsed,first,input,output}
+      const {alias,batch,vote,title,span,response,expected,match,grading,elapsed,first,input,output}=row
+      return {alias,model:alias,batch,vote,title,span,response,expected,match,grading,elapsed,first,input,output}
     }
     const {total}=trialCosts([row],custom)
     return {...row,costUsd:total.priced?total.total:null,estimatedCost:total.priced>total.reportedCount,

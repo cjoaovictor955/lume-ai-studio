@@ -1,23 +1,36 @@
 import {splitCitation} from './drafts.ts'
 import { locale, t } from './i18n.ts'
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import Markdown, { type Components } from 'react-markdown'
+import Markdown, { type Components, type ExtraProps } from 'react-markdown'
 import gfm from 'remark-gfm'
-import { Ellipsis, Brain, Check, ChevronLeft, ChevronRight, Code2, Copy, Download, TextQuote, GitBranch, Globe, Image, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
+import { Ellipsis, Brain, Check, ChevronLeft, ChevronRight, Code2, Copy, Download, TextQuote, TextWrap, GitBranch, Globe, Image, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
 import type { Choices, Step, VersionTarget } from './messageVersions.ts'
 import './navigation.css'
 import type { Attachment } from '../shared/types.ts'
 import { Files, data, IconButton } from './common.tsx'
 import { modelTitle, type Answer, type Source, type Turn } from './chat.ts'
 import { duration } from './timing.ts'
-import { markdownInterval, markdownParts, researchLinks } from './streamActivity.ts'
+import { markdownInterval, markdownParts, publicLink, researchLinks } from './streamActivity.ts'
 import './activity.css'
 
-function CodeBlock({ children }: { children?: ReactNode }) {
+function CodeBlock({ children, node }: ExtraProps & { children?: ReactNode }) {
   const ref = useRef<HTMLPreElement>(null)
+  const [folded,fold]=useState(false)
+  const [wrap,setWrap]=useState(false)
+  const code=node?.children[0]
+  const classes=code?.type==='element' && code.properties.className
+  const lang=Array.isArray(classes) && classes[0]
+  const name=(typeof lang==='string' && lang.startsWith('language-') && lang.slice(9,49)) || t('Código','Code','Código')
+  const toggle=folded?t('Expandir código','Expand code','Expandir código'):t('Recolher código','Collapse code','Contraer código')
   return <div className="code-block">
-    <CopyText label={t("Copiar código", "Copy code", "Copiar código")} value={() => ref.current?.textContent ?? ''}/>
-    <pre ref={ref}>{children}</pre>
+    <div className="code-controls">
+      <button className="code-fold" type="button" aria-expanded={!folded} aria-label={toggle+' · '+name}
+        data-hint={toggle} onClick={()=>fold(!folded)}><ChevronRight size={14} aria-hidden/><bdi>{name}</bdi></button>
+      {!folded && <IconButton label={t('Quebrar linhas','Wrap lines','Ajustar líneas')} aria-pressed={wrap}
+        onClick={()=>setWrap(!wrap)}><TextWrap size={16}/></IconButton>}
+      <CopyText label={t("Copiar código", "Copy code", "Copiar código")} value={() => ref.current?.textContent ?? ''}/>
+    </div>
+    <pre ref={ref} hidden={folded} data-wrap={wrap} tabIndex={0} role="region" aria-label={name}>{children}</pre>
   </div>
 }
 
@@ -25,8 +38,11 @@ const plugins = [gfm]
 // Stable component identities preserve links, focus and copy buttons between chunks.
 const components: Components = {
   pre: CodeBlock,
+  table: ({children}) => <div className="table-scroll" role="region" aria-label={t('Tabela','Table','Tabla')} tabIndex={0}>
+    <table>{children}</table>
+  </div>,
   img: ({ alt }) => <em>{alt || t("Imagem externa", "External image", "Imagen externa")}</em>,
-  a: ({ href, children }) => href && /^https?:\/\//i.test(href) ?
+  a: ({ href, children }) => publicLink(href) ?
     <a href={href} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>,
 }
 export function Text({ text }: { text: string, locale?: string }) {
@@ -213,7 +229,10 @@ function LiveMarkdown({text,language,live}:{text:string,language:string,live:boo
   const latest=useRef(text)
   useLayoutEffect(()=>{latest.current=text},[text])
   const pending=live && shown!==text
-  const blocks=useMemo(()=>live ? markdownParts(shown) : [],[shown,live])
+  // Keep the same boundaries after completion to preserve code scroll, folding
+  // and line wrapping when the last chunk arrives.
+  const current=live && shown ? shown : text
+  const blocks=useMemo(()=>markdownParts(current),[current])
   const tail=blocks.at(-1)?.length??0
   useEffect(()=>{
     if(!live && shown) { show(''); return }
@@ -223,8 +242,7 @@ function LiveMarkdown({text,language,live}:{text:string,language:string,live:boo
     const timer=window.setTimeout(()=>show(latest.current),delay)
     return ()=>window.clearTimeout(timer)
   },[pending,shown,live,tail])
-  const rendering=live && shown ? blocks : [text]
-  return rendering.map((block,i)=><Fragment key={i}>{i>0 && '\n'}<Formatted locale={language} text={block}/></Fragment>)
+  return blocks.map((block,i)=><Fragment key={i}>{i>0 && '\n'}<Formatted locale={language} text={block}/></Fragment>)
 }
 function VersionArrows({step,select,question=false}:{step:Step,select?:(to:VersionTarget)=>void,question?:boolean}) {
   const {previous,next,position,count}=step

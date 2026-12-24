@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { Play, Plus, Square } from 'lucide-react'
 import type { Settings } from '../shared/types.ts'
 import { modelTitle, newAnswer, number, type Answer, type Keys } from './chat.ts'
@@ -9,7 +9,7 @@ import { duration } from './timing.ts'
 import { appendGuide, firstDifference, guideLabels, previewPlan, previewStats, testInstructions, type GuideFields, type PreviewResult } from './vcsPreview.ts'
 import './vcsTools.css'
 
-export function Guide({system, apply}: {system: string, apply: (text: string) => void}) {
+export function Guide({system, apply, pending}: {system: string, apply: (text: string) => void, pending?: Ref<HTMLButtonElement>}) {
   const [fields, set] = useState<GuideFields>({})
   const labels = guideLabels()
   const hints = {
@@ -36,7 +36,7 @@ export function Guide({system, apply}: {system: string, apply: (text: string) =>
         'Guide preview · Click “Append to instructions” before saving.',
         'Vista previa · Pulsa «Añadir a las instrucciones» antes de guardar.')}</small>
       <pre className="vcs-readout" tabIndex={0}>{next}</pre>
-      <button type="button" className="vcs-insert" onClick={() => {apply(next); set({})}}>
+      <button type="button" ref={pending} className="vcs-insert" onClick={() => {apply(next); set({})}}>
         <Plus size={16} aria-hidden/>{t('Adicionar às instruções', 'Append to instructions', 'Añadir a las instrucciones')}
       </button>
     </>}

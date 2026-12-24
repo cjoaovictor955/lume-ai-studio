@@ -20,10 +20,6 @@ header .profile-btn { background:transparent;border-color:var(--border) }
 .profile-btn:has(.avatar) { padding-left:6px }
 .rail { overflow-y:auto }
 .rail .icon img { flex:none }
-.rail .rail-account { white-space:nowrap }
-@media(min-width:921px) {
-  .rail .rail-account { display:none }
-}
 .expanded .rail .rail-toggle { justify-content:space-between; padding-right:10px; margin-bottom:5px }
 .expanded .rail .rail-toggle span { display:flex; align-items:center; color:var(--ink); font-size:20px; letter-spacing:-.05em; gap:8px; font-weight:600 }
 .expanded .rail .new { border:0; font-weight:540 }
@@ -32,7 +28,6 @@ header .profile-btn { background:transparent;border-color:var(--border) }
 .expanded .rail>.icon:not(.rail-toggle):not(.new):not(:hover) { color:var(--soft) }
 .expanded .rail { gap:5px }
 .expanded .rail > .icon { height:40px; min-height:40px }
-.expanded .rail .rail-account { background:var(--hover); color:var(--ink); margin-bottom:5px }
 .rail .recents > button { border-radius:10px }
 .rail .recents > button[aria-current=true] { box-shadow:inset 2px 0 var(--accent) }
 .rail .recent-head h3 { font-weight:540; color:var(--soft) }

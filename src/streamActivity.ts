@@ -1,12 +1,18 @@
 import type { Source } from './chat.ts'
 
+export function publicLink(raw?:string) {
+  if(typeof raw!=='string' || !/^https?:\/\//i.test(raw))return
+  try {
+    const link=new URL(raw)
+    if(!link.username && !link.password)return link
+  }catch{ /* The provider can still be streaming a partial URL. */ }
+}
+
 export function researchLinks(sources: readonly Source[]) {
   const links = new Map<string,{url:string,host:string,title:string,cited:boolean}>()
   for (const source of sources) {
-    if(typeof source?.url!=='string' || !/^https?:\/\//i.test(source.url)) continue
-    let link:URL
-    try { link=new URL(source.url) } catch { continue }
-    if (link.username || link.password) continue
+    const link=publicLink(source?.url)
+    if(!link)continue
     // A later round can cite an earlier source. Preserve the most useful title.
     const url=link.href
     const host=link.hostname.replace(/^www\./,'')
@@ -28,21 +34,35 @@ export function markdownInterval(length:number) {
   return Math.min(360,45+Math.floor(length/105))
 }
 
-// Keep a stable prefix for React.memo during long streams. Only commit complete
-// paragraphs. Definitions can change links in earlier paragraphs, and lists,
-// HTML, quotes and code can span blank lines. Leave those to the full parser.
+// Split only at blank lines outside a top-level fence. Keep nested containers,
+// HTML and their successors together. Definitions can change earlier links.
 export function markdownParts(text:string) {
   const size=1800
-  if(text.length<size || /^[ \t]*\[/m.test(text) || text.includes('[^'))return [text]
-  const complex=/^(?:[ \t>]|[-+*](?:[ \t]|$)|\d+[.)](?:[ \t]|$)|```|~~~)|[<\r]/m.exec(text)
-  const limit=complex?.index??text.length
+  if(text.length<size || text.includes('[^') || text.includes('\r'))return [text]
+  // A definition nested inside a quote or list also resolves earlier links.
+  if(/^[ \t]*(?:(?:>|[-+*][ \t]|\d+[.)][ \t])[^\r\n]*)?\[/m.test(text))return [text]
   const blocks:string[]=[]
-  let start=0
-  while(start+size<limit) {
-    const end=text.indexOf('\n\n',start+size)
-    if(end<0 || end+2>=limit)break
-    blocks.push(text.slice(start,end))
-    start=end+2
+  let start=0,fence=''
+  for(let cursor=0;cursor<text.length;){
+    const end=text.indexOf('\n',cursor)
+    if(end<0)break
+    const line=text.slice(cursor,end)
+    if(fence){
+      const close=/^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
+      if(close && close[1].startsWith(fence))fence=''
+    }else{
+      const open=/^(`{3,}|~{3,})/.exec(line)
+      if(open){
+        fence=open[1]
+        if(fence[0]==='`' && line.includes('`',fence.length))break
+      }else if(/^(?:[ \t>]|[-+*](?:[ \t]|$)|\d+[.)](?:[ \t]|$))|</.test(line))break
+    }
+    cursor=end+1
+    if(!fence && end-start>=size && text[cursor]==='\n' && cursor+1<text.length){
+      blocks.push(text.slice(start,end))
+      cursor++
+      start=cursor
+    }
   }
   blocks.push(text.slice(start))
   return blocks

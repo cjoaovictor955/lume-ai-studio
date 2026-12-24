@@ -73,6 +73,12 @@ export function bindHints(){
   const position=()=>{
     if(!anchor?.isConnected || !anchor.getClientRects().length || !anchor.dataset.hint){dismiss();return}
     const label=anchor.dataset.hint
+    // A visible label already describes the action. Keep hints for icons and truncated titles.
+    const caption=anchor.querySelector<HTMLElement>(':scope > span')
+    if(caption && caption.textContent?.trim()===label && caption.offsetWidth && caption.scrollWidth<=caption.clientWidth){
+      dismiss()
+      return
+    }
     hint.textContent=label
     if(!hint.isConnected){
       const region=anchor.closest('dialog')??root
@@ -90,7 +96,6 @@ export function bindHints(){
   function start(e:PointerEvent|FocusEvent){
     const node=e.target
     if(!(node instanceof HTMLElement || node instanceof SVGElement))return
-    if(hint.contains(node)){clearTimeout(timer);return}
     const keyboard=e.type==='focusin'
     if(keyboard?!node.matches(':focus-visible'):(e as PointerEvent).pointerType==='touch')return
     const next=node.closest<HTMLElement>('[data-hint]')
@@ -105,13 +110,16 @@ export function bindHints(){
   function leave(e:PointerEvent|FocusEvent){
     if(!anchor)return
     const next=e.relatedTarget
-    if(next instanceof Node && (anchor.contains(next)||hint.contains(next)))return
+    if(next instanceof Node && anchor.contains(next))return
     clearTimeout(timer)
     timer=window.setTimeout(dismiss,120)
   }
   const key=(e:KeyboardEvent)=>{
     if(e.key==='Escape' && hint.isConnected){
-      e.preventDefault();e.stopImmediatePropagation();dismiss()
+      // A hint on a modal's close button must not consume the native cancel event.
+      const modal=anchor?.closest('dialog[open]')
+      dismiss()
+      if(!modal){e.preventDefault();e.stopImmediatePropagation()}
     }else if(e.key==='Tab')dismiss()
   }
   const observer=new MutationObserver(()=>{
