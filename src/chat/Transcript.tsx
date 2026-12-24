@@ -25,11 +25,6 @@ function CodeBlock({ children, node }: ExtraProps & { children?: ReactNode }) {
   const name=(typeof lang==='string' && lang.startsWith('language-') && lang.slice(9,49)) || t('Código','Code','Código')
   const toggle=folded?t('Expandir código','Expand code','Expandir código'):t('Recolher código','Collapse code','Contraer código')
   const raw=code?.type==='element'?code.children.map(c=>c.type==='text'?c.value:'').join(''):typeof children==='string'?children:''
-  const follow=useRef(true)
-  useLayoutEffect(()=>{
-    const el=ref.current
-    if(el && follow.current && el.closest('[aria-busy=true]'))el.scrollTop=el.scrollHeight
-  },[raw])
   return <div className="code-block">
     {expanded && <CodeReader text={raw} name={name} close={()=>expand(false)}/>}
     <div className="code-controls">
@@ -40,7 +35,7 @@ function CodeBlock({ children, node }: ExtraProps & { children?: ReactNode }) {
         onClick={()=>setWrap(!wrap)}><TextWrap size={16}/></IconButton>}
       <CopyText label={t("Copiar código", "Copy code", "Copiar código")} value={() => ref.current?.textContent ?? ''}/>
     </div>
-    <pre ref={ref} onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.clientHeight-el.scrollTop<32}} hidden={folded} data-wrap={wrap} tabIndex={0} role="region" aria-label={name}>{children}</pre>
+    <pre ref={ref} hidden={folded} data-wrap={wrap} tabIndex={0} role="region" aria-label={name}>{children}</pre>
   </div>
 }
 
@@ -139,12 +134,6 @@ function Reasoning({ a, live, justCompleted }: { a:Answer, live:boolean, justCom
   useEffect(() => {
     if (open && choice === undefined) choose(true)
   }, [open, choice])
-  const body = useRef<HTMLDivElement>(null)
-  const follow = useRef(true)
-  useLayoutEffect(() => {
-    const box = body.current
-    if (box && live && follow.current) box.scrollTop = box.scrollHeight
-  }, [a.summary, open, live])
   if (!a.summary && !hasReasoningUsage(a) && (!a.reasoningMs || live)) return null
   return <div className="reasoning">
     <button aria-expanded={open} onClick={() => choose(!open)}>
@@ -157,10 +146,7 @@ function Reasoning({ a, live, justCompleted }: { a:Answer, live:boolean, justCom
         {a.summary ? t("Texto fornecido pelo modelo", "Text provided by the model", "Texto proporcionado por el modelo") : t("O provedor não enviou um resumo.", "The provider did not send a summary.", "El proveedor no envió un resumen.")}
         {a.summary && <CopyText label={t("Copiar raciocínio", "Copy reasoning", "Copiar razonamiento")} value={a.summary}/>}
       </div>
-      {a.summary && <div className="reasoning-text" tabIndex={0} ref={body} onScroll={e => {
-        const box = e.currentTarget
-        follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < 24
-      }}>{a.summary}</div>}
+      {a.summary && <div className="reasoning-text" tabIndex={0}>{a.summary}</div>}
     </div>}
   </div>
 }

@@ -278,13 +278,14 @@ function App({ initial }: { initial: Initial }) {
     requestAnimationFrame(()=>textarea.current?.focus())
   },[])
   const [away, setAway] = useState(false)
-  const follow = useRef(true)
+  // Jump once after history navigation, even if the transcript loads lazily.
+  const pendingEnd = useRef(true)
   function toEnd() {
-    follow.current = true
+    pendingEnd.current = page !== 0
     setAway(false)
     setJump(undefined)
     setPage(0)
-    if (log.current) log.current.scrollTop = log.current.scrollHeight
+    if (!page && log.current) log.current.scrollTop = log.current.scrollHeight
   }
   const controller = useRef<AbortController | null>(null)
   const s = chat.settings
@@ -503,7 +504,7 @@ function App({ initial }: { initial: Initial }) {
     if(location && !value.turns[location.index])location=undefined
     setJump(location ? {...location} : undefined)
     setPage(location ? Math.floor((value.turns.length - 1 - location.index) / pageSize) : 0)
-    follow.current = !location
+    pendingEnd.current = !location
     if (!location) requestAnimationFrame(() => textarea.current?.focus())
     return true
   }
@@ -569,7 +570,7 @@ function App({ initial }: { initial: Initial }) {
   }
   async function activate(version: Conversation) {
     if (!await canBranch()) return
-    setJump(undefined); setPage(0); close(); follow.current = true
+    setJump(undefined); setPage(0); close(); pendingEnd.current = true
     setError(''); setDrawer(false); setPopup(undefined)
     compare(undefined)
     setPartial(undefined)
@@ -704,7 +705,7 @@ function App({ initial }: { initial: Initial }) {
     setJump(undefined); setPage(0)
     const abort = new AbortController()
     controller.current = abort
-    follow.current = true
+    pendingEnd.current = false
     const start = performance.now()
     const meter = textMeter()
     let answer = newAnswer(s.model)
@@ -893,22 +894,25 @@ function App({ initial }: { initial: Initial }) {
   useLayoutEffect(()=>{
     if (textarea.current) resizeEditor(textarea.current)
   }, [draft,citation,look.font,look.handles])
-  // Keep a newly submitted question in view as a tall composer collapses.
-  useLayoutEffect(()=>{
-    if(sending && follow.current && log.current) log.current.scrollTop=log.current.scrollHeight
-  },[sending])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const view = log.current
     if (!view) return
     const scroll = () => {
-      if (follow.current) view.scrollTop = view.scrollHeight
+      if (pendingEnd.current && view.querySelector('[data-turn-index]')) {
+        pendingEnd.current = false
+        view.scrollTop = view.scrollHeight
+      }
       setAway(view.scrollHeight - view.clientHeight - view.scrollTop > 90)
     }
     const observer = new ResizeObserver(scroll)
     observer.observe(view.firstElementChild!)
     observer.observe(view)
+    view.addEventListener('scroll', scroll)
     scroll()
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      view.removeEventListener('scroll', scroll)
+    }
   }, [blank, chat.id, page])
 
   const syncBlocked=panel && !['account','history','tree'].includes(panel)
@@ -1055,7 +1059,7 @@ function App({ initial }: { initial: Initial }) {
       const side=to?.side??shown?.to.side??'answer'
       const node=arrow(slot,side)
       if(node)anchor.current={slot,side,top:node.getBoundingClientRect().top}
-      follow.current=false
+      pendingEnd.current=false
       setJump(undefined)
       showVariant(returning?undefined:{slot,origin:history[slot],to,turn})
     }catch{
@@ -1244,20 +1248,13 @@ function App({ initial }: { initial: Initial }) {
             <button disabled={blocked} onClick={()=>open('studio')}><Server size={16}/>{t('Modelos locais','Local models','Modelos locales')}</button>
           </div>}
         </div> :
-          <div className="log" role="region" aria-label={t('Mensagens','Messages','Mensajes')} tabIndex={0} key={page} ref={log} onScroll={e => {
-            const v = e.currentTarget
-            const near = v.scrollHeight - v.clientHeight - v.scrollTop <= 90
-            if (near !== follow.current) {
-              follow.current = near
-              setAway(!near)
-            }
-          }}>
+          <div className="log" role="region" aria-label={t('Mensagens','Messages','Mensajes')} tabIndex={0} key={page} ref={log}>
             <div className="limit">
               <Suspense fallback={<p>{t('Carregando conversa…','Loading chat…','Cargando chat…')}</p>}>
                 {history.length > pageSize && !live && <div className="paging">
-                  <button disabled={(page+1)*pageSize >= history.length} onClick={() => { follow.current = true; setJump(undefined); setPage(page+1) }}>{t('Anteriores','Older','Anteriores')}</button>
+                  <button disabled={(page+1)*pageSize >= history.length} onClick={() => { pendingEnd.current = true; setJump(undefined); setPage(page+1) }}>{t('Anteriores','Older','Anteriores')}</button>
                   <small>{Math.max(1, history.length - (page+1)*pageSize + 1)}–{history.length-page*pageSize}{t(' de ',' of ',' de ')}{history.length}</small>
-                  <button disabled={!page} onClick={() => { follow.current = false; setJump(undefined); setPage(page-1) }}>{t('Recentes','Recent','Recientes')}</button>
+                  <button disabled={!page} onClick={() => { pendingEnd.current = false; setJump(undefined); setPage(page-1) }}>{t('Recentes','Recent','Recientes')}</button>
                 </div>}
                 {visible.map((turn, i) =>
                   <Exchange locale={language} justCompleted={turn===completedTurn && shown?.slot!==firstIndex+i} turn={shown?.slot===firstIndex+i?shown.turn:turn}
@@ -1414,7 +1411,7 @@ function App({ initial }: { initial: Initial }) {
     {panel==='voice' && <Suspense fallback={<Dialog heading="OpenAI" close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       {voiceModel && specialMode(voiceModel)?<Special initial={voiceModel} ready={access.openai} charge={charge} keys={()=>open('voiceKeys')} close={close}/>:
       <Voice key={chat.id} animate={animate?undefined:enableAnimations} chat={chat} suffix={suffix} charge={charge}
-        save={update=>{follow.current=true;setPage(0);setChat(current=>current.id===chat.id?withVoice(current,update):current)}}
+        save={update=>{pendingEnd.current=false;setPage(0);setChat(current=>current.id===chat.id?withVoice(current,update):current)}}
         initial={voiceModel} initialFile={voiceFile} ready={access.openai} keys={()=>open('voiceKeys')} close={close}
         insert={text=>{setDraft(prev=>joinDraft(prev,text));close();focusEnd()}}/>}
     </Suspense>}
