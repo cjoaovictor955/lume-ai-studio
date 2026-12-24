@@ -20,6 +20,17 @@ function sse(...chunks: unknown[]) {
   return new Response(chunks.map(chunk => 'data: ' + JSON.stringify(chunk) + '\n\n').join('') + 'data: [DONE]\n\n')
 }
 
+test('Groq transmite a cota uma única vez e preserva zero',async t=>{
+  t.mock.method(globalThis,'fetch',async()=>{
+    const response=sse({choices:[{delta:{content:'Olá'}}]},{choices:[{finish_reason:'stop'}]})
+    response.headers.set('x-ratelimit-remaining-requests','0')
+    response.headers.set('x-ratelimit-remaining-tokens','501')
+    return response
+  })
+  const events=await collect(groq(request,fixture,signal))
+  assert.deepEqual(events.filter(e=>e.type==='quota'),[{type:'quota',requests:0,tokens:501}])
+})
+
 test('Groq no Pages usa apenas a chave do provedor e separa raciocínio, texto e uso', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async (_url: string, _init: RequestInit) => sse(
     { choices: [{ delta: { reasoning: 'Análise', signature: 'privado' } }] },
