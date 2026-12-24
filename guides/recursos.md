@@ -69,7 +69,13 @@ Depois de editar uma pergunta ou de regenerar ou editar uma resposta, use as **s
 
 ### Continuar em outro aparelho
 
-Entre na mesma conta Google em ambos os dispositivos. O Lume procura alterações ao voltar ao app e a cada 15 segundos com a tela ativa. Se você criou conversas antes do login, importe-as uma vez no aparelho original em **Minha conta → Privacidade e armazenamento → Importar conversas e preferências locais**. Confira os [dados sincronizados e limites do Drive](../app/README.md#privacidade). Rascunhos, conversas temporárias e chaves de API ficam fora da sincronização.
+Entre na mesma conta Google em ambos os dispositivos. O Lume procura alterações ao voltar ao app e a cada 15 segundos com a tela ativa. Se você criou conversas antes do login, importe-as uma vez no aparelho original em **Minha conta → Trazer chats anteriores ao login**. Confira os [dados sincronizados e limites do Drive](../app/README.md#privacidade). Rascunhos, conversas temporárias e chaves de API ficam fora da sincronização.
+
+Em **Minha conta**, compare o código do histórico e a quantidade de conversas e versões após sincronizar os dois aparelhos. Códigos diferentes indicam arquivos diferentes. Confira o login e o projeto OAuth. Se houver um ponto âmbar no avatar, abra a conta para ver o aviso de sincronização. Os chats recebidos ficam disponíveis antes da transferência de documentos, preferências e cópias em Markdown.
+
+### Receber uma resposta enquanto uso outro aplicativo
+
+O [aplicativo instalado](../app/README.md#respostas-em-segundo-plano) pode continuar recebendo a resposta. No site, mantenha a aba aberta. Se a geração for interrompida, procure a pergunta recuperada e **Resposta parcial** ao voltar. O texto parcial fica fora do contexto até você decidir aproveitá-lo. Não há reenvio automático.
 
 ### Organização do histórico
 
