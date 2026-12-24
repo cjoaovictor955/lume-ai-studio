@@ -18,8 +18,9 @@ export function extensions(model:string){
   if(audioMode(model)==='transcribe')return Object.keys(audioFormats)
   return model.startsWith('gpt-6.3-astra')?['wav','mp3','m4a','webm','ogg']:['wav','mp3']
 }
+export const liveBackend='gpt-6-luna'
 export type AudioRequest=
- | {mode:'realtime',model:string,voice:string,sdp:string,instructions:string,history?:import('./media.ts').HistoryMessage[]}
+ | {mode:'realtime',model:string,voice:string,sdp:string,instructions:string,tools?:import('./types.ts').Capability[],history?:import('./media.ts').HistoryMessage[]}
  | {mode:'speech',model:string,voice:string,text:string,speed:number}
  | {mode:'transcribe'|'analyze',model:string,data:string,ext:string,text:string}
 export type AudioResult=({text:string}|{sdp:string}|{mp3:string}) & {usage?:import('./media.ts').Usage}
