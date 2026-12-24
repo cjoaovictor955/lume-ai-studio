@@ -337,9 +337,9 @@ export function ContextPanel({ chat, apply, close, reason, tokens, budget, onExp
   </Dialog>
 }
 
-export function SettingsPanel({ access, value, apply, save, close, defaults, openKeys, enter, setEnter }: Modal & {
+export function SettingsPanel({ access, value, apply, save, close, defaults, openKeys, touchInput, enter, setEnter }: Modal & {
   access: Keys, value: Settings, defaults: Settings, apply: (v: Settings) => void, save: (value: Settings) => boolean,
-  openKeys: () => void, enter: boolean, setEnter: (v: boolean) => void
+  openKeys: () => void, touchInput:boolean, enter: boolean, setEnter: (v: boolean) => void
 }) {
   const [s, set] = useState(value)
   const [keep, setKeep] = useState(false)
@@ -359,7 +359,7 @@ export function SettingsPanel({ access, value, apply, save, close, defaults, ope
       const destination=s.provider==='studio'?profiles().find(p=>p.id===s.model)?.base ?? model.label:providers[s.provider]
       if (switched && !await ask(t('As próximas mensagens e o contexto desta conversa irão para ', 'Future messages and the context of this chat will be sent to ', 'Los próximos mensajes y el contexto de esta conversación se enviarán a ') + destination + t('. Continuar?', '. Continue?', '. ¿Continuar?'))) return
       if (keep && !save(s)) { setFail(true); return }
-      apply(s); setEnter(shortcut); close()
+      apply(s); if(!touchInput)setEnter(shortcut); close()
     }}>
       <LanguagePicker/>
       <div className="field">{t('Modelo da conversa', 'Chat model', 'Modelo de la conversación')}<button className="brand-option" type="button" onClick={() => setChoosing(true)}>
@@ -411,8 +411,9 @@ export function SettingsPanel({ access, value, apply, save, close, defaults, ope
       </label>
       <Switch title={t('Reutilizar pesquisas', 'Reuse searches', 'Reutilizar búsquedas')} text={t('Inclui consultas, títulos e links anteriores do mesmo provedor, mesmo com a busca desligada. Pode ocupar até cerca de 1.400 tokens.', 'Includes previous queries, titles and links from the same provider even when search is off. May use up to about 1,400 tokens.', 'Incluye consultas, títulos y enlaces anteriores del mismo proveedor aunque la búsqueda esté desactivada. Puede ocupar hasta unos 1400 tokens.')}
         on={s.recallWeb !== false} change={recallWeb => change({recallWeb})}/>
+      {touchInput?<small>{t('Enter insere uma nova linha. Toque na seta para enviar.','Enter adds a line. Tap the arrow to send.','Enter añade una línea. Toca la flecha para enviar.')}</small>:
       <Switch title={t('Enviar com Enter', 'Send with Enter', 'Enviar con Enter')} text={shortcut ? t('Shift + Enter insere uma nova linha.', 'Shift + Enter inserts a new line.', 'Shift + Enter inserta una nueva línea.') : t('Use Ctrl + Enter para enviar.', 'Use Ctrl + Enter to send.', 'Usa Ctrl + Enter para enviar.')}
-        on={shortcut} change={setShortcut}/>
+        on={shortcut} change={setShortcut}/> }
       <Switch title={t('Usar como padrão em novos chats', 'Use as default for new chats', 'Usar como opción predeterminada en chats nuevos')} text={t('Salva modelo, ferramentas e parâmetros. O prompt do sistema e o VCS ficam nesta conversa.', 'Saves the model, tools and parameters. System instructions and VCS stay in this chat.', 'Guarda el modelo, las herramientas y los parámetros. Las instrucciones del sistema y el VCS se quedan en este chat.')}
         on={keep} change={setKeep}/>
       {fail && <p role="alert" className="error">{t('Sem espaço para salvar o padrão. Desmarque a opção para aplicar só nesta conversa.', 'Not enough space to save defaults. Uncheck this option to apply settings to this chat only.', 'No hay espacio para guardar la configuración predeterminada. Desmarca esta opción para aplicarla solo a esta conversación.')}</p>}

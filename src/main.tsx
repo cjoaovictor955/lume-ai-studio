@@ -46,7 +46,7 @@ import './workshop.css'
 import './controls.css'
 import {Commands,WritingRoom} from './Commands.tsx'
 import './shell.css'
-import {ask,bindHints} from './interface.ts'
+import {ask,bindHints,touchComposer,sendOnEnter} from './interface.ts'
 import {appearance,themeStyle,Personal,motionMode,type MotionMode} from './Personal.tsx'
 const Lab=lazy(()=>import('./Lab.tsx'))
 const References=lazy(()=>import('./References.tsx'))
@@ -68,19 +68,20 @@ function preference(key: string) {
   try { return localStorage.getItem('lume.' + key) }
   catch { return null }
 }
+const touchInput=touchComposer(navigator.userAgent,matchMedia('(pointer: coarse)').matches)
 function resizeEditor(box: HTMLTextAreaElement) {
   const top = box.scrollTop
   const bottom = top + box.clientHeight >= box.scrollHeight - 2
   // Measure at the single-line width first so wrapping cannot oscillate between layouts.
   box.setAttribute('data-measuring','')
   box.style.height = '0px'
-  const multiple = box.value.includes('\n')
+  const multiple = touchInput ? !!box.value : box.value.includes('\n')
   box.toggleAttribute('data-expanded', multiple)
   if (!multiple && box.value && box.scrollHeight > box.clientHeight + 1)
     box.setAttribute('data-expanded','')
   box.style.height = box.scrollHeight + 'px'
   box.removeAttribute('data-measuring')
-  box.scrollTop = bottom ? box.scrollHeight : top
+  box.scrollTop = bottom && box.selectionEnd===box.value.length ? box.scrollHeight : top
 }
 const narrow = matchMedia('(max-width: 539px)')
 type Initial = { account?:Account, state: Snapshot, db?: Workspace, recent: Recent[], defaults: Settings }
@@ -1160,7 +1161,7 @@ function App({ initial }: { initial: Initial }) {
               save({...chat,id:crypto.randomUUID(),updated:Date.now(),name})
             }}>{t('Salvar cópia','Save copy','Guardar copia')}</button>
           </> : t('Salvamento local indisponível. Exporte antes de sair.','Local saving unavailable. Export before leaving.','Guardado local no disponible. Exporta antes de salir.')}</div>}
-          <div className="composer">
+          <div className="composer" data-touch={touchInput}>
             {look.handles && <>
               <Resize part="chat" suffix={suffix} preset={look.fluid?'fluid':look.width}/>
               <Resize part="editor" suffix={suffix} onReset={resizeEditor}/>
@@ -1177,7 +1178,7 @@ function App({ initial }: { initial: Initial }) {
               </details>
               <IconButton label={t('Remover citação','Remove quote','Quitar cita')} onClick={()=>{setCitation('');textarea.current?.focus()}}><X size={16}/></IconButton>
             </div>}
-            <textarea ref={textarea} rows={1} value={draft} aria-label={t('Mensagem','Message','Mensaje')}
+            <textarea ref={textarea} rows={1} value={draft} enterKeyHint={touchInput?'enter':undefined} aria-label={t('Mensagem','Message','Mensaje')}
               placeholder={live ? t('Escreva a próxima mensagem…','Write the next message…','Escribe el siguiente mensaje…') : reading ? t('Lendo arquivos…','Reading files…','Leyendo archivos…') : model.picture ? files.length?t('Descreva a edição…','Describe the edit…','Describe la edición…'):t('Descreva a imagem…','Describe the image…','Describe la imagen…'):look.placeholder==='Mensagem…'?t('Mensagem…','Message…','Mensaje…'):look.placeholder}
               onChange={e => setDraft(e.target.value)}
               onPaste={e => {
@@ -1188,7 +1189,7 @@ function App({ initial }: { initial: Initial }) {
               }}
               onKeyDown={e => {
                 if (live) return
-                if (!e.nativeEvent.isComposing && e.key === 'Enter' && !e.shiftKey && (enter || e.ctrlKey || e.metaKey)) {
+                if (sendOnEnter(e.nativeEvent,touchInput,enter)) {
                   e.preventDefault(); void send()
                 }
               }}/>
@@ -1200,7 +1201,7 @@ function App({ initial }: { initial: Initial }) {
                 disabled={!!live} onClick={() => toggle('tools')}><SlidersHorizontal size={18}/></IconButton>
               {popup === 'tools' && <ToolsPanel recover={partial?.trim()?()=>open('recovery'):undefined} lab={()=>open('lab')} workshop={()=>open('workshop')} images={()=>open('image')} prompts={()=>open('prompts')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
             </div>
-            {(draft.length>120 || draft.includes('\n')) && <IconButton className="expand-draft"
+            {(touchInput ? !!draft : draft.length>120 || draft.includes('\n')) && <IconButton className="expand-draft"
               label={t('Ampliar mensagem','Expand message','Ampliar mensaje')} onClick={()=>open('write')}><Maximize2 size={16}/></IconButton>}
             {live ? <IconButton key="stop" label={t('Parar resposta','Stop response','Detener respuesta')} className="send stop" onClick={() => controller.current?.abort()}><Square size={16} fill="currentColor"/></IconButton> :
               <IconButton key="submit" className="send" label={t('Enviar mensagem','Send message','Enviar mensaje')} disabled={reading || (!composed.trim() && !files.length)} onClick={() => void send()}><ArrowUp/></IconButton>}
@@ -1295,7 +1296,7 @@ function App({ initial }: { initial: Initial }) {
     {panel === 'keys' && <KeyPanel selected={s.provider==='studio'?'openai':s.provider} state={access} update={a => { keyCheck.current++; setQuota(undefined); setAccess(a); setError('') }} close={close}/>}
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
     {panel === 'settings' && <SettingsPanel access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
-      enter={enter} setEnter={v => { setEnter(v); remember('enter', String(v)) }} apply={configure} close={close}/>}
+      touchInput={touchInput} enter={enter} setEnter={v => { setEnter(v); remember('enter', String(v)) }} apply={configure} close={close}/>}
     {panel === 'outline' && <Outline turns={history} close={close} select={index=>void visit(chat,{index,side:'prompt'})}/>}
     {panel === 'history' && <Library initialFavorites={onlyStars} active={chat} list={list} select={visit} remove={remove} update={organize}
       compare={showReference} close={close} folders={folders} changeFolders={changeFolders}/>}

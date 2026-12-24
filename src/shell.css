@@ -84,3 +84,23 @@
 @media screen {
   .app[data-motion=true] :is(.rail-controls button,.quick-start button,.command-options button,.downloads a) { transition:background-color .14s,color .14s,border-color .14s }
 }
+
+/* Keep the editable line clear of the thumb controls while typing. */
+.app .composer[data-touch=true] { padding:6px;gap:3px }
+.app .composer[data-touch=true] .composer-actions .icon { width:42px;height:42px;min-height:42px }
+.app .composer[data-touch=true] .composer-actions .send { border-radius:50% }
+.app .composer[data-touch=true] .composer-actions .expand-draft { margin-left:auto }
+.app .composer[data-touch=true] .expand-draft + .send { margin-left:4px }
+.app .composer[data-touch=true] textarea { line-height:24px;font-size:16px;caret-color:var(--accent) }
+.app:not([data-sized-editor]) .composer[data-touch=true] textarea[data-expanded] {
+  min-height:24px;max-height:144px;padding-block:0;margin-block:7px;overflow-wrap:anywhere
+}
+@media (max-height:590px) {
+  .app:not([data-sized-editor]) .composer[data-touch=true] textarea[data-expanded] { max-height:96px }
+}
+@media (max-height:430px) {
+  .app:not([data-sized-editor]) .composer[data-touch=true] textarea[data-expanded] { max-height:72px }
+}
+@media (max-height:330px) {
+  .app:not([data-sized-editor]) .composer[data-touch=true] textarea[data-expanded] { max-height:48px }
+}

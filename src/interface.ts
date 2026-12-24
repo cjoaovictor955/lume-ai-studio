@@ -1,5 +1,16 @@
 import {t} from './i18n.ts'
 
+// Keyboard behavior follows the input device, including phones in landscape.
+// A narrow desktop window must keep the desktop shortcut.
+export function touchComposer(userAgent:string,coarse:boolean) {
+  return coarse || /Android|iPhone|iPad|iPod|Windows Phone/i.test(userAgent)
+}
+
+export function sendOnEnter(event:Pick<KeyboardEvent,'key'|'isComposing'|'shiftKey'|'ctrlKey'|'metaKey'|'repeat'>,touch:boolean,enabled:boolean) {
+  return !touch && event.key==='Enter' && !event.isComposing && !event.repeat && !event.shiftKey &&
+    (enabled || event.ctrlKey || event.metaKey)
+}
+
 // Use text nodes for all messages, including untrusted MCP descriptions and arguments.
 export function ask(message:string,action=t('Continuar','Continue','Continuar'),heading=t('Confirmar alteração','Confirm change','Confirmar cambio')):Promise<boolean>{
   const root=document.querySelector('.app')
