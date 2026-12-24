@@ -29,6 +29,21 @@ public final class Main extends Activity {
     private WebView view;
     private Updater updater;
     private ValueCallback<Uri[]> chooser;
+    private PermissionRequest micRequest;
+    private boolean canRecord(PermissionRequest request) {
+        return !isDestroyed() && HOME.equals(view.getUrl()) &&
+            "https://lume.invalid".equals(request.getOrigin().toString().replaceFirst("/$","")) &&
+            request.getResources().length==1 && PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(request.getResources()[0]);
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants) {
+        super.onRequestPermissionsResult(code,permissions,grants);
+        if(code!=701 || micRequest==null)return;
+        PermissionRequest request=micRequest;
+        micRequest=null;
+        if(grants.length==1 && grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED && canRecord(request))
+            request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+        else request.deny();
+    }
     private byte[] saving;
     // Owned on the main thread only. A removed task can hand its active
     // renderer to the service until IndexedDB confirms the final write.
@@ -159,6 +174,18 @@ public final class Main extends Activity {
             }
         });
         view.setWebChromeClient(new WebChromeClient() {
+            @Override public void onPermissionRequest(PermissionRequest request) {
+                if(!canRecord(request) || micRequest!=null){request.deny();return;}
+                if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                else {
+                    micRequest=request;
+                    requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},701);
+                }
+            }
+            @Override public void onPermissionRequestCanceled(PermissionRequest request) {
+                if(micRequest==request)micRequest=null;
+            }
             @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> callback,FileChooserParams params) {
                 if (chooser!=null) chooser.onReceiveValue(null);
                 chooser=callback;
@@ -252,6 +279,7 @@ public final class Main extends Activity {
         });
     }
     @Override protected void onDestroy() {
+        if(micRequest!=null){micRequest.deny();micRequest=null;}
         if (chooser!=null) chooser.onReceiveValue(null);
         ((ViewGroup)view.getParent()).removeView(view);
         if(view==running)((MutableContextWrapper)view.getContext()).setBaseContext(getApplicationContext());
