@@ -48,11 +48,16 @@ O login é opcional. A sincronização pelo Drive está em teste com contas auto
 
 | Pasta | Conteúdo |
 | --- | --- |
-| [src](src/) | Interface React, conversas, personalização e armazenamento local |
-| [server](server/) · [shared](shared/) | API local, provedores, catálogo e tipos compartilhados |
-| [app](app/) · [native](native/) | Aplicativos para Windows e Android, Rust, C++ e WebAssembly |
-| [tests](tests/) | Testes automatizados com dados simulados |
-| [public](public/) · [docs](docs/) | Recursos estáticos e saída compilada do GitHub Pages |
+| [src/main.tsx](src/main.tsx) · [ui](src/ui/) · [styles](src/styles/) | Entrada da interface, controles e estilos gerais |
+| [chat](src/chat/) · [history](src/history/) | Mensagens, contexto, busca, projetos e ramificações |
+| [account](src/account/) · [platform](src/platform/) | Login, sincronização, armazenamento de chaves, WebAssembly e atualizações |
+| [models](src/models/) · [usage](src/usage/) | Conexões, seleção de modelos, saldo e custos |
+| [vcs](src/vcs/) · [lab](src/lab/) | Assistentes, documentos, ferramentas e Modo Teste |
+| [voice](src/voice/) · [media](src/media/) | Voz em tempo real e edição de imagens |
+| [server](server/) · [providers](server/providers/) · [shared](shared/) | API local, adaptadores, catálogo e tipos compartilhados |
+| [Windows](app/windows/) · [Android](app/android/) · [native](native/) | Aplicativos e módulos Rust e C++ |
+| [tests](tests/) | Testes agrupados por área |
+| [public](public/) · [scripts](scripts/) · [docs](docs/) | Recursos estáticos, geração do site e publicação no GitHub Pages |
 | [guides](guides/) | Manuais de uso e desenvolvimento |
 
 [Licença MIT](LICENSE) · [Créditos e dependências](guides/desenvolvimento.md#licença)

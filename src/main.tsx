@@ -1,14 +1,14 @@
-import {withVoice} from './voiceHistory.ts'
+import {withVoice} from './voice/voiceHistory.ts'
 import type {Expense} from '../shared/media.ts'
-import {Costs,Spending} from './Costs.tsx'
-import {overrides,type Rates} from './pricing.ts'
-import {locale,t} from './i18n.ts'
-import {preserveOutside} from './pixels.ts'
+import {Costs,Spending} from './usage/Costs.tsx'
+import {overrides,type Rates} from './usage/pricing.ts'
+import {locale,t} from './ui/i18n.ts'
+import {preserveOutside} from './media/pixels.ts'
 import { lazy, memo, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { prepare, previewContext } from './context.ts'
+import { prepare, previewContext } from './chat/context.ts'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { checkpoints, replyTask } from './replyTask.ts'
+import { checkpoints, replyTask } from './chat/replyTask.ts'
 import {
   AudioLines, Ellipsis, Trash2, FlaskConical, FolderKanban, Blocks, Palette, ArrowDown, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, Star,
   PanelLeft, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X, Command, Maximize2, Monitor, Smartphone,
@@ -19,52 +19,52 @@ import {
   acceptFiles, applyEvent, conversation, estimate, visibleTurns, pageSize, storedSettings,
   keys, pages, modelTitle, newAnswer, textMeter, number, contextWindow, usageTable, chatDefaults, readDefaults, readFile, reply, short, title, opening, stableTopic,
   type Conversation, type HistoryEntry, type Keys, type Turn,
-} from './chat.ts'
-import { Dialog, Files, IconButton, PanelBoundary } from './common.tsx'
-import { ContextPanel, ExportPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './Panels.tsx'
-import { Picture, SelectionQuote } from './Details.tsx'
-import { joinDraft, quoteText, splitCitation, useTemplate } from './drafts.ts'
-import { Outline } from './Outline.tsx'
-import { Reference, Revision } from './Revision.tsx'
-import { editAnswer, fork, organizedHistory, revisionBranch, versionGroups, type Folder, type Location } from './versions.ts'
-import { versionSlot, versionIndex, versionLink, type VersionTarget } from './messageVersions.ts'
-import { Resize } from './Resize.tsx'
-import { useSwipes } from './useSwipes.ts'
-import type { Action } from './Transcript.tsx'
-import { Updates } from './Updates.tsx'
+} from './chat/chat.ts'
+import { Dialog, Files, IconButton, PanelBoundary } from './ui/common.tsx'
+import { ContextPanel, ExportPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './ui/Panels.tsx'
+import { Picture, SelectionQuote } from './chat/Details.tsx'
+import { joinDraft, quoteText, splitCitation, useTemplate } from './chat/drafts.ts'
+import { Outline } from './chat/Outline.tsx'
+import { Reference, Revision } from './chat/Revision.tsx'
+import { editAnswer, fork, organizedHistory, revisionBranch, versionGroups, type Folder, type Location } from './history/versions.ts'
+import { versionSlot, versionIndex, versionLink, type VersionTarget } from './history/messageVersions.ts'
+import { Resize } from './ui/Resize.tsx'
+import { useSwipes } from './ui/useSwipes.ts'
+import type { Action } from './chat/Transcript.tsx'
+import { Updates } from './platform/Updates.tsx'
 import google from '@lobehub/icons-static-svg/icons/google-color.svg'
-import {driveSession} from './driveSession.ts'
-import { webEnabled } from './googleWeb.ts'
-import { remoteChanged, sync, watchDrive, type Account } from './sync.ts'
-import { unlock } from './vault.ts'
-import { Wave } from './Wave.tsx'
+import {driveSession} from './account/driveSession.ts'
+import { webEnabled } from './account/googleWeb.ts'
+import { remoteChanged, sync, watchDrive, type Account } from './account/sync.ts'
+import { unlock } from './account/vault.ts'
+import { Wave } from './ui/Wave.tsx'
 import '@fontsource-variable/inter'
-import { WorkspaceConflict, empty, openWorkspace, pointTo, sidebarRows, summarize, type Recent, type Snapshot, type Workspace } from './workspace.ts'
-import {loadConnections,profiles} from './connections.ts'
-import './style.css'
-import './resume.css'
-import './studio.css'
-import './layout.css'
-import './workshop.css'
-import './controls.css'
-import {Commands,WritingRoom} from './Commands.tsx'
-import './shell.css'
-import {ask,bindHints,touchComposer,sendOnEnter} from './interface.ts'
-import {appearance,themeStyle,Personal,motionMode,type MotionMode} from './Personal.tsx'
-const Lab=lazy(()=>import('./Lab.tsx'))
-const References=lazy(()=>import('./References.tsx'))
+import { WorkspaceConflict, empty, openWorkspace, pointTo, sidebarRows, summarize, type Recent, type Snapshot, type Workspace } from './history/workspace.ts'
+import {loadConnections,profiles} from './models/connections.ts'
+import './styles/style.css'
+import './styles/resume.css'
+import './models/studio.css'
+import './styles/layout.css'
+import './vcs/workshop.css'
+import './styles/controls.css'
+import {Commands,WritingRoom} from './ui/Commands.tsx'
+import './styles/shell.css'
+import {ask,bindHints,touchComposer,sendOnEnter} from './ui/interface.ts'
+import {appearance,themeStyle,Personal,motionMode,type MotionMode} from './ui/Personal.tsx'
+const Lab=lazy(()=>import('./lab/Lab.tsx'))
+const References=lazy(()=>import('./vcs/References.tsx'))
 import {specialMode} from '../shared/special.ts'
-const Special=lazy(()=>import('./Special.tsx'))
-const Voice=lazy(()=>import('./Voice.tsx'))
-const Workshop=lazy(()=>import('./Workshop.tsx'))
-const Library=lazy(()=>import('./Library.tsx').then(m=>({default:m.Library})))
-const Tree=lazy(()=>import('./Library.tsx').then(m=>({default:m.Tree})))
-const AccountPanel=lazy(()=>import('./Account.tsx').then(m=>({default:m.AccountPanel})))
-const Prompts=lazy(()=>import('./Prompts.tsx').then(m=>({default:m.Prompts})))
-const Studio=lazy(()=>import('./Studio.tsx').then(m=>({default:m.Studio})))
-const MaskEditor=lazy(()=>import('./MaskEditor.tsx').then(m=>({default:m.MaskEditor})))
+const Special=lazy(()=>import('./models/Special.tsx'))
+const Voice=lazy(()=>import('./voice/Voice.tsx'))
+const Workshop=lazy(()=>import('./vcs/Workshop.tsx'))
+const Library=lazy(()=>import('./history/Library.tsx').then(m=>({default:m.Library})))
+const Tree=lazy(()=>import('./history/Library.tsx').then(m=>({default:m.Tree})))
+const AccountPanel=lazy(()=>import('./account/Account.tsx').then(m=>({default:m.AccountPanel})))
+const Prompts=lazy(()=>import('./chat/Prompts.tsx').then(m=>({default:m.Prompts})))
+const Studio=lazy(()=>import('./models/Studio.tsx').then(m=>({default:m.Studio})))
+const MaskEditor=lazy(()=>import('./media/MaskEditor.tsx').then(m=>({default:m.MaskEditor})))
 
-const Exchange = lazy(() => import('./Transcript.tsx'))
+const Exchange = lazy(() => import('./chat/Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
 type Panel = 'manage' | 'voice' | 'voiceKeys' | 'recovery' | 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'projects' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
@@ -724,7 +724,7 @@ function App({ initial }: { initial: Initial }) {
     let complete=false
     let frame = 0
     try {
-      const workshop=s.vcs && !model.picture?await import('./automation.ts'):undefined
+      const workshop=s.vcs && !model.picture?await import('./vcs/automation.ts'):undefined
       if(workshop && s.vcs?.automatic && s.vcs.retrieve && references===undefined) {
         const found=await workshop.references(suffix,s,prompt.text,abort.signal,plan.inputRoom,plan.remainingBytes)
         abort.signal.throwIfAborted()

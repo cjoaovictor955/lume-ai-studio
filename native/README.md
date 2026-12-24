@@ -10,11 +10,11 @@ O módulo C++ de estatísticas também expõe `painted(bytes)` e um buffer RGBA 
 
 ## Busca local
 
-`search.rs` usa [Tantivy 0.27.0](https://docs.rs/tantivy/0.27.0/tantivy/)
+`src/search.rs` usa [Tantivy 0.27.0](https://docs.rs/tantivy/0.27.0/tantivy/)
 com `RamDirectory` e um gravador de segmento único. A biblioteca de conversas
 inicia um Web Worker que carrega `search.wasm` separadamente. O worker normaliza
 os textos e envia cada título, pergunta e resposta como um documento. Dentro do
-worker, `src/tantivy.ts` expõe as funções WASI necessárias sem dar acesso à rede,
+worker, `src/history/tantivy.ts` expõe as funções WASI necessárias sem dar acesso à rede,
 ao sistema de arquivos ou a variáveis de ambiente. O índice dura até o
 encerramento do worker. Se o módulo não carregar, o Lume usa a busca em TypeScript.
 
@@ -43,14 +43,14 @@ ultrapassam os limites sinalizam erro ao chamador.
 O navegador recebe os dois módulos numéricos dentro do JavaScript gerado pelo
 Vite. Cada módulo é compilado no primeiro uso e reutiliza a própria memória.
 Se a compilação estiver bloqueada ou a entrada exceder a capacidade,
-`src/native.ts` calcula o resultado em TypeScript.
+`src/platform/native.ts` calcula o resultado em TypeScript.
 
-- `speed.cpp` usa `std::nth_element` para selecionar a mediana e procura o pico
+- `src/speed.cpp` usa `std::nth_element` para selecionar a mediana e procura o pico
   na metade superior. Recebe até 3.601 contagens de caracteres em `Float64`.
   Retorna mediana e pico em tokens estimados por segundo.
-- `rank.rs` ordena até 65.536 turnos por contagem de pontos (`Uint8`). Empates
+- `src/rank.rs` ordena até 65.536 turnos por contagem de pontos (`Uint8`). Empates
   favorecem os índices mais recentes. O chamador copia os índices (`Uint32`)
-  antes de reutilizar o módulo. A seleção dos termos continua em `src/context.ts`.
+  antes de reutilizar o módulo. A seleção dos termos continua em `src/chat/context.ts`.
 
 Os módulos numéricos recebem apenas números e não importam funções do ambiente. Os dois
 expõem os endereços `INPUT` e `OUTPUT`, o limite `capacity()` e `run(n)`, que devolve
@@ -76,7 +76,7 @@ os avisos de terceiros com `node native/notices.mjs` após a compilação.
 ```sh
 node native/build-search.mjs
 node native/notices.mjs --check
-node --test tests/search.test.ts
+node --test tests/history/search.test.ts
 git diff -- native/search.wasm native/Cargo.lock native/THIRD_PARTY.txt
 ```
 
@@ -85,7 +85,7 @@ caminhos dos executáveis nas variáveis `ZIG` e `RUSTC`.
 
 ```sh
 node native/build.mjs
-node --test tests/native.test.ts tests/context.test.ts tests/catalog.test.ts
+node --test tests/platform/native.test.ts tests/chat/context.test.ts tests/models/catalog.test.ts
 npm run check
 git diff -- native/modules.ts
 ```

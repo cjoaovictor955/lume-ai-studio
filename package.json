@@ -9,9 +9,9 @@
   "scripts": {
     "dev": "node --watch server/index.ts --dev",
     "check": "tsc --noEmit",
-    "test": "node --test tests/*.test.ts",
+    "test": "node --test \"tests/**/*.test.ts\"",
     "build": "npm run check && vite build",
-    "build:pages": "npm run check && vite build --mode pages --base ./ --outDir docs --assetsDir . && node server/pages.ts",
+    "build:pages": "npm run check && node scripts/pages.ts",
     "start": "node server/index.ts"
   },
   "dependencies": {

@@ -6,7 +6,7 @@ license = "MIT"
 publish = false
 
 [lib]
-path = "search.rs"
+path = "src/search.rs"
 crate-type = ["cdylib"]
 
 [dependencies]

@@ -23,9 +23,25 @@ Abra [127.0.0.1:4317](http://127.0.0.1:4317). Mantenha o processo ativo enquanto
 
 - `npm run dev` inicia o site e a API em [127.0.0.1:5173](http://127.0.0.1:5173).
 - `npm run check` verifica TypeScript. `npm test` executa os testes em Node com respostas simuladas e servidor HTTP local, sem chaves reais.
-- `src/` contém a interface React e a persistência local. `shared/models.ts` reúne modelos, limites e recursos. `server/` valida as solicitações e adapta os eventos de cada provedor ao fluxo NDJSON. `tests/` verifica esses contratos.
+- [Mapa do projeto](../README.md#mapa-do-projeto) indica onde fica cada recurso. A interface começa em [src/main.tsx](../src/main.tsx). Os estilos específicos ficam junto do recurso e os gerais em [src/styles](../src/styles/).
+- [shared/models.ts](../shared/models.ts) reúne modelos, limites e recursos. O servidor valida as solicitações em [server/api.ts](../server/api.ts) e usa os [adaptadores de provedor](../server/providers/) para produzir o fluxo NDJSON.
+- Para testar apenas uma área, execute por exemplo `node --test "tests/history/*.test.ts"`. O comando `npm test` também inclui arquivos em subpastas.
 - [Módulos nativos](../native/README.md) reúne a busca com Tantivy e a ordenação de contexto em Rust, além do cálculo de mediana e pico em C++. Os artefatos WebAssembly já estão versionados. Consulte também os [avisos das dependências da busca](../native/THIRD_PARTY.txt).
 - Depois de atualizar o código, execute `npm ci` e `npm run build` de novo.
+
+## Publicação e arquivos gerados
+
+| Caminho | Uso |
+| --- | --- |
+| `public/` | Recursos estáticos usados como entrada do Vite |
+| `dist/` | Compilação local de `npm run build`, fora do Git |
+| `docs/` | Site publicado pelo GitHub Pages, versionado |
+| `.cache/` | Área de trabalho local para compilações e verificações |
+| `output/` | Instaladores e resultados locais, fora do Git |
+
+Execute `npm run build:pages` para preparar uma publicação a partir dos fontes. O script [pages.ts](../scripts/pages.ts) compila em uma pasta temporária. Os novos recursos recebem nomes com hash em `docs/assets/`. A versão anterior mantém os caminhos originais para abas que ainda estão abertas.
+
+O inventário `docs/assets.json` é gerado automaticamente. Uma recompilação idêntica preserva a geração anterior. Apenas arquivos que constam no inventário e saíram das duas últimas gerações podem ser removidos. Revise `git diff --stat` e `git status --short` antes de publicar. Para atualizar o site, inclua todo o conjunto de mudanças em `docs/` no mesmo commit.
 
 ## Licença
 

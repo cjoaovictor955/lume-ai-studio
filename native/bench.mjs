@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { cpus } from 'node:os'
-import { rankByScore, speedStats } from '../src/native.ts'
+import { rankByScore, speedStats } from '../src/platform/native.ts'
 
 // Baselines from textMeter.finish() and rank() before the Wasm migration.
 function originalSpeed(bins) {

@@ -45,7 +45,7 @@ Desde a 1.9.0 os apps verificam o GitHub Releases ao abrir e aproximadamente a c
 3. Em [Clientes](https://console.cloud.google.com/auth/clients), crie um cliente **Aplicativo para computador**. Baixe o JSON durante a criação e guarde em segurança no PC. Não publique, envie pelo chat ou inclua no projeto. O Lume lê o JSON localmente e usa as credenciais com os endpoints do Google.
 4. Crie também um cliente **Android**, pacote `studio.lume.app`. Para este APK, use o SHA-1 do certificado de assinatura `69:1D:12:12:95:ED:C3:48:72:14:43:A8:26:54:69:F3:C8:84:84:98`. Para um projeto independente, crie uma compilação com pacote e assinatura próprios, atualize a classe Java e o símbolo JNI correspondente e cadastre o novo par. Use `apksigner verify --print-certs Lume.apk` para conferir a impressão digital. O Google identifica o APK pelo pacote e certificado.
 
-5. Para a web, crie um cliente **Aplicativo da Web** e cadastre a origem exata. No Lume oficial ela é `https://cjoaovictor955.github.io`. Ao hospedar uma cópia, atualize a origem, a pasta e o ID público em `src/googleWeb.ts`. O fluxo usa uma janela do [Google Identity Services](https://developers.google.com/identity/oauth2/web/guides/use-token-model). Não inclua uma chave secreta no site.
+5. Para a web, crie um cliente **Aplicativo da Web** e cadastre a origem exata. No Lume oficial ela é `https://cjoaovictor955.github.io`. Ao hospedar uma cópia, atualize a origem, a pasta e o ID público em `src/account/googleWeb.ts`. O fluxo usa uma janela do [Google Identity Services](https://developers.google.com/identity/oauth2/web/guides/use-token-model). Não inclua uma chave secreta no site.
 
 ### Usar a conta
 
@@ -70,6 +70,8 @@ Para novos perfis, o arquivo de sincronização é compactado e a proteção fic
 Se a rede cair, o histórico local permanece disponível. Edições divergentes detectadas geram uma cópia. Exclusões são propagadas se não houver alterações pendentes. O Lume confere a versão antes de gravar e envia If-Match quando o Drive expõe um ETag. Isso não garante exclusão mútua entre dispositivos. Evite iniciar a primeira sincronização ou editar o mesmo chat simultaneamente. Se houver conflito, sincronize novamente. Preserve exportações independentes dos chats importantes.
 
 ## Como compilar
+
+Os fontes de cada plataforma ficam em [windows](windows/) e [android](android/). Os comandos de compilação e a integração compartilhada ficam em `app/`. O empacotador prepara os recursos em `.cache/app/web` e os instaladores ficam em `output/`. A compilação Android e a verificação dos pacotes removem seus diretórios temporários ao terminar.
 
 A interface React é empacotada localmente. O código Rust em `app/assets.rs` gera uma tabela ordenada de recursos somente para leitura com busca binária dentro do executável ou da biblioteca compartilhada. A chamada C `lume_asset(nome, tamanho, saída)` recebe um nome ASCII de até 160 bytes, sem terminador obrigatório. O chamador fornece um ponteiro válido para o tamanho de saída. A função devolve dados estáticos imutáveis que não devem ser liberados. Para nomes ausentes devolve nulo e tamanho zero. A função é reentrante, sem alocação ou callbacks. O C++ serve os bytes ao WebView2 no Windows e usa JNI para devolvê-los à Activity no Android. O índice Tantivy e a classificação de contexto em Rust e a medição em C++ usam os módulos WebAssembly descritos em [native/README.md](../native/README.md).
 
@@ -96,6 +98,6 @@ $test = Start-Process -FilePath (Resolve-Path output/Lume.exe) -ArgumentList '--
 $test.ExitCode
 ```
 
-O teste integrado do Windows usa um perfil separado e verifica a conta, o rascunho e a busca local sem chamar modelos. O código zero indica sucesso. O APK é assinado em cada compilação usando uma identidade local criada na primeira execução, em `%LOCALAPPDATA%\LumeBuild`. A senha do arquivo PKCS12 fica protegida por DPAPI. Preserve a identidade fora do repositório e faça backup protegido para futuras versões. A proteção DPAPI depende do perfil do Windows. Para distribuir atualizações Android, mantenha a assinatura e aumente o versionCode e o versionName em `app/build.gradle`, atualize a versão em `src/updates.ts` e publique a versão estável com a tag vX.Y.Z e os arquivos Lume.exe e Lume.apk.
+O teste integrado do Windows usa um perfil separado e verifica a conta, o rascunho e a busca local sem chamar modelos. O código zero indica sucesso. O APK é assinado em cada compilação usando uma identidade local criada na primeira execução, em `%LOCALAPPDATA%\LumeBuild`. A senha do arquivo PKCS12 fica protegida por DPAPI. Preserve a identidade fora do repositório e faça backup protegido para futuras versões. A proteção DPAPI depende do perfil do Windows. Para distribuir atualizações Android, mantenha a assinatura e aumente o versionCode e o versionName em `app/build.gradle`, atualize a versão em `src/platform/updates.ts` e publique a versão estável com a tag vX.Y.Z e os arquivos Lume.exe e Lume.apk.
 
 A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.14.1 · Licenças**.

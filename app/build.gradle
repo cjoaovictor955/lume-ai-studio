@@ -17,7 +17,7 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     sourceSets.main {
-        manifest.srcFile 'AndroidManifest.xml'
+        manifest.srcFile 'android/AndroidManifest.xml'
         java.srcDirs = [new File(out,'src')]
         java.include 'Main.java', 'Updater.java'
         res.srcDirs = [new File(out,'res')]
