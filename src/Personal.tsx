@@ -22,6 +22,7 @@ const flags={
   wave:()=>t('Animação inicial', 'Intro animation', 'Animación inicial'),
   motion:()=>t('Transições', 'Transitions', 'Transiciones'),
   swipes:()=>t('Gestos de deslizar','Swipe gestures','Gestos de deslizamiento'),
+  handles:()=>t('Ajustar tamanhos por arraste','Drag to resize','Ajustar tamaños al arrastrar'),
   quick:()=>t('Atalhos iniciais', 'Home shortcuts', 'Atajos de inicio'),
   stats:()=>t('Métricas das respostas', 'Reply metrics', 'Métricas de las respuestas'),
   bubbles:()=>t('Balões de pergunta', 'Question bubbles', 'Burbujas de preguntas'),
@@ -36,7 +37,7 @@ const ranges={
   gap:[()=>t('Espaço entre mensagens', 'Message spacing', 'Espacio entre mensajes'),4,64,2],
 } as const
 export const original={title:'Como posso ajudar?',placeholder:'Mensagem…',font:fonts[0],size:16,width:690,fluid:true,radius:22,leading:1.65,gap:28,
-  wave:true,motion:true,swipes:true,quick:true,stats:true,bubbles:true,tools:false,dense:false,palette:{} as Record<string,string>}
+  wave:true,motion:true,swipes:true,handles:false,quick:true,stats:true,bubbles:true,tools:false,dense:false,palette:{} as Record<string,string>}
 export type Look=typeof original
 export function appearance(raw:string|null) {
   const result={...original,palette:{} as Record<string,string>}

@@ -476,3 +476,12 @@ dialog.revision { width: min(650px, calc(100% - 22px)) }
 .app[data-motion=false] *::before,.app[data-motion=false] *::after,.app[data-motion=false] dialog::backdrop {
   animation:none!important;transition:none!important
 }
+/* The WebView can highlight the entire touch listener, including the chat. */
+html { -webkit-tap-highlight-color: transparent }
+.app :is(.rail,header,.intro,.actions,button,.composer-actions,.shade) {
+  -webkit-user-select: none; user-select: none
+}
+.app :is(input,textarea,[contenteditable=true],.markdown,.question,pre) {
+  -webkit-user-select: text; user-select: text
+}
+.app ::selection { background-color: #90909b66 }

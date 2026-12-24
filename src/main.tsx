@@ -2,7 +2,7 @@ import {Costs,Spending} from './Costs.tsx'
 import {overrides,type Rates} from './pricing.ts'
 import {locale,t} from './i18n.ts'
 import {preserveOutside} from './pixels.ts'
-import { lazy, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, memo, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { prepare, previewContext } from './context.ts'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
@@ -94,6 +94,15 @@ function DraftStatus({writing,live}:{writing:boolean,live:boolean}) {
     : t('Rascunho salvo neste dispositivo','Draft saved on this device','Borrador guardado en este dispositivo')}</small>
 }
 
+const RecentButton=memo(function RecentButton({row,blocked,active,visit}:{
+  row:Recent,blocked:boolean,active:boolean,visit:(row:Recent)=>void,language:string
+}){
+  return <button disabled={blocked} aria-current={active} data-hint={row.label} onClick={()=>visit(row)}>
+    {row.draft ? <FilePenLine size={14} aria-label={t('Rascunho','Draft','Borrador')}/> : row.branch && <GitBranch size={14} aria-label={t('Ramo','Branch','Rama')}/>}
+    <span>{row.label}</span>
+  </button>
+})
+
 function App({ initial }: { initial: Initial }) {
   const [language,setLanguage]=useState(locale)
   useEffect(()=>{
@@ -138,7 +147,14 @@ function App({ initial }: { initial: Initial }) {
   const checkingDrive = useRef(false)
   const [syncTick,tick] = useState(0)
   const [allRecent, setRecent] = useState(initial.recent)
-  const recent=useMemo(()=>allRecent.filter(c=>!c.automatic),[allRecent])
+  const recent=useMemo(()=>{
+    const rows:Recent[]=[]
+    for(const row of allRecent){
+      if(!row.automatic)rows.push(row)
+      if(rows.length>40)break // One extra row determines whether to show “View all”.
+    }
+    return rows
+  },[allRecent])
   const [onlyStars, setOnlyStars] = useState(false)
   const [moving, setMoving] = useState(false)
   const [failed, setFailed] = useState(!db)
@@ -251,10 +267,11 @@ function App({ initial }: { initial: Initial }) {
   const totals=useMemo(()=>popup==='context'?usageTable(history):null,[popup,history,language])
   const visible = visibleTurns(history, page)
   const firstIndex = Math.max(0,history.length-(page+1)*pageSize)
-  const versionAt = useMemo(()=>versionIndex(chat.temporary
+  const hasTurns=visible.length>0
+  const versionAt = useMemo(()=>hasTurns && versionIndex(chat.temporary
     ? temporary.map(c=>({id:c.id,link:versionLink(c)}))
-    : allRecent),[chat.temporary,temporary,allRecent])
-  const steps = useMemo(()=>Array.from({length:visible.length},(_,i)=>versionAt(chat.id,firstIndex+i,via)),
+    : allRecent),[hasTurns,chat.temporary,temporary,allRecent])
+  const steps = useMemo(()=>!versionAt?[]:Array.from({length:visible.length},(_,i)=>versionAt(chat.id,firstIndex+i,via)),
     [chat.id,firstIndex,visible.length,versionAt,via])
   if (live) visible.push(live.turn)
   const ceiling = rejected?.chat === chat.id && rejected.model === s.model ? rejected.ceiling : undefined
@@ -512,6 +529,9 @@ function App({ initial }: { initial: Initial }) {
     return activate(fork(chat,index,t('Ramo','Branch','Rama'),index+1,true))
   }
   // Keep the transcript memoized while typing without closing over a stale draft.
+  const latestVisit = useRef(visit)
+  useLayoutEffect(() => { latestVisit.current = visit })
+  const visitRecent = useCallback((row:Recent) => void latestVisit.current(row), [])
   const latestAction = useRef(action)
   useLayoutEffect(() => { latestAction.current = action })
   const act = useCallback((turn: Turn, kind: Action) => latestAction.current(turn,kind), [])
@@ -747,7 +767,7 @@ function App({ initial }: { initial: Initial }) {
   }, [])
   useLayoutEffect(()=>{
     if (textarea.current) resizeEditor(textarea.current)
-  }, [draft,citation,look.font])
+  }, [draft,citation,look.font,look.handles])
   // Keep a newly submitted question in view as a tall composer collapses.
   useLayoutEffect(()=>{
     if(sending && follow.current && log.current) log.current.scrollTop=log.current.scrollHeight
@@ -945,10 +965,7 @@ function App({ initial }: { initial: Initial }) {
           </div>
           {!recent.length && <small>{t('Seus chats aparecerão aqui.','Your chats will appear here.','Tus chats aparecerán aquí.')}</small>}
           {recent.slice(0,40).map(c =>
-            <button key={c.id} disabled={blocked} aria-current={c.id === chat.id} data-hint={c.label} onClick={() => void visit(c)}>
-              {c.draft ? <FilePenLine size={14} aria-label={t('Rascunho','Draft','Borrador')}/> : c.branch && <GitBranch size={14} aria-label={t('Ramo','Branch','Rama')}/>}
-              <span>{c.label}</span>
-            </button>)}
+            <RecentButton key={c.id} row={c} active={c.id===chat.id} blocked={blocked} language={language} visit={visitRecent}/>)}
           {recent.length > 40 && <button onClick={() => open('history')} disabled={blocked}>{t('Ver todas','View all','Ver todos')}</button>}
         </>}
       </div>
@@ -960,9 +977,9 @@ function App({ initial }: { initial: Initial }) {
       <IconButton label={light ? t('Tema escuro','Dark theme','Tema oscuro') : t('Tema claro','Light theme','Tema claro')} onClick={theme}>{light ? <Moon/> : <Sun/>}<span>{light ? t('Tema escuro','Dark theme','Tema oscuro') : t('Tema claro','Light theme','Tema claro')}</span></IconButton>
       <IconButton label={t('Configurações','Settings','Configuración')} disabled={!!live} onClick={() => open('settings')}><Settings2/><span>{t('Configurações','Settings','Configuración')}</span></IconButton>
     </aside>
-    {mobile && <Resize part="rail" suffix={suffix}/>}
+    {look.handles && mobile && <Resize part="rail" suffix={suffix}/>}
     <main inert={drawer}>
-      {side && !mobile && <Resize part="rail" suffix={suffix}/>}
+      {look.handles && side && !mobile && <Resize part="rail" suffix={suffix}/>}
       {reference && <Resize key={reference.id} part="comparison" suffix={suffix}/>}
       <header>
         <IconButton label={t('Abrir menu','Open menu','Abrir menú')} className="mobile menu-btn" onClick={() => setDrawer(true)}><Menu/></IconButton>
@@ -1107,8 +1124,10 @@ function App({ initial }: { initial: Initial }) {
             }}>{t('Salvar cópia','Save copy','Guardar copia')}</button>
           </> : t('Salvamento local indisponível. Exporte antes de sair.','Local saving unavailable. Export before leaving.','Guardado local no disponible. Exporta antes de salir.')}</div>}
           <div className="composer">
-            <Resize part="chat" suffix={suffix} preset={look.fluid?'fluid':look.width}/>
-            <Resize part="editor" suffix={suffix} onReset={resizeEditor}/>
+            {look.handles && <>
+              <Resize part="chat" suffix={suffix} preset={look.fluid?'fluid':look.width}/>
+              <Resize part="editor" suffix={suffix} onReset={resizeEditor}/>
+            </>}
             <Files files={files} preview={previewImage} edit={blocked?undefined:i=>{chooseMask(i);open('mask')}} remove={i => setFiles(files.filter((_, idx) => i !== idx))}/>
             <input ref={upload} type="file" accept={acceptFiles} multiple hidden onChange={e => {
               void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''

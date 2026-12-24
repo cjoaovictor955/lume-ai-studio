@@ -1,4 +1,4 @@
-import {useRef,type TouchEvent} from 'react'
+import {useLayoutEffect,useRef,type TouchEvent} from 'react'
 import type {Side} from './versions.ts'
 
 type Zone='drawer'|'menu'|'search'|Side
@@ -28,27 +28,77 @@ export function dragOffset(dx:number,width:number,open:boolean){
   return Math.min(0,Math.max(-width,dx-(open?0:width)))
 }
 
-// Pointer travel is painted on the compositor. React only receives the
-// committed action, never one state update per pixel.
+// Only write to the moving elements, at most once per animation frame.
+// Inherited variables on .app used to invalidate the entire transcript.
+export function swipePreview(root:HTMLElement,message:HTMLElement|null,open:boolean){
+  const rail=message?null:root.querySelector<HTMLElement>('.rail')
+  const shade=rail && root.querySelector<HTMLElement>('.shade')
+  const handle=rail && root.querySelector<HTMLElement>('[data-resize=rail]')
+  const width=rail?.offsetWidth??0
+  let frame:number|undefined,delta=0,painted=false
+  function paint(){
+    frame=undefined
+    if(message){
+      if(!painted)message.setAttribute('data-swiping','')
+      message.style.setProperty('--swipe-x',Math.tanh(delta/105)*56+'px')
+    }else if(rail && shade && width){
+      if(!painted)root.setAttribute('data-tracking','')
+      const x=dragOffset(delta,width,open)
+      rail.style.transform='translate3d('+x+'px,0,0)'
+      if(handle)handle.style.transform=rail.style.transform
+      shade.style.opacity=String(1+x/width)
+    }
+    painted=true
+  }
+  return {
+    width,
+    move(dx:number){
+      delta=dx
+      if(frame===undefined)frame=requestAnimationFrame(paint)
+    },
+    stop(){
+      if(frame!==undefined)cancelAnimationFrame(frame)
+      if(!painted)return
+      if(message){
+        message.removeAttribute('data-swiping')
+        message.style.removeProperty('--swipe-x')
+      }else{
+        root.removeAttribute('data-tracking')
+        rail?.style.removeProperty('transform')
+        handle?.style.removeProperty('transform')
+        shade?.style.removeProperty('opacity')
+      }
+    }
+  }
+}
+
 export function useSwipes({enabled,mobile,drawer,chatId,onSwipe}:Options){
   const start=useRef<Start|undefined>(undefined)
-  const tracking=useRef<{root:HTMLElement,width:number,message?:HTMLElement} | undefined>(undefined)
+  const tracking=useRef<ReturnType<typeof swipePreview>|undefined>(undefined)
   function clear(){
     start.current=undefined
-    const drag=tracking.current
-    if(!drag)return
-    drag.root.removeAttribute('data-tracking')
-    drag.root.style.removeProperty('--drag-shade')
-    drag.root.style.removeProperty('--drag-x')
-    drag.message?.style.removeProperty('--swipe-x')
+    tracking.current?.stop()
     tracking.current=undefined
   }
+  useLayoutEffect(()=>{
+    if(!enabled)return
+    // A WebView can lose touchend when the app is backgrounded mid-gesture.
+    window.addEventListener('blur',clear)
+    window.addEventListener('pagehide',clear)
+    document.addEventListener('visibilitychange',clear)
+    return ()=>{
+      clear()
+      window.removeEventListener('blur',clear)
+      window.removeEventListener('pagehide',clear)
+      document.removeEventListener('visibilitychange',clear)
+    }
+  },[enabled,mobile,drawer,chatId])
   function onTouchStart(e:TouchEvent){
     clear()
     const node=e.target
     if(!enabled || e.touches.length!==1 || !(node instanceof Element) ||
         node.closest('dialog,[data-resize],textarea,select,input,pre,table,a,details,video,audio,[contenteditable],.files,.generated') ||
-        window.getSelection()?.toString())return
+        window.getSelection()?.isCollapsed===false)return
     if(!drawer && node.closest('button'))return
     const area=drawer?'drawer':node.closest('.intro')?'intro':
       node.closest('.question,.prompt-actions .version-arrows')?'prompt':
@@ -63,32 +113,25 @@ export function useSwipes({enabled,mobile,drawer,chatId,onSwipe}:Options){
     const from=start.current
     if(!from)return
     const t=e.touches[0]
-    if(!enabled || e.touches.length!==1 || t.identifier!==from.id || from.chat!==chatId || window.getSelection()?.toString())return clear()
+    if(!enabled || e.touches.length!==1 || t.identifier!==from.id || from.chat!==chatId || window.getSelection()?.isCollapsed===false)return clear()
     const dx=t.clientX-from.x,dy=t.clientY-from.y
     if(!tracking.current){
-      if(Math.max(Math.abs(dx),Math.abs(dy))<7)return
+      if(Math.max(Math.abs(dx),Math.abs(dy))<12)return
       if(Math.abs(dx)<Math.abs(dy)*1.7)return clear()
       const root=e.currentTarget
       const menu=mobile && (drawer || (dx>0 && (from.x<=42 || from.area==='intro')))
-      const message=!menu && e.target instanceof Element && e.target.closest<HTMLElement>('.question,.answer,.intro')
+      const message=!menu && e.target instanceof Element ? e.target.closest<HTMLElement>('.question,.answer,.intro') : null
       if(!menu && !message)return clear()
-      tracking.current={root,width:menu?root.querySelector<HTMLElement>('.rail')!.offsetWidth:0,message:message||undefined}
-      if(menu)root.setAttribute('data-tracking','')
+      tracking.current=swipePreview(root,message,drawer)
     }
-    const {root,width,message}=tracking.current
-    if(message)message.style.setProperty('--swipe-x',Math.tanh(dx/105)*56+'px')
-    else if(width){
-      const x=dragOffset(dx,width,drawer)
-      root.style.setProperty('--drag-x',x+'px')
-      root.style.setProperty('--drag-shade',String(1+x/width))
-    }
+    tracking.current.move(dx)
   }
   function onTouchEnd(e:TouchEvent){
     const from=start.current
     const width=tracking.current?.width
     clear()
     if(!enabled || !from || chatId!==from.chat || drawer!==(from.area==='drawer') ||
-        e.touches.length || e.changedTouches.length!==1 || window.getSelection()?.toString())return
+        e.touches.length || e.changedTouches.length!==1 || window.getSelection()?.isCollapsed===false)return
     const t=e.changedTouches[0]
     if(t.identifier!==from.id)return
     if(width){
@@ -101,5 +144,5 @@ export function useSwipes({enabled,mobile,drawer,chatId,onSwipe}:Options){
     const result=swipeAction(from,t.clientX,t.clientY,e.timeStamp,mobile)
     if(result)onSwipe(result.zone,result.direction,result.index)
   }
-  return {onTouchStart,onTouchMove,onTouchEnd,onTouchCancel:clear}
+  return enabled?{onTouchStart,onTouchMove,onTouchEnd,onTouchCancel:clear}:{}
 }

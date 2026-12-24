@@ -68,9 +68,9 @@
   .app[data-motion=true] [data-resize]::after { transition:opacity .13s,background-color .13s,scale .18s ease-out }
   [data-resize]:is(:focus-visible,:hover,[data-dragging])::after { scale:1.15 }
   .app[data-motion=true][data-swipes=true] :is(.question,.answer,.intro) {
-    translate:var(--swipe-x,0) 0;transition:translate .24s cubic-bezier(.2,.8,.25,1)
+    transition:translate .24s cubic-bezier(.2,.8,.25,1)
   }
-  .app[data-motion=true][data-swipes=true] [style*="--swipe-x"] { transition:none }
+  .app[data-motion=true][data-swipes=true] [data-swiping] { translate:var(--swipe-x) 0;transition:none }
   @media(min-width:540px) {
     .app[data-motion=true]:not(:has([data-resize][data-dragging])) > .rail {
       transition:flex-basis .21s ease-out,width .21s ease-out
@@ -79,20 +79,19 @@
 }
 @media(max-width:539px) {
   .app.expanded > :is(.rail,.shade,[data-resize=rail]) {
-    animation:none;visibility:visible;translate:var(--drag-x,0) 0;
-    transition:translate .26s cubic-bezier(.22,.75,.22,1),visibility .26s
+    animation:none;visibility:visible;
+    transition:transform .26s cubic-bezier(.22,.75,.22,1),visibility .26s
   }
   .app.expanded > .shade {
-    translate:none;opacity:var(--drag-shade,1);transition:opacity .24s,visibility .24s
+    opacity:1;transition:opacity .24s,visibility .24s
   }
   .app[data-drawer=false]:not([data-tracking]) > :is(.rail,.shade,[data-resize=rail]) {
     visibility:hidden;pointer-events:none;opacity:0
   }
   .app[data-drawer=false]:not([data-tracking]) > :is(.rail,[data-resize=rail]) {
-    opacity:1;translate:calc(-100% - 16px) 0
+    opacity:1;transform:translate3d(calc(-100% - 16px),0,0)
   }
-  .app.expanded > [data-resize=rail] { translate:var(--drag-x,0) -50% }
-  .app[data-drawer=false]:not([data-tracking]) > [data-resize=rail] { translate:calc(-1 * var(--open-rail) - 18px) -50% }
+  .app[data-drawer=false]:not([data-tracking]) > [data-resize=rail] { transform:translate3d(calc(-1 * var(--open-rail) - 18px),0,0) }
   .app[data-tracking] > :is(.rail,.shade,[data-resize=rail]) { transition:none;pointer-events:none }
 }
 @media (forced-colors:active) { [data-resize]::after { background:ButtonText;opacity:1 } }
