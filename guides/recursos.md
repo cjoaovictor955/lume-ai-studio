@@ -2,6 +2,22 @@
 
 [Início](../README.md) · [Uso](README.md) · [Recursos](recursos.md) · [Desenvolvimento](desenvolvimento.md)
 
+## Áudio, voz e imagem
+
+Abra **Ferramentas → Áudio e voz**, use **Comandos** ou escolha um modelo de áudio no seletor OpenAI. Use uma chave própria da OpenAI com acesso ao modelo. A disponibilidade depende da conta, do navegador e da rede.
+
+- **Ao vivo** abre uma sessão WebRTC separada. O microfone transmite apenas depois que você inicia a sessão. A voz é gerada por IA. O histórico do chat, as chaves dos outros provedores e os documentos de VCS ficam fora da sessão. Você pode silenciar o microfone ou parar. Ao sair da tela, a captação é encerrada.
+- Para ditar sem resposta falada, selecione **gpt-live-transcribe**. Pressione **Parar** para concluir o ditado e revise o texto antes de inserir no rascunho. O Realtime mostra a legenda da resposta. GPT-Live também identifica as falas do usuário quando o serviço envia os eventos.
+- **Transcrever** permite gravar ou abrir um arquivo de até 25 MB. Também é possível anexar um áudio no chat para abrir o painel. Confira o arquivo antes de enviá-lo. A transcrição só entra na conversa quando você a inserir e enviar.
+- **Analisar** envia uma pergunta e o áudio selecionado. O GPT-6.3 Astra aceita WAV, MP3, M4A, WebM e OGG de até 20 minutos nesta tela. Os modelos GPT Audio recebem WAV e MP3. O Modo Teste aceita recortes WAV no Astra e Gemini.
+- **Gerar fala** converte texto em MP3 com voz e velocidade selecionáveis. A OpenAI [prevê retirar estes modelos de síntese em 6 de janeiro de 2027](https://developers.openai.com/api/docs/guides/text-to-speech). Para conversar por voz, prefira **Ao vivo**.
+
+A OpenAI cobra por essas operações, incluindo a inicialização de sessões GPT-Live. O custo do painel de voz não entra no contador do chat. As gravações e os resultados ficam em memória enquanto a tela está aberta. Baixe o MP3 ou leve o texto ao rascunho antes de sair. Consulte os guias de [voz](https://developers.openai.com/api/docs/guides/voice-webrtc), [ditado](https://developers.openai.com/api/docs/guides/realtime-transcription) e [análise de áudio](https://developers.openai.com/api/docs/guides/audio-understanding).
+
+Em **Criar ou editar imagem**, o GPT Image 2.6 oferece dimensões rápidas, orientação invertida, complexidade, qualidade e até quatro variantes por pedido. A compressão está disponível para JPEG e WebP. Cada imagem pode ser cobrada. O provedor pode limitar as combinações disponíveis.
+
+O contador superior abre a capacidade exata quando o catálogo ou a documentação do modelo informa o valor. O traço indica capacidade desconhecida. Nesse caso o Lume usa um orçamento local conservador. A estimativa do próximo envio, o limite máximo de saída e o uso informado pela API são medidas separadas.
+
 ## Projetos e habilidades
 
 1. Abra **Projetos** na barra lateral. Dê um nome, escolha um VCS existente ou crie um no projeto.
