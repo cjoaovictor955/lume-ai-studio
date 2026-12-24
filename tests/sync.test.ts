@@ -154,6 +154,30 @@ test('Drive mantém prompts individuais, ramos manuais e versões automáticas d
   assert.equal(versionIndex(recent)(manual.id,0),undefined)
 })
 
+test('O histórico chega antes do perfil e continua disponível com preferências danificadas',async t=>{
+  simulate(t)
+  const pc=await device(),mobile=await device()
+  const desktop=await connect({...credentials(),pass:''}),phone=await connect({...credentials(),pass:''})
+  const original=sample()
+  await pc.save(original)
+  const sent=await sync(pc,desktop)
+  const log:string[]=[]
+  const storage={getItem:(key:string)=>{
+    if(key==='lume.theme.42'){log.push('profile');return 'broken'}
+    return null
+  },setItem:()=>assert.fail('perfil inválido não deve ser gravado')}
+  const received=await sync(mobile,phone,storage,async (changes,count,code)=>{
+    assert.equal(count,1)
+    assert.equal(code,sent.code)
+    assert.ok(changes.has(original.chat.id))
+    assert.deepEqual((await mobile.read(original.chat.id))?.chat,original.chat)
+    log.push('chat')
+  })
+  assert.deepEqual(log,['chat','profile'])
+  assert.match(received.warning,/Perfil ou documentos pendentes/)
+  assert.equal((await sync(mobile,phone)).copies,0)
+})
+
 test('Reconexão a outro arquivo privado preserva chats locais e novos chats do Drive',async t=>{
   const remote=simulate(t)
   const a=await device(),b=await device()
