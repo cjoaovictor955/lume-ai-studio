@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {catalogWithFavorite,catalogModel} from '../shared/models.ts'
 import {cacheRead} from '../server/transport.ts'
-import {placeHint} from '../src/interface.ts'
+import {placeHint,sendOnEnter,touchComposer} from '../src/interface.ts'
 import {applyEvent,newAnswer,sessionUsage,usageTable,contextWindow,type Turn} from '../src/chat.ts'
 
 const turn=():Turn=>({prompt:{role:'user',text:'Teste'},answer:newAnswer('modelo')})
@@ -85,4 +85,20 @@ test('dicas respeitam as margens e mudam de lado junto às bordas',()=>{
     {above:false,left:8,top:41,arrow:12})
   assert.deepEqual(placeHint({left:328,width:32,top:688,bottom:720},140,32,360,720),
     {above:true,left:212,top:647,arrow:128})
+})
+
+test('Enter no celular sempre quebra linha, mesmo com o atalho do PC sincronizado',()=>{
+  const key={key:'Enter',ctrlKey:false,metaKey:false,shiftKey:false,isComposing:false,repeat:false}
+  for(const touch of [touchComposer('Android',false),touchComposer('iPhone',false),touchComposer('Linux',true)]){
+    assert.equal(touch,true)
+    assert.equal(sendOnEnter(key,touch,true),false)
+    assert.equal(sendOnEnter({...key,ctrlKey:true},touch,true),false)
+  }
+  const pc=touchComposer('Windows NT',false)
+  assert.equal(pc,false)
+  assert.equal(sendOnEnter(key,pc,true),true)
+  assert.equal(sendOnEnter(key,pc,false),false)
+  assert.equal(sendOnEnter({...key,ctrlKey:true},pc,false),true)
+  for(const patch of [{shiftKey:true},{isComposing:true},{repeat:true},{key:'a'}])
+    assert.equal(sendOnEnter({...key,...patch},pc,true),false)
 })
