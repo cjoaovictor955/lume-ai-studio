@@ -72,6 +72,39 @@ test('A pesquisa fica num único painel, com a consulta atual, contagens e fonte
       assert.ok(rendered.includes(expected))
       assert.match(rendered,/<table>/)
     })
+    await context.test('Código pode ser dobrado, copiado e quebrado sem alterar o texto. Tabelas aceitam foco.',()=>{
+      const text='~~~tsx\nconst label = "<span>Oi</span>"\n~~~\n\n| A | B |\n|---|---|\n|1|2|'
+      const html=renderToStaticMarkup(createElement(Text,{text}))
+      assert.match(html,/aria-label="Recolher código · tsx"/)
+      assert.match(html,/aria-label="Quebrar linhas"/)
+      assert.match(html,/aria-label="Copiar código"/)
+      assert.match(html,/<code class="language-tsx">const label = &quot;&lt;span&gt;Oi&lt;\/span&gt;&quot;\n<\/code>/)
+      assert.match(html,/aria-label="Tabela"[^>]*tabindex="0"/i)
+      assert.doesNotMatch(html,/<span>Oi<\/span>/)
+    })
+    await context.test('Blocos completos mantêm a mesma saída na transmissão e ao final, inclusive cercas aninhadas',()=>{
+      const body='Veja [mais](https://example.org/) e **teste**.\n\n'.repeat(28)
+      const snippet='~~~~md\n~~~js\nconst html="<b>teste</b>"\n\n~~~\n~~~~~\n\n'
+      const text=(body+snippet).repeat(6)+'**Fim**'
+      const full=renderToStaticMarkup(createElement(Text,{text}))
+      const message=applyEvent(blank,{type:'text',delta:text},42)
+      assert.ok(render(message,0).includes(full))
+      assert.ok(render(message).includes(full))
+    })
+    await context.test('Markdown mantém o rótulo mas não ativa links que contêm credenciais',()=>{
+      const text='[seguro](https://example.org) e [reservado](https://alice:secret@example.org)'
+      const html=renderToStaticMarkup(createElement(Text,{text}))
+      assert.match(html,/href="https:\/\/example.org"/)
+      assert.match(html,/reservado/)
+      assert.doesNotMatch(html,/alice:secret/)
+    })
+    await context.test('Uma referência dentro de uma lista ou citação continua valendo para a resposta inteira',()=>{
+      for(const marker of ['> ','- ','1. ','> - ']){
+        const text='Veja [o guia][id]. '+ 'Detalhes. '.repeat(200)+'\n\nFim.\n\n'+marker+'[id]: https://example.org/'
+        const message=applyEvent(blank,{type:'text',delta:text},42)
+        for(const html of [render(message,0),render(message)])assert.match(html,/href="https:\/\/example\.org\/" target="_blank" rel="noreferrer">o guia<\/a>/)
+      }
+    })
   } finally { await vite.close() }
 })
 
@@ -105,4 +138,20 @@ test('Fluxo reaproveita parágrafos completos e protege construções que cruzam
     '    bloco\n\n'+prefix,'<!--'+prefix+'-->',prefix+'[id]: https://example.org/',
     prefix+'[^1]: nota', '1. '+prefix
   ]) assert.deepEqual(markdownParts(input),[input])
+})
+
+test('Uma cerca fechada não impede o reaproveitamento dos parágrafos seguintes',()=>{
+  const paragraph='Conteúdo de teste com **ênfase**.\n\n'.repeat(60)
+  const snippet='~~~html\n<p>Olá</p>\n\n' + paragraph + '~~~\n\n'
+  const message=snippet+paragraph+paragraph+'Fim'
+  const parts=markdownParts(message)
+  assert.ok(parts.length>=3)
+  assert.equal(parts.join('\n\n'),message)
+  assert.equal(parts[0]+'\n\n',snippet)
+  assert.deepEqual(markdownParts(message+'!').slice(0,-1),parts.slice(0,-1))
+  for(const end of ['~~','~~~foo','    ~~~','~~~  com texto','```','']){
+    const unclosed='~~~\n'+paragraph+end+'\n\n'+paragraph+'Fim'
+    assert.deepEqual(markdownParts(unclosed),[unclosed])
+  }
+  assert.deepEqual(markdownParts(message+'\n\n[id]: https://example.org/'),[message+'\n\n[id]: https://example.org/'])
 })

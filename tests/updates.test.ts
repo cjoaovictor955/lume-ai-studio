@@ -2,15 +2,19 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { checkDue,latestRelease,minute,newerRelease,siteUpdate,version } from '../src/updates.ts'
 
-function release(tag='v1.10.0',name='Lume.apk') {
+const [major,minor]=version.split('.').map(Number)
+const nextMinor=major+'.'+(minor+1)+'.0'
+const nextMajor=(major+1)+'.0.0'
+function release(tag='v'+nextMinor,name='Lume.apk') {
   return {draft:false,prerelease:false,tag_name:tag,assets:[{name,size:123,digest:'sha256:'+'a'.repeat(64),
     browser_download_url:'https://github.com/cjoaovictor955/lume-ai-studio/releases/download/'+tag+'/'+name}]}
 }
 test('Atualização só aceita versões estáveis posteriores para a plataforma correta',()=>{
   assert.equal(newerRelease(release('v'+version),false),undefined)
   assert.equal(newerRelease(release('v1.0.99'),false),undefined)
-  assert.equal(newerRelease(release(),false)?.version,'1.10.0')
-  assert.equal(newerRelease(release('v2.0.0','Lume.exe'),true)?.hash,'a'.repeat(64))
+  assert.equal(newerRelease(release('v1.9.99'),false),undefined)
+  assert.equal(newerRelease(release(),false)?.version,nextMinor)
+  assert.equal(newerRelease(release('v'+nextMajor,'Lume.exe'),true)?.hash,'a'.repeat(64))
   assert.throws(()=>newerRelease(release(),true))
   assert.throws(()=>newerRelease({...release(),draft:true},false))
   assert.throws(()=>newerRelease({...release(),prerelease:true},false))
@@ -33,7 +37,7 @@ test('Verificação periódica, retorno ao app, relógio alterado e primeiro uso
   assert.equal(checkDue(start,start+5*minute,false),true)
 })
 test('Site só recarrega a origem atual e ignora URLs remotas do manifesto',async t=>{
-  let next='2.0.0'
+  let next=nextMajor
   t.mock.method(globalThis,'fetch',async(url:string,init:RequestInit)=>{
     assert.equal(url,'./version.json')
     assert.equal(init.credentials,'omit')
@@ -42,7 +46,7 @@ test('Site só recarrega a origem atual e ignora URLs remotas do manifesto',asyn
   })
   Object.defineProperty(globalThis,'location',{configurable:true,value:{href:'https://localhost/site/?v=1.0.0#chat'}})
   try {
-    assert.equal((await siteUpdate())?.url,'https://localhost/site/?v=2.0.0#chat')
+    assert.equal((await siteUpdate())?.url,'https://localhost/site/?v='+nextMajor+'#chat')
     next=version
     assert.equal(await siteUpdate(),undefined)
     next='2.0.1?bad'

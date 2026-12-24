@@ -1,10 +1,59 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {challenge,compareSample,envelope,experiment,movement,resultsByModel,trialCosts,trialReport,wav} from '../src/experiments.ts'
+import {answerKey,challenge,compareSample,envelope,experiment,gradeTrial,movement,resultsByModel,trialCosts,trialReport,wav} from '../src/experiments.ts'
 import {gemini} from '../server/gemini.ts'
 import {groq} from '../server/groq.ts'
 import type {ChatRequest,ChatEvent} from '../shared/types.ts'
 import {registerStudio,forgetStudio,studioModel} from '../shared/models.ts'
+
+test('Ao editar a tarefa, não se aplica o gabarito anterior de texto ou imagem',()=>{
+  assert.equal(answerKey(' Tarefa ','Tarefa',undefined,'0'),'0')
+  assert.equal(answerKey('Outra tarefa','Tarefa',undefined,'0'),undefined)
+  assert.equal(answerKey('Outra tarefa','Tarefa',' Valor ','0'),'Valor')
+  assert.equal(answerKey('Tarefa','Tarefa','','0'),undefined)
+  assert.equal(answerKey('Tarefa','Tarefa',undefined,undefined),undefined)
+})
+
+test('Reavaliar compara localmente e mantém votos e anonimato no relatório',()=>{
+  const row={model:'privado',alias:'A',vote:true,batch:1,title:'Teste',elapsed:42,
+    response:'  CAFe\u0301\n  preto ',expected:'Café preto'}
+  const strict=gradeTrial(row,'exact')
+  assert.equal(strict.match,false)
+  const flexible=gradeTrial(strict,'flexible')
+  assert.equal(flexible.match,true)
+  assert.equal(strict.match,false)
+  assert.equal(flexible.response,row.response)
+  assert.equal(flexible.vote,true)
+  assert.equal(gradeTrial(flexible,'exact').match,false)
+  assert.equal(gradeTrial({...row,response:'cafe preto'},'flexible').match,false)
+  const ungraded=gradeTrial({...row,expected:' '},'flexible')
+  const totals=resultsByModel([flexible,ungraded]).get(row.model)
+  assert.deepEqual(totals,{count:2,graded:1,hits:1,elapsed:84})
+  const [hidden]=trialReport([flexible],{},false)
+  assert.equal(hidden.grading,'flexible')
+  assert.equal(hidden.match,true)
+  assert.equal(hidden.model,'A')
+  assert.doesNotMatch(JSON.stringify(hidden),/privado/)
+})
+
+test('A comparação sem ordem preserva linhas repetidas e diferenças de conteúdo',()=>{
+  const row={model:'m',title:'Teste',elapsed:1,expected:'A\nB\nB',response:' B\r\nA \n\nB'}
+  assert.equal(gradeTrial(row,'lines').match,true)
+  assert.equal(gradeTrial({...row,response:'B\nA'},'lines').match,false)
+  assert.equal(gradeTrial({...row,response:'B\na\nB'},'lines').match,false)
+})
+
+test('Um evento de texto vazio não antecipa a primeira resposta nem aciona a prévia',async()=>{
+  const preview:string[]=[]
+  const send=async function*():AsyncGenerator<ChatEvent>{
+    yield {type:'text',delta:''}
+    yield {type:'text',delta:'Olá'}
+    yield {type:'done'}
+  }
+  const row=await experiment('gpt-5.4-mini','Teste',{text:'x'},new AbortController().signal,text=>preview.push(text),send)
+  assert.deepEqual(preview,['Olá'])
+  assert.ok(row.first!==undefined && row.first<=row.elapsed)
+})
 
 test('Um ID inválido nunca redireciona a amostra para o modelo padrão',async()=>{
   let requests=0
