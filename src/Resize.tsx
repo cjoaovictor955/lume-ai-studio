@@ -60,7 +60,7 @@ export function Resize({part,suffix,preset,onReset}:Props){
     }
     function sync(){
       limit=limits()
-      paint(custom)
+      if(!drag?.moved)paint(custom)
       const value=limit.vertical?target.offsetWidth:target.offsetHeight
       node.setAttribute('aria-orientation',limit.vertical?'vertical':'horizontal')
       node.setAttribute('aria-valuemin',String(Math.min(limit.min,value)))
@@ -83,8 +83,19 @@ export function Resize({part,suffix,preset,onReset}:Props){
       restore()
       save()
     }
+    let frame=0,shown=0
+    function animate(){
+      frame=0
+      if(!drag || custom===undefined)return
+      shown+=.58*(custom-shown)
+      if(Math.abs(custom-shown)<.75)shown=custom
+      paint(shown)
+      if(shown!==custom)frame=requestAnimationFrame(animate)
+    }
     function end(cancel:boolean){
       if(!drag)return
+      cancelAnimationFrame(frame)
+      frame=0
       const current=drag
       drag=undefined
       node.removeAttribute('data-dragging')
@@ -118,6 +129,7 @@ export function Resize({part,suffix,preset,onReset}:Props){
       sync()
       node.setPointerCapture(e.pointerId)
       drag={id:e.pointerId,start:position(e),value:Number(node.getAttribute('aria-valuenow')),prior:custom,moved:false}
+      shown=drag.value
       document.addEventListener('keydown',escape,true)
     },options)
     function move(e:PointerEvent){
@@ -131,8 +143,10 @@ export function Resize({part,suffix,preset,onReset}:Props){
       }
       custom=within(drag.value+delta*limit.direction,limit)
       // No synchronous layout read or React update in the pointer stream.
-      paint(custom)
+      if(root.dataset.motion==='false' || reduced.matches)paint(custom)
+      else if(!frame)frame=requestAnimationFrame(animate)
     }
+    const reduced=matchMedia('(prefers-reduced-motion: reduce)')
     node.addEventListener('pointermove',move,options)
     node.addEventListener('pointerup',e=>{
       if(!drag || drag.id!==e.pointerId)return

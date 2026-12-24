@@ -13,7 +13,8 @@ import { version } from './updates.ts'
 import { pages } from './chat.ts'
 import { persist } from './vault.ts'
 
-export function AccountPanel({account,db,close,refresh,status,syncing}:{
+export function AccountPanel({account,db,close,refresh,status,syncing,summary,issue}:{
+  summary?:{count:number,code:string},issue:boolean
   account?:Account,db:Workspace,close:()=>void,refresh:()=>void,status:string,syncing:boolean
 }) {
   const native=location.origin==='https://lume.invalid'
@@ -100,14 +101,17 @@ export function AccountPanel({account,db,close,refresh,status,syncing}:{
   return <Dialog heading={account?t("Minha conta", "My account", "Mi cuenta"):t("Entrar no Lume", "Sign in to Lume", "Iniciar sesión en Lume")} className="account" close={()=>{if(!busy)close()}}>
     {account ? <>
       <div className="row identity"><img src={google} width="22" height="22" alt="Google"/>{account.email || 'Google Drive'}</div>
-      <p role="status">{syncing?t("Sincronizando…", "Syncing…", "Sincronizando…"):status}</p>
+      <p role="status" className={issue?'warning':undefined}>{syncing?t("Sincronizando…", "Syncing…", "Sincronizando…"):status}
+        {summary && <small>Drive · {summary.count} {t('conversas e versões','chats and versions','chats y versiones')} · <code>{summary.code}</code><br/>
+          {t('Confira se o código é igual nos dois aparelhos.','Check that the code matches on both devices.','Verifica que el código coincida en ambos dispositivos.')}</small>}
+      </p>
+      <button disabled={busy||syncing} onClick={()=>void importLocal()}><HardDrive size={16}/>{t('Trazer chats anteriores ao login','Import signed-out chats','Importar chats anteriores al inicio de sesión')}</button>
       <label className="row"><input type="checkbox" checked={exportsOn} disabled={busy || syncing}
         onChange={e=>void toggleExports(e.target.checked)}/>{t("Salvar cópias em Markdown no Drive", "Save Markdown copies to Drive", "Guardar copias en Markdown en Drive")}</label>
       {account.folder && <a className="row drive-link" href={'https://drive.google.com/drive/folders/'+account.folder}
         target="_blank" rel="noreferrer">{t("Abrir pasta Lume", "Open Lume folder", "Abrir carpeta de Lume")} <ArrowUpRight size={15}/></a>}
       <details><summary>{t("Privacidade e armazenamento", "Privacy and storage", "Privacidad y almacenamiento")}</summary>
         <p>{account.pass?t("O arquivo de sincronização usa sua senha extra.", "The sync file uses your extra password.", "El archivo de sincronización usa tu contraseña adicional."):t("O arquivo de sincronização é protegido pela sua conta Google.", "Your Google account protects the sync file.", "Tu cuenta de Google protege el archivo de sincronización.")} {t("Os arquivos .md são legíveis e continuam no Drive mesmo se você apagar uma conversa. Prompts, VCS, extensões locais de texto, pastas, favoritos e ajustes acompanham o histórico. As chaves de IA, autorizações MCP e rascunhos ficam no aparelho. Os documentos dos VCS são sincronizados na área privada do Drive.", "The .md files are readable and stay in Drive even if you delete a chat. Prompts, VCS, local text extensions, folders, favorites and settings sync with your history. AI keys, MCP permissions and drafts stay on your device. VCS documents sync to private storage in Drive.", "Los archivos .md son legibles y siguen en Drive aunque elimines una conversación. Los prompts, VCS, extensiones de texto locales, carpetas, favoritos y ajustes se sincronizan con el historial. Las claves de IA, autorizaciones MCP y borradores permanecen en el dispositivo. Los documentos de los VCS se sincronizan en el área privada de Drive.")}</p>
-        <button disabled={busy||syncing} onClick={()=>void importLocal()}>{t('Importar conversas e preferências locais','Import local chats and preferences','Importar chats y preferencias locales')}</button>
         <button disabled={busy||syncing} onClick={async()=>{
           if(!await ask(t("Adicionar prompts, VCS com documentos, Skills, plugins, pastas e padrões do perfil sem login a esta conta do Drive? Itens existentes serão mantidos.", "Add prompts, VCS with documents, Skills, plugins, folders and defaults from the signed-out profile to this Drive account? Existing items will be kept.", "¿Añadir prompts, VCS con documentos, Skills, plugins, carpetas y valores predeterminados del perfil sin sesión a esta cuenta de Drive? Se conservarán los elementos existentes."),t("Importar", "Import", "Importar"),t("Importar para o Drive?", "Import to Drive?", "¿Importar a Drive?")))return
           try {setBusy(true);await importPreferences(localStorage,db.suffix);location.reload()}

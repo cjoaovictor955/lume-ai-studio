@@ -5,6 +5,8 @@ import {preserveOutside} from './pixels.ts'
 import { lazy, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { prepare, previewContext } from './context.ts'
 import { createRoot } from 'react-dom/client'
+import { flushSync } from 'react-dom'
+import { checkpoints, replyTask } from './replyTask.ts'
 import {
   FlaskConical, Blocks, Palette, ArrowDown, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
   PanelLeft, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X,
@@ -125,6 +127,11 @@ function App({ initial }: { initial: Initial }) {
   const folderKey = 'folders.1' + (db?.suffix ?? '')
   const [syncState,setSyncState] = useState(t('Aguardando sincronização.','Waiting to sync.','Esperando sincronización.'))
   const [syncing,setSyncing] = useState(false)
+  const [syncIssue,setSyncIssue]=useState(false)
+  const [syncSummary,setSyncSummary]=useState<{count:number,code:string}>()
+  const [libraryRevision,reloadLibrary]=useState(0)
+  const finishUpload=useRef<(()=>void)|undefined>(undefined)
+  function syncProblem(message:string){setSyncIssue(true);setSyncState(message)}
   const running = useRef(false)
   const queued = useRef<'sync'|'probe'|undefined>(undefined)
   const watcher = useRef<ReturnType<typeof watchDrive>|undefined>(undefined)
@@ -140,6 +147,7 @@ function App({ initial }: { initial: Initial }) {
   // Merely reopening a pending request must not supersede a tab still streaming it.
   const last = useRef({...initial.state,pending:false})
   const pendingWrite = useRef<Promise<boolean> | undefined>(undefined)
+  const activeTask=useRef<ReturnType<typeof replyTask>>(undefined)
   const tempDrafts = useRef(new Map<string, Snapshot>())
   const revision = useRef(0)
   const [list, setList] = useState<HistoryEntry[]>([])
@@ -574,7 +582,14 @@ function App({ initial }: { initial: Initial }) {
     const show = () => setLive({ start, original:parts.text, citation:parts.citation, turn: makeTurn(), tokens: plan.tokens + meter.tokens(), omitted: plan.omitted })
     setError(''); setPopup(undefined); announce(t('Gerando resposta','Generating response','Generando respuesta')); show()
     setCitation(''); setDraft(''); setFiles([])
-    let savedAt = -Infinity
+    finishUpload.current?.()
+    const finish=replyTask(nativeApp)
+    activeTask.current=finish
+    if(nativeApp && !finish)setNotice(t('Mantenha o Lume aberto para concluir a resposta.','Keep Lume open to finish the reply.','Mantén Lume abierto hasta terminar la respuesta.'))
+    const checkpoint=base.temporary?undefined:checkpoints(text=>{
+      flushSync(()=>setPartial(joinDraft(change ? '' : partial ?? '',text)))
+    })
+    let complete=false
     let frame = 0
     try {
       const workshop=s.vcs && !model.picture?await import('./automation.ts'):undefined
@@ -597,21 +612,15 @@ function App({ initial }: { initial: Initial }) {
           abort.signal.throwIfAborted()
         }
         answer = applyEvent(answer, event, ms)
-        if (!base.temporary && event.type === 'text' && ms - savedAt >= 1500) {
-          setPartial(joinDraft(change ? '' : partial ?? '',answer.text))
-          savedAt = ms
-        }
+        if(event.type==='text')checkpoint?.update(answer.text,ms)
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; show() })
       }
       abort.signal.throwIfAborted()
       answer = { ...answer, ...meter.finish(), elapsed: performance.now() - start }
       announce(t('Resposta concluída','Response complete','Respuesta completada'))
-      setPartial(change ? undefined : partial)
-      save({ ...base, updated: Date.now(), turns: [...turns, makeTurn()], usageValid: true })
+      complete=true
     } catch (e) {
       announce('')
-      setPartial(joinDraft(change ? '' : partial ?? '',answer.text) || undefined)
-      setCitation(parts.citation); setDraft(next=>joinDraft(parts.text,next)); setFiles(prompt.files ?? [])
       const msg = e instanceof TypeError ? t('Conexão interrompida. Verifique sua rede.','Connection interrupted. Check your network.','Conexión interrumpida. Comprueba tu red.') : (e as Error).message
       if (abort.signal.aborted) setNotice(t('Resposta cancelada.','Response canceled.','Respuesta cancelada.'))
       else {
@@ -625,9 +634,39 @@ function App({ initial }: { initial: Initial }) {
         }
       }
     } finally {
+      checkpoint?.dispose()
       cancelAnimationFrame(frame)
       controller.current = null
-      setLive(undefined)
+      // A minimized WebView may not get another animation frame. Start the
+      // final transaction now and keep the native task until it settles.
+      flushSync(()=>{
+        if(complete){
+          setPartial(change ? undefined : partial)
+          save({ ...base, updated: Date.now(), turns: [...turns, makeTurn()], usageValid: true })
+        }else{
+          setPartial(joinDraft(change ? '' : partial ?? '',answer.text) || undefined)
+          setCitation(parts.citation); setDraft(next=>joinDraft(parts.text,next)); setFiles(prompt.files ?? [])
+        }
+        setLive(undefined)
+      })
+      if(finish){
+        const saved=await pendingWrite.current
+        if(activeTask.current===finish){
+          activeTask.current=undefined
+          const ok=!!saved && complete && !base.temporary
+          if(ok && account && navigator.onLine){
+            // Retain the native host for the upload, not for optional exports.
+            const release=()=>{
+              clearTimeout(timer)
+              finishUpload.current=undefined
+              finish(true)
+            }
+            const timer=window.setTimeout(release,45000)
+            finishUpload.current=release
+            watcher.current?.schedule(0)
+          }else finish(ok)
+        }
+      }
       requestAnimationFrame(() => { if (document.activeElement === document.body && !document.querySelector('dialog[open]')) textarea.current?.focus() })
     }
   }
@@ -660,7 +699,7 @@ function App({ initial }: { initial: Initial }) {
       if (!cancelled) { setError(t('Histórico indisponível neste navegador.','History unavailable in this browser.','Historial no disponible en este navegador.')); close() }
     })
     return () => { cancelled = true }
-  }, [db,panel,chat.temporary])
+  }, [db,panel,chat.temporary,libraryRevision])
   useEffect(() => {
     if (!notice) return
     const timer = setTimeout(() => setNotice(''), 3200)
@@ -727,10 +766,11 @@ function App({ initial }: { initial: Initial }) {
     return () => observer.disconnect()
   }, [blank, chat.id, page])
 
+  const syncBlocked=panel && !['account','history','tree'].includes(panel)
   async function refresh(probe=false) {
     if (!db || !account) return
     if (account.web && account.expires<=Date.now()) {
-      setSyncState(t('Sessão expirada. Reconecte o Google para sincronizar.','Session expired. Reconnect Google to sync.','Sesión caducada. Vuelve a conectar Google para sincronizar.'))
+      syncProblem(t('Sessão expirada. Reconecte o Google para sincronizar.','Session expired. Reconnect Google to sync.','Sesión caducada. Vuelve a conectar Google para sincronizar.'))
       return
     }
     // A suspended WebView can miss the online event. A local save must
@@ -739,11 +779,11 @@ function App({ initial }: { initial: Initial }) {
     if (!navigator.onLine) {
       if(!probe) {
         queued.current='sync'
-        setSyncState(t('Sem conexão. Sincronização pendente.','Offline. Sync pending.','Sin conexión. Sincronización pendiente.'))
+        syncProblem(t('Sem conexão. Sincronização pendente.','Offline. Sync pending.','Sin conexión. Sincronización pendiente.'))
       }
       return
     }
-    if (running.current || failed || chat.temporary || (panel && panel !== 'account') || live || reading || moving || writing) {
+    if (running.current || failed || chat.temporary || syncBlocked || live || reading || moving || writing) {
       if(!probe) queued.current = 'sync'
       else if(!running.current) queued.current ??= 'probe'
       return
@@ -755,7 +795,7 @@ function App({ initial }: { initial: Initial }) {
         // Re-evaluate the current editor and draft after awaiting Drive metadata.
         if(await remoteChanged(account) && !running.current && !document.hidden) void refreshRef.current()
       } catch {
-        if(!running.current) setSyncState(t('Falha ao consultar o Drive. Verifique a conexão e a conta.','Could not check Drive. Check your connection and account.','No se pudo consultar Drive. Revisa la conexión y la cuenta.'))
+        if(!running.current) syncProblem(t('Falha ao consultar o Drive. Verifique a conexão e a conta.','Could not check Drive. Check your connection and account.','No se pudo consultar Drive. Revisa la conexión y la cuenta.'))
       } finally { checkingDrive.current=false }
       return
     }
@@ -764,7 +804,39 @@ function App({ initial }: { initial: Initial }) {
     setSyncing(true)
     const atStart = revision.current
     try {
-      const result = await sync(db,account,localStorage)
+      const release=finishUpload.current
+      const result = await sync(db,account,localStorage,async (changes,count,code)=>{
+        if(release && release===finishUpload.current)release()
+        setSyncSummary({count,code})
+        if(changes.size)reloadLibrary(v=>v+1)
+        const fresh = await db.recent()
+        if (atStart === revision.current) {
+          setRecent(fresh)
+          if (changes.has(chat.id)) {
+            const value = changes.get(chat.id)
+            if (!value) switchChat(empty(conversation(defaults)))
+            else {
+              // Refresh the local revision before the next edit.
+              setMoving(true)
+              const state = await db.read(chat.id)
+              if (state && atStart === revision.current) {
+                last.current = {...state,pending:false}
+                setChat(state.chat); setCitation(state.citation??''); setDraft(state.text); setFiles(state.files); setPartial(state.partial)
+                setJump(undefined); setPage(0)
+              }
+              setMoving(false)
+            }
+          }
+        } else {
+          // A draft typed during the network request must not postpone the
+          // arrival of other chats until the next remote revision.
+          setRecent(old=>{
+            const active=last.current.chat.id
+            return [...old.filter(row=>row.id===active),...fresh.filter(row=>row.id!==active)]
+          })
+          tick(n=>n+1)
+        }
+      })
       window.dispatchEvent(new Event('lume-synced'))
       if(result.profileChanged) {
         setFolders(JSON.parse(preference(folderKey)??'[]'))
@@ -777,36 +849,18 @@ function App({ initial }: { initial: Initial }) {
         if(atStart===revision.current && !chat.turns.length && !composed && !files.length && !s.system && !s.vcs && JSON.stringify(s)===JSON.stringify(defaults))
           setChat({...chat,settings:{...restored}})
       }
-      const fresh = await db.recent()
-      if (atStart === revision.current) {
-        setRecent(fresh)
-        if (result.changes.has(chat.id)) {
-          const value = result.changes.get(chat.id)
-          if (!value) switchChat(empty(conversation(defaults)))
-          else {
-            // Refresh the local revision before the next edit.
-            setMoving(true)
-            const state = await db.read(chat.id)
-            if (state && atStart === revision.current) {
-              last.current = {...state,pending:false}
-              setChat(state.chat); setCitation(state.citation??''); setDraft(state.text); setFiles(state.files); setPartial(state.partial)
-              setJump(undefined); setPage(0)
-            }
-            setMoving(false)
-          }
-        }
-      } else tick(n=>n+1)
+      setSyncIssue(!!result.warning)
       setSyncState(result.warning || t('Sincronizado às ','Synced at ','Sincronizado a las ') + new Date().toLocaleTimeString(locale()) +
         (result.copies ? t(' · Outra versão preservada',' · Another version preserved',' · Otra versión conservada') : ''))
     } catch(error) {
       setMoving(false)
-      setSyncState(error instanceof Error && error.constructor===Error ? error.message : t('Não foi possível sincronizar. Tente de novo.','Could not sync. Try again.','No se pudo sincronizar. Inténtalo de nuevo.'))
+      syncProblem(error instanceof Error && error.constructor===Error ? error.message : t('Não foi possível sincronizar. Tente de novo.','Could not sync. Try again.','No se pudo sincronizar. Inténtalo de nuevo.'))
     } finally { running.current=false; setSyncing(false) }
   }
   const refreshRef = useRef(refresh)
   useLayoutEffect(()=>{refreshRef.current=refresh})
   useEffect(()=>{
-    if (queued.current && !syncing && !live && !reading && !writing && !moving && !failed && !chat.temporary && (!panel || panel==='account')) {
+    if (queued.current && !syncing && !live && !reading && !writing && !moving && !failed && !chat.temporary && !syncBlocked) {
       const mode=queued.current
       queued.current=undefined
       if(mode==='sync' || !document.hidden) void refreshRef.current(mode==='probe')
@@ -861,11 +915,11 @@ function App({ initial }: { initial: Initial }) {
 
   return <div inert={moving} style={themeStyle(look)} data-stats={look.stats} data-bubbles={look.bubbles}
     data-swipes={look.swipes} {...swipeHandlers}
-    data-tools={look.tools} data-motion={look.motion} data-dense={look.dense} className={'app' + (light ? ' light' : '') + (side ? ' expanded' : '') + (reference ? ' split' : '')}
+    data-drawer={drawer} data-tools={look.tools} data-motion={look.motion} data-dense={look.dense} className={'app' + (light ? ' light' : '') + (side || mobile ? ' expanded' : '') + (reference ? ' split' : '')}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!panel && !blocked) setDrag(true) } }}
     onDrop={e => { e.preventDefault(); setDrag(false); if (!panel) void attach([...e.dataTransfer.files]) }}>
-    {drawer && <button className="shade" aria-label={t('Recolher menu','Close menu','Cerrar menú')} onClick={closeSide}/>}
-    <aside className="rail" aria-label={t('Barra lateral','Sidebar','Barra lateral')}>
+    {mobile && <button inert={!drawer} className="shade" aria-label={t('Recolher menu','Close menu','Cerrar menú')} onClick={closeSide}/>}
+    <aside inert={mobile && !drawer} className="rail" aria-label={t('Barra lateral','Sidebar','Barra lateral')}>
       <IconButton className="rail-toggle" label={side ? t('Recolher barra lateral','Collapse sidebar','Contraer barra lateral') : t('Expandir barra lateral','Expand sidebar','Expandir barra lateral')} aria-expanded={side} onClick={toggleSide}>
         <span><img src="./lume.svg" alt="" width="24" height="24"/>Lume</span>{side ? <PanelLeft/> : <Menu/>}
       </IconButton>
@@ -882,7 +936,7 @@ function App({ initial }: { initial: Initial }) {
         {!!history.length && <IconButton label={t('Exportar conversa','Export chat','Exportar chat')} onClick={() => open('export')}><Download/><span>{t('Exportar','Export','Exportar')}</span></IconButton>}
       </div>}
       <div className="recents">
-        {side && <>
+        {(side || mobile) && <>
           <div className="recent-head">
             <h3>{t('Conversas','Chats','Chats')}</h3>
             <IconButton label={t('Mensagens favoritas','Starred messages','Mensajes favoritos')} disabled={blocked} onClick={() => {
@@ -906,9 +960,9 @@ function App({ initial }: { initial: Initial }) {
       <IconButton label={light ? t('Tema escuro','Dark theme','Tema oscuro') : t('Tema claro','Light theme','Tema claro')} onClick={theme}>{light ? <Moon/> : <Sun/>}<span>{light ? t('Tema escuro','Dark theme','Tema oscuro') : t('Tema claro','Light theme','Tema claro')}</span></IconButton>
       <IconButton label={t('Configurações','Settings','Configuración')} disabled={!!live} onClick={() => open('settings')}><Settings2/><span>{t('Configurações','Settings','Configuración')}</span></IconButton>
     </aside>
-    {drawer && <Resize part="rail" suffix={suffix}/>}
+    {mobile && <Resize part="rail" suffix={suffix}/>}
     <main inert={drawer}>
-      {side && !drawer && <Resize part="rail" suffix={suffix}/>}
+      {side && !mobile && <Resize part="rail" suffix={suffix}/>}
       {reference && <Resize key={reference.id} part="comparison" suffix={suffix}/>}
       <header>
         <IconButton label={t('Abrir menu','Open menu','Abrir menú')} className="mobile menu-btn" onClick={() => setDrawer(true)}><Menu/></IconButton>
@@ -967,7 +1021,7 @@ function App({ initial }: { initial: Initial }) {
           <TextQuote size={18}/><span>{t('Prompt do sistema','System prompt','Prompt del sistema')}</span>
         </button>
         <IconButton label={t('Nova conversa','New chat','Nuevo chat')} className="mobile fresh" disabled={blocked} onClick={newChat}><SquarePen/></IconButton>
-        <button className="profile-btn" onClick={openAccount} disabled={blocked} aria-haspopup="dialog"
+        <button data-problem={syncIssue || undefined} className="profile-btn" onClick={openAccount} disabled={blocked} aria-haspopup="dialog"
           aria-label={account?t('Minha conta Google','My Google account','Mi cuenta de Google'):t('Entrar com Google','Sign in with Google','Acceder con Google')} data-hint={account ? syncState : t('Entrar com Google','Sign in with Google','Acceder con Google')}>
           {account?<><span className="avatar">{account.email?.slice(0,1).toUpperCase() || <Cloud size={17}/>}</span>
             <span className="account-name">{syncing?t('Sincronizando…','Syncing…','Sincronizando…'):account.expires<=Date.now() && account.web?t('Reconectar','Reconnect','Reconectar'):t('Minha conta','My account','Mi cuenta')}</span></>:
@@ -1144,7 +1198,7 @@ function App({ initial }: { initial: Initial }) {
     {panel === 'limit' && <ContextPanel chat={chat} reason={reason} tokens={preview.tokens}
       budget={preview.budget} apply={value => { configure(value); setError('') }} onExport={() => open('export')} close={close}/>}
     {panel === 'export' && <ExportPanel chat={chat} close={close}/>}
-    {panel === 'account' && db && <AccountPanel db={db} account={account} close={close} refresh={()=>void refresh()} syncing={syncing} status={syncState}/>}
+    {panel === 'account' && db && <AccountPanel summary={syncSummary} issue={syncIssue} db={db} account={account} close={close} refresh={()=>void refresh()} syncing={syncing} status={syncState}/>}
     <Suspense fallback={<Dialog heading={t('Abrindo…','Opening…','Abriendo…')} close={close}>{null}</Dialog>}>
       {panel==='mask' && files[maskIndex] && <MaskEditor file={files[maskIndex]} close={close}
         apply={file=>{

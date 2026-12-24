@@ -33,21 +33,22 @@
 [data-resize] {
   position:absolute;z-index:3;display:grid;place-items:center;
   touch-action:none;user-select:none;-webkit-touch-callout:none;
-  width:24px;height:48px;top:50%;translate:0 -50%;cursor:col-resize;
+  width:24px;height:clamp(80px,22%,190px);top:50%;translate:0 -50%;cursor:col-resize;
   border-radius:12px;-webkit-tap-highlight-color:transparent
 }
 [data-resize]::after {
-  content:'';width:3px;height:28px;background:var(--muted);opacity:.48;border-radius:6px
+  content:'';width:5px;height:52px;background:var(--soft);opacity:.58;border-radius:6px;
+  box-shadow:0 0 0 3px var(--base)
 }
 [data-resize=rail] { left:-12px }
-[data-resize=chat] { right:-13px;height:36px }
-[data-resize=chat]::after { height:18px }
+[data-resize=chat] { right:-15px;height:46px;width:22px }
+[data-resize=chat]::after { height:27px }
 [data-resize=comparison] { right:-12px }
 [data-resize=editor], [data-resize=comparison][aria-orientation=horizontal] {
-  top:0;left:50%;right:auto;width:48px;height:24px;translate:-50% -50%;cursor:row-resize
+  top:0;left:50%;right:auto;width:min(40%,146px);height:22px;translate:-50% -50%;cursor:row-resize
 }
 [data-resize=editor]::after, [data-resize=comparison][aria-orientation=horizontal]::after {
-  width:28px;height:3px
+  width:49px;height:5px
 }
 @media (max-width:539px) {
   .app > [data-resize=rail] { position:fixed;z-index:7;left:calc(var(--open-rail) - 12px) }
@@ -64,6 +65,34 @@
   left:50%;right:auto;top:auto;bottom:calc(100% + 4px);translate:-50% 0
 }
 @media (prefers-reduced-motion:no-preference) {
-  .app[data-motion=true] [data-resize]::after { transition:opacity .13s,background-color .13s }
+  .app[data-motion=true] [data-resize]::after { transition:opacity .13s,background-color .13s,scale .18s ease-out }
+  [data-resize]:is(:focus-visible,:hover,[data-dragging])::after { scale:1.15 }
+  .app[data-motion=true][data-swipes=true] :is(.question,.answer,.intro) {
+    translate:var(--swipe-x,0) 0;transition:translate .24s cubic-bezier(.2,.8,.25,1)
+  }
+  .app[data-motion=true][data-swipes=true] [style*="--swipe-x"] { transition:none }
+  @media(min-width:540px) {
+    .app[data-motion=true]:not(:has([data-resize][data-dragging])) > .rail {
+      transition:flex-basis .21s ease-out,width .21s ease-out
+    }
+  }
+}
+@media(max-width:539px) {
+  .app.expanded > :is(.rail,.shade,[data-resize=rail]) {
+    animation:none;visibility:visible;translate:var(--drag-x,0) 0;
+    transition:translate .26s cubic-bezier(.22,.75,.22,1),visibility .26s
+  }
+  .app.expanded > .shade {
+    translate:none;opacity:var(--drag-shade,1);transition:opacity .24s,visibility .24s
+  }
+  .app[data-drawer=false]:not([data-tracking]) > :is(.rail,.shade,[data-resize=rail]) {
+    visibility:hidden;pointer-events:none;opacity:0
+  }
+  .app[data-drawer=false]:not([data-tracking]) > :is(.rail,[data-resize=rail]) {
+    opacity:1;translate:calc(-100% - 16px) 0
+  }
+  .app.expanded > [data-resize=rail] { translate:var(--drag-x,0) -50% }
+  .app[data-drawer=false]:not([data-tracking]) > [data-resize=rail] { translate:calc(-1 * var(--open-rail) - 18px) -50% }
+  .app[data-tracking] > :is(.rail,.shade,[data-resize=rail]) { transition:none;pointer-events:none }
 }
 @media (forced-colors:active) { [data-resize]::after { background:ButtonText;opacity:1 } }

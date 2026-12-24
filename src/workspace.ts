@@ -96,12 +96,13 @@ export class Workspace {
       })
     })
   }
-  applyCloud(before: Awaited<ReturnType<Workspace['cloudSnapshot']>>, changes: Map<string,Conversation|undefined>, base: Record<string,string>, file=before.file) {
+  applyCloud(before: Pick<Awaited<ReturnType<Workspace['cloudSnapshot']>>,'recent'|'base'|'file'>, changes: Map<string,Conversation|undefined>, base: Record<string,string>, file=before.file) {
     return transaction(this.db,stores,'readwrite',tx => {
       const recent = tx.objectStore('recent')
       const chats = tx.objectStore('chats')
       const drafts = tx.objectStore('drafts')
       const previous = new Map(before.recent.map(row=>[row.id,row]))
+      const applied = new Map(previous)
       const check = drafts.get(['sync','base'])
       check.onsuccess = () => {
         if (JSON.stringify(check.result ?? {}) !== JSON.stringify(before.base)) tx.abort()
@@ -117,8 +118,11 @@ export class Workspace {
           if (!!old !== !!request.result || old?.version !== request.result?.version) { tx.abort(); return }
           if (chat) {
             chats.put(chat)
-            recent.put({...summarize(empty(chat)),draft:!!old?.draft,pending:!!old?.pending,version:crypto.randomUUID()})
+            const row={...summarize(empty(chat))!,draft:!!old?.draft,pending:!!old?.pending,version:crypto.randomUUID()}
+            recent.put(row)
+            applied.set(id,row)
           } else if (!old?.draft) {
+            applied.delete(id)
             recent.delete(id)
             chats.delete(id)
           }
@@ -126,7 +130,7 @@ export class Workspace {
       }
       drafts.put(base,['sync','base'])
       if(file!==undefined && file!==before.file) drafts.put(file,['sync','file'])
-      return () => undefined
+      return () => ({recent:[...applied.values()],base,file})
     })
   }
   async recent() {

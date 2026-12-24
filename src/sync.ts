@@ -396,7 +396,9 @@ export async function connect(account:Account) {
   if(!state.file) await write(account,[])
   return account
 }
-export async function sync(db:Workspace,account:Account,store?:Pick<Storage,'getItem'|'setItem'>) {
+type Updates=Map<string,Conversation|undefined>
+export async function sync(db:Workspace,account:Account,store?:StoragePair,
+  receive?:(changes:Updates,count:number,historyCode:string)=>Promise<void>) {
   if(!account.id || db.suffix!=='.'+account.id) throw Error('Conta diferente da conversa atual.')
   lastRead.delete(account)
   const remote=await read(account)
@@ -408,12 +410,16 @@ export async function sync(db:Workspace,account:Account,store?:Pick<Storage,'get
     remote.file.version==='1' && remote.chats.length===0
   const plan=await mergeHistory(local.chats,remote.chats,replaced?{}:local.base,new Set(local.recent.filter(r=>r.draft).map(r=>r.id)))
   if(plan.upload) await write(account,plan.chats,remote.file)
+  // Commit chats before optional data. Broken profile JSON, document transfers
+  // and Markdown exports must never hide a successful history merge.
+  const applied=await db.applyCloud(local,plan.changes,plan.next,remote.file.id)
+  const code=(await checksum(utf8.encode(remote.file.id))).slice(0,8)
+  await receive?.(plan.changes,plan.chats.length,code)
   let warning=''
   let profileChanged=false
   let profileVersion:Version|undefined
   let wrote=plan.upload
-  let commit:(()=>void)|undefined
-  if(store) {
+  if(store) try {
     const file=await find(account,profileFile)
     profileVersion=file
     if(!file && Object.keys(JSON.parse(store.getItem('lume.syncBase.1'+db.suffix)??'{}')).length)
@@ -434,21 +440,27 @@ export async function sync(db:Workspace,account:Account,store?:Pick<Storage,'get
     profile.verify()
     plan.copies+=profile.copies
     const original=new Map(local.chats.map(c=>[c.id,c]))
+    const placements:Updates=new Map()
     for(const c of plan.chats) {
       const current=plan.changes.get(c.id) ?? original.get(c.id)
       const folder=profile.rows['place/'+c.id]
-      if(current && folder!==current.folder) plan.changes.set(c.id,{...current,folder})
+      if(current && folder!==current.folder) placements.set(c.id,{...current,folder})
     }
+    if(placements.size){
+      await db.applyCloud(applied,placements,plan.next,remote.file.id)
+      for(const [id,c] of placements)plan.changes.set(id,c)
+    }
+    profile.commit()
     profileChanged=profile.changed
-    commit=profile.commit
+    if(placements.size)await receive?.(placements,plan.chats.length,code)
+  } catch(error) {
+    warning='Histórico salvo. Perfil ou documentos pendentes. '+(error instanceof Error && error.constructor===Error?error.message:'Verifique os ajustes e o espaço disponível.')
   }
-  await db.applyCloud(local,plan.changes,plan.next,remote.file.id)
-  commit?.()
   if(account.exports) {
     try { await exportChats(account,plan.chats) }
     catch { warning+=' Histórico sincronizado. Não foi possível atualizar os arquivos .md. Confira as permissões e se a pasta Lume é privada.' }
   }
   // After a write, read back on the next cycle before trusting a version.
   if(store && !wrote && !warning) lastRead.set(account,{id:account.id,history:remote.file,profile:profileVersion})
-  return {profileChanged,changes:plan.changes,copies:plan.copies,warning}
+  return {profileChanged,changes:plan.changes,copies:plan.copies,warning,count:plan.chats.length,code}
 }
