@@ -4,7 +4,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { conversation, newAnswer } from '../src/chat.ts'
 import { getModel, withModel } from '../shared/models.ts'
 import { empty, openWorkspace } from '../src/workspace.ts'
-import {automaticVersion, editAnswer, fork, lineage} from '../src/versions.ts'
+import {automaticVersion, branchTree, editAnswer, fork, lineage, versionGroups} from '../src/versions.ts'
 import {versionIndex} from '../src/messageVersions.ts'
 import { login, renew } from '../src/oauth.ts'
 import { connect, copyLocalHistory, mergeHistory, remoteChanged, sync, watchDrive } from '../src/sync.ts'
@@ -144,6 +144,10 @@ test('Drive mantém prompts individuais, ramos manuais e versões automáticas d
   const list=await phone.list()
   assert.equal(list.length,4)
   assert.equal(lineage(base,list).length,4)
+  const tree=branchTree(edit,list)
+  assert.deepEqual(tree.map(r=>r.chat.id),[edit.id,manual.id,vcs.id])
+  assert.equal(branchTree(edit,list,true).length,4)
+  assert.deepEqual(new Set(versionGroups(await phone.recent(),edit.id).visible.map(r=>r.id)),new Set([edit.id,manual.id,vcs.id]))
   for(const c of [base,edit,manual,vcs]){
     assert.equal((await phone.read(c.id))!.chat.settings.system,c.settings.system)
     assert.equal(automaticVersion(list.find(row=>row.id===c.id)!),c===edit || c===vcs)

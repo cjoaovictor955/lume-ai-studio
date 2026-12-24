@@ -5,7 +5,7 @@ import {conversation,newAnswer,type Conversation} from '../src/chat.ts'
 import {versionIndex,versionLink,versionSlot} from '../src/messageVersions.ts'
 import {branchTree,editAnswer,fork,organizedHistory,revisionBranch,versionGroups} from '../src/versions.ts'
 import {swipeAction} from '../src/useSwipes.ts'
-import {empty,summarize} from '../src/workspace.ts'
+import {empty,summarize,sidebarRows} from '../src/workspace.ts'
 
 function messages(count=2){
   const chat=conversation(withModel(getModel()))
@@ -170,10 +170,41 @@ test('Organização sincronizada mantém o título, a pasta e a estrela entre ve
   assert.equal(group.metadata(b.id)?.label,'Novo nome')
   assert.ok(group.hasDraft(b.id))
   assert.ok(!group.head(b.id)?.draft)
+  const [visible]=sidebarRows(group)
+  assert.deepEqual([visible.id,visible.label,visible.starred,visible.draft,visible.branch],[b.id,'Novo nome',true,false,false])
+  assert.equal(sidebarRows(versionGroups(rows,a.id))[0].draft,true)
   const [,edit,manual]=organizedHistory([updated,b,other])
   assert.deepEqual([edit.name,edit.folder,edit.starred],['Novo nome','x',true])
   assert.equal(manual.name,other.name)
   assert.equal(b.name,undefined)
+})
+
+test('Caminhos anteriores à 1.14 continuam independentes na árvore, na lateral e ao renomear',()=>{
+  const root=messages(6)
+  root.name='Projeto A'
+  root.organizedAt=50
+  const old=[root]
+  for(let i=1;i<=6;i++){
+    const path=fork(old[i-1],5,i<4?'Nova resposta':'Pergunta editada')
+    delete path.branch!.change
+    if(i<6)delete path.branch!.manual
+    path.name='Edição · alternativa '+i
+    old.push(path)
+  }
+  const next=editAnswer(old[3],4,'Nova resposta atual',false)
+  const list=[next,...old]
+  const tree=branchTree(next,list)
+  assert.equal(tree.length,7)
+  assert.deepEqual(new Set(branchTree(next,list,true).map(row=>row.chat.id)),new Set(list.map(c=>c.id)))
+  assert.deepEqual(tree.map(r=>r.level),[0,1,2,3,4,5,6])
+  assert.equal(tree[3].chat.id,next.id)
+  assert.equal(tree[4].branch?.parent,next.id)
+  const indexRows=list.map(c=>summarize(empty(c))!)
+  const group=versionGroups(indexRows,next.id)
+  assert.equal(group.visible.length,7)
+  assert.equal(group.base(next.id)?.id,old[3].id)
+  assert.equal(group.metadata(next.id),undefined)
+  assert.deepEqual(organizedHistory(list).map(c=>c.name),list.map(c=>c.name))
 })
 
 test('Gestos ignoram deslocamento vertical, toque curto e seleção prolongada. A borda abre o menu móvel',()=>{

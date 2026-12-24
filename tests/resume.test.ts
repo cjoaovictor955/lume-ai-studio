@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { conversation, newAnswer, opening, stableTopic, title, readDefaults } from '../src/chat.ts'
 import { prepare, previewContext } from '../src/context.ts'
-import { automaticVersion, fork, revisionBranch } from '../src/versions.ts'
+import { automaticVersion, fork, revisionBranch, versionGroups } from '../src/versions.ts'
 import { getModel, withModel } from '../shared/models.ts'
 
 test('O favorito do catálogo restaura os limites informados pela conta', t => {
@@ -179,10 +179,44 @@ test('Índice antigo separa ramos em três idiomas sem alterar os chats nem os r
   assert.deepEqual(new Set(rows.filter(r=>!r.automatic).map(r=>r.id)),new Set([chat,...legacy.slice(0,3)].map(c=>c.id)))
   assert.deepEqual(await (await open()).recent(),rows)
   assert.equal((await db.list()).filter(automaticVersion).length,14)
+  assert.equal(versionGroups(rows).visible.length,18)
+  assert.equal(title(await db.card(chat.id)),'Renomeada')
+  assert.equal(title((await db.list()).find(c=>c.id===chat.id)!),'Renomeada')
   const restored=await db.read(legacy[7].id)
   assert.deepEqual(restored!.chat,legacy[7])
   assert.equal(restored!.text,'em andamento')
   assert.ok((await db.cloudSnapshot()).recent.every(row=>row.version==='abc'))
+})
+
+test('O índice 1.14 sem thread separa o ramo antigo e mantém sua revisão nas setas',async()=>{
+  setup()
+  const db=await open()
+  const {chat}=fresh()
+  chat.turns.push({prompt:{role:'user',text:'Original'},answer:newAnswer(chat.settings.model)})
+  const old=fork(chat,0,'Nova resposta')
+  delete old.branch!.change
+  const version=revisionBranch(old,0,'Edição','answer',1)
+  for(const c of [chat,old,version])await db.save({...empty(c),text:c===old?'só no ramo':''})
+  const before=await db.cloudSnapshot()
+  await new Promise<void>((resolve,reject)=>{
+    const req=indexedDB.open('lume-local',2)
+    req.onsuccess=()=>{
+      const tx=req.result.transaction('recent','readwrite')
+      for(const {thread,...row} of before.recent){
+        if(row.branch)tx.objectStore('recent').put({...row,parent:thread??row.parent})
+      }
+      tx.oncomplete=()=>{req.result.close();resolve()}
+      tx.onabort=()=>reject(tx.error)
+    }
+    req.onerror=()=>reject(req.error)
+  })
+  const rows=await db.recent()
+  assert.equal(rows.find(r=>r.id===old.id)?.thread,null)
+  assert.equal(rows.find(r=>r.id===version.id)?.thread,old.id)
+  const group=versionGroups(rows,version.id)
+  assert.deepEqual(new Set(group.visible.map(r=>r.id)),new Set([chat.id,version.id]))
+  assert.deepEqual(await db.cloudSnapshot(),before)
+  assert.equal((await db.read(old.id))?.text,'só no ramo')
 })
 
 test('A migração preserva o chat anterior e constrói os títulos para a lateral', async () => {
