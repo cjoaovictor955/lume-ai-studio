@@ -97,10 +97,10 @@ export type McpTool={name:string,description?:string,inputSchema:object,annotati
 export async function connectMcp(input:string,signal:AbortSignal) {
   const url=address(input)
   let sequence=0,session='',protocol=''
-  async function rpc(method:string,params:object,notify=false) {
+  async function rpc(method:string,params:object,notify=false,operation=signal) {
     const id=notify?undefined:++sequence
     const response=await fetch(url,{method:'POST',redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',
-      signal:AbortSignal.any([signal,AbortSignal.timeout(30000)]),
+      signal:AbortSignal.any([signal,operation,AbortSignal.timeout(30000)]),
       headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream',
         ...(session && {'Mcp-Session-Id':session}),...(protocol && {'MCP-Protocol-Version':protocol})},
       body:JSON.stringify({jsonrpc:'2.0',id,method,params})})
@@ -137,10 +137,10 @@ export async function connectMcp(input:string,signal:AbortSignal) {
   await rpc('notifications/initialized',{},true)
   const {tools}=await rpc('tools/list',{})
   if(!Array.isArray(tools) || tools.some(t=>typeof t?.name!=='string' || !t.inputSchema || typeof t.inputSchema!=='object' || Array.isArray(t.inputSchema) || (t.description!=null && typeof t.description!=='string'))) throw Error('Lista MCP inválida.')
-  return {tools:tools as McpTool[],call:async(name:string,args:string)=>{
+  return {tools:tools as McpTool[],call:async(name:string,args:string,operation?:AbortSignal)=>{
     const input=JSON.parse(args)
     if(!input || Array.isArray(input) || typeof input!=='object') throw Error('Use um objeto JSON.')
-    const result=await rpc('tools/call',{name,arguments:input})
+    const result=await rpc('tools/call',{name,arguments:input},false,operation)
     if(result.isError) throw Error('A ferramenta reportou erro.')
     return joinDraft('',JSON.stringify(result.structuredContent??result.content??result,null,2))
   }}

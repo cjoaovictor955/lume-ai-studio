@@ -136,9 +136,11 @@ export interface Conversation {
   starred?:boolean
   usageValid?: boolean
   draftTitle?: string
+  autoTitle?:string
+  organizedAt?:number
   name?: string
   folder?: string
-  branch?: { parent: string, root: string, at: number, kind: string, manual?:boolean,
+  branch?: { parent: string, root: string, at: number, kind: string, manual?:boolean, thread?:string,
     change?:'prompt'|'answer'|'context', fresh?:boolean, created?:number }
   temporary: boolean
 }
@@ -154,8 +156,18 @@ export type HistoryEntry = Omit<Conversation,'settings' | 'turns'> & {
   turns: (Pick<Turn,'favoritePrompt' | 'favoriteAnswer'> & { prompt: ListedMessage, answer: ListedMessage })[]
 }
 
+export function opening(chat:HistoryEntry){
+  const first=chat.turns[0]?.prompt
+  return first?.text.trim().replace(/(?:sk-|gsk_)\S{12,}/gi,'•••').slice(0,80).replace(/\s+/g,' ') || first?.files?.[0]?.name || ''
+}
+export function stableTopic(chat:Conversation):Conversation{
+  if(chat.name || chat.autoTitle || !chat.turns.length)return chat
+  const autoTitle=topic(chat.turns)
+  return autoTitle?{...chat,autoTitle}:chat
+}
 export function title(chat: HistoryEntry) {
   if (chat.name) return chat.name
+  if(chat.autoTitle)return chat.autoTitle
   const first = chat.turns[0]?.prompt
   return topic(chat.turns) || first?.files?.[0]?.name || first?.text.trim().slice(0,60) || chat.draftTitle || t('Nova conversa','New chat','Nuevo chat')
 }
@@ -287,7 +299,11 @@ export function applyEvent(answer: Answer, e: ChatEvent, elapsed: number): Answe
   const a = { ...answer, elapsed }
   if (answer.stage === 'reasoning') a.reasoningMs += elapsed - answer.elapsed
   switch (e.type) {
-    case 'activity': a.activities=[...a.activities??[],e.label]; break
+    case 'activity':
+      // VCS consumes each intermediate 'done' before running tools locally.
+      a.stage = undefined
+      a.activities = [...a.activities ?? [], e.label]
+      break
     case 'invoke': throw Error(t('O modelo pediu uma ferramenta fora da Oficina.','The model requested a tool outside the Workshop.','El modelo solicitó una herramienta fuera del Taller.'))
     case 'model': a.servedModel = e.id; break
     case 'status': a.stage = e.stage; break

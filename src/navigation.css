@@ -1,3 +1,7 @@
+.version-preview {display:flex;gap:4px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-bottom:6px;color:var(--soft)}
+.version-preview button {font-size:12px;min-height:34px;gap:5px;border-radius:16px;padding:0 10px}
+.version-preview button:first-of-type {color:var(--accent);background:var(--tint)}
+.version-preview small {margin-right:5px}
 .version-arrows {
   display:inline-flex;align-items:center;max-width:100%;white-space:nowrap;
   font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;line-height:1;

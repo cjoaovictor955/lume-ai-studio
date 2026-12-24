@@ -128,20 +128,24 @@ const LiveClock = memo(function LiveClock({ start }: { start:number }) {
   return <span ref={ref} role="timer" aria-live="off" className="live-time"/>
 })
 
-function Reasoning({ a, live }: { a:Answer, live:boolean }) {
+function hasReasoningUsage(a:Answer){
+  return !!a.usage?.reasoning || (Array.isArray(a.priorUsage) && a.priorUsage.some(item=>item?.reasoning))
+}
+
+function Reasoning({ a, live, justCompleted }: { a:Answer, live:boolean, justCompleted?:boolean }) {
   const [choice, choose] = useState<boolean>()
-  const open = choice ?? (live && !!a.summary)
-  // Keep a summary the reader has already seen open when streaming ends.
+  // Completion can commit the first summary before the next streaming frame.
+  const open = choice ?? ((live || !!justCompleted) && !!a.summary)
   useEffect(() => {
-    if (live && open && choice === undefined) choose(true)
-  }, [live, open, choice])
+    if (open && choice === undefined) choose(true)
+  }, [open, choice])
   const body = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   useLayoutEffect(() => {
     const box = body.current
     if (box && live && follow.current) box.scrollTop = box.scrollHeight
   }, [a.summary, open, live])
-  if (!a.summary && !a.usage?.reasoning && (!a.reasoningMs || live)) return null
+  if (!a.summary && !hasReasoningUsage(a) && (!a.reasoningMs || live)) return null
   return <div className="reasoning">
     <button aria-expanded={open} onClick={() => choose(!open)}>
       <Brain size={16}/>{t("Raciocínio", "Reasoning", "Razonamiento")}
@@ -168,7 +172,7 @@ function Signal({stage}:{stage:Answer['stage']}) {
   return <span className="signal" aria-hidden><i/><i/><i/></span>
 }
 
-function Activity({ a, start }: { a: Answer, start?: number }) {
+function Activity({ a, start, justCompleted }: { a: Answer, start?: number, justCompleted?:boolean }) {
   const live = start !== undefined
   return <>
     {live && <div className="progress" data-stage={a.stage ?? 'waiting'}>
@@ -181,7 +185,7 @@ function Activity({ a, start }: { a: Answer, start?: number }) {
       <summary>{t("Oficina · ", "Workshop · ", "Taller · ")}{a.activities.length} <ChevronRight size={14}/></summary>
       {a.activities.map((text,i)=><small key={i}>{text}</small>)}
     </details>}
-    <Reasoning a={a} live={live}/>
+    <Reasoning a={a} live={live} justCompleted={justCompleted}/>
     {!!a.scripts.length && <details className="activity research">
       <summary><Code2 size={15}/>{t("Código executado", "Executed code", "Código ejecutado")} <ChevronRight size={14}/></summary>
       <div>{a.scripts.map((s, i) => <div key={i}><CodeBlock>{s.code}</CodeBlock>{s.output && <pre>{s.output}</pre>}</div>)}</div>
@@ -210,7 +214,7 @@ function Stats({ a }: { a:Answer }) {
         <p>{t("Mediana ≈ ", "Median ≈ ", "Mediana ≈ ")}{rate(a.speed.median)} tok/s · {t("Pico ≈ ", "Peak ≈ ", "Pico ≈ ")}{rate(a.speed.peak)} tok/s</p>
         <small>{t("Estimativa por segundo de texto recebido, incluindo pausas. A rede pode afetar os valores.", "Estimate per second of text received, including pauses. Network conditions may affect these values.", "Estimación por segundo de texto recibido, incluidas las pausas. La red puede afectar los valores.")}</small>
       </> : a.finishedAt && <small>{t("Sem amostras suficientes para medir a velocidade.", "Not enough samples to measure speed.", "No hay suficientes muestras para medir la velocidad.")}</small>}
-      {!a.summary && !a.reasoningMs && !a.usage?.reasoning && <p>{t("Sem resumo de raciocínio nesta resposta.", "No reasoning summary for this response.", "Esta respuesta no incluye un resumen del razonamiento.")}</p>}
+      {!a.summary && !a.reasoningMs && !hasReasoningUsage(a) && <p>{t("Sem resumo de raciocínio nesta resposta.", "No reasoning summary for this response.", "Esta respuesta no incluye un resumen del razonamiento.")}</p>}
     </div>
   </details>
 }
@@ -271,10 +275,12 @@ function VersionArrows({step,select,question=false}:{step:Step,select?:(to:Versi
   </span>
 }
 
-export default memo(function Exchange({ turn, start, act, pin, jump, reuse, preview, quote, choices, selectVersion, turnIndex }: {
+export default memo(function Exchange({ turn, start, justCompleted, act, pin, jump, reuse, preview, quote, choices, selectVersion, turnIndex, openVariant }: {
+  justCompleted?:boolean
   turnIndex?:number
   choices?:Choices
-  selectVersion?:(to:VersionTarget)=>void
+  selectVersion?:(slot:number,to?:VersionTarget)=>void
+  openVariant?:()=>void
   locale?: string
   preview:(file:Attachment)=>void
   quote?:(text:string)=>void
@@ -282,9 +288,10 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
   turn: Turn, start?: number, act?: (turn: Turn, action: Action) => void, pin?: (turn: Turn) => void
   jump?: { side: 'answer' | 'prompt', version?:boolean }
 }) {
+  const select=selectVersion && turnIndex!==undefined?(to?:VersionTarget)=>selectVersion(turnIndex,to):undefined
   const { prompt, answer: a } = turn
   const parts=useMemo(()=>splitCitation(prompt.text,turn.quoteSize),[prompt.text,turn.quoteSize])
-  const [fresh]=useState(start!==undefined)
+  const [fresh]=useState(start!==undefined || justCompleted)
   const [more,expand]=useState(false)
   const ref = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -305,16 +312,21 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
   }
   return <section className="exchange" ref={ref} data-turn-index={turnIndex} data-fresh={fresh || undefined}
     data-stream={start===undefined ? undefined : a.stage ?? 'waiting'}>
+    {openVariant && <div className="version-preview" role="group" aria-label={t('Prévia da versão','Version preview','Vista previa de versión')}>
+      <small>{t('Prévia','Preview','Vista previa')}</small>
+      <button disabled={!select} onClick={openVariant}><Check size={14}/>{t('Usar versão','Use version','Usar versión')}</button>
+      <button disabled={!select} onClick={()=>select?.()}>{t('Voltar à atual','Show current','Ver actual')}</button>
+    </div>}
     <div className="question" tabIndex={-1}><Files files={prompt.files} preview={preview}/>{turn.voiceSession && !prompt.text && <small>{t('Voz · sem transcrição','Voice · no transcript','Voz · sin transcripción')}</small>}{prompt.text && <div>{parts.citation && <details className="sent-citation"><summary>{parts.citation}</summary><blockquote>{parts.citation}</blockquote></details>}{parts.text}</div>}</div>
     <div className="actions prompt-actions">
-      {choices?.prompt && <VersionArrows question step={choices.prompt} select={selectVersion}/>}
+      {choices?.prompt && <VersionArrows question step={choices.prompt} select={select}/>}
       {act && <>
       {prompt.text && <CopyText label={t("Copiar pergunta", "Copy question", "Copiar pregunta")} value={prompt.text}/>}
       {favorite(true)}
       <IconButton label={t("Editar mensagem", "Edit message", "Editar mensaje")} onClick={() => act(turn,'editPrompt')}><Pencil size={15}/></IconButton>
     </>}</div>
     <div className="answer" tabIndex={-1}>
-      <Activity a={a} start={start}/>
+      <Activity a={a} start={start} justCompleted={justCompleted}/>
       <div className="markdown" aria-busy={start!==undefined}>
         {turn.voiceSession && !a.text && <small>{t('Sem resposta transcrita','No transcribed reply','Sin respuesta transcrita')}</small>}
         <LiveMarkdown language={locale()} text={a.text} live={start!==undefined}/>
@@ -335,7 +347,7 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
           if(e.key==='Escape' && more){e.currentTarget.querySelector<HTMLButtonElement>('.action-toggle')?.focus();expand(false)}
         }}>
         {a.text && <CopyText value={a.text}/>}
-        {choices?.answer && <VersionArrows step={choices.answer} select={selectVersion}/>}
+        {choices?.answer && <VersionArrows step={choices.answer} select={select}/>}
         {act && <IconButton label={t("Gerar novamente em nova versão", "Regenerate in a new version", "Regenerar en una nueva versión")} onClick={() => act(turn,'retry')}><RotateCcw size={15}/></IconButton>}
         <IconButton className="action-toggle" label={more?t("Recolher ações", "Collapse actions", "Contraer acciones"):t("Mais ações da resposta", "More response actions", "Más acciones de la respuesta")} aria-expanded={more} onClick={()=>expand(!more)}><Ellipsis size={18}/></IconButton>
         <span className="extra-actions">

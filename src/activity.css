@@ -77,16 +77,20 @@
     70% { transform:scaleY(.48) }
   }
   @keyframes signal-turn { to { transform:rotate(360deg) } }
-  @keyframes signal-breathe { 0%,100% { opacity:.45;scale:.78 } 50% { opacity:1;scale:1.32 } }
+  /* Scale each dot around its own center, keeping the orbit radius fixed. */
+  @keyframes signal-breathe {
+    0%,100% { opacity:.45;transform:var(--orbit,translateY(0)) scale(.78) }
+    50% { opacity:1;transform:var(--orbit,translateY(0)) scale(1.32) }
+  }
   @keyframes signal-light { from { background-position:100% 0 } to { background-position:0 0 } }
   @keyframes signal-code { 0%,100% { transform:scaleX(.68);opacity:.65 } 50% { transform:scaleX(1.12);opacity:1 } }
-  .app[data-motion=true] .progress .signal i { animation:signal-wave 1.05s ease-in-out var(--offset,0s) infinite }
+  .app[data-motion=true] .progress .signal i { animation:signal-wave 1.05s ease-in-out calc(var(--step,0) * .35s) infinite }
   .app[data-motion=true] .progress[data-stage=reasoning] .signal { animation:signal-turn 1.55s linear infinite }
   .app[data-motion=true] .progress[data-stage=reasoning] .signal i {
-    animation:signal-breathe 1.2s ease-in-out var(--offset,0s) infinite
+    animation:signal-breathe 1.2s ease-in-out calc(var(--step,0) * .4s) infinite
   }
   .app[data-motion=true] .progress[data-stage=answer] .signal i {
-    height:15px;animation:signal-type .84s ease-in-out var(--offset,0s) infinite
+    height:15px;animation:signal-type .84s ease-in-out calc(var(--step,0) * .28s) infinite
   }
 
   .app[data-motion=true] .progress .scan::after {

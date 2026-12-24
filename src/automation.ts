@@ -12,7 +12,7 @@ export const actionBounds={
   roundLimit:{label:'Rodadas extras',initial:3,max:50}
 }
 type Agent={id:string,deep?:boolean,automatic?:boolean,retrieve?:boolean,actionLimit?:number,roundLimit?:number,docs:Doc[],skills?:string[],plugins?:string[],automate?:boolean}
-type Action={spec:Capability,label:string,run:(args:Record<string,unknown>)=>Promise<string|Attachment[]>}
+export type Action={spec:Capability,label:string,run:(args:Record<string,unknown>,operation?:AbortSignal)=>Promise<string|Attachment[]>}
 function bound(agent:Agent|undefined,k:keyof typeof actionBounds) {
   const rule=actionBounds[k]
   const n=agent?.[k]??rule.initial
@@ -54,13 +54,13 @@ async function imageReference(file:File,name:string):Promise<Attachment> {
 }
 
 export async function references(suffix:string,s:Settings,query:string,signal:AbortSignal,
-  remaining=getModel(s.model).context,space=maxBytes,only?:number,block?:number) {
+  remaining=getModel(s.model).context,space=maxBytes,only?:number,block?:number,includeImages=true) {
   const target=agentFor(suffix,s.vcs!.id)
   if(!target) throw Error(t('VCS ausente. Confira a Oficina e sincronize a conta.','VCS missing. Check the Workshop and sync your account.','Falta el VCS. Revisa el Taller y sincroniza tu cuenta.'))
   const automatic=s.vcs?.automatic && s.vcs.retrieve
   if(automatic)checkAutomaticAccess(target,target,only!==undefined)
   const model=getModel(s.model)
-  const images=['openai','anthropic','gemini','studio'].includes(s.provider) || vision(model.apiId??model.id,s.provider)
+  const images=includeImages && (['openai','anthropic','gemini','studio'].includes(s.provider) || vision(model.apiId??model.id,s.provider))
   const terms=[...new Set(fold(query.slice(0,2000)).match(/[\p{L}\d_-]{3,}/gu)??[])].slice(0,24)
   const rank=(text:string)=>{const key=fold(text);return terms.reduce((n,t)=>n+Number(key.includes(t)),0)}
   const notes:string[]=[]
@@ -136,7 +136,7 @@ export async function references(suffix:string,s:Settings,query:string,signal:Ab
   if(automatic)checkAutomaticAccess(agentFor(suffix,target.id),target,only!==undefined)
   return {files:candidates.map(c=>c.file),notes:[...new Set(notes)]}
 }
-async function actions(suffix:string,input:ChatRequest,signal:AbortSignal,agent?:Agent) {
+async function actions(suffix:string,input:Settings,signal:AbortSignal,agent?:Agent) {
   const id=input.vcs!.id
   const enabled=new Map<string,Action>()
   if(!agent)return enabled
@@ -167,9 +167,18 @@ async function actions(suffix:string,input:ChatRequest,signal:AbortSignal,agent?
     }
   }
   if(agent.deep===true && agent.retrieve && agent.automatic && input.vcs?.automatic && input.vcs.retrieve && agent.docs.length) {
-    add('document','Biblioteca do VCS','Busque trechos com termos diferentes. Informe o número do arquivo e, opcionalmente, página do PDF ou bloco de texto (8192 bytes), iniciando em 1. Arquivos: '+agent.docs.map((d,i)=>(i+1)+' '+d.name).join(', '),
+    if(agent.docs.map(d=>d.name).join(', ').length+agent.docs.length*6>590){
+      add('catalog','Índice do VCS','Localize arquivos pelo nome. Inicio é o primeiro número da lista, começando em 1.',
+        {type:'object',properties:{inicio:{type:'integer',minimum:1},busca:{type:'string'}}},async args=>{
+          checkAutomaticAccess(agentFor(suffix,id),agent,true)
+          const start=typeof args.inicio==='number'&&Number.isSafeInteger(args.inicio)?Math.max(1,args.inicio):1
+          const query=typeof args.busca==='string'?fold(args.busca):''
+          return agent.docs.flatMap((d,i)=>i>=start-1 && fold(d.name).includes(query)?[(i+1)+' '+d.name]:[]).slice(0,50).join('\n')
+        })
+    }
+    add('document','Biblioteca do VCS','Consulte imagens, texto e PDF. Use arquivo, busca e opcionalmente pagina do PDF ou bloco de 8192 bytes. Índices começam em 1. Arquivos: '+agent.docs.map((d,i)=>(i+1)+' '+d.name).join(', '),
       {type:'object',properties:{arquivo:{type:'integer',minimum:1,maximum:agent.docs.length},busca:{type:'string'},
-        pagina:{type:'integer',minimum:1},bloco:{type:'integer',minimum:1}},required:['arquivo','busca']},async args=>{
+        pagina:{type:'integer',minimum:1},bloco:{type:'integer',minimum:1}},required:['arquivo','busca']},async (args,operation=signal)=>{
         const index=Number(args.arquivo)-1
         if(!Number.isInteger(index)||index<0||index>=agent.docs.length || typeof args.busca!=='string' ||
           [args.pagina,args.bloco].some(v=>v!==undefined && (typeof v!=='number'||!Number.isSafeInteger(v)||v<1)))
@@ -178,7 +187,7 @@ async function actions(suffix:string,input:ChatRequest,signal:AbortSignal,agent?
         if(!current?.deep || !current.automatic || !current.retrieve || current.docs[index]?.id!==agent.docs[index].id)
           throw Error(t('Biblioteca alterada. Repita a pergunta.','Library changed. Ask again.','La biblioteca cambió. Repite la pregunta.'))
         const query=(args.pagina?'página '+args.pagina+' ':'')+args.busca
-        const result=await references(suffix,input,query,signal,getModel(input.model).context,maxBytes,index,Number(args.bloco)||undefined)
+        const result=await references(suffix,input,query,operation,getModel(input.model).context,maxBytes,index,Number(args.bloco)||undefined)
         return result.files.length?result.files:result.notes.join(', ')
       })
   }
@@ -193,13 +202,32 @@ async function actions(suffix:string,input:ChatRequest,signal:AbortSignal,agent?
       if(!entry.inputSchema || !('type' in entry.inputSchema) || entry.inputSchema.type!=='object')
         throw Error(t('A ferramenta MCP precisa de um esquema de entrada do tipo objeto.','The MCP tool requires an object input schema.','La herramienta MCP necesita un esquema de entrada de tipo objeto.'))
       if(client.tools.filter(t=>t.name===entry.name).length!==1)throw Error(t('Nome MCP duplicado.','Duplicate MCP name.','Nombre MCP duplicado.'))
-      add('mcp','MCP · '+entry.name,entry.description??'',entry.inputSchema as Record<string,unknown>,async args=>{
-        if(localStorage.getItem(key)!==url || !allowed().includes(grant)) throw Error(t('Permissão MCP revogada.','MCP permission revoked.','Permiso MCP revocado.'))
-        return client.call(entry.name,JSON.stringify(args))
+      add('mcp','MCP · '+entry.name,entry.description??'',entry.inputSchema as Record<string,unknown>,async (args,operation)=>{
+        const check=()=>{
+          if(!agentFor(suffix,id) || localStorage.getItem(key)!==url || !allowed().includes(grant))
+            throw Error(t('Permissão MCP revogada.','MCP permission revoked.','Permiso MCP revocado.'))
+        }
+        check()
+        const result=await client.call(entry.name,JSON.stringify(args),operation)
+        check()
+        return result
       })
     }
   }
   return enabled
+}
+
+export async function voiceActions(suffix:string,settings:Settings,signal:AbortSignal){
+  const id=settings.vcs?.id
+  const agent=id?agentFor(suffix,id):undefined
+  const limit=bound(agent,'actionLimit'),rounds=bound(agent,'roundLimit')
+  const enabled=agent && limit && rounds?await actions(suffix,settings,signal,agent):new Map<string,Action>()
+  const limits=()=>{
+    const current=id?agentFor(suffix,id):undefined
+    if(id&&!current)return {limit:0,rounds:0}
+    return {limit:Math.min(limit,bound(current,'actionLimit')),rounds:Math.min(rounds,bound(current,'roundLimit'))}
+  }
+  return {enabled,limits}
 }
 
 // A tool may run only after a complete, validated turn. Results are ephemeral

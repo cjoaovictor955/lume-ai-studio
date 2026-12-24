@@ -1,19 +1,20 @@
 import type { Attachment, Settings } from '../shared/types.ts'
-import {automaticVersion} from './versions.ts'
+import {joinDraft} from './drafts.ts'
+import {automaticVersion,organizedHistory,versionGroups} from './versions.ts'
 import {versionLink,type Link} from './messageVersions.ts'
 import {t} from './i18n.ts'
-import { conversation, restoreSettings, storedSettings, title, type Conversation, type HistoryEntry, type ListedMessage } from './chat.ts'
+import { conversation, restoreSettings, storedSettings, opening, title, type Conversation, type HistoryEntry, type ListedMessage } from './chat.ts'
 
-export type Snapshot = { citation?:string, chat: Conversation, text: string, files: Attachment[], partial?: string, pending: boolean }
-export type Recent = { topicVersion?:number, starred?:boolean, id: string, updated: number, label: string, branch: boolean, automatic?:boolean, link?:Link|null, draft: boolean, pending: boolean }
+export type Snapshot = { edit?:{id:string,text:string,partial?:string}, citation?:string, chat: Conversation, text: string, files: Attachment[], partial?: string, pending: boolean }
+export type Recent = { organizedAt?:number, opening?:string, topicVersion?:number, starred?:boolean, id: string, updated: number, label: string, branch: boolean, parent?:string, automatic?:boolean, link?:Link|null, draft: boolean, pending: boolean }
 export const empty = (chat: Conversation): Snapshot => ({ chat, text:'', files:[], pending:false })
 export function summarize({chat,text,files,pending,partial,citation}: Snapshot): Recent | undefined {
   const configured=!chat.turns.length && !!(chat.settings.system || chat.settings.vcs)
   if (chat.temporary || !(chat.turns.length || chat.expenses?.length || text || citation || files.length || chat.branch || partial || configured)) return
   const fallback=chat.expenses?.length?t('Uso de ferramentas','Tool usage','Uso de herramientas'):configured ? chat.settings.vcs?.name || t('Prompt do sistema','System prompt','Prompt del sistema') : t('Rascunho','Draft','Borrador')
-  return { topicVersion:1,...(chat.starred && {starred:true}),id:chat.id, updated:chat.updated, label:chat.turns.length || chat.name ? title(chat) :
+  return { ...(chat.organizedAt && {organizedAt:chat.organizedAt}),topicVersion:2,opening:opening(chat),...(chat.starred && {starred:true}),id:chat.id, updated:chat.updated, label:chat.turns.length || chat.name ? title(chat) :
     text.slice(0,80).trim() || files[0]?.name || fallback, branch:!!chat.branch,
-    ...(chat.branch && {automatic:automaticVersion(chat),link:versionLink(chat)}),draft:!!(text || citation || files.length || partial || configured), pending }
+    ...(chat.branch && {parent:chat.branch.thread||chat.branch.parent,automatic:automaticVersion(chat),link:versionLink(chat)}),draft:!!(text || citation || files.length || partial || configured), pending }
 }
 const pointer = 'lume.active.1'
 export function activeId(suffix = '') {
@@ -125,6 +126,7 @@ export class Workspace {
             applied.delete(id)
             recent.delete(id)
             chats.delete(id)
+            drafts.delete([id,'edit'])
           }
         }
       }
@@ -140,12 +142,12 @@ export class Workspace {
     })
     // Old sidebar rows only have a branch flag. Resolve each once without
     // rewriting conversations, draft bodies or revision tokens from other tabs.
-    // Refresh legacy titles a few rows at a time without retaining attachment bodies.
-    const missing=rows.filter(row=>row.branch && (row.automatic===undefined || (row.automatic && row.link===undefined)))
+    // Backfill opening previews without replacing familiar sidebar titles.
+    const missing=rows.filter(row=>row.branch && (!row.parent || row.automatic===undefined || (row.automatic && row.link===undefined)))
     const queue=new Set(missing)
     for(const row of rows){
       if(missing.length>=40)break
-      if(!row.topicVersion && !queue.has(row))missing.push(row)
+      if(row.topicVersion!==2 && !queue.has(row))missing.push(row)
     }
     for(let i=0;i<missing.length;i+=12){
       await transaction(this.db,['recent','chats'],'readwrite',tx=>{
@@ -154,7 +156,10 @@ export class Workspace {
           const current=index.get(row.id)
           current.onsuccess=()=>{
             if(!current.result)return
-            if(current.result.topicVersion && current.result.link!==undefined){
+            if(current.result.topicVersion===2 && (!current.result.branch || (current.result.parent && current.result.link!==undefined))){
+              row.opening=current.result.opening
+              row.topicVersion=2
+              row.parent=current.result.parent
               row.automatic=current.result.automatic
               row.link=current.result.link
               return
@@ -164,11 +169,12 @@ export class Workspace {
               if(!chat.result)return
               const entry=current.result
               if(entry.branch){
+                row.parent=entry.parent=chat.result.branch?.thread||chat.result.branch?.parent
                 row.automatic=entry.automatic=automaticVersion(chat.result)
                 row.link=entry.link=versionLink(chat.result)
               }
-              if(!entry.topicVersion && chat.result.turns.length && !chat.result.name)row.label=entry.label=title(chat.result)
-              row.topicVersion=entry.topicVersion=1
+              row.opening=entry.opening=opening(chat.result)
+              row.topicVersion=entry.topicVersion=2
               index.put(entry)
             }
           }
@@ -189,8 +195,8 @@ export class Workspace {
       scan.onsuccess = () => {
         const cursor = scan.result
         if (!cursor) return
-        const {id,name,folder,updated,temporary,branch,turns,starred}: Conversation = cursor.value
-        entries.push({id,name,folder,updated,temporary,branch,starred,
+        const {id,name,autoTitle,folder,updated,temporary,branch,turns,starred,organizedAt}: Conversation = cursor.value
+        entries.push({id,name,...(organizedAt && {organizedAt}),...(autoTitle && {autoTitle}),folder,updated,temporary,branch,starred,
           turns:turns.map(t => ({ prompt:message(t.prompt),answer:message(t.answer),
             favoritePrompt:t.favoritePrompt, favoriteAnswer:t.favoriteAnswer })) })
         cursor.continue()
@@ -205,7 +211,17 @@ export class Workspace {
           if (!entry.turns.length) entry.draftTitle = row.label
           entry.updated = row.updated
         }
-        return entries.sort((a,b) => b.updated-a.updated)
+        return organizedHistory(entries).sort((a,b) => b.updated-a.updated)
+      }
+    })
+  }
+  previewTurn(id:string,index:number){
+    // A preview never updates the revision guard, active chat, settings or draft.
+    return transaction(this.db,['chats'],'readonly',tx=>{
+      const request=tx.objectStore('chats').get(id)
+      return ()=>{
+        const chat:Conversation|undefined=request.result
+        return chat && !chat.temporary && chat.id===id ? chat.turns[index] : undefined
       }
     })
   }
@@ -215,6 +231,7 @@ export class Workspace {
       const chat = tx.objectStore('chats').get(id)
       const draft = tx.objectStore('drafts').get(id)
       const files = tx.objectStore('drafts').get([id,'files'])
+      const edit = tx.objectStore('drafts').get([id,'edit'])
       return (): Snapshot | undefined => {
         const value: Conversation | undefined = chat.result ?? draft.result?.blank
         if (!value || value.temporary || id !== value.id) return
@@ -222,14 +239,18 @@ export class Workspace {
         else this.versions.delete(id)
         const settings = restoreSettings(value.settings)
         if (settings.provider !== value.settings.provider) throw new Error('Modelo indisponível.')
-        return { chat:{ ...value, settings }, text:draft.result?.text ?? '', pending:!!draft.result?.pending,
-          ...(draft.result?.citation ? {citation:draft.result.citation} : {}), partial:draft.result?.partial, files:files.result ?? [] }
+        return { chat:{ ...value, settings }, text:joinDraft(edit.result?.text??'',draft.result?.text??''), pending:!!(draft.result?.pending||edit.result),
+          ...(draft.result?.citation ? {citation:draft.result.citation} : {}), partial:joinDraft(draft.result?.partial??'',edit.result?.partial??'')||undefined, files:files.result ?? [] }
       }
     })
   }
   async start(defaults: Settings) {
     const recent = await this.recent()
-    const id = activeId(this.suffix) ?? recent.find(row=>!row.automatic)?.id
+    const pointer=activeId(this.suffix)
+    const groups=versionGroups(recent)
+    const current=recent.find(c=>c.id===pointer)
+    const id = current?.automatic && !current.link && !current.draft
+      ? groups.head(current.id)?.id : pointer ?? groups.visible[0]?.id
     const state = id ? await this.read(id) : undefined
     return { state:state ?? empty(conversation(defaults)), recent, db:this }
   }
@@ -263,6 +284,15 @@ export class Workspace {
       const drafts = tx.objectStore('drafts')
       const chats = tx.objectStore('chats')
       const recent = tx.objectStore('recent')
+      // A changed question is recoverable on interruption but stays out of
+      // shared history until the replacement has a complete response.
+      if(state.edit)drafts.put(state.edit,[id,'edit'])
+      else drafts.delete([id,'edit'])
+      if((chat.branch?.change==='prompt'||chat.branch?.change==='answer') && !previous){
+        const parentKey=[chat.branch.parent,'edit']
+        const recovery=drafts.get(parentKey)
+        recovery.onsuccess=()=>{if(recovery.result?.id===id)drafts.delete(parentKey)}
+      }
       // Only the small draft and sidebar entry change during typing.
       if (!row) {
         chats.delete(id)
@@ -294,8 +324,8 @@ export class Workspace {
       return ():HistoryEntry=>{
         if(!row.result || !chat.result)throw new WorkspaceConflict()
         this.listedVersions.set(id,row.result.version ?? 'legacy')
-        const {name,updated,branch,folder,temporary,turns,starred}:Conversation=chat.result
-        return {id,name,updated,branch,folder,temporary,turns:turns.slice(0,5),starred,draftTitle:row.result.label}
+        const {name,autoTitle,updated,branch,folder,temporary,turns,starred}:Conversation=chat.result
+        return {id,name,...(autoTitle && {autoTitle}),updated,branch,folder,temporary,turns:turns.slice(0,5),starred,draftTitle:row.result.label}
       }
     })
   }
@@ -306,8 +336,8 @@ export class Workspace {
       const get = tx.objectStore('chats').get(chat.id)
       get.onsuccess = () => {
         if (!request.result || !get.result) { tx.abort(); return }
-        recent.put({ ...request.result,label:title(chat),starred:chat.starred,version })
-        tx.objectStore('chats').put({...get.result,folder:chat.folder,name:chat.name,...(chat.starred!==undefined && {starred:chat.starred})})
+        recent.put({ ...request.result,...(chat.organizedAt && {organizedAt:chat.organizedAt}),label:title(chat),starred:chat.starred,version })
+        tx.objectStore('chats').put({...get.result,...(chat.organizedAt && {organizedAt:chat.organizedAt}),folder:chat.folder,name:chat.name,...(chat.starred!==undefined && {starred:chat.starred})})
       }
       return () => { this.listedVersions.set(chat.id,version) }
     })
@@ -324,6 +354,7 @@ export class Workspace {
     return this.write(id,'library',tx => {
       for (const name of stores) tx.objectStore(name).delete(id)
       tx.objectStore('drafts').delete([id,'files'])
+      tx.objectStore('drafts').delete([id,'edit'])
       return () => { this.versions.delete(id); this.listedVersions.delete(id) }
     })
   }

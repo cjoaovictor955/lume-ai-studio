@@ -10,7 +10,7 @@ import { rewritePrompt, spliceText, type Location } from './versions.ts'
 
 export function Revision({ chat, target, close, submit, apply, connected }: {
   chat: Conversation, target: Location, close: () => void, connected: boolean
-  submit: (prompt: Message, fresh: boolean) => void
+  submit: (prompt: Message, fresh: boolean) => Promise<string|undefined>
   apply: (text: string, partial: boolean, revisions:Generation[]) => void
 }) {
   const turn = chat.turns[target.index]
@@ -29,6 +29,14 @@ export function Revision({ chat, target, close, submit, apply, connected }: {
   const box = useRef<HTMLTextAreaElement>(null)
   const [start,end] = range
   useEffect(() => () => control.current?.abort(), [])
+  async function submitEdit(prompt:Message,empty:boolean){
+    if(busy)return
+    setBusy(true)
+    try {
+      const problem=await submit(prompt,empty)
+      if(problem)setError(problem)
+    }finally{setBusy(false)}
+  }
   async function rewrite() {
     if (control.current || start === end) return
     if (!connected) { setError(t("Configure a chave do modelo antes de regenerar.", "Set up the model key before regenerating.", "Configura la clave del modelo antes de regenerar.")); return }
@@ -62,7 +70,7 @@ export function Revision({ chat, target, close, submit, apply, connected }: {
   }
   return <Dialog heading={user ? t("Editar mensagem", "Edit message", "Editar mensaje") : t("Editar resposta", "Edit response", "Editar respuesta")} className="revision" close={close}>
     <p>{user ? t("A nova versão não inclui a resposta antiga nem as mensagens seguintes.", "The new version excludes the old response and all subsequent messages.", "La nueva versión excluye la respuesta anterior y los mensajes posteriores.") :
-      t("Salve a resposta em um ramo ou envie o texto como pergunta sem histórico. O original será preservado.", "Save the response in a branch or send the text as a question without history. The original will be preserved.", "Guarda la respuesta en una rama o envía el texto como pregunta sin historial. Se conservará el original.")}</p>
+      t("Salve uma nova versão da resposta ou envie o texto como pergunta sem histórico. O original será preservado.", "Save a new version of the response or send the text as a question without history. The original will be preserved.", "Guarda una nueva versión de la respuesta o envía el texto como pregunta sin historial. Se conservará el original.")}</p>
     <textarea data-focus ref={box} value={text} aria-label={user ? t("Sua mensagem", "Your message", "Tu mensaje") : t("Texto da resposta", "Response text", "Texto de la respuesta")} readOnly={busy || !!proposal}
       onChange={e => { setText(e.target.value); setRange([0,0]); setError('') }}
       onSelect={e => { if (!busy && !proposal) setRange([e.currentTarget.selectionStart,e.currentTarget.selectionEnd]) }}/>
@@ -86,9 +94,9 @@ export function Revision({ chat, target, close, submit, apply, connected }: {
     {!proposal && <div className="buttons">
       {user ? <button onClick={close}>{t("Cancelar", "Cancel", "Cancelar")}</button> :
         <button disabled={busy || !text.trim()} data-hint={t("Começar sem histórico com o texto editado", "Start without history using the edited text", "Empezar sin historial con el texto editado")}
-          onClick={() => submit({ role: 'user', text },true)}>{t("Enviar como pergunta", "Send as a question", "Enviar como pregunta")}</button>}
+          onClick={() => submitEdit({ role: 'user', text },true)}>{t("Enviar como pergunta", "Send as a question", "Enviar como pregunta")}</button>}
       <button className="primary" disabled={busy || (!text.trim() && !original.files?.length) || (!user && text === original.text)}
-        onClick={() => user ? submit({ ...turn.prompt, text },fresh) : apply(text,partial,revisions.current)}>
+        onClick={() => user ? submitEdit({ ...turn.prompt, text },fresh) : apply(text,partial,revisions.current)}>
         {user ? t("Enviar em nova versão", "Send in a new version", "Enviar en una versión nueva") : t("Salvar nova versão", "Save new version", "Guardar nueva versión")}</button>
     </div>}
   </Dialog>

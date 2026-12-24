@@ -17,7 +17,7 @@ import { getModel, resolveModel, engines as providers, withModel } from '../shar
 import type { Message, Settings, Attachment } from '../shared/types.ts'
 import {
   acceptFiles, applyEvent, conversation, estimate, visibleTurns, pageSize, storedSettings,
-  keys, pages, modelTitle, newAnswer, textMeter, number, contextWindow, usageTable, chatDefaults, readDefaults, readFile, reply, short, title,
+  keys, pages, modelTitle, newAnswer, textMeter, number, contextWindow, usageTable, chatDefaults, readDefaults, readFile, reply, short, title, opening, stableTopic,
   type Conversation, type HistoryEntry, type Keys, type Turn,
 } from './chat.ts'
 import { Dialog, Files, IconButton, PanelBoundary } from './common.tsx'
@@ -26,8 +26,8 @@ import { Picture, SelectionQuote } from './Details.tsx'
 import { joinDraft, quoteText, splitCitation, useTemplate } from './drafts.ts'
 import { Outline } from './Outline.tsx'
 import { Reference, Revision } from './Revision.tsx'
-import { editAnswer, fork, revisionBranch, type Folder, type Location } from './versions.ts'
-import { versionIndex, versionLink, type VersionTarget } from './messageVersions.ts'
+import { editAnswer, fork, organizedHistory, revisionBranch, versionGroups, type Folder, type Location } from './versions.ts'
+import { versionSlot, versionIndex, versionLink, type VersionTarget } from './messageVersions.ts'
 import { Resize } from './Resize.tsx'
 import { useSwipes } from './useSwipes.ts'
 import type { Action } from './Transcript.tsx'
@@ -68,7 +68,7 @@ const Exchange = lazy(() => import('./Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
 type Panel = 'manage' | 'voice' | 'voiceKeys' | 'recovery' | 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'projects' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
-type Live = { original:string, citation:string, turn: Turn, start: number, tokens: number, omitted: number }
+type Live = { revision?:Conversation, original:string, citation:string, turn: Turn, start: number, tokens: number, omitted: number }
 
 function preference(key: string) {
   try { return localStorage.getItem('lume.' + key) }
@@ -104,12 +104,13 @@ function DraftStatus({writing,live}:{writing:boolean,live:boolean}) {
     : t('Rascunho salvo neste dispositivo','Draft saved on this device','Borrador guardado en este dispositivo')}</small>
 }
 
-const RecentButton=memo(function RecentButton({row,blocked,active,visit,manage}:{
-  row:Recent,blocked:boolean,active:boolean,manage:(row:Recent)=>void,visit:(row:Recent)=>void,language:string
+const RecentButton=memo(function RecentButton({row,blocked,active,visit,manage,previews}:{
+  row:Recent,previews:boolean,blocked:boolean,active:boolean,manage:(row:Recent)=>void,visit:(row:Recent)=>void,language:string
 }){
-  return <div className="chat-link"><button disabled={blocked} aria-current={active} data-hint={row.label} onClick={()=>visit(row)}>
+  const preview=row.opening && row.opening!==row.label?row.opening:''
+  return <div className="chat-link"><button disabled={blocked} aria-current={active} data-hint={preview?row.label+' · '+preview:row.label} onClick={()=>visit(row)}>
     {row.draft ? <FilePenLine size={14} aria-label={t('Rascunho','Draft','Borrador')}/> : row.branch && <GitBranch size={14} aria-label={t('Ramo','Branch','Rama')}/>}
-    {row.starred && <Star size={13} fill="currentColor"/>}<span>{row.label}</span>
+    {row.starred && <Star size={13} fill="currentColor"/>}<span>{row.label}{previews && preview && <small>{preview}</small>}</span>
   </button>
   <button disabled={blocked} aria-label={t('Opções de ','Options for ','Opciones de ')+row.label} aria-haspopup="dialog" onClick={()=>manage(row)}><Ellipsis size={17}/></button></div>
 })
@@ -172,16 +173,23 @@ function App({ initial }: { initial: Initial }) {
   const checkingDrive = useRef(false)
   const [syncTick,tick] = useState(0)
   const [allRecent, setRecent] = useState(initial.recent)
+  const [recentLimit,setRecentLimit]=useState(40)
+  const groups=useMemo(()=>versionGroups(allRecent,chat.id),[allRecent,chat.id])
   const recent=useMemo(()=>{
-    const stars:Recent[]=[],rows:Recent[]=[]
-    for(const row of allRecent){
-      if(row.automatic)continue
-      if(row.starred)stars.push(row)
-      else if(rows.length<=40)rows.push(row)
-      if(stars.length>40)break
-    }
-    return stars.concat(rows)
-  },[allRecent])
+    const {visible,base,metadata,hasDraft}=groups
+    return visible.map(row=>{
+      const meta=metadata(row.id)
+      const original=base(row.id)
+      const legacy=/^(Edição|Edit|Edición|Resposta editada|Nova resposta|New response|Nueva respuesta|Trecho regenerado|VCS) · /.test(row.label)
+      const label=meta?.label??(legacy && original?original.label:row.label)
+      const starred=meta?meta.starred:row.starred
+      const draft=hasDraft(row.id)
+      const branch=!!original?.branch && !original.automatic
+      return row.label===label && starred===row.starred && draft===row.draft && branch===row.branch
+        ?row:{...row,branch,label,starred,draft}
+    }).sort((a,b)=>Number(!!b.starred)-Number(!!a.starred))
+  },[groups])
+  const [previews,showPreviews]=useState(()=>preference('openings.1'+suffix)==='true')
   const [onlyStars, setOnlyStars] = useState(false)
   const [moving, setMoving] = useState(false)
   const [failed, setFailed] = useState(!db)
@@ -198,7 +206,9 @@ function App({ initial }: { initial: Initial }) {
   const [reference, compare] = useState<Conversation>()
   const [target, setTarget] = useState<Location>()
   const [jump, setJump] = useState<Location>()
-  const [via, setVia] = useState<string>()
+  const [variant,showVariant]=useState<{slot:number,origin:Turn,to:VersionTarget,turn:Turn}>()
+  const navigation=useRef(0)
+  const anchor=useRef<{slot:number,side:Location['side'],top:number}|undefined>(undefined)
   const [folders, setFolders] = useState<Folder[]>(() => {
     try {
       const value = JSON.parse(preference(folderKey) ?? '[]')
@@ -210,6 +220,7 @@ function App({ initial }: { initial: Initial }) {
   const [access, setAccess] = useState<Keys>({ openai: false, anthropic: false, gemini: false, groq: false, openrouter: false, deepseek: false })
   const keyCheck=useRef(0)
   const [partial, setPartial] = useState(initial.state.partial)
+  const [revisionText,setRevisionText]=useState('')
   const [draft, setDraft] = useState(initial.state.text)
   const [citation,setCitation]=useState(initial.state.citation??'')
   const prefix=useMemo(()=>citation?quoteText(citation):'',[citation])
@@ -254,6 +265,7 @@ function App({ initial }: { initial: Initial }) {
     open('picture')
   },[])
   const [live, setLive] = useState<Live>()
+  const [completedTurn,completed]=useState<Turn>()
   const [responseStatus, announce] = useState('')
   const [page, setPage] = useState(0)
   const [error, setError] = useState('')
@@ -299,7 +311,7 @@ function App({ initial }: { initial: Initial }) {
       return Array.isArray(lines)?[...new Set(lines.filter((x):x is string=>typeof x==='string' && !!x.trim()).map(x=>x.trim()))]:[]
     } catch { return [] }
   },[blank,s.vcs?.id,look.quick,suffix,panel,syncState])
-  const history = chat.turns
+  const history = live?.revision?.turns??chat.turns
   const totals=useMemo(()=>popup==='context'?usageTable(history):null,[popup,history,language])
   const visible = visibleTurns(history, page)
   const firstIndex = Math.max(0,history.length-(page+1)*pageSize)
@@ -307,8 +319,12 @@ function App({ initial }: { initial: Initial }) {
   const versionAt = useMemo(()=>hasTurns && versionIndex(chat.temporary
     ? temporary.map(c=>({id:c.id,link:versionLink(c)}))
     : allRecent),[hasTurns,chat.temporary,temporary,allRecent])
-  const steps = useMemo(()=>!versionAt?[]:Array.from({length:visible.length},(_,i)=>versionAt(chat.id,firstIndex+i,via)),
-    [chat.id,firstIndex,visible.length,versionAt,via])
+  const shown=variant && !live && history[variant.slot]===variant.origin &&
+    (chat.temporary?temporary:allRecent).some(row=>row.id===variant.to.id)?variant:undefined
+  const steps = useMemo(()=>!versionAt?[]:Array.from({length:visible.length},(_,i)=>{
+    const index=firstIndex+i
+    return versionSlot(versionAt,{id:chat.id,index},shown?.slot===index?shown.to:undefined)
+  }),[chat.id,firstIndex,visible.length,versionAt,shown])
   if (live) visible.push(live.turn)
   const ceiling = rejected?.chat === chat.id && rejected.model === s.model ? rejected.ceiling : undefined
   const previewText = useDeferredValue(live ? '' : composed)
@@ -334,6 +350,9 @@ function App({ initial }: { initial: Initial }) {
     }
     catch { setNotice(t('Não foi possível salvar a preferência neste navegador.','Could not save this preference in this browser.','No se pudo guardar la preferencia en este navegador.')); return false }
   }
+  function enableAnimations(){
+    if(remember('motion.1','on'))setMotionSetting('on')
+  }
   function saveDefaults(settings: Settings) {
     const value=chatDefaults(settings)
     if (!remember('defaults.1', JSON.stringify(storedSettings(value)))) return false
@@ -345,15 +364,20 @@ function App({ initial }: { initial: Initial }) {
     return true
   }
   // A live prompt remains recoverable until its answer commits in the same transaction.
-  const sending = live?.turn.prompt
-  const originalText=live?.original
-  const retainedCitation=live?.citation??citation
+  // A retry already has a durable original. Publish the replacement only
+  // when complete, never a truncated chat with no navigable answer.
+  const pendingEdit=live?.revision?.branch?.change==='prompt' && live.turn.prompt.text!==chat.turns[live.revision.branch.at]?.prompt.text
+    ?live.turn.prompt.text:undefined
+  const pendingPrompt=live?.revision?undefined:live
+  const sending = pendingPrompt?.turn.prompt
+  const originalText=pendingPrompt?.original
+  const retainedCitation=pendingPrompt?.citation??citation
   useLayoutEffect(() => {
     if (db) try { pointTo(chat,db.suffix) } catch { setNotice(t('Não foi possível lembrar a conversa ativa.','Could not remember the active chat.','No se pudo recordar el chat activo.')) }
   },[chat.id])
   useLayoutEffect(() => {
     const previous = last.current
-    const current = { chat, citation:retainedCitation || undefined, text:originalText!==undefined ? joinDraft(originalText,draft) : draft, files:sending?.files ?? files, partial, pending:!!sending }
+    const current:Snapshot = { chat, ...(live?.revision && (pendingEdit || revisionText) && {edit:{id:live.revision.id,text:pendingEdit??'',partial:revisionText}}), citation:retainedCitation || undefined, text:originalText!==undefined ? joinDraft(originalText,draft) : draft, files:sending?.files ?? files, partial, pending:!!sending }
     last.current = current
     if (chat.temporary) {
       tempDrafts.current.set(chat.id,current)
@@ -361,14 +385,14 @@ function App({ initial }: { initial: Initial }) {
       return
     }
     if (!db || (previous.chat === chat && previous.text === current.text && previous.citation===current.citation &&
-        previous.files === current.files && previous.pending === current.pending && previous.partial === partial)) return
+        previous.files === current.files && previous.edit?.id===current.edit?.id && previous.edit?.partial===current.edit?.partial && previous.pending === current.pending && previous.partial === partial)) return
     const row = summarize(current)
     const id = ++revision.current
     const related = previous.chat.id === chat.id ? previous : undefined
     setRecent(old => {
       const first = old[0]
       if (row && first?.id === row.id && first.draft === row.draft && first.pending === row.pending &&
-          first.starred===row.starred && first.label === row.label && first.updated === row.updated) return old
+          first.organizedAt===row.organizedAt && first.starred===row.starred && first.label === row.label && first.updated === row.updated) return old
       const others = old.filter(c => c.id !== chat.id)
       return row ? [row, ...others] : others
     })
@@ -387,7 +411,7 @@ function App({ initial }: { initial: Initial }) {
     void transaction.then(()=>{
       if (pendingWrite.current === transaction) pendingWrite.current = undefined
     })
-  },[db,chat,draft,files,sending,partial,originalText,retainedCitation])
+  },[db,chat,draft,files,sending,partial,originalText,retainedCitation,pendingEdit,revisionText])
   function save(value: Conversation) {
     setChat(value)
     if (value.temporary && value.turns.length) setTemporary(old => [value, ...old.filter(c => c.id !== value.id)])
@@ -406,15 +430,16 @@ function App({ initial }: { initial: Initial }) {
     setFolders(value)
     return true
   }
-  function organize(value: HistoryEntry) {
-    const patch = {name:value.name,folder:value.folder,...(value.starred!==undefined && {starred:value.starred})}
-    setList(old => old.map(c => c.id === value.id ? value : c))
+  function organize(entry: HistoryEntry) {
+    const value={...entry,organizedAt:Date.now()}
+    const patch = {name:value.name,folder:value.folder,organizedAt:value.organizedAt,starred:!!value.starred}
+    setList(old => organizedHistory(old.map(c => c.id === value.id ? value : c)))
     if (value.id === chat.id) setChat({...chat,...patch})
     else if (db) {
       void db.organize(value).then(() => {
         compare(current => current?.id === value.id ? {...current,...patch} : current)
         if (account) tick(n=>n+1)
-        setRecent(old => old.map(c => c.id === value.id ? {...c,starred:value.starred,label:title(value)} : c))
+        setRecent(old => old.map(c => c.id === value.id ? {...c,organizedAt:value.organizedAt,starred:value.starred,label:title(value)} : c))
       }).catch(error => {
         setError(error instanceof WorkspaceConflict ? t('Outra aba alterou a conversa. Reabra o histórico antes de organizar.','Another tab changed this chat. Reopen history before organizing.','Otra pestaña modificó el chat. Abre el historial de nuevo antes de organizar.') :
           t('Não foi possível organizar a conversa.','Could not organize this chat.','No se pudo organizar el chat.'))
@@ -466,8 +491,11 @@ function App({ initial }: { initial: Initial }) {
   function toggle(value: Popup) { setPopup(p => p === value ? undefined : value) }
   function close() { setVoiceFile(undefined);setPanel(undefined); setOnlyStars(false); setList([]) }
   function switchChat(state: Snapshot, location?: Location, swapping = false) {
+    navigation.current++
+    showVariant(undefined)
     const value = state.chat
     const changing = value.id !== chat.id || conflict
+    if(changing)completed(undefined)
     if (changing) {
       if (!chat.temporary && !summarize(last.current)) {
         void db?.discardEmpty(chat.id).catch(() => setFailed(true))
@@ -477,7 +505,6 @@ function App({ initial }: { initial: Initial }) {
       setWriting(false); setFailed(!db); setConflict(false)
       last.current = {...state,pending:false}
       setDraft(state.text); setCitation(state.citation??''); setFiles(state.files); setPartial(state.partial); setChat(value)
-      setVia(location?.version ? chat.id : undefined)
       if(!location?.version || reference?.id===value.id)compare(swapping && chat.temporary === value.temporary ? chat : undefined)
       if (state.pending) setNotice(t('Envio interrompido. Pergunta recuperada sem reenviar.','Interrupted. Your question was recovered without resending.','Envío interrumpido. Pregunta recuperada sin reenviar.'))
     }
@@ -557,23 +584,27 @@ function App({ initial }: { initial: Initial }) {
     compare(undefined)
     setPartial(undefined)
     save(version)
-    setVia(undefined)
+    showVariant(undefined)
     setNotice(version.branch?.change==='answer'
       ?t('Versão salva. Use as setas para alternar.','Version saved. Use the arrows to switch.','Versión guardada. Usa las flechas para cambiar.')
-      :t('Nova versão criada. Veja a original em Ramificações.','New version created. Find the original in Branches.','Nueva versión creada. Encontrarás la original en Ramificaciones.'))
+      :t('Ramo criado.','Branch created.','Rama creada.'))
     requestAnimationFrame(() => textarea.current?.focus())
   }
   async function resend(index: number, prompt: Message, fresh = false, retry = false) {
     if (!await canBranch()) return
     const version = revisionBranch(chat,index,retry ? t('Nova resposta','New response','Nueva respuesta') : t('Pergunta editada','Edited question','Pregunta editada'),retry?'answer':'prompt',fresh ? 0 : index)
-    if (!retry) version.name = t('Edição · ','Edit · ','Edición · ') + (prompt.text.trim().slice(0,60) || t('Anexo','Attachment','Adjunto'))
-    close(); compare(undefined); setJump(undefined); setPage(0); setVia(undefined)
     const prior=chat.turns[index]
+    if(!retry){
+      const plan=prepare(version.turns,s,prompt,ceiling)
+      if(!ready || plan.needsChoice || plan.tooLarge || (prompt.files?.some(f=>f.mask) && !model.picture)){
+        const message=!ready?t('Conecte o modelo antes de enviar.','Connect the model before sending.','Conecta el modelo antes de enviar.')
+          :prompt.files?.some(f=>f.mask) && !model.picture?t('Selecione um modelo de imagem.','Select an image model.','Selecciona un modelo de imagen.')
+          :t('A edição excede o contexto disponível. Reduza o texto ou envie sem histórico.','Edit exceeds the context window. Shorten it or send without history.','La edición supera el contexto. Acorta el texto o envía sin historial.')
+        return message
+      }
+    }
+    close(); compare(undefined); setJump(undefined); setPage(0); showVariant(undefined)
     const size=prior.quoteSize && prompt.text.startsWith(prior.prompt.text.slice(0,prior.quoteSize))?prior.quoteSize:undefined
-    const parts=splitCitation(prompt.text,size)
-    setPartial(undefined); setCitation(parts.citation); setDraft(parts.text); setFiles(prompt.files ?? []); setError('')
-    follow.current = true
-    setChat(version)
     void send({ version, prompt, size })
   }
   function action(turn: Turn, kind: Action) {
@@ -591,7 +622,11 @@ function App({ initial }: { initial: Initial }) {
     }
   }
   function branchHere(index:number) {
-    return activate(fork(chat,index,t('Ramo','Branch','Rama'),index+1,true))
+    const branch=fork(chat,index,t('Ramo','Branch','Rama'),index+1,true)
+    const labels=new Set(chat.temporary?temporary.map(title):recent.map(c=>c.label))
+    const label=branch.name
+    for(let n=2;labels.has(branch.name!);n++)branch.name=label+' ('+n+')'
+    return activate(branch)
   }
   // Keep the transcript memoized while typing without closing over a stale draft.
   const latestVisit = useRef(visit)
@@ -611,7 +646,8 @@ function App({ initial }: { initial: Initial }) {
     try{
       if(pendingWrite.current && !await pendingWrite.current)throw new WorkspaceConflict()
       const entry=row.id===chat.id?chat:await db.card(row.id)
-      manage(entry);open('manage')
+      if(!entry)throw new WorkspaceConflict()
+      manage({...entry,starred:row.starred,...(groups.metadata(row.id) && {name:row.label})});open('manage')
     }catch{setError(t('Reabra o histórico para atualizar esta conversa.','Reopen history to refresh this chat.','Vuelve a abrir el historial.'))}
     finally{setMoving(false)}
   }})
@@ -682,15 +718,15 @@ function App({ initial }: { initial: Initial }) {
     const quoteSize=change?change.size:prefix.length
     const parts=splitCitation(prompt.text,quoteSize)
     const makeTurn=():Turn=>({prompt,answer,...(parts.citation?{quoteSize}:{})})
-    const show = () => setLive({ start, original:parts.text, citation:parts.citation, turn: makeTurn(), tokens: plan.tokens + meter.tokens(), omitted: plan.omitted })
+    const show = () => setLive({ start, revision:change?.version, original:parts.text, citation:parts.citation, turn: makeTurn(), tokens: plan.tokens + meter.tokens(), omitted: plan.omitted })
     setError(''); setPopup(undefined); announce(t('Gerando resposta','Generating response','Generando respuesta')); show()
-    setCitation(''); setDraft(''); setFiles([])
+    if(!change){setCitation(''); setDraft(''); setFiles([])}
     finishUpload.current?.()
     const finish=replyTask(nativeApp)
     activeTask.current=finish
     if(nativeApp && !finish)setNotice(t('Mantenha o Lume aberto para concluir a resposta.','Keep Lume open to finish the reply.','Mantén Lume abierto hasta terminar la respuesta.'))
     const checkpoint=base.temporary?undefined:checkpoints(text=>{
-      flushSync(()=>setPartial(joinDraft(change ? '' : partial ?? '',text)))
+      flushSync(()=>change?setRevisionText(text):setPartial(joinDraft(partial ?? '',text)))
     })
     let complete=false
     let frame = 0
@@ -746,12 +782,20 @@ function App({ initial }: { initial: Initial }) {
       flushSync(()=>{
         if(complete){
           // A completed retry can already contain the whole saved fragment.
-          setPartial(change || !partial?.trim() || answer.text.startsWith(partial) ? undefined : partial)
-          save({ ...base, updated: Date.now(), turns: [...turns, makeTurn()], usageValid: true })
+          setPartial(change ? partial : !partial?.trim() || answer.text.startsWith(partial) ? undefined : partial)
+          const turn=makeTurn()
+          completed(turn)
+          save(stableTopic({ ...base, updated: Date.now(), turns: [...turns, turn], usageValid: true }))
+        }else if(change){
+          setPartial(joinDraft(partial ?? '',answer.text.trim() ? answer.text : '') || undefined)
+          if(prompt.text!==chat.turns[change.version.branch!.at]?.prompt.text){
+            setDraft(next=>joinDraft(prompt.text,next))
+          }
         }else{
-          setPartial(joinDraft(change ? '' : partial ?? '',answer.text.trim() ? answer.text : '') || undefined)
+          setPartial(joinDraft(partial ?? '',answer.text.trim() ? answer.text : '') || undefined)
           setCitation(parts.citation); setDraft(next=>joinDraft(parts.text,next)); setFiles(prompt.files ?? [])
         }
+        setRevisionText('')
         setLive(undefined)
       })
       if(finish){
@@ -989,14 +1033,50 @@ function App({ initial }: { initial: Initial }) {
   useEffect(()=>{if(syncTick)watcher.current?.schedule()},[syncTick])
 
   const blocked = !!live || reading || moving
-  function goVersion(to:VersionTarget) {
-    if(blocked)return
+  useLayoutEffect(()=>{
+    navigation.current++
+    showVariant(undefined)
+  },[chat.id,page,!!live])
+  function arrow(slot:number,side:Location['side']){
+    const bar=side==='prompt'?'.prompt-actions':'.answer-foot'
+    return log.current?.querySelector<HTMLElement>('[data-turn-index="'+slot+'"] '+bar+' .version-arrows')
+  }
+  useLayoutEffect(()=>{
+    const mark=anchor.current
+    anchor.current=undefined
+    if(!mark || !log.current)return
+    const node=arrow(mark.slot,mark.side)
+    if(!node)return
+    log.current.scrollTop+=node.getBoundingClientRect().top-mark.top
+    node.focus({preventScroll:true})
+  },[variant])
+  async function goVersion(slot:number,to?:VersionTarget){
+    if(blocked || !history[slot])return
+    const seq=++navigation.current
+    const returning=!to || (to.id===chat.id && to.index===slot)
+    try{
+      const turn=returning?history[slot]:chat.temporary?temporary.find(c=>c.id===to.id)?.turns[to.index]:await db?.previewTurn(to.id,to.index)
+      if(seq!==navigation.current)return
+      if(!turn)throw Error()
+      const side=to?.side??shown?.to.side??'answer'
+      const node=arrow(slot,side)
+      if(node)anchor.current={slot,side,top:node.getBoundingClientRect().top}
+      follow.current=false
+      setJump(undefined)
+      showVariant(returning?undefined:{slot,origin:history[slot],to,turn})
+    }catch{
+      if(seq===navigation.current)setError(t('Versão indisponível. Reabra o histórico.','Version unavailable. Reopen history.','Versión no disponible. Abre el historial.'))
+    }
+  }
+  function openVariant(){
+    if(!shown||blocked)return
+    const {to}=shown
     const row=(chat.temporary?temporary:allRecent).find(c=>c.id===to.id)
     if(row)void visit(row,{index:to.index,side:to.side,version:true})
   }
   const versionAction=useRef(goVersion)
   useLayoutEffect(()=>{versionAction.current=goVersion})
-  const selectVersion=useCallback((to:VersionTarget)=>versionAction.current(to),[])
+  const selectVersion=useCallback((slot:number,to?:VersionTarget)=>void versionAction.current(slot,to),[])
   const swipeHandlers=useSwipes({
     enabled:look.swipes && !panel && !popup && !moving, mobile, drawer, chatId:chat.id,
     onSwipe:(zone,direction,index)=>{
@@ -1009,8 +1089,9 @@ function App({ initial }: { initial: Initial }) {
       const step=steps[index-firstIndex]?.[zone]
       if(step){
         const target=direction==='left'?step.next:step.previous
-        if(target)goVersion(target)
-      }else if(direction==='left')action(turn,zone==='prompt'?'editPrompt':'editAnswer')
+        if(target)void goVersion(index,target)
+      }else if(shown?.slot===index)return
+      else if(direction==='left')action(turn,zone==='prompt'?'editPrompt':'editAnswer')
       else if(zone==='answer' && !citation && !model.picture)quote(turn.answer.text)
     }
   })
@@ -1054,14 +1135,18 @@ function App({ initial }: { initial: Initial }) {
         {(side || mobile) && <>
           <div className="recent-head">
             <h3>{t('Conversas','Chats','Chats')}</h3>
+            <span className="space"/>
+            <IconButton label={previews?t('Ocultar início das conversas','Hide chat previews','Ocultar inicio de los chats'):t('Mostrar início das conversas','Show chat previews','Mostrar inicio de los chats')} aria-pressed={previews} onClick={()=>{
+              if(remember('openings.1',String(!previews)))showPreviews(!previews)
+            }}><TextQuote size={15}/></IconButton>
             <IconButton label={t('Mensagens favoritas','Starred messages','Mensajes favoritos')} disabled={blocked} onClick={() => {
               setOnlyStars(true); open('history')
             }}><Star size={15}/></IconButton>
           </div>
           {!recent.length && <small>{t('Seus chats aparecerão aqui.','Your chats will appear here.','Tus chats aparecerán aquí.')}</small>}
-          {recent.slice(0,40).map(c =>
-            <RecentButton key={c.id} row={c} active={c.id===chat.id} blocked={blocked} language={language} visit={visitRecent} manage={manageRecent}/>)}
-          {recent.length > 40 && <button onClick={() => open('history')} disabled={blocked}>{t('Ver todas','View all','Ver todos')}</button>}
+          {recent.slice(0,recentLimit).map(c =>
+            <RecentButton key={c.id} row={c} previews={previews} active={c.id===chat.id} blocked={blocked} language={language} visit={visitRecent} manage={manageRecent}/>)}
+          {recent.length > recentLimit && <button onClick={() => setRecentLimit(n=>n+40)}>{t('Mostrar mais','Show more','Mostrar más')}</button>}
         </>}
       </div>
       <IconButton label={t('Comandos','Commands','Comandos')} className="commands-launch" aria-keyshortcuts="Control+. Meta+." disabled={blocked} onClick={()=>open('commands')}>
@@ -1150,7 +1235,7 @@ function App({ initial }: { initial: Initial }) {
       {s.vcs && <button className="vcs-active" disabled={blocked} onClick={()=>open('workshop')}><Blocks size={14}/><span>{s.vcs.name}</span></button>}
       {chat.temporary && <div className="temporary"><MessageCircleDashed size={15}/>{t(' Temporária · sem histórico',' Temporary · no history',' Temporal · sin historial')}</div>}
       <div className={'stage ' + (blank ? 'welcome' : 'talking')}>
-        {blank ? <div className="intro">{look.wave && <Wave light={light}/>}<h1>{look.title==='Como posso ajudar?'?t('Como posso ajudar?','How can I help?','¿Cómo puedo ayudarte?'):look.title}</h1>
+        {blank ? <div className="intro">{look.wave && <><Wave light={light}/>{!animate && <button className="wave-play" onClick={enableAnimations}>{t('Ativar animações','Enable animations','Activar animaciones')}</button>}</>}<h1>{look.title==='Como posso ajudar?'?t('Como posso ajudar?','How can I help?','¿Cómo puedo ayudarte?'):look.title}</h1>
           {starters.length>0?<div className="vcs-starters" role="group" aria-label={t('Sugestões do VCS','VCS starters','Sugerencias del VCS')}>
             {starters.map(text=>{
               const label=text.replaceAll('{{rascunho}}',t('meu rascunho','my draft','mi borrador'))
@@ -1181,10 +1266,11 @@ function App({ initial }: { initial: Initial }) {
                   <button disabled={!page} onClick={() => { follow.current = false; setJump(undefined); setPage(page-1) }}>{t('Recentes','Recent','Recientes')}</button>
                 </div>}
                 {visible.map((turn, i) =>
-                  <Exchange locale={language} turn={turn} quote={live?undefined:quote} preview={previewImage} start={live?.turn === turn ? live.start : undefined} reuse={blocked?undefined:reuse} key={chat.id + '-' + (firstIndex+i)}
+                  <Exchange locale={language} justCompleted={turn===completedTurn && shown?.slot!==firstIndex+i} turn={shown?.slot===firstIndex+i?shown.turn:turn}
+                    openVariant={shown?.slot===firstIndex+i?openVariant:undefined} quote={live?undefined:quote} preview={previewImage} start={live?.turn === turn ? live.start : undefined} reuse={blocked?undefined:reuse} key={(shown?.slot===firstIndex+i?shown.to.id:live?.revision?.id??chat.id) + '-' + (firstIndex+i)}
                     turnIndex={firstIndex+i} choices={steps[i]} selectVersion={blocked?undefined:selectVersion}
                     jump={jump && history[jump.index] === turn ? jump : undefined}
-                    pin={blocked ? undefined : pin} act={blocked ? undefined : act}/>)}
+                    pin={blocked || shown?.slot===firstIndex+i ? undefined : pin} act={blocked || shown?.slot===firstIndex+i ? undefined : act}/>)}
               </Suspense>
             </div>
           </div>}
@@ -1195,6 +1281,7 @@ function App({ initial }: { initial: Initial }) {
           <button disabled={!!live} onClick={() => open(s.provider==='studio'?'studio':'keys')}><KeyRound size={15}/>{s.provider==='studio'?t('Conectar modelo','Connect model','Conectar modelo'):t('Configurar chave de API','Set up API key','Configurar clave de API')}<ArrowUpRight size={14}/></button>
         </footer>}
         <div className="limit compose-area">
+          {live && !animate && <button className="wave-play" onClick={enableAnimations}>{t('Ativar animações','Enable animations','Activar animaciones')}</button>}
           {!blank && !live && !panel && !drawer && !popup && !model.picture &&
             <SelectionQuote key={chat.id+'-'+page} log={log} quote={quote}/>}
           {!live && (needsChoice || preview.tooLarge || omitted > 0) &&
@@ -1208,7 +1295,7 @@ function App({ initial }: { initial: Initial }) {
             {t('Outra aba alterou esta conversa.','Another tab changed this chat.','Otra pestaña modificó este chat.')}
             <button disabled={blocked} onClick={() => {
               const name = t('Cópia · ','Copy · ','Copia · ') + (summarize(last.current)?.label ?? title(chat))
-              save({...chat,id:crypto.randomUUID(),updated:Date.now(),name})
+              save({...chat,id:crypto.randomUUID(),updated:Date.now(),branch:undefined,name})
             }}>{t('Salvar cópia','Save copy','Guardar copia')}</button>
           </> : t('Salvamento local indisponível. Exporte antes de sair.','Local saving unavailable. Export before leaving.','Guardado local no disponible. Exporta antes de salir.')}</div>}
           <div className="composer" data-touch={touchInput}>
@@ -1321,22 +1408,25 @@ function App({ initial }: { initial: Initial }) {
         <input name="name" className="space" aria-label={t('Título','Title','Título')} defaultValue={title(managed)} maxLength={180} data-focus/>
         <button className="primary">{t('Renomear','Rename','Renombrar')}</button>
       </form>
+      {opening(managed) && opening(managed)!==title(managed) && <small className="chat-opening">{opening(managed)}</small>}
       <button onClick={()=>{organize({...managed,starred:!managed.starred});close()}}>
         <Star size={17}/>{managed.starred?t('Remover dos favoritos','Unstar','Quitar de favoritos'):t('Favoritar conversa','Star chat','Marcar como favorita')}</button>
       <button className="danger" onClick={async()=>{
-        if(await ask(t('Excluir esta conversa do histórico e dos aparelhos sincronizados?','Delete this chat from history and synced devices?','¿Eliminar el chat del historial y los dispositivos sincronizados?'),t('Excluir','Delete','Eliminar'),title(managed))){close();await remove(managed)}
-      }}><Trash2 size={17}/>{t('Excluir conversa','Delete chat','Eliminar conversación')}</button>
+        if(await ask(groups.multiple(managed.id)
+          ? t('Excluir só esta versão dos aparelhos sincronizados? As demais continuam no histórico.','Delete only this version from synced devices? Other versions stay in history.','¿Eliminar solo esta versión en los dispositivos sincronizados? Las demás seguirán en el historial.')
+          : t('Excluir esta conversa do histórico e dos aparelhos sincronizados?','Delete this chat from history and synced devices?','¿Eliminar el chat del historial y los dispositivos sincronizados?'),t('Excluir','Delete','Eliminar'),title(managed))){close();await remove(managed)}
+      }}><Trash2 size={17}/>{groups.multiple(managed.id)?t('Excluir esta versão','Delete this version','Eliminar esta versión'):t('Excluir conversa','Delete chat','Eliminar conversación')}</button>
     </Dialog>}
     {panel==='voice' && <Suspense fallback={<Dialog heading="OpenAI" close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       {voiceModel && specialMode(voiceModel)?<Special initial={voiceModel} ready={access.openai} charge={charge} keys={()=>open('voiceKeys')} close={close}/>:
-      <Voice key={chat.id} chat={chat} suffix={suffix} charge={charge}
+      <Voice key={chat.id} animate={animate?undefined:enableAnimations} chat={chat} suffix={suffix} charge={charge}
         save={update=>{follow.current=true;setPage(0);setChat(current=>current.id===chat.id?withVoice(current,update):current)}}
         initial={voiceModel} initialFile={voiceFile} ready={access.openai} keys={()=>open('voiceKeys')} close={close}
         insert={text=>{setDraft(prev=>joinDraft(prev,text));close();focusEnd()}}/>}
     </Suspense>}
     {(panel==='workshop'||panel==='projects') && <Suspense fallback={<Dialog heading={t('Oficina','Workshop','Taller')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       <Workshop projects={panel==='projects'?{
-        folders,history:list,visit,store:changeFolders,
+        folders,history:versionGroups(list,chat.id).visible,visit,store:changeFolders,
         start:(folder,settings,text)=>void visit({...conversation(settings),folder},undefined,false,true,text)
       }:undefined} suffix={suffix} chat={chat} draft={draft} access={access} close={close}
         insert={text=>{setDraft(text);close();focusEnd()}} attach={input=>{close();void attach(input)}}
@@ -1345,10 +1435,9 @@ function App({ initial }: { initial: Initial }) {
             const dest=value.provider==='studio'?profiles().find(m=>m.id===value.model)?.base:providers[value.provider]
             if(!await ask(t('O próximo envio incluirá o histórico e anexos para ','The next message will send history and attachments to ','El próximo envío incluirá el historial y los archivos adjuntos para ')+dest+t('. Continuar?','. Continue?','. ¿Continuar?'))) return
           }
-          if(chat.turns.length) {
-            const version=fork(chat,chat.turns.length-1,value.vcs?.name||t('Chat normal','Standard chat','Chat normal'))
-            activate({...version,settings:value,turns:chat.turns,usageValid:false})
-          } else {configure(value);close()}
+          // Applying a VCS is a settings change. Only the explicit branch command forks a conversation.
+          save({...chat,settings:value,usageValid:false})
+          close()
         }}/>
     </Suspense>}
     {panel === 'picture' && picture && <Picture file={picture} close={()=>{setPicture(undefined); close()}}/>}

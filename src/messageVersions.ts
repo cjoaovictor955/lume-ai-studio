@@ -1,15 +1,15 @@
-import type {Conversation} from './chat.ts'
+import type {HistoryEntry} from './chat.ts'
 import type {Side} from './versions.ts'
 
 // The sidebar index holds navigation coordinates only, never message contents.
 export type Link={parent:string,at:number,index:number,side:Side,created:number}
 type Row={id:string,link?:Link|null}
-type Point={id:string,index:number}
+export type Point={id:string,index:number}
 export type VersionTarget=Point & {side:Side}
 export type Step={position:number,count:number,previous?:VersionTarget,next?:VersionTarget}
 export type Choices=Partial<Record<Side,Step>>
 
-export function versionLink(chat:Conversation):Link|null {
+export function versionLink(chat:Pick<HistoryEntry,'id'|'updated'|'branch'> & {turns:{answer:{finishedAt?:number,text:string}}[]}):Link|null {
   const b=chat.branch
   if(!b || b.manual || typeof b.parent!=='string' || b.parent===chat.id || !Number.isSafeInteger(b.at) || b.at<0)return null
   // Before 1.9.3 only the localized action was persisted. VCS and manual
@@ -21,6 +21,12 @@ export function versionLink(chat:Conversation):Link|null {
   const index=b.fresh || (!b.change && side==='prompt' && b.at>=chat.turns.length)?0:b.at
   if(!chat.turns[index])return null
   return {parent:b.parent,at:b.at,index,side,created:b.created??chat.turns[index].answer.finishedAt??chat.updated}
+}
+
+// A fresh edit can map (chat A, turn 6) to (chat B, turn 0). The slot
+// stays on A even when browsing a chain of alternatives on B.
+export function versionSlot(at:ReturnType<typeof versionIndex>,origin:Point,shown?:Point){
+  return shown?at(shown.id,shown.index,origin.id):at(origin.id,origin.index)
 }
 
 const key=(p:Point,side:Side)=>p.id+'/'+p.index+'/'+side

@@ -1,4 +1,5 @@
-import {estimate,newAnswer,type Conversation,type Turn} from './chat.ts'
+import type {ToolEvent} from './voiceTools.ts'
+import {applyEvent,estimate,newAnswer,type Conversation,type Turn} from './chat.ts'
 import {isRecord,PublicError} from '../server/transport.ts'
 import {measured,timed,type Usage,type Expense,type HistoryMessage} from '../shared/media.ts'
 import {t} from './i18n.ts'
@@ -53,7 +54,7 @@ export function withVoice(chat:Conversation,update:SessionUpdate):Conversation{
   return {...chat,updated:Date.now(),usageValid:false,expenses,
     turns:[...chat.turns.filter(turn=>turn.voiceSession!==update.id),...update.turns]}
 }
-type Pair={user:string,ai:string,time:number,usage?:Usage,transcription?:Expense,response?:string,item?:string}
+type Pair={events?:ToolEvent[],previous?:Usage[],prefix?:string,user:string,ai:string,time:number,usage?:Usage,transcription?:Expense,response?:string,item?:string}
 const blank=():Pair=>({user:'',ai:'',time:Date.now()})
 
 // Associate by provider IDs, not transcript arrival order. A completion may
@@ -65,6 +66,13 @@ export function voiceJournal(model:string){
   const pieces:{at:number,user:boolean,text:string}[]=[]
   const items=new Map<string,Pair>(),responses=new Map<string,Pair>()
   let duration:Usage|undefined
+  let continuation:Pair|undefined
+  function record(event:ToolEvent){
+    // Live transcripts are sorted when taking a snapshot. Bind the event to the current spoken turn.
+    if(live)snapshot()
+    const current=continuation??pairs.at(-1)??create()
+    ;(current.events??=[]).push(event)
+  }
   function create(){
     const pair=blank()
     pairs.push(pair)
@@ -85,6 +93,7 @@ export function voiceJournal(model:string){
     }
     if(type==='input_audio_buffer.committed'||type==='conversation.item.input_audio_transcription.completed'||
        type==='conversation.item.input_audio_transcription.failed'){
+      if(type==='input_audio_buffer.committed')continuation=undefined
       const item=typeof e.item_id==='string'?e.item_id:''
       const pair=(item && items.get(item))||pairs.find(p=>!p.item&&!p.user)||create()
       if(item){pair.item=item;items.set(item,pair)}
@@ -98,16 +107,28 @@ export function voiceJournal(model:string){
        type!=='response.output_audio_transcript.delta' && type!=='response.audio_transcript.done')return false
     const response=isRecord(e.response)?e.response:{}
     const key=String(e.response_id??response.id??'')
+    if(continuation && key && !responses.has(key)){
+      const prior=continuation
+      continuation=undefined
+      if(prior.usage)prior.previous=[...prior.previous??[],prior.usage]
+      prior.usage=undefined
+      prior.prefix=prior.ai?prior.ai.trimEnd()+' ':''
+      prior.ai=prior.prefix
+      prior.response=key
+      responses.set(key,prior)
+    }
     const pair=(key && responses.get(key))||pairs.findLast(p=>!p.response)||create()
+    if(key && pair.response && pair.response!==key)return false
     if(key){pair.response=key;responses.set(key,pair)}
     if(type==='response.created')return false
     if(typeof e.delta==='string')pair.ai+=e.delta
-    if(typeof e.transcript==='string')pair.ai=e.transcript
+    if(typeof e.transcript==='string')pair.ai=(pair.prefix??'')+e.transcript
     if(type==='response.done'){
       pair.usage=measured('audio',response.usage)
       if(Array.isArray(response.output)){
         const text=response.output.flatMap(m=>Array.isArray(m?.content)?m.content:[]).map(c=>c?.transcript??c?.text??'').join('')
-        if(text)pair.ai=text
+        if(text)pair.ai=(pair.prefix??'')+text
+        if(response.status==='completed'&&response.output.some(m=>m?.type==='function_call') && pair===pairs.at(-1))continuation=pair
       }
     }
     pair.time=Date.now()
@@ -135,14 +156,16 @@ export function voiceJournal(model:string){
     for(const pair of pairs){
       if(pair.transcription)expenses.push({...pair.transcription,session:id})
       if(!pair.user.trim()&&!pair.ai.trim()){
+        for(const usage of pair.previous??[])expenses.push({model,session:id,usage,finishedAt:pair.time})
         if(pair.usage)expenses.push({model,session:id,usage:pair.usage,finishedAt:pair.time})
         continue
       }
-      const answer={...newAnswer(model),text:pair.ai,finishedAt:pair.time,usage:pair.usage}
+      const base=(pair.events??[]).reduce((answer,event)=>applyEvent(answer,event,0),newAnswer(model))
+      const answer={...base,text:pair.ai,finishedAt:pair.time,usage:pair.usage,priorUsage:pair.previous}
       turns.push({voiceSession:id,prompt:{role:'user',text:pair.user},answer})
     }
     if(live && (duration || fallbackSeconds))expenses.push({model,session:id,usage:duration?structuredClone(duration):timed(fallbackSeconds!,true),finishedAt:Date.now()})
     return {id,turns,expenses}
   }
-  return {snapshot,ingest}
+  return {snapshot,ingest,record}
 }

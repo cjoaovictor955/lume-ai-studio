@@ -1,6 +1,6 @@
 /* Two cached meshes plus small travelling glints. The path repeats seamlessly. */
 .wave svg {position:absolute;width:min(100%,540px);height:100%;pointer-events:none;overflow:visible;display:none}
-.wave path {fill:none;stroke-linecap:round;stroke:#84deff;stroke-width:2;stroke-dasharray:.38 99.62;filter:drop-shadow(0 0 4px #70baff)}
+.wave path {fill:none;stroke-linecap:round;stroke:#84deff;stroke-width:2.6;stroke-dasharray:1.4 98.6;filter:drop-shadow(0 0 4px #70baff)}
 .wave path+path {stroke:#f4a0ff;filter:drop-shadow(0 0 4px #d872ff)}
 @keyframes orbit-light {from{stroke-dashoffset:0}to{stroke-dashoffset:-100}}
 @keyframes wave-rear {
@@ -15,9 +15,10 @@
 }
 @media screen {
   .app[data-motion=true] .wave svg {display:block}
-  .app[data-motion=true] .wave path {animation:orbit-light 4.8s linear infinite}
-  .app[data-motion=true] .wave path+path {animation-duration:6s;animation-delay:-3s;animation-direction:reverse}
-  .app[data-motion=true] .wave canvas:first-child {animation:wave-rear 5.6s ease-in-out infinite}
-  .app[data-motion=true] .wave canvas:nth-child(2) {animation:wave-front 4.4s ease-in-out infinite}
+  .app[data-motion=true] .wave path {animation:orbit-light 3.6s linear infinite}
+  .app[data-motion=true] .wave path+path {animation-duration:4.8s;animation-delay:-2.4s;animation-direction:reverse}
+  .app[data-motion=true] .wave canvas:first-child {animation:wave-rear 4.4s ease-in-out infinite}
+  .app[data-motion=true] .wave canvas:nth-child(2) {animation:wave-front 3.6s ease-in-out infinite}
   .app[data-motion=true]:has(dialog[open]) .wave :is(canvas,path) {animation-play-state:paused}
+  .wave-play {margin:0 auto 8px;color:var(--accent);background:var(--tint);border-radius:22px;font-size:12px}
 }

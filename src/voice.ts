@@ -2,6 +2,8 @@ import {inputPart,measured,timed,type Expense} from '../shared/media.ts'
 import {voiceJournal,type SessionUpdate} from './voiceHistory.ts'
 import {type AudioRequest,type AudioResult} from '../shared/audio.ts'
 import {isRecord,PublicError} from '../server/transport.ts'
+import {prepareTools,toolSession} from './voiceTools.ts'
+import type {Settings} from '../shared/types.ts'
 import {pages} from './chat.ts'
 import {t} from './i18n.ts'
 
@@ -33,10 +35,13 @@ export function caption(event:unknown){
     return {speaker:event.type==='conversation.item.input_audio_transcription.completed'?'user':'ai',text:event.transcript,fragment:false}
 }
 
+export type Phase='listen'|'hear'|'think'|'speak'
+type Interaction={settings:Settings,suffix:string,phase:(value:Phase)=>void,tool:(value:string)=>void,
+  level:(value:number)=>void,playback:()=>void}
 type Session=Omit<Extract<AudioRequest,{mode:'realtime'}>,'sdp'>
 export async function connectVoice(config:Session,stream:MediaStream,player:HTMLAudioElement,signal:AbortSignal,
   connected:(finish?:()=>void)=>void,ended:(failure:boolean)=>void,transcript:(text:string,replace?:boolean)=>void,
-  save:(update:SessionUpdate)=>void,charge:(expense:Expense)=>void) {
+  save:(update:SessionUpdate)=>void,charge:(expense:Expense)=>void,ui?:Interaction) {
   signal.throwIfAborted()
   const pc=new RTCPeerConnection()
   const channel=pc.createDataChannel('oai-events')
@@ -61,9 +66,31 @@ export async function connectVoice(config:Session,stream:MediaStream,player:HTML
       row.answer.text && t('IA','AI','IA')+' · '+row.answer.text
     ].filter(Boolean)).join('\n'),true)
   }
+  let bridge:ReturnType<typeof toolSession>|undefined
+  let meter:ReturnType<typeof setTimeout>|undefined
+  let phase:Phase='listen',quiet=0
+  function activity(next:Phase){phase=next;ui?.phase(next)}
+  async function sample(){
+    if(!ui||finishing||signal.aborted)return
+    try{
+      const stats=await pc.getStats()
+      let level=0
+      stats.forEach(row=>{
+        if(row.type===(phase==='speak'?'inbound-rtp':'media-source') && typeof row.audioLevel==='number')
+          level=Math.max(level,row.audioLevel)
+      })
+      // Live lacks Realtime's output_audio_buffer.stopped event.
+      if(live && phase==='speak'){
+        quiet=level<.005?quiet+1:0
+        if(quiet>=9){activity('listen');quiet=0}
+      }
+      if(!signal.aborted&&!finishing)ui.level(Math.min(1,Math.sqrt(level)*1.6))
+    }catch{return} // Animation still uses the session events if stats are unavailable.
+    if(!signal.aborted&&!finishing)meter=setTimeout(sample,120)
+  }
   let timeout=setTimeout(()=>ended(true),45000)
   signal.addEventListener('abort',()=>{
-    clearTimeout(timeout)
+    clearTimeout(timeout);clearTimeout(meter)
     try{
       flush()
       if(channel.readyState==='open' && live && !finishing)channel.send('{"type":"session.close"}')
@@ -83,9 +110,10 @@ export async function connectVoice(config:Session,stream:MediaStream,player:HTML
     clearTimeout(timeout)
     if(opened)return
     opened=true
+    activity('listen');void sample()
     started=performance.now()
     tracks.forEach(track=>track.enabled=true)
-    connected(live?()=>{
+    const finish=live?()=>{
       if(finishing||signal.aborted)return
       finishing=true
       tracks.forEach(track=>track.stop())
@@ -107,7 +135,8 @@ export async function connectVoice(config:Session,stream:MediaStream,player:HTML
       // Already committed speech can complete after playback stops.
       if(!pendingInputs.size && !pendingResponses.size)ended(false)
       else timeout=setTimeout(()=>ended(true),4000)
-    })
+    }
+    connected(()=>{bridge?.cancel();finish()})
   }
   channel.onopen=()=>{
     if(signal.aborted)return
@@ -173,6 +202,17 @@ export async function connectVoice(config:Session,stream:MediaStream,player:HTML
       if(event.type==='response.done')pendingResponses.delete(event.response.id)
     }
     if(event.type==='session.closed' && isRecord(event.usage))finalized=true
+    if(!finishing){
+      switch(event.type){
+        case 'input_audio_buffer.speech_started':case 'session.input_transcript.delta':activity('hear');break
+        case 'input_audio_buffer.committed':case 'response.created':activity('think');break
+        case 'output_audio_buffer.started':case 'session.output_transcript.delta':
+        case 'response.output_audio_transcript.delta':quiet=0;activity('speak');break
+        case 'output_audio_buffer.stopped':case 'output_audio_buffer.cleared':activity('listen');break
+        case 'response.done':if(phase==='think')activity('listen')
+      }
+      void bridge?.ingest(event).catch(()=>{if(!signal.aborted&&!finishing)ended(true)})
+    }
     if(journal.ingest(event)){
       dirty=true
       if(String(event.type).endsWith('.delta'))pending??=setTimeout(flush,550)
@@ -183,12 +223,31 @@ export async function connectVoice(config:Session,stream:MediaStream,player:HTML
   pc.ontrack=e=>{
     if(signal.aborted)return
     player.srcObject=e.streams[0]??new MediaStream([e.track])
-    void player.play().catch(()=>{ /* Native player controls allow manual playback. */ })
+    void player.play().catch(()=>{if(!signal.aborted)ui?.playback()})
   }
   stream.getAudioTracks().forEach(track=>{
     pc.addTrack(track,stream)
     track.onended=()=>{if(!signal.aborted&&!finishing)ended(true)}
   })
+  if(ui&&!dictation){
+    const record=(event:import('./voiceTools.ts').ToolEvent)=>{
+      journal.record(event)
+      dirty=true
+      pending??=setTimeout(flush,120)
+    }
+    const tools=await prepareTools(ui.suffix,ui.settings,signal,charge,record)
+    signal.throwIfAborted()
+    if(tools.enabled.size){
+      config={...config,tools:Array.from(tools.enabled.values(),a=>a.spec)}
+      bridge=toolSession(tools,{signal,live,status:ui.tool,record,charge,
+        maxBytes:()=>Math.min(262144,pc.sctp?.maxMessageSize||65536),
+        send:event=>{
+          if(finishing||signal.aborted)return
+          if(channel.readyState!=='open')throw Error('channel')
+          channel.send(JSON.stringify(event))
+        }})
+    }
+  }
   const offer=await pc.createOffer()
   await pc.setLocalDescription(offer)
   signal.throwIfAborted()

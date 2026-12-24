@@ -9,7 +9,7 @@ import {locale,t} from './i18n.ts'
 import {ask} from './interface.ts'
 import {agentSettings,type Agent} from './vcsHistory.ts'
 import {DocumentProbe} from './vcsProbe.tsx'
-import {automaticVersion,fold,folderPath,type Folder} from './versions.ts'
+import {fold,folderPath,type Folder} from './versions.ts'
 
 export type ProjectActions={
   folders:Folder[],history:HistoryEntry[],visit:(chat:HistoryEntry)=>void,
@@ -54,7 +54,7 @@ export function Projects(p:Props) {
     const start=agent && !getModel(agent.settings.model).unavailable
       ? (text:string)=>p.start(current.id,agentSettings(agent),text) : undefined
     const update=(patch:Partial<typeof project>)=>store(p.folders.map(f=>f===current?{...f,project:{...project,...patch}}:f))
-    const chats=p.history.filter(c=>!automaticVersion(c) && folderPath(p.folders,c.folder).some(f=>f.id===current.id))
+    const chats=p.history.filter(c=>folderPath(p.folders,c.folder).some(f=>f.id===current.id))
     return <Dialog className="workshop projects" heading={current.name} close={p.close}>
       <div className="row"><button onClick={()=>{fail('');p.select()}}><ChevronLeft size={16}/>{label()}</button>
         <div className="space"/>

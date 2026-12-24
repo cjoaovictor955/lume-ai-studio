@@ -3,9 +3,9 @@ import {ask} from './interface.ts'
 import { useDeferredValue, useMemo, useState } from 'react'
 import { ChevronRight, Columns2, Ellipsis, Folder as FolderIcon, FolderPlus, GitBranch, MessageSquare, Pencil, Search, Star, Trash2 } from 'lucide-react'
 import { Dialog, IconButton } from './common.tsx'
-import { title, type Conversation, type HistoryEntry } from './chat.ts'
+import { opening, title, type Conversation, type HistoryEntry } from './chat.ts'
 import { useSearch } from './useSearch.ts'
-import { automaticVersion, fold, folderPath, lineage, type Folder, type Location } from './versions.ts'
+import { fold, folderPath, branchTree, versionGroups, type Folder, type Location } from './versions.ts'
 
 interface Navigation {
   select: (chat: HistoryEntry, target?: Location) => void
@@ -16,16 +16,16 @@ interface Navigation {
 }
 
 export function Tree({ active, list, select, compare, close, branch }: Navigation & { branch: () => void }) {
-  const rows = lineage(active, list)
+  const rows = branchTree(active, list)
   return <Dialog heading={t("Ramificações", "Branches", "Ramas")} close={close} className="tree">
-    <p>{t("Escolha uma versão para continuar ou abra duas lado a lado. Cada caminho tem seu próprio contexto.", "Choose a version to continue or open two side by side. Each branch has its own context.", "Elige una versión para continuar o abre dos en paralelo. Cada rama tiene su propio contexto.")}</p>
+    <p>{t("Use as setas na mensagem para ver edições e outras respostas. Aqui ficam os ramos criados por você.", "Use message arrows to see edits and other answers. Your manual branches appear here.", "Usa las flechas del mensaje para ver ediciones y otras respuestas. Aquí aparecen tus ramas manuales.")}</p>
     <div className="nodes">
-      {rows.map(({chat,level,rails},index) => <div key={chat.id} className="node row" style={{marginLeft: rails.length * 18}}>
+      {rows.map(({chat,branch:source,level,rails},index) => <div key={chat.id} className="node row" style={{marginLeft: rails.length * 18}}>
         {rails.map((more,i) => <i key={i} aria-hidden="true" style={{left: (i - rails.length) * 18}}
           className={'tree-rail' + (more ? ' more' : '') + (i === rails.length - 1 ? ' elbow' : '')}/>)}
         {rows[index+1]?.level > level && <i className="stem" aria-hidden="true"/>}
         <button className="go" aria-current={active.id === chat.id} onClick={() => active.id === chat.id ? close() : select(chat)}>
-          <span>{title(chat)}<small>{chat.branch ? chat.branch.kind + t(" · mensagem ", " · message ", " · mensaje ") + (chat.branch.at + 1) : 'Original'}
+          <span>{title(chat)}<small>{source ? source.kind + t(" · mensagem ", " · message ", " · mensaje ") + (source.at + 1) : 'Original'}
             {active.id === chat.id ? t(" · atual", " · current", " · actual") : ''} · {chat.turns.length} {chat.turns.length === 1 ? t("interação", "exchange", "interacción") : t("interações", "exchanges", "interacciones")}</small></span>
         </button>
         {chat.id !== active.id && <IconButton label={t("Comparar com ", "Compare with ", "Comparar con ") + title(chat)} onClick={() => compare(chat)}><Columns2 size={17}/></IconButton>}
@@ -60,8 +60,9 @@ export function Library({ initialFavorites, active, list, select, compare, close
     const ids = new Set(folders.filter(f => folderPath(folders, f.id).some(p => p.id === folder)).map(f => f.id))
     return list.filter(c => c.folder && ids.has(c.folder))
   }, [list, folders, folder])
-  const scope=useMemo(()=>inFolder.filter(c=>automaticVersion(c)===versions),[inFolder,versions])
-  const { hits,engine,pendingQuery,indexable } = useSearch(list,scope,term,fav,count + 1)
+  const {head,base,multiple}=useMemo(()=>versionGroups(list,active.id),[list,active.id])
+  const scope=useMemo(()=>inFolder.filter(c=>(head(c.id)?.id!==c.id)===versions),[inFolder,versions,head])
+  const { hits,engine,pendingQuery,indexable } = useSearch(list,versions?scope:inFolder,term,fav,count + 1)
   const chats = folder ? scope.filter(c => c.folder === folder) : scope
   const versionCount=versions ? scope.length : inFolder.length-scope.length
   const reset = () => { setAction(undefined); setEdit(undefined); setConfirm(false); setName(''); setError('') }
@@ -101,7 +102,7 @@ export function Library({ initialFavorites, active, list, select, compare, close
         {t('Conversas','Chats','Chats')}
       </button>
       <button aria-pressed={versions} onClick={()=>{reset();setCount(40);showVersions(true)}}>
-        {t('Versões automáticas','Automatic versions','Versiones automáticas')} <span>{versionCount}</span>
+        {t('Outras versões','Other versions','Otras versiones')} <span>{versionCount}</span>
       </button>
     </div>}
     <div className="row crumbs">
@@ -130,7 +131,7 @@ export function Library({ initialFavorites, active, list, select, compare, close
         {edit && <button className="danger" type="button" onClick={() => {
           if (!confirm) setConfirm(true)
           else { remove(edit); reset() }
-        }}>{confirm ? t("Confirmar exclusão", "Confirm deletion", "Confirmar eliminación") : t("Excluir", "Delete", "Eliminar")}</button>}
+        }}>{multiple(edit.id)?(confirm?t('Confirmar exclusão desta versão','Confirm deleting this version','Confirmar eliminación de esta versión'):t('Excluir esta versão','Delete this version','Eliminar esta versión')):confirm ? t("Confirmar exclusão", "Confirm deletion", "Confirmar eliminación") : t("Excluir", "Delete", "Eliminar")}</button>}
         <button type="button" onClick={reset}>{t("Cancelar", "Cancel", "Cancelar")}</button>
         <button className="primary" disabled={!name.trim()}>{t("Salvar", "Save", "Guardar")}</button>
       </div>
@@ -140,12 +141,12 @@ export function Library({ initialFavorites, active, list, select, compare, close
         <FolderIcon size={17}/><span>{f.name}</span><ChevronRight size={14}/></button>)}
       {searching ? hits.slice(0,count).map(h =>
         <button className="hit" key={h.chat.id + h.index + h.side} onClick={() => select(h.chat,h.index < 0 ? undefined : h)}>
-          <small>{h.index < 0 ? t("Rascunho", "Draft", "Borrador") : (h.side === 'answer' ? t("IA", "AI", "IA") : t("Você", "You", "Tú")) + ' · ' + title(h.chat) + ' · ' + (h.index + 1)}</small>{h.snippet}
+          <small>{head(h.chat.id)?.id!==h.chat.id && t('Versão · ','Version · ','Versión · ')}{h.index < 0 ? t("Rascunho", "Draft", "Borrador") : (h.side === 'answer' ? t("IA", "AI", "IA") : t("Você", "You", "Tú")) + ' · ' + title(h.chat) + ' · ' + (h.index + 1)}</small>{h.snippet}
         </button>) :
         chats.slice(0,count).map(c => <div className="row history-item" key={c.id}>
           <button className="go" onClick={() => select(c)}>
-            {c.starred?<Star size={16} fill="currentColor"/>:c.branch ? <GitBranch size={16}/> : <MessageSquare size={16}/>}
-            <span>{title(c)}<small>{[...folderPath(folders,c.folder).map(f => f.name), new Date(c.updated).toLocaleDateString(locale())].join(' / ')}</small></span>
+            {c.starred?<Star size={16} fill="currentColor"/>:base(c.id)?.branch ? <GitBranch size={16}/> : <MessageSquare size={16}/>}
+            <span>{title(c)}{versions && <small>{c.branch?.kind??'Original'} · {new Date(c.updated).toLocaleTimeString(locale())}</small>}{opening(c)!==title(c) && opening(c) && <small>{opening(c)}</small>}<small>{[...folderPath(folders,c.folder).map(f => f.name), new Date(c.updated).toLocaleDateString(locale())].join(' / ')}</small></span>
           </button>
           {!!active.turns.length && !!c.turns.length && active.id !== c.id && <IconButton label={t("Comparar com ", "Compare with ", "Comparar con ") + title(c)} onClick={() => compare(c)}><Columns2 size={16}/></IconButton>}
           <IconButton label={t("Organizar ", "Organize ", "Organizar ") + title(c)} onClick={() => { reset(); setEdit(c); setName(title(c)); setDest(c.folder ?? '') }}><Ellipsis size={17}/></IconButton>

@@ -321,9 +321,12 @@ dialog.account { width:min(436px,calc(100% - 24px)); border-radius:24px }
 .signal i { width:4px;height:4px;background:currentColor;border-radius:4px }
 .progress[data-stage=answer] .signal i { height:13px;width:3px }
 .progress[data-stage=reasoning] .signal { position:relative;width:18px }
-.progress[data-stage=reasoning] .signal i { position:absolute;left:7px;top:7px;transform:rotate(var(--angle,0deg)) translateY(-6px) }
-.signal i:nth-child(2) { --angle:120deg;--offset:-.62s }
-.signal i:nth-child(3) { --angle:240deg;--offset:-.39s }
+.progress[data-stage=reasoning] .signal i {
+  position:absolute;left:7px;top:7px;
+  --orbit:rotate(var(--angle,0deg)) translateY(-6px);transform:var(--orbit)
+}
+.signal i:nth-child(2) { --angle:120deg;--step:-2 }
+.signal i:nth-child(3) { --angle:240deg;--step:-1 }
 .stage-label { display:inline-block }
 .live-time { font-size:12px; color:var(--soft); font-variant-numeric:tabular-nums; min-width:8ch }
 .reasoning { margin:0 0 5px }
@@ -359,7 +362,6 @@ dialog.account { width:min(436px,calc(100% - 24px)); border-radius:24px }
 }
 @media screen {
   .composer .draft-citation,.composer .attachment,.composer .send.stop { animation:enter .18s var(--ease-out) }
-  .markdown[aria-busy=true] > :last-child { animation:fade-in .16s ease-out }
   .reasoning-body, .jump-end .icon { animation:enter .18s var(--ease-out) }
   .reasoning button svg:last-child { transition:transform .16s }
   .quick-start button { transition:transform .18s,background-color .18s,border-color .18s }

@@ -25,6 +25,9 @@
 .app.expanded .rail .chat-link button:first-child {min-width:0;flex:1;justify-content:flex-start;font-size:13px}
 .chat-link span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .chat-link svg {flex-shrink:0}
+.app.expanded .rail .chat-link button:first-child:has(small) {height:54px;text-align:left}
+.chat-link span small {display:block;overflow:hidden;text-overflow:ellipsis;margin-top:3px;color:var(--muted);font-size:11.5px;font-weight:400}
+.chat-options .chat-opening {display:block;padding:10px 4px;overflow-wrap:anywhere;line-height:1.5}
 .app.expanded .rail .chat-link button:last-child {width:36px;justify-content:center;color:var(--soft)}
 .app.expanded .rail .chat-link button:last-child:hover {background:var(--hover);color:var(--ink)}
 @media(hover:hover) and (pointer:fine){.chat-link:not(:hover,:focus-within) button:last-child{opacity:.42}}

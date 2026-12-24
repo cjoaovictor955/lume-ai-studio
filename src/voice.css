@@ -4,19 +4,65 @@
 .voice .duo { margin:0 }
 .voice audio { width:100%;max-height:42px;color-scheme:dark }
 .voice .field textarea,.voice textarea { font:inherit;line-height:1.5 }
-.voice.in-call .row {flex-wrap:wrap;position:sticky;bottom:0;background:var(--panel);padding-block:6px}
-.voice.in-call .voice-stage {padding-block:18px}
-.voice.in-call .voice-stage svg {width:58px;height:58px}
-.voice.in-call .row [role=status] {min-width:100%;text-align:center}
-.voice.in-call .row button {flex:1}
-.voice.in-call textarea {min-height:110px;max-height:30dvh}
-.voice .voice-stage { padding:14px;display:grid;justify-items:center;gap:9px;color:var(--accent) }
-.voice-scope {display:grid;gap:4px;padding:12px 14px;background:var(--field);border-radius:14px;font-size:13px}
-.voice small { line-height:1.5 }
-.voice .row button { min-height:40px }
-.voice a { color:var(--accent);display:flex;gap:8px;align-items:center;align-self:center }
-@media(max-width:420px){.voice .voice-tabs {grid-template-columns:1fr 1fr}}
-@media(prefers-reduced-motion:no-preference){
-  .app[data-motion=true] .voice-stage[data-live=true] svg { animation:voice-pulse 1.55s ease-in-out infinite alternate }
+.voice small {line-height:1.5}
+.voice .row button {min-height:40px}
+.voice a {color:var(--accent);display:flex;gap:8px;align-items:center;align-self:center}
+dialog.voice-live {width:min(510px,calc(100vw - 22px));background:var(--base);border-radius:28px;scrollbar-gutter:auto}
+.voice-live .dialog-body {gap:13px}
+.voice-live .voice-tabs {background:var(--panel);border-radius:24px}
+.voice-live .voice-tabs button {border-radius:20px;font-size:12px}
+.voice-live .voice-tabs button[aria-pressed=true] {background:var(--outline);color:var(--ink)}
+.voice-live .dialog-body>.primary {border-radius:28px;min-height:48px;background:var(--ink);color:var(--base);width:100%}
+.voice-stage {display:flex;flex-direction:column;align-items:center;text-align:center;padding-top:clamp(6px,2vh,20px)}
+.voice-stage strong {font-size:17px;font-weight:530}
+.voice-stage .voice-adjust {color:var(--soft);font-size:13px;border-radius:22px;margin-top:3px}
+.voice-adjust[aria-expanded=true] {background:var(--tint);color:var(--accent)}
+.voice-scope,.voice-note {color:var(--soft);font-size:12px;text-align:center;text-wrap:pretty}
+.voice-scope {display:grid;gap:3px}
+.voice-scope small {font-size:inherit}
+.voice-note {color:var(--muted)}
+.voice-settings {display:grid;gap:12px;background:var(--sheet);border-radius:18px;padding:15px}
+.voice-chips {display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
+.voice-chips button {gap:6px;min-height:40px;border-radius:24px;background:var(--panel);padding:0 13px;font-size:13px;color:var(--soft)}
+.voice-chips button[aria-pressed=true] {background:var(--tint);color:var(--accent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 32%,transparent)}
+/* Each cloud moves inside a fixed circular clip. Audio scales only the outer surface. */
+.voice-orb {
+  width:clamp(110px,22dvh,180px);aspect-ratio:1;margin:0 0 24px;position:relative;isolation:isolate;
+  overflow:hidden;border-radius:50%;background:linear-gradient(165deg,#fcffff 4%,#b3e6ff 31%,#43adff 58%,#1935b7 91%);
+  box-shadow:0 6px 45px -12px #287df280;transform:translateZ(0)
 }
-@keyframes voice-pulse { to { transform:scale(1.12);filter:drop-shadow(0 0 12px var(--accent)) } }
+.voice-orb::after,.voice-orb i {content:"";position:absolute;pointer-events:none}
+.voice-orb i {inset:-25%;border-radius:42%;background:radial-gradient(ellipse 52% 33% at 41% 71%,#0832df 3%,#008fff 42%,#42deff99 64%,transparent 80%);transform:rotate(20deg)}
+.voice-orb i:nth-child(2) {background:radial-gradient(ellipse 44% 31% at 65% 70%,#4124cb 0%,#4d7affcc 42%,#8cd9ff99 70%,transparent 84%);transform:rotate(85deg)}
+.voice-orb i:nth-child(3) {background:radial-gradient(ellipse 53% 31% at 46% 38%,#fff 4%,#e8fbffc9 48%,#b8f4ff70 67%,transparent 80%);transform:rotate(-18deg)}
+.voice-orb::after {inset:0;border-radius:inherit;background:radial-gradient(circle at 50% 45%,transparent 46%,#aadfff24 62%,#f7ffff96 73%),linear-gradient(146deg,#fff8,transparent 40%,#102eac25)}
+.voice-stage[data-phase=muted] .voice-orb {filter:grayscale(.94);opacity:.58}
+.voice-stage[data-phase=tool] .voice-orb {filter:hue-rotate(35deg)}
+.voice-stage[data-phase=think] .voice-orb {filter:hue-rotate(18deg)}
+.voice-stage[data-phase=hear] .voice-orb {filter:hue-rotate(-18deg)}
+.app[data-motion=true] .voice-orb {transition:transform .16s ease-out,filter .4s,opacity .3s}
+.app[data-motion=true] .voice-stage:is([data-phase=hear],[data-phase=speak],[data-phase=listen]) .voice-orb {transform:scale(calc(1 + var(--level,0)*.135))}
+.app[data-motion=true] .voice-orb i {animation:voice-swirl 7s linear infinite}
+.app[data-motion=true] .voice-orb i:nth-child(2) {animation-direction:reverse;animation-duration:5.2s;animation-delay:-1.9s}
+.app[data-motion=true] .voice-orb i:nth-child(3) {animation:voice-cloud 3.1s ease-in-out infinite alternate}
+.app[data-motion=true] .voice-stage:is([data-phase=tool],[data-phase=waiting],[data-phase=think]) .voice-orb i:first-child {animation-duration:2.6s}
+.app[data-motion=true] .voice-stage[data-phase=muted] i {animation-play-state:paused}
+@keyframes voice-swirl {from{transform:rotate(0)}to{transform:rotate(360deg)}}
+@keyframes voice-cloud {from{transform:translate(-6%,-7%) rotate(-24deg)}to{transform:translate(4%,9%) rotate(34deg)}}
+dialog.voice.in-call {width:100%;height:100dvh;max-width:100%;max-height:100dvh;border:0;border-radius:0;margin:0}
+.voice.in-call .dialog-body {min-height:100%;max-width:780px;margin:auto;padding:max(16px,env(safe-area-inset-top)) 18px max(24px,env(safe-area-inset-bottom))}
+.voice.in-call .voice-stage {flex:1;justify-content:center;gap:12px}
+.voice.in-call .voice-orb {width:min(58vw,36dvh,310px);margin:24px 0 32px}
+.voice.in-call .voice-controls {justify-content:center;gap:12px;position:sticky;bottom:0;background:var(--base);padding-block:10px}
+.voice.in-call .voice-controls button {flex-direction:column;gap:5px;padding:8px;font-size:12px;min-width:76px;border-radius:20px;min-height:66px;background:var(--panel)}
+.voice.in-call .voice-controls button svg {width:21px;height:21px}
+.voice.in-call .voice-controls button[aria-pressed=true] {background:var(--tint);color:var(--accent)}
+.voice.in-call .voice-controls .primary {background:#ff5458;color:white}
+.voice.in-call .voice-cc {background:transparent;border:0;resize:none;font:inherit;line-height:1.6;max-height:21dvh}
+@media(max-width:460px){
+  .voice-live .dialog-body {padding:14px}
+  .voice-live .voice-tabs {grid-template-columns:.83fr 1.23fr .95fr 1fr;gap:1px}
+  .voice-live .voice-tabs button {font-size:11px}
+  .voice-chips button {padding:0 9px;font-size:12px}
+}
+@media(max-height:480px){.voice.in-call .voice-orb {width:26dvh;margin:8px 0}}
