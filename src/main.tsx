@@ -1081,7 +1081,6 @@ function App({ initial }: { initial: Initial }) {
       {(pages || nativeApp) && <Updates web={!nativeApp} disabled={blocked || writing || failed || syncing || chat.temporary || !!panel}
         idle={blank && !composed && !files.length && !partial && !s.vcs && !s.system && !reference && !popup && !drawer && !drag}/>}
       {s.vcs && <button className="vcs-active" disabled={blocked} onClick={()=>open('workshop')}><Blocks size={14}/><span>{s.vcs.name}</span></button>}
-      {chat.branch && <button className="branch-title" disabled={blocked} onClick={() => open('tree')}><GitBranch size={14}/><span>{title(chat)}</span></button>}
       {chat.temporary && <div className="temporary"><MessageCircleDashed size={15}/>{t(' Temporária · sem histórico',' Temporary · no history',' Temporal · sin historial')}</div>}
       <div className={'stage ' + (blank ? 'welcome' : 'talking')}>
         {blank ? <div className="intro">{look.wave && <Wave light={light}/>}<h1>{look.title==='Como posso ajudar?'?t('Como posso ajudar?','How can I help?','¿Cómo puedo ayudarte?'):look.title}</h1>

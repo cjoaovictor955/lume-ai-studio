@@ -294,8 +294,7 @@ dialog input, dialog select, dialog textarea { background: var(--field); border:
 .composer { position: relative }
 .composer .tool-anchor { position: static }
 .composer .popup.toolbox { bottom: calc(100% + 9px) }
-.branch-title { max-width: 75%; align-self: center; min-height: 28px; font-size: 12px; color: var(--accent); background: var(--tint); border-radius: 16px }
-.branch-title span, .ref-bar > span, .folder span, .hit small, .crumbs button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.ref-bar > span, .folder span, .hit small, .crumbs button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 dialog.library, dialog.tree { width: min(540px, calc(100% - 24px)) }
 .library-search { gap: 10px }
 .library-search .searchbox { margin: 0; flex: 1; min-width: 0; gap: 8px }
@@ -447,7 +446,7 @@ dialog.revision { width: min(650px, calc(100% - 22px)) }
   dialog[open], .reference { animation: enter .22s var(--ease-out) }
   .reference { --entry-offset: 10px 0 }
   .choose .popup, .meter .popup { --entry-offset: 0 -5px }
-  .popup, .toast, .alert, .temporary, .branch-title, .organize, .proposal,
+  .popup, .toast, .alert, .temporary, .organize, .proposal,
   .activity[open] > div, .composer .attachment { animation: enter .17s var(--ease-out) }
 
   /* Only the new turn enters. Streaming text and restored history stay still. */
