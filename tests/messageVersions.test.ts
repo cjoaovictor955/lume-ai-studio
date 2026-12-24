@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {getModel,withModel} from '../shared/models.ts'
 import {conversation,newAnswer,type Conversation} from '../src/chat.ts'
-import {versionIndex,versionLink} from '../src/messageVersions.ts'
-import {editAnswer,fork,revisionBranch} from '../src/versions.ts'
+import {versionIndex,versionLink,versionSlot} from '../src/messageVersions.ts'
+import {branchTree,editAnswer,fork,organizedHistory,revisionBranch,versionGroups} from '../src/versions.ts'
 import {swipeAction} from '../src/useSwipes.ts'
 import {empty,summarize} from '../src/workspace.ts'
 
@@ -90,6 +90,90 @@ test('Versões antigas localizadas e remoção da conversa original não oferece
   }
   old[1].branch!.parent=old[1].id
   assert.equal(versionLink(old[1]),null)
+})
+
+test('Prévia avança só uma versão e retorna à continuação exata sem trocar o ramo ativo',()=>{
+  const original=messages(6)
+  const v2=editAnswer(original,1,'Resposta dois',false)
+  const v3=editAnswer(v2,1,'Resposta três',false)
+  v2.branch!.created=10
+  v3.branch!.created=20
+  const active=editAnswer(original,5,'Continuação independente',false)
+  const at=index(original,v2,v3,active,fork(original,1,'Ramo',2,true))
+  const slot={id:active.id,index:1}
+  const second=versionSlot(at,slot)?.answer?.next
+  assert.equal(second?.id,v2.id)
+  const third=versionSlot(at,slot,second)?.answer?.next
+  assert.equal(third?.id,v3.id)
+  assert.equal(versionSlot(at,slot,third)?.answer?.previous?.id,v2.id)
+  assert.deepEqual(versionSlot(at,slot,second)?.answer?.previous,{...slot,side:'answer'})
+  assert.equal(active.turns[5].answer.text,'Continuação independente')
+})
+
+test('Só o comando manual cria outro item, inclusive quando parte de uma versão',()=>{
+  const root=messages(3)
+  root.name='Meu título'
+  root.starred=true
+  const edit=editAnswer(root,1,'Novo texto',false)
+  const manual=fork(edit,1,'Ramo',2,true)
+  const retry=editAnswer(manual,0,'Versão do ramo',true)
+  const nested=fork(retry,0,'Branch',1,true)
+  const list=[retry,edit,manual,root,nested]
+  for(const [i,c] of list.entries())c.updated=99-i
+  const original=structuredClone(list)
+  assert.equal(edit.name,root.name)
+  assert.equal(edit.starred,true)
+  assert.equal(manual.starred,undefined)
+  const rows=list.map(c=>summarize(empty(c))!)
+  for(const group of [versionGroups(list,retry.id),versionGroups(rows,retry.id)]){
+    assert.deepEqual(group.visible.map(c=>c.id),[retry.id,edit.id,nested.id])
+    assert.equal(group.base(retry.id)?.id,manual.id)
+    assert.equal(group.head(root.id)?.id,edit.id)
+    assert.ok(group.multiple(edit.id))
+    assert.ok(!group.multiple(nested.id))
+  }
+  const tree=branchTree(retry,list)
+  assert.deepEqual(tree.map(r=>[r.chat.id,r.level,r.branch?.kind]),[
+    [edit.id,0,undefined],[retry.id,1,'Ramo'],[nested.id,2,'Branch']])
+  assert.deepEqual(list,original)
+  assert.equal(index(...list)(edit.id,1)?.answer?.count,2)
+  assert.equal(index(...list)(retry.id,0)?.answer?.count,2)
+  assert.equal(index(...list)(nested.id,0),undefined)
+})
+
+test('Falhas antigas não substituem o chat completo, nem escondem ramos órfãos',()=>{
+  const root=messages(2)
+  const interrupted=revisionBranch(root,1,'Nova resposta','answer',1)
+  interrupted.updated=root.updated+1
+  const manual=fork(interrupted,0,'Ramo',1,true)
+  const list=[interrupted,root,manual]
+  const rows=list.map(c=>summarize(empty(c))!)
+  for(const group of [versionGroups(list),versionGroups(rows)]){
+    assert.equal(group.head(interrupted.id)?.id,root.id)
+    assert.deepEqual(group.visible.map(c=>c.id),[root.id,manual.id])
+  }
+  const edit=editAnswer(manual,0,'Texto',false)
+  assert.equal(branchTree(edit,[root,edit]).length,2)
+  manual.branch!.parent=manual.id
+  assert.equal(branchTree(root,list).length,2)
+  const older=editAnswer(root,0,'Um',false)
+  const newer=editAnswer(older,0,'Dois',false)
+  assert.equal(versionGroups([root,newer]).visible.length,1)
+})
+
+test('Organização sincronizada mantém o título, a pasta e a estrela entre versões sem mover o rascunho',()=>{
+  const a=messages(), b=editAnswer(a,0,'Revisão',false)
+  const other=fork(a,0,'Ramo',1,true)
+  const updated={...a,name:'Novo nome',folder:'x',starred:true,organizedAt:50}
+  const rows=[summarize({...empty(updated),text:'apenas aqui'})!,summarize(empty(b))!]
+  const group=versionGroups(rows,b.id)
+  assert.equal(group.metadata(b.id)?.label,'Novo nome')
+  assert.ok(group.hasDraft(b.id))
+  assert.ok(!group.head(b.id)?.draft)
+  const [,edit,manual]=organizedHistory([updated,b,other])
+  assert.deepEqual([edit.name,edit.folder,edit.starred],['Novo nome','x',true])
+  assert.equal(manual.name,other.name)
+  assert.equal(b.name,undefined)
 })
 
 test('Gestos ignoram deslocamento vertical, toque curto e seleção prolongada. A borda abre o menu móvel',()=>{

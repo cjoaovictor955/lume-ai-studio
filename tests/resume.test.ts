@@ -3,9 +3,9 @@ import { IDBFactory } from 'fake-indexeddb'
 import { empty, openWorkspace, pointTo, summarize, WorkspaceConflict } from '../src/workspace.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { conversation, newAnswer, readDefaults } from '../src/chat.ts'
+import { conversation, newAnswer, opening, stableTopic, title, readDefaults } from '../src/chat.ts'
 import { prepare, previewContext } from '../src/context.ts'
-import { automaticVersion, fork } from '../src/versions.ts'
+import { automaticVersion, fork, revisionBranch } from '../src/versions.ts'
 import { getModel, withModel } from '../shared/models.ts'
 
 test('O favorito do catálogo restaura os limites informados pela conta', t => {
@@ -40,6 +40,63 @@ function setup() {
 }
 const open = () => openWorkspace(() => assert.fail('Banco bloqueado'))
 const fresh = () => empty(conversation(withModel(getModel())))
+
+test('Prévia de versão só lê a mensagem sem alterar rascunho, seleção ou revisão de edição',async()=>{
+  setup()
+  const db=await open()
+  const a=fresh(),b=fresh()
+  a.text='rascunho A'
+  b.text='rascunho B'
+  b.chat.turns.push({prompt:{role:'user',text:'Olá! Por favor, crie um robô'},answer:newAnswer(b.chat.settings.model)})
+  b.chat=stableTopic(b.chat)
+  assert.equal(title(b.chat),'Robô')
+  assert.equal(opening(b.chat),'Olá! Por favor, crie um robô')
+  await db.save(a);await db.save(b)
+  const other=await open()
+  const before=await db.cloudSnapshot()
+  assert.deepEqual(await other.previewTurn(b.chat.id,0),b.chat.turns[0])
+  assert.equal(await other.previewTurn(b.chat.id,1),undefined)
+  assert.deepEqual(await db.cloudSnapshot(),before)
+  assert.equal((await db.read(a.chat.id))?.text,a.text)
+  assert.equal((await db.read(b.chat.id))?.text,b.text)
+  await assert.rejects(other.save(b),WorkspaceConflict)
+  const edited={...b.chat,turns:[{...b.chat.turns[0],prompt:{role:'user' as const,text:'Outra pergunta'}}]}
+  assert.equal(title(stableTopic(edited)),'Robô')
+  assert.equal(title({...edited,name:'Manual'}),'Manual')
+})
+
+test('Uma pergunta editada sobrevive ao fechamento sem criar um ramo truncado no Drive',async()=>{
+  setup()
+  const db=await open()
+  const a=fresh()
+  a.text='Rascunho original'
+  a.chat.turns.push({prompt:{role:'user',text:'Pergunta inicial'},answer:newAnswer(a.chat.settings.model)})
+  await db.save(a)
+  const v=revisionBranch(a.chat,0,'Pergunta editada','prompt',0)
+  const pending={...a,edit:{id:v.id,text:'Texto em edição',partial:'Fragmento em andamento'}}
+  await db.save(pending,a)
+  const reopened=await open()
+  const snapshot=await reopened.cloudSnapshot()
+  assert.deepEqual(snapshot.chats.map(c=>c.id),[a.chat.id])
+  assert.ok(!JSON.stringify(snapshot).includes(pending.edit.text))
+  const saved=await reopened.read(a.chat.id)
+  assert.equal(saved?.text,'Texto em edição\n\nRascunho original')
+  assert.equal(saved?.pending,true)
+  assert.equal(saved?.partial,pending.edit.partial)
+  v.turns.push({prompt:{role:'user',text:pending.edit.text},answer:newAnswer(v.settings.model)})
+  await db.save(empty(v))
+  const original=await reopened.read(a.chat.id)
+  assert.equal(original?.text,a.text)
+  assert.equal(original?.pending,false)
+  assert.equal(original?.partial,undefined)
+  const retry=revisionBranch(a.chat,0,'Nova resposta','answer',0)
+  await db.save({...a,edit:{id:retry.id,text:'',partial:'Parcial'}},a)
+  assert.equal((await reopened.read(a.chat.id))?.partial,'Parcial')
+  retry.turns.push(a.chat.turns[0])
+  await db.save(empty(retry))
+  assert.equal((await reopened.read(a.chat.id))?.partial,undefined)
+  assert.equal((await reopened.read(v.id))?.chat.turns[0].prompt.text,pending.edit.text)
+})
 
 test('Cada chat preserva seu próprio sistema antes do primeiro envio e depois de reabrir',async()=>{
   setup()
@@ -115,6 +172,7 @@ test('Índice antigo separa ramos em três idiomas sem alterar os chats nem os r
   const db=await open()
   const rows=await db.recent()
   assert.equal(rows.length,18)
+  assert.equal(rows.find(row=>row.id===chat.id)?.label,'Renomeada')
   assert.equal(rows.filter(row=>row.link?.side==='answer').length,12)
   assert.equal(rows.find(row=>row.id===legacy.at(-2)?.id)?.link?.side,'prompt')
   assert.equal(rows.find(row=>row.id===legacy.at(-1)?.id)?.link,null)

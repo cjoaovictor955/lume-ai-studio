@@ -240,6 +240,20 @@ test('Gemini de catálogo com raciocínio automático mantém o esforço e aceit
   assert.deepEqual(body.generationConfig.thinkingConfig, { includeThoughts: true })
 })
 
+test('Claude preserva o resumo inicial do bloco e os complementos sem incluir blocos protegidos', async t => {
+  const sim = simulate(t, anthropic, [
+    start(0, { type:'redacted_thinking', data:'privado' }), stop(0),
+    start(1, { type:'thinking', thinking:'Resumo', signature:'privado' }),
+    change(1, { type:'thinking_delta', thinking:' completo.' }), stop(1),
+    start(2, { type:'text' }), change(2, { type:'text_delta', text:'Resposta' }), stop(2),
+    ...finish('end_turn'),
+  ])
+  assert.deepEqual(await sim.events, [
+    {type:'status',stage:'reasoning'}, {type:'summary',delta:'Resumo'}, {type:'summary',delta:' completo.'},
+    {type:'status',stage:'answer'}, {type:'text',delta:'Resposta'}, {type:'done'},
+  ])
+})
+
 test('Claude com raciocínio adaptativo por padrão admite resumo tardio e ignora assinaturas', async t => {
   const sim = simulate(t, anthropic, [
     start(0, { type: 'thinking', thinking: '' }),

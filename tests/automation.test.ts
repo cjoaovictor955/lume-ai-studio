@@ -143,6 +143,31 @@ test('VCS inclui nomes de arquivos e ferramentas na margem antes de enviar a amo
   await assert.rejects(stream.next(),/contexto das ferramentas/)
   assert.equal(sent,false)
 })
+test('VCS interrompe o relógio de raciocínio durante a consulta e a espera pela rodada seguinte',async()=>{
+  const store=device()
+  store.setItem('lume.vcs.1',JSON.stringify([{id:'a',docs:[],automate:true,skills:['s']}]))
+  store.setItem('lume.skills.1',JSON.stringify([{id:'s',name:'Revisão',text:'Revise.'}]))
+  const result=await events(async function*(input){
+    if(input.capabilities){
+      yield {type:'summary',delta:'Consultar.'}
+      yield {type:'invoke',name:input.capabilities[0].name,args:'{}'}
+    }else{
+      yield {type:'status',stage:'reasoning'}
+      yield {type:'text',delta:'OK'}
+    }
+    yield {type:'done'}
+  })
+  assert.deepEqual(result.map(e=>e.type),['summary','activity','activity','status','text','done'])
+  const times=[100,300,1500,2000,2300,2350]
+  let answer=newAnswer(request.model)
+  for(const [i,event] of result.entries()){
+    answer=applyEvent(answer,event,times[i])
+    if(event.type==='activity')assert.equal(answer.stage,undefined)
+  }
+  assert.equal(answer.reasoningMs,200+300)
+  assert.equal(answer.summary,'Consultar.')
+  assert.equal(answer.text,'OK')
+})
 test('VCS preserva a indicação de uso parcial mesmo que todas as rodadas tenham contagens',async()=>{
   const store=device()
   store.setItem('lume.vcs.1',JSON.stringify([{id:'a',docs:[],automate:true,skills:['s']}]))

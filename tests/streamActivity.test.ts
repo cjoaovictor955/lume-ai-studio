@@ -10,10 +10,27 @@ test('A pesquisa fica num único painel, com a consulta atual, contagens e fonte
   const vite=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,watch:null},optimizeDeps:{noDiscovery:true}})
   try {
     const {default:Exchange,Text}=await vite.ssrLoadModule('/src/Transcript.tsx')
-    const render=(answer:Answer,start?:number)=>renderToStaticMarkup(createElement(Exchange,{
-      turn:{answer,prompt:{role:'user',text:'Pergunta'}},start,preview:()=>{}
+    const render=(answer:Answer,start?:number,justCompleted=false)=>renderToStaticMarkup(createElement(Exchange,{
+      turn:{answer,prompt:{role:'user',text:'Pergunta'}},start,justCompleted,preview:()=>{}
     }))
     const blank=newAnswer('gpt-5.4-mini')
+    await context.test('Um resumo entregue junto com a resposta abre na conclusão, mas o histórico começa recolhido',()=>{
+      const thinking=applyEvent(blank,{type:'summary',delta:'Resumo do modelo'},30)
+      const reply=applyEvent(thinking,{type:'text',delta:'Resposta curta'},31)
+      const done=applyEvent(reply,{type:'done'},32)
+      const current=render(done,undefined,true)
+      assert.match(current,/class="reasoning-text"[^>]*>Resumo do modelo</)
+      assert.match(current,/Resposta curta/)
+      assert.doesNotMatch(current,/data-stream|role="timer"/)
+      assert.doesNotMatch(render(done),/reasoning-text|Resumo do modelo/)
+      assert.doesNotMatch(render({...done,summary:''},undefined,true),/reasoning-body/)
+      const prior={type:'usage' as const,input:10,output:5,reasoning:4}
+      const earlier=render({...blank,priorUsage:[prior],usage:{...prior,reasoning:0}})
+      assert.match(earlier,/class="reasoning"/)
+      assert.doesNotMatch(earlier,/Sem resumo de raciocínio nesta resposta/)
+      assert.match(render(thinking,0),/data-stage="reasoning"/)
+      assert.match(render(thinking,0),/class="reasoning-text"[^>]*>Resumo do modelo</)
+    })
     assert.doesNotMatch(render(blank),/version-arrows/)
     const secondVersion=renderToStaticMarkup(createElement(Exchange,{
       turn:{answer:blank,prompt:{role:'user',text:'Edição'}},turnIndex:11,preview:()=>{},selectVersion:()=>{},

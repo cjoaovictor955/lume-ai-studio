@@ -206,6 +206,19 @@ test('OpenAI pede resumo sem definir esforço em versões datadas de modelos con
   assert.deepEqual(JSON.parse(String(fetch.mock.calls[0].arguments[1]?.body)).reasoning, { summary: 'auto' })
 })
 
+test('OpenAI pede o resumo automático nos modelos Pro dedicados sem forçar esforço', async t => {
+  const reasoning = { id:'r', type:'reasoning', summary:[{type:'summary_text',text:'Resumo'}] }
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url:string, _init:RequestInit) =>
+    Response.json({status:'completed',output:[reasoning,message]}))
+  for (const model of ['gpt-5.4-pro','gpt-5.5-pro','@openai:gpt-5.5-pro-2026-09-01']) {
+    const events = await collect(openai({...settings,model}, 'fixture', new AbortController().signal))
+    const body = JSON.parse(String(fetch.mock.calls.at(-1)?.arguments[1]?.body))
+    assert.equal(body.stream,false)
+    assert.deepEqual(body.reasoning,{summary:'auto'})
+    assert.deepEqual(events.filter(e=>e.type==='summary'),[{type:'summary',delta:'Resumo'}])
+  }
+})
+
 test('OpenAI omite parâmetros de raciocínio em modelos desconhecidos do catálogo', async t => {
   const { result, fetch } = simulate(t, [
     { type: 'response.completed', response: { output: [message] } },
