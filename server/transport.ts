@@ -28,6 +28,7 @@ export function upstreamError(status: number, retry: string | null) {
 
 export async function* streamJSON(
   url: string, headers: Record<string, string>, body: unknown, signal: AbortSignal,
+  onHeaders?:(headers:Headers)=>void,
 ): AsyncGenerator<unknown> {
   const response = await fetch(url, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
@@ -57,6 +58,7 @@ export async function* streamJSON(
   let pending = ''
   let data = ''
   let skipLF = false
+  onHeaders?.(response.headers)
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   try {
     for (;;) {

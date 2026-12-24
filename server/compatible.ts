@@ -176,10 +176,20 @@ export function chatCompletions(provider: Provider, options: (request: ChatReque
       ...(provider==='openrouter' && {repetition_penalty:request.repetition}),
       ...options(request, model),
     }
-    const stream = streamJSON(endpoints[provider], { Authorization: 'Bearer ' + key }, body, signal)
+    let quota:Extract<ChatEvent,{type:'quota'}>|undefined
+    const stream = streamJSON(endpoints[provider], { Authorization: 'Bearer ' + key }, body, signal,headers=>{
+      if(provider!=='groq')return
+      const remaining=(name:string)=>{
+        const raw=headers.get('x-ratelimit-remaining-'+name)
+        return raw && /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw))?Number(raw):undefined
+      }
+      const requests=remaining('requests'),tokens=remaining('tokens')
+      if(requests!==undefined || tokens!==undefined)quota={type:'quota',requests,tokens}
+    })
     try {
       for await (const event of completion(stream, provider, model, key)) {
         signal.throwIfAborted()
+        if(quota){yield quota;quota=undefined}
         yield event
       }
     } catch (error) {

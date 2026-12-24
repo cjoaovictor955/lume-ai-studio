@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http'
 import type { Adapter, ChatRequest, Message, Provider } from '../shared/types.ts'
+import {queryBalance,supported} from './balance.ts'
 import { catalog } from '../shared/catalog.ts'
 import { resolveModel, providers, type Model } from '../shared/models.ts'
 import { isRecord, PublicError } from './transport.ts'
@@ -99,7 +100,7 @@ export function createApi(
       (origin !== undefined || method !== 'GET') && origin !== 'http://' + host || req.headers['x-lume'] !== '1') {
       return send(res, 403, 'Origem inválida. Abra o Lume pelo endereço local.')
     }
-    if (!['/api/keys', '/api/chat', '/api/models'].includes(req.url ?? '')) return send(res, 404, 'Rota inválida.')
+    if (!['/api/keys', '/api/chat', '/api/models', '/api/balance'].includes(req.url ?? '')) return send(res, 404, 'Rota inválida.')
     if (method !== 'GET' && req.headers['content-type']?.split(';')[0] !== 'application/json') {
       return send(res, 415, 'Envie JSON.')
     }
@@ -142,12 +143,18 @@ export function createApi(
       active++
       session.busy++
       try {
-        if (req.url === '/api/models') {
+        if (req.url === '/api/models' || req.url === '/api/balance') {
           const data = await jsonBody(req, 1024)
           if (!isRecord(data) || !isProvider(data.provider)) return send(res,400,'Provedor inválido.')
           const key = session.keys[data.provider]
           if (!key) return send(res,401,'Configure a chave.')
           try {
+            if(req.url==='/api/balance'){
+              if(!supported(data.provider))return send(res,400,'Provedor inválido.')
+              const result=await queryBalance(data.provider,key,AbortSignal.timeout(10000))
+              if(session.keys[data.provider]!==key)return send(res,409,'Chave alterada.')
+              return send(res,200,result)
+            }
             const list = await catalog(data.provider,key,AbortSignal.timeout(20000))
             if (session.keys[data.provider] !== key) return send(res,409,'Chave alterada.')
             for (const m of list) session.catalog.set(m.id,m)
