@@ -1,0 +1,14 @@
+/* Keep the filaments still for reduced motion and when transitions are disabled. */
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes wave-rear {
+    0%,100% { transform:translate(-1%,1%) rotate(-1deg) }
+    50% { transform:translate(1%,-1%) rotate(1deg) scale(1.025,.94) }
+  }
+  @keyframes wave-front {
+    0%,100% { transform:translate(.6%,-1%) skewX(-2deg) }
+    50% { transform:translate(-.6%,1%) skewX(2deg) scale(.97,1.04) }
+  }
+  .app[data-motion=true] .wave canvas:first-child { animation:wave-rear 9s ease-in-out infinite }
+  .app[data-motion=true] .wave canvas:last-child { animation:wave-front 6.5s ease-in-out infinite }
+  .app[data-motion=true]:has(dialog[open]) .wave canvas { animation-play-state:paused }
+}

@@ -2,7 +2,7 @@ import type { Message } from '../shared/types.ts'
 import { conversation, generations, newAnswer, title, type Generation, type Conversation, type HistoryEntry, type ListedMessage, type Turn } from './chat.ts'
 
 export type Side = 'prompt' | 'answer'
-export type Location = { index: number, side: Side }
+export type Location = { index: number, side: Side, version?:boolean }
 export type Folder = { id: string, parent?: string, name: string }
 export type Match = Location & { chat: HistoryEntry, snippet: string }
 
@@ -15,15 +15,21 @@ export function fork(chat: Conversation, at: number, kind: string, keep = at + 1
   if (!chat.turns[at] || keep < 0 || keep > at + 1) throw new Error('Ponto de ramificação inválido.')
   return {
     ...conversation(chat.settings, chat.temporary), folder: chat.folder,
-    branch: { parent: chat.id, root: chat.branch?.root ?? chat.id, at, kind, manual },
+    branch: { parent: chat.id, root: chat.branch?.root ?? chat.id, at, kind, manual, change:'context' },
     name: kind + ' · ' + (at + 1) + ' · ' + (chat.turns[at].prompt.text.trim().slice(0, 44) || 'Anexo'),
     turns: chat.turns.slice(0, keep).map(t => t.favoritePrompt || t.favoriteAnswer
       ? { ...t, favoritePrompt: false, favoriteAnswer: false } : t),
   }
 }
 
+export function revisionBranch(chat:Conversation, at:number, kind:string, side:Side, keep:number) {
+  const version=fork(chat,at,kind,keep)
+  version.branch={...version.branch!,change:side,created:version.updated,fresh:side==='prompt' && keep===0 && at>0}
+  return version
+}
+
 export function editAnswer(chat: Conversation, at: number, text: string, partial: boolean, revisions:Generation[]=[]) {
-  const version = fork(chat, at, partial ? 'Trecho regenerado' : 'Resposta editada')
+  const version = revisionBranch(chat, at, partial ? 'Trecho regenerado' : 'Resposta editada','answer',at+1)
   const previous = version.turns[at]
   // Old searches, logs and usage describe the original generation only.
   const answer = { ...newAnswer(previous.answer.model), text, finishedAt: Date.now(), files: previous.answer.files }

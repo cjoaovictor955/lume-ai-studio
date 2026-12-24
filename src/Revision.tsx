@@ -1,5 +1,5 @@
-import { t } from './i18n.ts'
-import { useEffect, useRef, useState } from 'react'
+import { locale, t } from './i18n.ts'
+import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react'
 import { ArrowLeftRight, ArrowUpLeft, ChevronLeft, ChevronRight, Sparkles, X } from 'lucide-react'
 import { getModel } from '../shared/models.ts'
 import type { Message } from '../shared/types.ts'
@@ -94,6 +94,8 @@ export function Revision({ chat, target, close, submit, apply, connected }: {
   </Dialog>
 }
 
+const ReferenceText = memo(lazy(()=>import('./Transcript.tsx').then(module=>({default:module.Text}))))
+
 export function Reference({ chat, close, swap, take, disabled }: {
   chat: Conversation, close: () => void, swap: () => void, take: (text: string) => void, disabled: boolean
 }) {
@@ -116,7 +118,9 @@ export function Reference({ chat, close, swap, take, disabled }: {
     <div className="ref-log" ref={scroll}>
       {visibleTurns(chat.turns,page).map(({prompt,answer},i) => <section key={i}>
         <div className="question"><Files files={prompt.files}/><div>{prompt.text}</div></div>
-        <div className="stream">{answer.text}</div><Files files={answer.files}/>
+        <div className="markdown"><Suspense fallback={t('Carregando resposta…','Loading reply…','Cargando respuesta…')}>
+          <ReferenceText text={answer.text} locale={locale()}/>
+        </Suspense></div><Files files={answer.files}/>
         {answer.text && <button disabled={disabled} onClick={() => take(answer.text)}><ArrowUpLeft size={14}/>{t("Trazer para o rascunho", "Add to draft", "Añadir al borrador")}</button>}
       </section>)}
     </div>

@@ -1,14 +1,16 @@
 import {splitCitation} from './drafts.ts'
 import { locale, t } from './i18n.ts'
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import Markdown from 'react-markdown'
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import Markdown, { type Components } from 'react-markdown'
 import gfm from 'remark-gfm'
-import { Ellipsis, Brain, Check, ChevronRight, Code2, Copy, Download, TextQuote, GitBranch, Globe, Image, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
+import { Ellipsis, Brain, Check, ChevronLeft, ChevronRight, Code2, Copy, Download, TextQuote, GitBranch, Globe, Image, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
+import type { Choices, Step, VersionTarget } from './messageVersions.ts'
+import './navigation.css'
 import type { Attachment } from '../shared/types.ts'
 import { Files, data, IconButton } from './common.tsx'
 import { modelTitle, type Answer, type Source, type Turn } from './chat.ts'
 import { duration } from './timing.ts'
-import { markdownInterval, researchLinks } from './streamActivity.ts'
+import { markdownInterval, markdownParts, researchLinks } from './streamActivity.ts'
 import './activity.css'
 
 function CodeBlock({ children }: { children?: ReactNode }) {
@@ -20,13 +22,15 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 }
 
 const plugins = [gfm]
+// Stable component identities preserve links, focus and copy buttons between chunks.
+const components: Components = {
+  pre: CodeBlock,
+  img: ({ alt }) => <em>{alt || t("Imagem externa", "External image", "Imagen externa")}</em>,
+  a: ({ href, children }) => href && /^https?:\/\//i.test(href) ?
+    <a href={href} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>,
+}
 export function Text({ text }: { text: string, locale?: string }) {
-  return <Markdown remarkPlugins={plugins} skipHtml components={{
-    pre: CodeBlock,
-    img: ({ alt }) => <em>{alt || t("Imagem externa", "External image", "Imagen externa")}</em>,
-    a: ({ href, children }) => href && /^https?:\/\//i.test(href) ?
-      <a href={href} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>,
-  }}>{text}</Markdown>
+  return <Markdown remarkPlugins={plugins} skipHtml components={components}>{text}</Markdown>
 }
 const stages = {
   reasoning: () => t("Raciocinando", "Reasoning", "Razonando"),
@@ -74,14 +78,26 @@ const LiveClock = memo(function LiveClock({ start }: { start:number }) {
   const ref = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     const node = ref.current!
-    let frame = 0
+    let frame = 0, last = -Infinity
     function update() {
-      const next = duration(performance.now() - start)
-      if (node.textContent !== next) node.textContent = next
+      const now = performance.now()
+      if (now - last >= 32) {
+        node.textContent = duration(now - start)
+        last = now
+      }
       frame = requestAnimationFrame(update)
     }
     update()
-    return () => cancelAnimationFrame(frame)
+    // When reading older messages the live response may be far below the viewport.
+    const observer = typeof IntersectionObserver !== 'undefined' && new IntersectionObserver(entries => {
+      cancelAnimationFrame(frame)
+      if (ref.current === node && entries.at(-1)?.isIntersecting) update()
+    })
+    if (observer) observer.observe(node)
+    return () => {
+      if (observer) observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
   }, [start])
   return <span ref={ref} role="timer" aria-live="off" className="live-time"/>
 })
@@ -197,31 +213,57 @@ function LiveMarkdown({text,language,live}:{text:string,language:string,live:boo
   const latest=useRef(text)
   useLayoutEffect(()=>{latest.current=text},[text])
   const pending=live && shown!==text
+  const blocks=useMemo(()=>live ? markdownParts(shown) : [],[shown,live])
+  const tail=blocks.at(-1)?.length??0
   useEffect(()=>{
     if(!live && shown) { show(''); return }
     if(!pending)return
     if(!shown) { show(latest.current); return }
-    const delay=markdownInterval(shown.length)
+    const delay=markdownInterval(tail)
     const timer=window.setTimeout(()=>show(latest.current),delay)
     return ()=>window.clearTimeout(timer)
-  },[pending,shown,live])
-  return <Formatted locale={language} text={live && shown ? shown : text}/>
+  },[pending,shown,live,tail])
+  const rendering=live && shown ? blocks : [text]
+  return rendering.map((block,i)=><Fragment key={i}>{i>0 && '\n'}<Formatted locale={language} text={block}/></Fragment>)
 }
-export default memo(function Exchange({ turn, start, act, pin, jump, reuse, preview, quote }: {
+function VersionArrows({step,select,question=false}:{step:Step,select?:(to:VersionTarget)=>void,question?:boolean}) {
+  const {previous,next,position,count}=step
+  return <span role="group" className="version-arrows" tabIndex={-1}
+    aria-label={question?t('Versões da pergunta','Question versions','Versiones de la pregunta'):t('Versões da resposta','Answer versions','Versiones de la respuesta')}
+    onKeyDown={e=>{
+      if(e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)return
+      const target=e.key==='ArrowLeft'?previous:e.key==='ArrowRight'?next:undefined
+      if(target && select){ e.preventDefault();select(target) }
+    }}>
+    <IconButton label={t('Versão anterior','Previous version','Versión anterior')} disabled={!previous || !select}
+      onClick={()=>previous && select?.(previous)}><ChevronLeft size={16}/></IconButton>
+    <span aria-live="polite">{position} / {count}</span>
+    <IconButton label={t('Próxima versão','Next version','Siguiente versión')} disabled={!next || !select}
+      onClick={()=>next && select?.(next)}><ChevronRight size={16}/></IconButton>
+  </span>
+}
+
+export default memo(function Exchange({ turn, start, act, pin, jump, reuse, preview, quote, choices, selectVersion, turnIndex }: {
+  turnIndex?:number
+  choices?:Choices
+  selectVersion?:(to:VersionTarget)=>void
   locale?: string
   preview:(file:Attachment)=>void
   quote?:(text:string)=>void
   reuse?:(file:Attachment)=>void
   turn: Turn, start?: number, act?: (turn: Turn, action: Action) => void, pin?: (turn: Turn) => void
-  jump?: { side: 'answer' | 'prompt' }
+  jump?: { side: 'answer' | 'prompt', version?:boolean }
 }) {
   const { prompt, answer: a } = turn
-  const parts=splitCitation(prompt.text,turn.quoteSize)
+  const parts=useMemo(()=>splitCitation(prompt.text,turn.quoteSize),[prompt.text,turn.quoteSize])
+  const [fresh]=useState(start!==undefined)
   const [more,expand]=useState(false)
   const ref = useRef<HTMLElement>(null)
   useEffect(() => {
     if (!jump) return
-    const node = ref.current?.querySelector<HTMLElement>(jump.side === 'prompt' ? '.question' : '.answer')
+    const controls=jump.version && ref.current?.querySelector<HTMLElement>(
+      jump.side==='prompt'?'.prompt-actions .version-arrows':'.answer-foot .version-arrows')
+    const node = controls || ref.current?.querySelector<HTMLElement>(jump.side === 'prompt' ? '.question' : '.answer')
     node?.scrollIntoView({block:'center'})
     node?.focus({preventScroll:true})
   }, [jump])
@@ -233,9 +275,12 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
         : user ? t('Favoritar pergunta','Favorite question','Añadir pregunta a favoritos') : t('Favoritar resposta','Favorite response','Añadir respuesta a favoritos')}>
       <Star size={15} fill={turn[field] ? 'currentColor' : 'none'}/></IconButton>
   }
-  return <section className="exchange" ref={ref}>
+  return <section className="exchange" ref={ref} data-turn-index={turnIndex} data-fresh={fresh || undefined}
+    data-stream={start===undefined ? undefined : a.stage ?? 'waiting'}>
     <div className="question" tabIndex={-1}><Files files={prompt.files} preview={preview}/>{prompt.text && <div>{parts.citation && <details className="sent-citation"><summary>{parts.citation}</summary><blockquote>{parts.citation}</blockquote></details>}{parts.text}</div>}</div>
-    <div className="actions prompt-actions">{act && <>
+    <div className="actions prompt-actions">
+      {choices?.prompt && <VersionArrows question step={choices.prompt} select={selectVersion}/>}
+      {act && <>
       {prompt.text && <CopyText label={t("Copiar pergunta", "Copy question", "Copiar pregunta")} value={prompt.text}/>}
       {favorite(true)}
       <IconButton label={t("Editar mensagem", "Edit message", "Editar mensaje")} onClick={() => act(turn,'editPrompt')}><Pencil size={15}/></IconButton>
@@ -261,6 +306,7 @@ export default memo(function Exchange({ turn, start, act, pin, jump, reuse, prev
           if(e.key==='Escape' && more){e.currentTarget.querySelector<HTMLButtonElement>('.action-toggle')?.focus();expand(false)}
         }}>
         {a.text && <CopyText value={a.text}/>}
+        {choices?.answer && <VersionArrows step={choices.answer} select={selectVersion}/>}
         {act && <IconButton label={t("Gerar novamente em nova versão", "Regenerate in a new version", "Regenerar en una nueva versión")} onClick={() => act(turn,'retry')}><RotateCcw size={15}/></IconButton>}
         <IconButton className="action-toggle" label={more?t("Recolher ações", "Collapse actions", "Contraer acciones"):t("Mais ações da resposta", "More response actions", "Más acciones de la respuesta")} aria-expanded={more} onClick={()=>expand(!more)}><Ellipsis size={18}/></IconButton>
         <span className="extra-actions">

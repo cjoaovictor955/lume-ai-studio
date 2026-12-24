@@ -133,7 +133,8 @@ export interface Conversation {
   draftTitle?: string
   name?: string
   folder?: string
-  branch?: { parent: string, root: string, at: number, kind: string, manual?:boolean }
+  branch?: { parent: string, root: string, at: number, kind: string, manual?:boolean,
+    change?:'prompt'|'answer'|'context', fresh?:boolean, created?:number }
   temporary: boolean
 }
 export function conversation(settings: Settings, temporary = false): Conversation {

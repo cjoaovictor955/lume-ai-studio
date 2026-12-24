@@ -125,24 +125,76 @@ const conflict='Houve outra alteração. Sincronize novamente.'
 type Version={id:string,version:string,etag?:string}
 const lastRead=new WeakMap<Account,{id:string,history:Version,profile?:Version}>()
 
+// On mobile a page can freeze before the normal save timer runs. Flush a
+// pending local change when hidden and check Drive again on every return.
+export function watchDrive(refresh:(probe:boolean)=>void) {
+  let pending:ReturnType<typeof setTimeout>|undefined
+  let lastCheck=-Infinity
+  function flush() {
+    clearTimeout(pending)
+    pending=undefined
+    lastCheck=Date.now()
+    refresh(false)
+  }
+  function schedule(delay=650) {
+    clearTimeout(pending)
+    if(document.hidden) flush()
+    else pending=setTimeout(flush,delay)
+  }
+  function hide() {
+    if(pending!==undefined)flush()
+    lastCheck=-Infinity
+  }
+  function check() {
+    if(document.hidden || pending!==undefined)return
+    const now=Date.now()
+    if(now>=lastCheck && now-lastCheck<1000)return
+    lastCheck=now
+    refresh(true)
+  }
+  function visibility(){if(document.hidden)hide();else check()}
+  const timer=setInterval(check,15000)
+  window.addEventListener('online',flush)
+  window.addEventListener('focus',check)
+  window.addEventListener('pageshow',check)
+  window.addEventListener('pagehide',hide)
+  document.addEventListener('visibilitychange',visibility)
+  schedule(150)
+  return {schedule,dispose(){
+    clearTimeout(pending)
+    clearInterval(timer)
+    window.removeEventListener('online',flush)
+    window.removeEventListener('focus',check)
+    window.removeEventListener('pageshow',check)
+    window.removeEventListener('pagehide',hide)
+    document.removeEventListener('visibilitychange',visibility)
+  }}
+}
+
 // This is only a foreground polling shortcut. Local saves always use sync().
 export async function remoteChanged(account:Account) {
   const last=lastRead.get(account)
   if(!last || last.id!==account.id || account.expires<=Date.now()) return true
-  const history=await find(account)
-  if(history?.id!==last.history.id || history.version!==last.history.version) return true
-  const profile=await find(account,profileFile)
-  return profile?.id!==last.profile?.id || profile?.version!==last.profile?.version
+  try {
+    const history=await find(account)
+    if(history?.id!==last.history.id || history.version!==last.history.version) return true
+    const profile=await find(account,profileFile)
+    return profile?.id!==last.profile?.id || profile?.version!==last.profile?.version
+  } catch(error) {
+    if(account.expires===0) return true // Revalidate with the normal sign-in flow.
+    throw error
+  }
 }
 async function request(account:Account, route:string, init:RequestInit={}) {
   let res:Response
+  const token=account.token
   try {
     res=await fetch(api+route,{
       ...init, credentials:'omit',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(45000),
-      referrerPolicy:'no-referrer',headers:{...init.headers,Authorization:'Bearer '+account.token}
+      referrerPolicy:'no-referrer',headers:{...init.headers,Authorization:'Bearer '+token}
     })
   } catch { throw Error('Drive indisponível. O histórico local continua disponível.') }
-  if(res.status===401) account.expires=0
+  if(res.status===401 && account.token===token) account.expires=0
   if(!res.ok) throw Error([409,412].includes(res.status)?conflict:
     res.status===401 || res.status===403?'Confira a permissão do Google Drive e reconecte sua conta.':
     'Não foi possível sincronizar com o Drive. Tente novamente mais tarde.')
@@ -163,17 +215,25 @@ async function find(account:Account,name='lume-v1.enc'):Promise<Version|undefine
 }
 async function read(account:Account) {
   if(account.pass && account.pass.length<12) throw Error('Use pelo menos 12 caracteres na senha.')
+  const canRefresh=account.id && !account.web && account.expires>Date.now()
   await renew(account)
-  const {user}=await (await request(account,root+'/about?fields=user(permissionId,emailAddress)')).json()
+  const identity=()=>request(account,root+'/about?fields=user(permissionId,emailAddress)')
+  // A native token may expire early. Retry only the identity read, never a write.
+  const response=await identity().catch(async error=>{
+    if(!canRefresh || account.expires!==0) throw error
+    await renew(account)
+    return identity()
+  })
+  const {user}=await response.json()
   if(typeof user?.permissionId!=='string' || !/^[\w-]+$/.test(user.permissionId) ||
     (account.id && account.id!==user.permissionId)) throw Error('Conta Google diferente. Reconecte a conta original.')
   account.id=user.permissionId
   account.email=user.emailAddress
   const file=await find(account)
   if(!file) return {chats:[] as Conversation[],file}
-  const response=await request(account,root+'/files/'+file.id+'?alt=media')
-  file.etag=response.headers.get('ETag') || undefined
-  return {chats:await unpack(account,new Uint8Array(await response.arrayBuffer())),file}
+  const media=await request(account,root+'/files/'+file.id+'?alt=media')
+  file.etag=media.headers.get('ETag') || undefined
+  return {chats:await unpack(account,new Uint8Array(await media.arrayBuffer())),file}
 }
 async function write(account:Account,chats:Conversation[]|Record<string,string>,file?:Version,name='lume-v1.enc') {
   const content=await pack(account,chats,name===profileFile?'lume-profile-1':name==='lume-v1.enc'?'lume-v1':name)
@@ -320,9 +380,9 @@ export async function syncDocuments(account:Account,store:StoragePair,rows:Recor
   return missing
 }
 
-export async function copyLocalHistory(account:Account, local: Workspace) {
-  if (!account.id || local.suffix) throw Error('Perfil local inválido.')
-  const target=await openWorkspace(()=>{},'.'+account.id)
+export async function copyLocalHistory(account:Account, local: Workspace, connected?:Workspace) {
+  if (!account.id || local.suffix || (connected && connected.suffix!=='.'+account.id)) throw Error('Perfil local inválido.')
+  const target=connected ?? await openWorkspace(()=>{},'.'+account.id)
   const source=await local.cloudSnapshot()
   const before=await target.cloudSnapshot()
   const existing=new Set(before.recent.map(r=>r.id))

@@ -1,10 +1,11 @@
 import type { Attachment, Settings } from '../shared/types.ts'
 import {automaticVersion} from './versions.ts'
+import {versionLink,type Link} from './messageVersions.ts'
 import {t} from './i18n.ts'
 import { conversation, restoreSettings, storedSettings, title, type Conversation, type HistoryEntry, type ListedMessage } from './chat.ts'
 
 export type Snapshot = { citation?:string, chat: Conversation, text: string, files: Attachment[], partial?: string, pending: boolean }
-export type Recent = { id: string, updated: number, label: string, branch: boolean, automatic?:boolean, draft: boolean, pending: boolean }
+export type Recent = { id: string, updated: number, label: string, branch: boolean, automatic?:boolean, link?:Link|null, draft: boolean, pending: boolean }
 export const empty = (chat: Conversation): Snapshot => ({ chat, text:'', files:[], pending:false })
 export function summarize({chat,text,files,pending,partial,citation}: Snapshot): Recent | undefined {
   const configured=!chat.turns.length && !!(chat.settings.system || chat.settings.vcs)
@@ -12,7 +13,7 @@ export function summarize({chat,text,files,pending,partial,citation}: Snapshot):
   const fallback=configured ? chat.settings.vcs?.name || t('Prompt do sistema','System prompt','Prompt del sistema') : t('Rascunho','Draft','Borrador')
   return { id:chat.id, updated:chat.updated, label:chat.turns.length || chat.name ? title(chat) :
     text.slice(0,80).trim() || files[0]?.name || fallback, branch:!!chat.branch,
-    ...(chat.branch && {automatic:automaticVersion(chat)}),draft:!!(text || citation || files.length || partial || configured), pending }
+    ...(chat.branch && {automatic:automaticVersion(chat),link:versionLink(chat)}),draft:!!(text || citation || files.length || partial || configured), pending }
 }
 const pointer = 'lume.active.1'
 export function activeId(suffix = '') {
@@ -135,7 +136,7 @@ export class Workspace {
     })
     // Old sidebar rows only have a branch flag. Resolve each once without
     // rewriting conversations, draft bodies or revision tokens from other tabs.
-    const missing=rows.filter(row=>row.branch && row.automatic===undefined)
+    const missing=rows.filter(row=>row.branch && (row.automatic===undefined || (row.automatic && row.link===undefined)))
     for(let i=0;i<missing.length;i+=12){
       await transaction(this.db,['recent','chats'],'readwrite',tx=>{
         const index=tx.objectStore('recent')
@@ -143,12 +144,17 @@ export class Workspace {
           const current=index.get(row.id)
           current.onsuccess=()=>{
             if(!current.result?.branch)return
-            if(current.result.automatic!==undefined){row.automatic=current.result.automatic;return}
+            if(current.result.link!==undefined){
+              row.automatic=current.result.automatic
+              row.link=current.result.link
+              return
+            }
             const chat=tx.objectStore('chats').get(row.id)
             chat.onsuccess=()=>{
               if(!chat.result)return
               row.automatic=automaticVersion(chat.result)
-              index.put({...current.result,automatic:row.automatic})
+              row.link=versionLink(chat.result)
+              index.put({...current.result,automatic:row.automatic,link:row.link})
             }
           }
         }

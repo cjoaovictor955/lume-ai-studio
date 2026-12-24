@@ -24,13 +24,16 @@ import { joinDraft, quoteText, splitCitation, useTemplate } from './drafts.ts'
 import { Outline } from './Outline.tsx'
 import { Library, Tree } from './Library.tsx'
 import { Reference, Revision } from './Revision.tsx'
-import { editAnswer, fork, type Folder, type Location } from './versions.ts'
+import { editAnswer, fork, revisionBranch, type Folder, type Location } from './versions.ts'
+import { versionIndex, versionLink, type VersionTarget } from './messageVersions.ts'
+import { Resize } from './Resize.tsx'
+import { useSwipes } from './useSwipes.ts'
 import type { Action } from './Transcript.tsx'
 import { Updates } from './Updates.tsx'
 import google from '@lobehub/icons-static-svg/icons/google-color.svg'
 import { webEnabled } from './googleWeb.ts'
 import { AccountPanel } from './Account.tsx'
-import { remoteChanged, sync, type Account } from './sync.ts'
+import { remoteChanged, sync, watchDrive, type Account } from './sync.ts'
 import { unlock } from './vault.ts'
 import { Wave } from './Wave.tsx'
 import '@fontsource-variable/inter'
@@ -64,12 +67,14 @@ function resizeEditor(box: HTMLTextAreaElement) {
   const top = box.scrollTop
   const bottom = top + box.clientHeight >= box.scrollHeight - 2
   // Measure at the single-line width first so wrapping cannot oscillate between layouts.
+  box.setAttribute('data-measuring','')
   box.style.height = '0px'
   const multiple = box.value.includes('\n')
   box.toggleAttribute('data-expanded', multiple)
   if (!multiple && box.value && box.scrollHeight > box.clientHeight + 1)
     box.setAttribute('data-expanded','')
   box.style.height = box.scrollHeight + 'px'
+  box.removeAttribute('data-measuring')
   box.scrollTop = bottom ? box.scrollHeight : top
 }
 const narrow = matchMedia('(max-width: 539px)')
@@ -121,7 +126,8 @@ function App({ initial }: { initial: Initial }) {
   const [syncState,setSyncState] = useState(t('Aguardando sincronização.','Waiting to sync.','Esperando sincronización.'))
   const [syncing,setSyncing] = useState(false)
   const running = useRef(false)
-  const queued = useRef(false)
+  const queued = useRef<'sync'|'probe'|undefined>(undefined)
+  const watcher = useRef<ReturnType<typeof watchDrive>|undefined>(undefined)
   const checkingDrive = useRef(false)
   const [syncTick,tick] = useState(0)
   const [allRecent, setRecent] = useState(initial.recent)
@@ -141,6 +147,7 @@ function App({ initial }: { initial: Initial }) {
   const [reference, compare] = useState<Conversation>()
   const [target, setTarget] = useState<Location>()
   const [jump, setJump] = useState<Location>()
+  const [via, setVia] = useState<string>()
   const [folders, setFolders] = useState<Folder[]>(() => {
     try {
       const value = JSON.parse(preference(folderKey) ?? '[]')
@@ -235,6 +242,12 @@ function App({ initial }: { initial: Initial }) {
   const history = chat.turns
   const totals=useMemo(()=>popup==='context'?usageTable(history):null,[popup,history,language])
   const visible = visibleTurns(history, page)
+  const firstIndex = Math.max(0,history.length-(page+1)*pageSize)
+  const versionAt = useMemo(()=>versionIndex(chat.temporary
+    ? temporary.map(c=>({id:c.id,link:versionLink(c)}))
+    : allRecent),[chat.temporary,temporary,allRecent])
+  const steps = useMemo(()=>Array.from({length:visible.length},(_,i)=>versionAt(chat.id,firstIndex+i,via)),
+    [chat.id,firstIndex,visible.length,versionAt,via])
   if (live) visible.push(live.turn)
   const ceiling = rejected?.chat === chat.id && rejected.model === s.model ? rejected.ceiling : undefined
   const previewText = useDeferredValue(live ? '' : composed)
@@ -379,12 +392,14 @@ function App({ initial }: { initial: Initial }) {
       setWriting(false); setFailed(!db); setConflict(false)
       last.current = {...state,pending:false}
       setDraft(state.text); setCitation(state.citation??''); setFiles(state.files); setPartial(state.partial); setChat(value)
-      compare(swapping && chat.temporary === value.temporary ? chat : undefined)
+      setVia(location?.version ? chat.id : undefined)
+      if(!location?.version || reference?.id===value.id)compare(swapping && chat.temporary === value.temporary ? chat : undefined)
       if (state.pending) setNotice(t('Envio interrompido. Pergunta recuperada sem reenviar.','Interrupted. Your question was recovered without resending.','Envío interrumpido. Pregunta recuperada sin reenviar.'))
     }
     announce('')
     setPopup(undefined); setError(''); setDrawer(false); close()
-    setJump(location ? {index: location.index, side: location.side} : undefined)
+    if(location && !value.turns[location.index])location=undefined
+    setJump(location ? {...location} : undefined)
     setPage(location ? Math.floor((value.turns.length - 1 - location.index) / pageSize) : 0)
     follow.current = !location
     if (!location) requestAnimationFrame(() => textarea.current?.focus())
@@ -452,14 +467,17 @@ function App({ initial }: { initial: Initial }) {
     compare(undefined)
     setPartial(undefined)
     save(version)
-    setNotice(t('Nova versão criada. Veja a original em Ramificações.','New version created. Find the original in Branches.','Nueva versión creada. Encontrarás la original en Ramificaciones.'))
+    setVia(undefined)
+    setNotice(version.branch?.change==='answer'
+      ?t('Versão salva. Use as setas para alternar.','Version saved. Use the arrows to switch.','Versión guardada. Usa las flechas para cambiar.')
+      :t('Nova versão criada. Veja a original em Ramificações.','New version created. Find the original in Branches.','Nueva versión creada. Encontrarás la original en Ramificaciones.'))
     requestAnimationFrame(() => textarea.current?.focus())
   }
   async function resend(index: number, prompt: Message, fresh = false, retry = false) {
     if (!await canBranch()) return
-    const version = fork(chat,index,retry ? t('Nova resposta','New response','Nueva respuesta') : t('Pergunta editada','Edited question','Pregunta editada'),fresh ? 0 : index)
+    const version = revisionBranch(chat,index,retry ? t('Nova resposta','New response','Nueva respuesta') : t('Pergunta editada','Edited question','Pregunta editada'),retry?'answer':'prompt',fresh ? 0 : index)
     if (!retry) version.name = t('Edição · ','Edit · ','Edición · ') + (prompt.text.trim().slice(0,60) || t('Anexo','Attachment','Adjunto'))
-    close(); compare(undefined); setJump(undefined); setPage(0)
+    close(); compare(undefined); setJump(undefined); setPage(0); setVia(undefined)
     const prior=chat.turns[index]
     const size=prior.quoteSize && prompt.text.startsWith(prior.prompt.text.slice(0,prior.quoteSize))?prior.quoteSize:undefined
     const parts=splitCitation(prompt.text,size)
@@ -711,16 +729,27 @@ function App({ initial }: { initial: Initial }) {
 
   async function refresh(probe=false) {
     if (!db || !account) return
+    if (account.web && account.expires<=Date.now()) {
+      setSyncState(t('Sessão expirada. Reconecte o Google para sincronizar.','Session expired. Reconnect Google to sync.','Sesión caducada. Vuelve a conectar Google para sincronizar.'))
+      return
+    }
+    // A suspended WebView can miss the online event. A local save must
+    // still force a merge even if Drive's version has not changed.
+    if(queued.current==='sync') probe=false
     if (!navigator.onLine) {
-      if(!probe) setSyncState(t('Sem conexão. Sincronização pendente.','Offline. Sync pending.','Sin conexión. Sincronización pendiente.'))
+      if(!probe) {
+        queued.current='sync'
+        setSyncState(t('Sem conexão. Sincronização pendente.','Offline. Sync pending.','Sin conexión. Sincronización pendiente.'))
+      }
       return
     }
     if (running.current || failed || chat.temporary || (panel && panel !== 'account') || live || reading || moving || writing) {
-      if(!probe) queued.current = true
+      if(!probe) queued.current = 'sync'
+      else if(!running.current) queued.current ??= 'probe'
       return
     }
     if(probe) {
-      if(checkingDrive.current || queued.current || (account.web && account.expires<=Date.now())) return
+      if(checkingDrive.current || queued.current) return
       checkingDrive.current=true
       try {
         // Re-evaluate the current editor and draft after awaiting Drive metadata.
@@ -730,7 +759,7 @@ function App({ initial }: { initial: Initial }) {
       } finally { checkingDrive.current=false }
       return
     }
-    queued.current = false
+    queued.current = undefined
     running.current = true
     setSyncing(true)
     const atStart = revision.current
@@ -777,39 +806,46 @@ function App({ initial }: { initial: Initial }) {
   const refreshRef = useRef(refresh)
   useLayoutEffect(()=>{refreshRef.current=refresh})
   useEffect(()=>{
-    if (queued.current && !syncing && !live && !reading && !writing && !moving && !failed && !chat.temporary && !panel) {
-      queued.current = false
-      tick(n=>n+1)
+    if (queued.current && !syncing && !live && !reading && !writing && !moving && !failed && !chat.temporary && (!panel || panel==='account')) {
+      const mode=queued.current
+      queued.current=undefined
+      if(mode==='sync' || !document.hidden) void refreshRef.current(mode==='probe')
     }
   },[syncing,live,reading,writing,moving,failed,chat.temporary,panel])
   useEffect(()=>{
     if (!account) return
-    const timer=setTimeout(()=>{void refreshRef.current()},syncTick?1800:150)
-    return ()=>clearTimeout(timer)
-  },[account,syncTick])
-  useEffect(()=>{
-    if (!account) return
-    let last=Date.now()
-    const update=()=>{last=Date.now(); void refreshRef.current()}
-    const check=()=>{
-      const now=Date.now()
-      if(document.hidden || (now>=last && now-last<10000)) return
-      last=now
-      void refreshRef.current(true)
-    }
-    const timer=setInterval(check,120000)
-    window.addEventListener('online',update)
-    window.addEventListener('focus',check)
-    document.addEventListener('visibilitychange',check)
-    return ()=>{
-      clearInterval(timer)
-      window.removeEventListener('online',update)
-      window.removeEventListener('focus',check)
-      document.removeEventListener('visibilitychange',check)
-    }
+    const drive=watchDrive(probe=>void refreshRef.current(probe))
+    watcher.current=drive
+    return ()=>{drive.dispose();watcher.current=undefined}
   },[account])
+  useEffect(()=>{if(syncTick)watcher.current?.schedule()},[syncTick])
 
   const blocked = !!live || reading || moving
+  function goVersion(to:VersionTarget) {
+    if(blocked)return
+    const row=(chat.temporary?temporary:allRecent).find(c=>c.id===to.id)
+    if(row)void visit(row,{index:to.index,side:to.side,version:true})
+  }
+  const versionAction=useRef(goVersion)
+  useLayoutEffect(()=>{versionAction.current=goVersion})
+  const selectVersion=useCallback((to:VersionTarget)=>versionAction.current(to),[])
+  const swipeHandlers=useSwipes({
+    enabled:look.swipes && !panel && !popup && !moving, mobile, drawer, chatId:chat.id,
+    onSwipe:(zone,direction,index)=>{
+      if(zone==='drawer'){setDrawer(false);return}
+      if(zone==='menu'){setDrawer(true);return}
+      if(blocked)return
+      if(zone==='search'){open('history');return}
+      const turn=history[index]
+      if(!turn)return
+      const step=steps[index-firstIndex]?.[zone]
+      if(step){
+        const target=direction==='left'?step.next:step.previous
+        if(target)goVersion(target)
+      }else if(direction==='left')action(turn,zone==='prompt'?'editPrompt':'editAnswer')
+      else if(zone==='answer' && !citation && !model.picture)quote(turn.answer.text)
+    }
+  })
   const newChat = () => void visit(conversation(defaults),undefined,false,true)
   const activeTools = s.web || s.code || s.image || !['auto', 'none'].includes(s.effort)
   const openAccount = () => {
@@ -824,6 +860,7 @@ function App({ initial }: { initial: Initial }) {
   const theme = () => { setLight(!light); remember('theme', light ? 'dark' : 'light') }
 
   return <div inert={moving} style={themeStyle(look)} data-stats={look.stats} data-bubbles={look.bubbles}
+    data-swipes={look.swipes} {...swipeHandlers}
     data-tools={look.tools} data-motion={look.motion} data-dense={look.dense} className={'app' + (light ? ' light' : '') + (side ? ' expanded' : '') + (reference ? ' split' : '')}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!panel && !blocked) setDrag(true) } }}
     onDrop={e => { e.preventDefault(); setDrag(false); if (!panel) void attach([...e.dataTransfer.files]) }}>
@@ -869,7 +906,10 @@ function App({ initial }: { initial: Initial }) {
       <IconButton label={light ? t('Tema escuro','Dark theme','Tema oscuro') : t('Tema claro','Light theme','Tema claro')} onClick={theme}>{light ? <Moon/> : <Sun/>}<span>{light ? t('Tema escuro','Dark theme','Tema oscuro') : t('Tema claro','Light theme','Tema claro')}</span></IconButton>
       <IconButton label={t('Configurações','Settings','Configuración')} disabled={!!live} onClick={() => open('settings')}><Settings2/><span>{t('Configurações','Settings','Configuración')}</span></IconButton>
     </aside>
+    {drawer && <Resize part="rail" suffix={suffix}/>}
     <main inert={drawer}>
+      {side && !drawer && <Resize part="rail" suffix={suffix}/>}
+      {reference && <Resize key={reference.id} part="comparison" suffix={suffix}/>}
       <header>
         <IconButton label={t('Abrir menu','Open menu','Abrir menú')} className="mobile menu-btn" onClick={() => setDrawer(true)}><Menu/></IconButton>
         {!side && <div className="brand">Lume</div>}
@@ -940,7 +980,7 @@ function App({ initial }: { initial: Initial }) {
       {chat.branch && <button className="branch-title" disabled={blocked} onClick={() => open('tree')}><GitBranch size={14}/><span>{title(chat)}</span></button>}
       {chat.temporary && <div className="temporary"><MessageCircleDashed size={15}/>{t(' Temporária · sem histórico',' Temporary · no history',' Temporal · sin historial')}</div>}
       <div className={'stage ' + (blank ? 'welcome' : 'talking')}>
-        {blank ? <div className="intro">{look.wave && look.motion && <Wave light={light}/>}<h1>{look.title==='Como posso ajudar?'?t('Como posso ajudar?','How can I help?','¿Cómo puedo ayudarte?'):look.title}</h1>
+        {blank ? <div className="intro">{look.wave && <Wave light={light}/>}<h1>{look.title==='Como posso ajudar?'?t('Como posso ajudar?','How can I help?','¿Cómo puedo ayudarte?'):look.title}</h1>
           {starters.length>0?<div className="vcs-starters" role="group" aria-label={t('Sugestões do VCS','VCS starters','Sugerencias del VCS')}>
             {starters.map(text=>{
               const label=text.replaceAll('{{rascunho}}',t('meu rascunho','my draft','mi borrador'))
@@ -971,7 +1011,8 @@ function App({ initial }: { initial: Initial }) {
                   <button disabled={!page} onClick={() => { follow.current = false; setJump(undefined); setPage(page-1) }}>{t('Recentes','Recent','Recientes')}</button>
                 </div>}
                 {visible.map((turn, i) =>
-                  <Exchange locale={language} turn={turn} quote={live?undefined:quote} preview={previewImage} start={live?.turn === turn ? live.start : undefined} reuse={blocked?undefined:reuse} key={chat.id + '-' + (Math.max(0,history.length-(page+1)*pageSize)+i)}
+                  <Exchange locale={language} turn={turn} quote={live?undefined:quote} preview={previewImage} start={live?.turn === turn ? live.start : undefined} reuse={blocked?undefined:reuse} key={chat.id + '-' + (firstIndex+i)}
+                    turnIndex={firstIndex+i} choices={steps[i]} selectVersion={blocked?undefined:selectVersion}
                     jump={jump && history[jump.index] === turn ? jump : undefined}
                     pin={blocked ? undefined : pin} act={blocked ? undefined : act}/>)}
               </Suspense>
@@ -1012,6 +1053,8 @@ function App({ initial }: { initial: Initial }) {
             }}>{t('Salvar cópia','Save copy','Guardar copia')}</button>
           </> : t('Salvamento local indisponível. Exporte antes de sair.','Local saving unavailable. Export before leaving.','Guardado local no disponible. Exporta antes de salir.')}</div>}
           <div className="composer">
+            <Resize part="chat" suffix={suffix} preset={look.fluid?'fluid':look.width}/>
+            <Resize part="editor" suffix={suffix} onReset={resizeEditor}/>
             <Files files={files} preview={previewImage} edit={blocked?undefined:i=>{chooseMask(i);open('mask')}} remove={i => setFiles(files.filter((_, idx) => i !== idx))}/>
             <input ref={upload} type="file" accept={acceptFiles} multiple hidden onChange={e => {
               void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''

@@ -21,6 +21,7 @@ const colors={
 const flags={
   wave:()=>t('Animação inicial', 'Intro animation', 'Animación inicial'),
   motion:()=>t('Transições', 'Transitions', 'Transiciones'),
+  swipes:()=>t('Gestos de deslizar','Swipe gestures','Gestos de deslizamiento'),
   quick:()=>t('Atalhos iniciais', 'Home shortcuts', 'Atajos de inicio'),
   stats:()=>t('Métricas das respostas', 'Reply metrics', 'Métricas de las respuestas'),
   bubbles:()=>t('Balões de pergunta', 'Question bubbles', 'Burbujas de preguntas'),
@@ -35,7 +36,7 @@ const ranges={
   gap:[()=>t('Espaço entre mensagens', 'Message spacing', 'Espacio entre mensajes'),4,64,2],
 } as const
 export const original={title:'Como posso ajudar?',placeholder:'Mensagem…',font:fonts[0],size:16,width:690,fluid:true,radius:22,leading:1.65,gap:28,
-  wave:true,motion:true,quick:true,stats:true,bubbles:true,tools:false,dense:false,palette:{} as Record<string,string>}
+  wave:true,motion:true,swipes:true,quick:true,stats:true,bubbles:true,tools:false,dense:false,palette:{} as Record<string,string>}
 export type Look=typeof original
 export function appearance(raw:string|null) {
   const result={...original,palette:{} as Record<string,string>}
@@ -115,6 +116,11 @@ export function Personal({value,preview,apply,close}:{value:Look,preview:(v:Look
     </details>
     <details><summary>{t('Elementos e movimento', 'Elements and motion', 'Elementos y movimiento')}</summary>
       {(Object.keys(flags) as (keyof typeof flags)[]).map(k=><Switch title={flags[k]()} key={k} on={value[k]} change={v=>patch({[k]:v})}/>)}
+      {value.swipes && <small>{t(
+        'Deslize sobre a mensagem para alternar versões. Com uma só versão, deslize à esquerda para editar ou à direita para citar a resposta.',
+        'Swipe on a message to switch versions. With one version, swipe left to edit or right to quote the reply.',
+        'Desliza sobre el mensaje para cambiar de versión. Si solo hay una, desliza a la izquierda para editar o a la derecha para citar la respuesta.'
+      )}</small>}
     </details>
     <div className="buttons sticky-actions">
       <IconButton disabled={value===start} label={t('Desfazer alterações','Undo changes','Deshacer cambios')} onClick={()=>preview(start)}><RotateCcw size={16}/></IconButton>

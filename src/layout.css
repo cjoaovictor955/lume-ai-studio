@@ -366,11 +366,13 @@ dialog.account { width:min(436px,calc(100% - 24px)); border-radius:24px }
   .progress[data-stage=answer] .signal i { animation-name:signal-type }
   .progress[data-stage=reasoning] .signal { animation:signal-orbit 2.4s linear infinite }
   .stage-label,.composer .draft-citation,.composer .attachment,.composer .send.stop { animation:enter .18s var(--ease-out) }
-  .markdown[aria-busy=true] > :is(p,h1,h2,h3,h4,ul,ol,blockquote,.code-block,table) { animation:fade-in .16s ease-out }
-  @media (forced-colors:none) {
-    .app[data-motion=true] .progress[data-stage=reasoning] .stage-label {
-      background:linear-gradient(105deg,var(--accent) 38%,var(--ink) 50%,var(--accent) 62%) 0 0 / 240% 100%;
-      background-clip:text;color:transparent;animation:thought-light 2.2s ease-in-out infinite
+  .markdown[aria-busy=true] > :last-child { animation:fade-in .16s ease-out }
+  @media (forced-colors:none) and (pointer:fine) {
+    @supports (background-clip:text) {
+      .app[data-motion=true] .progress[data-stage=reasoning] .stage-label {
+        background:linear-gradient(105deg,var(--accent) 38%,var(--ink) 50%,var(--accent) 62%) 0 0 / 240% 100%;
+        background-clip:text;color:transparent;animation:thought-light 2.2s ease-in-out infinite
+      }
     }
   }
   .reasoning-body, .jump-end .icon { animation:enter .18s var(--ease-out) }

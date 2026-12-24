@@ -1,0 +1,20 @@
+.version-arrows {
+  display:inline-flex;align-items:center;max-width:100%;white-space:nowrap;
+  font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;line-height:1;
+  color:var(--soft);user-select:none;border-radius:12px
+}
+.version-arrows:focus-visible { outline:1px solid var(--outline);outline-offset:1px }
+.app .exchange .actions .version-arrows button.icon {
+  width:30px;height:32px;min-width:30px;min-height:32px;
+  padding:0;color:var(--soft);opacity:1
+}
+.app .exchange .actions .version-arrows button.icon:disabled { color:var(--muted);opacity:.4 }
+.exchange .actions.prompt-actions { flex-wrap:wrap }
+@media (pointer:coarse) {
+  .app .exchange .actions .version-arrows button.icon { min-width:38px;min-height:40px }
+}
+.app[data-swipes=true] :is(.intro,.question > div:not(.files),.markdown > p,.version-arrows,.rail) { touch-action:pan-y pinch-zoom }
+@media (prefers-reduced-motion:no-preference) {
+  .app[data-motion=true] .version-arrows:focus { animation:version-tap .35s ease-out }
+  @keyframes version-tap { from { background:var(--tint) } }
+}
