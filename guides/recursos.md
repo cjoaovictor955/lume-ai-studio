@@ -58,6 +58,21 @@ Use apenas mídia que você tenha permissão de compartilhar com os provedores s
 
 ## Histórico, versões e comparação
 
+Depois de editar uma pergunta ou de regenerar ou editar uma resposta, use as **setas ao lado de 1 / 2** na própria mensagem. Cada lado tem sua contagem. As setas abrem o caminho salvo com as mensagens seguintes e o rascunho daquele caminho, sem gastar tokens. Também é possível focar uma seta e usar ← e → no teclado.
+
+### Gestos e tamanhos
+
+- Deslize para a esquerda sobre uma mensagem para abrir a edição ou para a direita sobre uma resposta para citá-la. Se o texto já tiver versões, os gestos passam à próxima ou voltam à anterior. Na primeira e na última, deslizar além do limite não faz nada.
+- Na tela inicial, deslize à esquerda para buscar conversas. No celular, deslize à direita na tela inicial ou a partir da margem esquerda da conversa para abrir o menu. Deslize à esquerda no menu para fechá-lo. Em **Personalizar → Elementos e movimento**, desative **Gestos de deslizar** se preferir usar os botões. Desligar **Transições** deixa a onda parada. **Animação inicial** oculta ou exibe a onda.
+- Arraste o traço na borda da barra lateral para redimensioná-la. Na caixa de mensagem, o traço de cima ajusta a altura e o da direita ajusta a largura do chat. Ao comparar conversas, arraste a divisória entre elas. O Lume guarda as medidas no aparelho por perfil e faixa de tela.
+- Use dois cliques, dois toques ou **Enter** na alça para restaurar a medida. Com a alça em foco, use as setas para mover 10 pixels, **Shift** e as setas para mover um pixel ou **Home** e **End** para ir aos extremos. **Esc** cancela o arraste.
+
+### Continuar em outro aparelho
+
+Entre na mesma conta Google em ambos os dispositivos. O Lume procura alterações ao voltar ao app e a cada 15 segundos com a tela ativa. Se você criou conversas antes do login, importe-as uma vez no aparelho original em **Minha conta → Privacidade e armazenamento → Importar conversas e preferências locais**. Confira os [dados sincronizados e limites do Drive](../app/README.md#privacidade). Rascunhos, conversas temporárias e chaves de API ficam fora da sincronização.
+
+### Organização do histórico
+
 **Conversas** mostra os chats originais e os ramos criados com **Ramificar daqui**. Edições, regenerações e trocas de VCS com histórico ficam em **Histórico → Versões automáticas**. O filtro aparece quando há versões na pasta ou em suas subpastas. A busca e os favoritos respeitam a seção selecionada. **Ramificações** continua mostrando a árvore completa. Cada ramo recebe uma cópia independente das instruções ao ser criado.
 
 - Use **Ctrl + K** (ou **⌘ + K**) para pesquisar títulos e o texto das perguntas e respostas. A busca ignora acentos e maiúsculas e abre a mensagem encontrada, inclusive nas páginas antigas. Dentro de uma pasta, a busca inclui as subpastas. Use **…** para mover ou renomear uma conversa.
