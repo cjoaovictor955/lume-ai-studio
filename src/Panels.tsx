@@ -208,7 +208,8 @@ export function EffortSlider({ model, value, change }: { model: Model, value: Ef
   </div>
 }
 
-export function ToolsPanel({ value, apply, more, images, prompts,workshop,lab }: {
+export function ToolsPanel({ value, apply, more, images, prompts,workshop,lab,recover }: {
+  recover?:()=>void
   lab:()=>void
   workshop:()=>void
   prompts:()=>void
@@ -241,6 +242,7 @@ export function ToolsPanel({ value, apply, more, images, prompts,workshop,lab }:
   const model = getModel(value.model)
   const change = (patch: Partial<Settings>) => apply(withModel(model, { ...value, ...patch }))
   return <div className="popup toolbox" role="group" id="tools" aria-label={t('Ferramentas', 'Tools', 'Herramientas')} ref={box}>
+    {recover && <button onClick={recover}><RefreshCw size={17}/>{t('Recuperar texto interrompido','Recover interrupted text','Recuperar texto interrumpido')}<ChevronRight size={14}/></button>}
     <button onClick={images}><Image size={18}/>{t('Criar ou editar imagem', 'Create or edit an image', 'Crear o editar una imagen')}<ChevronRight size={14}/></button>
     {!model.picture && !value.vcs?.locked && <EffortSlider model={model} value={value.effort} change={effort => change({effort})}/>}
     <div className="tool-divider"/>

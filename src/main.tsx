@@ -60,7 +60,7 @@ const MaskEditor=lazy(()=>import('./MaskEditor.tsx').then(m=>({default:m.MaskEdi
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
-type Panel = 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
+type Panel = 'recovery' | 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
 type Live = { original:string, citation:string, turn: Turn, start: number, tokens: number, omitted: number }
 
@@ -674,10 +674,11 @@ function App({ initial }: { initial: Initial }) {
       // final transaction now and keep the native task until it settles.
       flushSync(()=>{
         if(complete){
-          setPartial(change ? undefined : partial)
+          // A completed retry can already contain the whole saved fragment.
+          setPartial(change || !partial?.trim() || answer.text.startsWith(partial) ? undefined : partial)
           save({ ...base, updated: Date.now(), turns: [...turns, makeTurn()], usageValid: true })
         }else{
-          setPartial(joinDraft(change ? '' : partial ?? '',answer.text) || undefined)
+          setPartial(joinDraft(change ? '' : partial ?? '',answer.text.trim() ? answer.text : '') || undefined)
           setCitation(parts.citation); setDraft(next=>joinDraft(parts.text,next)); setFiles(prompt.files ?? [])
         }
         setLive(undefined)
@@ -1124,17 +1125,6 @@ function App({ initial }: { initial: Initial }) {
               <ChevronDown size={13}/>
             </button>}
           {error && <div role="alert" className="alert">{error}<IconButton label={t('Fechar aviso','Dismiss','Cerrar aviso')} onClick={() => setError('')}><X size={16}/></IconButton></div>}
-          {!live && partial && <details className="partial">
-            <summary>{t('Resposta parcial · fora do contexto','Partial response · outside context','Respuesta parcial · fuera del contexto')}</summary>
-            <pre>{partial}</pre>
-            <div className="buttons">
-              <button onClick={() => setPartial(undefined)}>{t('Descartar','Discard','Descartar')}</button>
-              <button onClick={() => {
-                setDraft(text => text ? text + '\n\n' + partial : partial)
-                setPartial(undefined); textarea.current?.focus()
-              }}>{t('Trazer para o rascunho','Add to draft','Añadir al borrador')}</button>
-            </div>
-          </details>}
           {!chat.temporary && failed && <div className="alert" role="alert">{conflict ? <>
             {t('Outra aba alterou esta conversa.','Another tab changed this chat.','Otra pestaña modificó este chat.')}
             <button disabled={blocked} onClick={() => {
@@ -1180,7 +1170,7 @@ function App({ initial }: { initial: Initial }) {
               <IconButton className={activeTools || popup === 'tools' ? 'on' : ''} label={t('Ferramentas','Tools','Herramientas')}
                 aria-expanded={popup === 'tools'} aria-controls={popup === 'tools' ? 'tools' : undefined}
                 disabled={!!live} onClick={() => toggle('tools')}><SlidersHorizontal size={18}/></IconButton>
-              {popup === 'tools' && <ToolsPanel lab={()=>open('lab')} workshop={()=>open('workshop')} images={()=>open('image')} prompts={()=>open('prompts')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
+              {popup === 'tools' && <ToolsPanel recover={partial?.trim()?()=>open('recovery'):undefined} lab={()=>open('lab')} workshop={()=>open('workshop')} images={()=>open('image')} prompts={()=>open('prompts')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
             </div>
             {(draft.length>120 || draft.includes('\n')) && <IconButton className="expand-draft"
               label={t('Ampliar mensagem','Expand message','Ampliar mensaje')} onClick={()=>open('write')}><Maximize2 size={16}/></IconButton>}
@@ -1206,6 +1196,18 @@ function App({ initial }: { initial: Initial }) {
     }} apply={value=>{
       if(remember('appearance.1',JSON.stringify(value))) close()
     }}/>}
+    {panel==='recovery' && partial && <Dialog className="recovery" close={close}
+      heading={t('Texto interrompido','Interrupted text','Texto interrumpido')}>
+      <small>{t('Guardado neste dispositivo, fora do contexto da conversa.','Saved on this device, outside the chat context.','Guardado en este dispositivo, fuera del contexto del chat.')}</small>
+      <pre tabIndex={0}>{partial}</pre>
+      <div className="buttons">
+        <button onClick={()=>{setPartial(undefined);close()}}>{t('Descartar','Discard','Descartar')}</button>
+        <button className="primary" onClick={()=>{
+          setDraft(text=>joinDraft(text,partial))
+          setPartial(undefined);close();focusEnd()
+        }}>{t('Trazer para o rascunho','Add to draft','Añadir al borrador')}</button>
+      </div>
+    </Dialog>}
     {panel==='commands' && <Commands suffix={suffix} hasTurns={!!history.length} native={nativeApp} close={close}
       open={open} insert={text=>{setDraft(current=>useTemplate(text,current));close();focusEnd()}}/>}
     {panel==='write' && <WritingRoom value={draft} change={setDraft} close={()=>{close();focusEnd()}}/>}
