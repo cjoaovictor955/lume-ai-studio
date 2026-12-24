@@ -11,6 +11,8 @@ export type ImageOptions = {
   negative?: string
   width?: number
   height?: number
+  compression?: number
+  variants?: number
   format?: 'png' | 'jpeg' | 'webp'
   transparent?: boolean
   preserve?: boolean

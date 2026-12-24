@@ -4,6 +4,7 @@ export interface Model {
   apiId?: string
   unavailable?: boolean
   estimated?: boolean
+  estimatedOutput?: boolean
   id: string
   label: string
   provider: Engine
@@ -33,6 +34,9 @@ export function pictureModel(provider:'openai'|'gemini'|'openrouter',apiId:strin
     estimated:true, context:32768, maxOutput:8192, efforts:['auto'], web:false, code:false, temperature:false }
 }
 export const imageModels = [
+  pictureModel('openai','gpt-image-2.6-sunburst','GPT Image 2.6 Sunburst'),
+  pictureModel('openai','gpt-image-2.6-flare','GPT Image 2.6 Flare'),
+  pictureModel('openai','gpt-image-2','GPT Image 2'),
   pictureModel('openai','gpt-image-2.5-sunburst','GPT Image 2.5 Sunburst'),
   pictureModel('openai','gpt-image-2.5-flare','GPT Image 2.5 Flare'),
   pictureModel('openai','gpt-image-1.5','GPT Image 1.5'),
@@ -80,6 +84,19 @@ const deepseek: Model = {
   context: 1_048_576, maxOutput: 393_216, efforts: ['auto', 'none', 'low', 'high', 'max'],
   web: false, code: false, image: false, temperature: true,
 }
+// The Models endpoint can return IDs alone. Use the API windows, not client-specific defaults.
+const additional:Model[]=[
+  ...['6.2-astra','6.1-sol','6-sol','6-astra'].map(version=>({...sol,id:'gpt-'+version,label:'GPT-'+version.replace('-',' '),efforts:levels})),
+  ...['5','5-mini','5-nano','5.1','5.2','5.3-codex'].map(version=>({...base,provider:'openai' as const,id:'gpt-'+version,
+    label:'GPT-'+version.replace('-',' '),context:400_000,efforts:levels.slice(0,4)})),
+  ...['4.1','4.1-mini','4.1-nano','4o','4o-mini'].map(version=>({...base,provider:'openai' as const,id:'gpt-'+version,
+    label:'GPT-'+version.replace('-',' '),context:version.startsWith('4.1')?1_047_576:128_000,
+    maxOutput:version.startsWith('4.1')?32_768:16_384,efforts:['auto'] as Effort[]})),
+  ...['o3','o3-mini','o4-mini'].map(id=>({...base,provider:'openai' as const,id,label:id,
+    context:200_000,maxOutput:100_000,efforts:levels.slice(0,4),web:id!=='o3-mini',code:id!=='o3-mini'})),
+  ...['5.4-pro','5.5-pro'].map(version=>({...base,provider:'openai' as const,id:'gpt-'+version,label:'GPT-'+version.replace('-',' '),
+    efforts:['auto','medium','high','xhigh'] as Effort[]})),
+]
 export const models: Model[] = [
   { ...gpt54, id: 'gpt-5.4-mini', label: 'GPT-5.4 mini', context: 400_000 },
   sol,
@@ -92,6 +109,7 @@ export const models: Model[] = [
   { ...gpt54, id: 'gpt-5.4-nano', label: 'GPT-5.4 nano', context: 400_000, temperature: false },
   gpt54,
   { ...gpt54, id: 'gpt-5.5', label: 'GPT-5.5', temperature: false },
+  ...additional,
   gemini,
   { ...gemini, id: 'gemini-helium', label: 'Gemini Helium' },
   { ...base, provider: 'anthropic', id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', context: 1_000_000 },
@@ -127,17 +145,38 @@ export function modelEfforts(provider: 'openrouter' | 'deepseek', supported: unk
 
 // Namespace discovered IDs so that two providers can expose the same model.
 const known = new Map<string, Model>()
+function openAIWindow(id:string) {
+  if(/^gpt-5(?:\.[123])?-chat-latest$/.test(id) || /^gpt-audio(?:-mini|-1\.5)?$/.test(id))return [128_000,16_384]
+  if(/^gpt-5(?:\.1|\.2)?-(?:codex(?:-mini|-max)?|pro)$/.test(id))return [400_000,128_000]
+  if(/^gpt-realtime-2(?:\.1)?(?:-mini)?$/.test(id))return [128_000,32_000]
+  if(/^gpt-realtime(?:-mini|-1\.5)?$/.test(id))return [32_000,4096]
+  if(/^gpt-4o(?:-mini)?-transcribe$/.test(id))return [16_000,2000]
+  if(/^o(?:1|1-pro|3-pro|3-deep-research|4-mini-deep-research)$/.test(id))return [200_000,100_000]
+}
+export function acceptsWav(model:Model) {
+  return model.provider==='gemini' || (model.provider==='openai' && /^gpt-6\.3-astra(?:-\d{4}-\d{2}-\d{2})?$/.test(model.apiId??model.id))
+}
 export function catalogModel(provider: Provider, apiId: string, context?: number, output?: number, other = false, efforts?: Effort[]): Model {
   if (!other && isModelId(apiId) && ((provider==='openai' && /^gpt-image-/i.test(apiId)) ||
     (provider==='gemini' && /^gemini-.*-image(?:-|$)/i.test(apiId))))
     return imageModels.find(m=>m.provider===provider && m.apiId===apiId) ?? pictureModel(provider,apiId)
   const preset = models.find(m => m.provider === provider && (m.apiId ?? m.id) === apiId)
-  if (preset && !preset.apiId) return other ? { ...preset, unavailable: true } : preset
+  if (preset && !preset.apiId) {
+    if(other)return {...preset,unavailable:true}
+    if(context===undefined && output===undefined)return preset
+    return {...preset,apiId,context:context??preset.context,maxOutput:output??preset.maxOutput,estimated:context?false:preset.estimated}
+  }
+  const baseId=apiId.replace(/-\d{4}-\d{2}-\d{2}$/,'')
+  const snapshot=provider==='openai' && models.find(m=>m.provider===provider && m.id===baseId)
+  if(snapshot)return {...snapshot,id:'@openai:'+apiId,apiId,label:apiId,unavailable:other,
+    context:context??snapshot.context,maxOutput:output??snapshot.maxOutput}
+  const fallback=provider==='openai'?openAIWindow(baseId):undefined
   const id = '@' + provider + ':' + apiId
   const unavailable = other || (provider === 'openrouter' && /:(online|batch)(?::|$)/i.test(apiId)) ||
-    /whisper|embedding|moderation|realtime|transcribe|dall-e|gpt-image|^tts-|[-_]tts|audio|^sora-|^imagen-|^veo-|prompt-guard|^babbage-|^davinci-/i.test(apiId)
-  return { provider, id, apiId, label: preset?.label ?? apiId, context: context ?? preset?.context ?? 32_768,
-    estimated: !context && (!preset || !!preset.estimated), maxOutput: output ?? preset?.maxOutput ?? 8192,
+    (provider==='openai' && /^gpt-live/.test(apiId)) || /whisper|embedding|moderation|realtime|transcribe|dall-e|gpt-image|^tts-|[-_]tts|audio|^sora-|^imagen-|^veo-|prompt-guard|^babbage-|^davinci-/i.test(apiId)
+  return { provider, id, apiId, label: preset?.label ?? apiId, context: context ?? preset?.context ?? fallback?.[0] ?? 32_768,
+    estimated: !context && !fallback && (!preset || !!preset.estimated),
+    estimatedOutput: !output && !fallback && (!preset || !!preset.estimated), maxOutput: output ?? preset?.maxOutput ?? fallback?.[1] ?? 8192,
     efforts: efforts ?? preset?.efforts ?? ['auto'],
     web: false, code: false, image: false, temperature: provider === 'deepseek', unavailable }
 }
@@ -146,7 +185,10 @@ export function registerStudio(model:Model) {
 }
 export function forgetStudio(id:string) { if(id.startsWith('@studio:')) known.delete(id) }
 export function rememberModels(list: Model[]) {
-  for (const model of list) if (model.apiId) known.set(model.id, model)
+  for (const model of list) {
+    if(model.apiId)known.set(model.id,model)
+    else if(models.some(m=>m.id===model.id))known.delete(model.id)
+  }
 }
 export function resolveModel(id: unknown): Model | undefined {
   if (typeof id !== 'string') return

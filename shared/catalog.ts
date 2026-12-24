@@ -49,8 +49,8 @@ export async function catalog(provider: Provider, key: string, signal: AbortSign
           : modelEfforts(provider, item.effort?.supported_levels, true)
         result.set(id, catalogModel(provider, id, context, output, other || unsupported, efforts))
       } else {
-        result.set(id, catalogModel(provider,id,limit(item.inputTokenLimit ?? item.context_window ?? item.max_input_tokens),
-          limit(item.outputTokenLimit ?? item.max_completion_tokens ?? item.max_tokens),other))
+        result.set(id, catalogModel(provider,id,limit(item.context_window) ?? limit(item.context_length) ?? limit(item.inputTokenLimit) ?? limit(item.max_input_tokens),
+          limit(item.max_output_tokens) ?? limit(item.outputTokenLimit) ?? limit(item.max_completion_tokens) ?? limit(item.max_tokens),other))
       }
     }
     if (google ? !body.nextPageToken : !body.has_more) break
