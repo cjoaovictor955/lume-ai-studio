@@ -2,6 +2,20 @@
 
 [Início](../README.md) · [Uso](README.md) · [Recursos](recursos.md) · [Desenvolvimento](desenvolvimento.md)
 
+## Projetos e habilidades
+
+1. Abra **Projetos** na barra lateral. Dê um nome, escolha um VCS existente ou crie um no projeto.
+2. No editor, adicione vários arquivos em **Documentos**. Em **Ações**, selecione Skills e plugins e ative o uso automático se quiser. O modelo precisa aceitar chamadas de função. As permissões MCP são locais.
+3. Use **Explorar arquivos** para conferir trechos localmente. Abra um resultado e escolha **Novo chat com este trecho** para levá-lo ao rascunho. **Novo chat no projeto** copia as instruções e os parâmetros atuais. Outros chats ficam fora da solicitação. Os arquivos e as ações do VCS são compartilhados entre os chats e projetos vinculados a ele.
+4. Salve decisões nas **Notas do projeto**. **Novo chat com as notas** coloca o texto no rascunho para revisão. Ao converter em pasta, as notas são descartadas e os chats e o VCS são preservados.
+5. A pasta aparece no histórico. Mover uma conversa para ela mantém as instruções e o VCS originais. Com o Drive configurado, o projeto usa a sincronização de pastas, VCS e documentos.
+
+Na **Oficina**, escolha um modelo de Skill ou plugin e teste com o rascunho antes de adicionar à biblioteca. Adaptar uma cópia mantém o item original. Os plugins locais aceitam também `compact` para aparar linhas e remover as vazias e `number` para numerá-las.
+
+Em **Ferramentas**, **Ajustes** ou **VCS → Modelo**, ative **Pro** nos modelos OpenAI compatíveis. O [modo Pro](https://developers.openai.com/api/docs/guides/reasoning) pode aumentar o tempo e o consumo de tokens. É independente do esforço de raciocínio e desliga ao trocar de modelo.
+
+O **Modo Teste** inclui **Cruzar tabelas** e **Extrair pedido** com cinco dificuldades. Para respostas JSON, escolha **Estrutura JSON** na avaliação da sessão. A correção local ignora a ordem das chaves, preserva tipos e ordem das listas e exige JSON válido.
+
 ## Atalhos e revisão
 
 - Abra **Comandos** na lateral ou pressione **Ctrl + .** (no Mac, **⌘ + .**). Digite uma ação ou o título de um prompt salvo, escolha com as setas e confirme com Enter. A busca aceita termos sem acentos. Procure por “saldo” para abrir os custos ou “MCP” para abrir a oficina.
