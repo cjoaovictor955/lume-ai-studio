@@ -8,7 +8,7 @@ import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { checkpoints, replyTask } from './replyTask.ts'
 import {
-  FlaskConical, Blocks, Palette, ArrowDown, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
+  FlaskConical, FolderKanban, Blocks, Palette, ArrowDown, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, FilePenLine, Star,
   PanelLeft, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X, Command, Maximize2, Monitor, Smartphone,
 } from 'lucide-react'
 import { getModel, resolveModel, engines as providers, withModel } from '../shared/models.ts'
@@ -60,7 +60,7 @@ const MaskEditor=lazy(()=>import('./MaskEditor.tsx').then(m=>({default:m.MaskEdi
 
 const Exchange = lazy(() => import('./Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
-type Panel = 'recovery' | 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
+type Panel = 'recovery' | 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'projects' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
 type Live = { original:string, citation:string, turn: Turn, start: number, tokens: number, omitted: number }
 
@@ -379,6 +379,16 @@ function App({ initial }: { initial: Initial }) {
     setChat(value)
     if (value.temporary && value.turns.length) setTemporary(old => [value, ...old.filter(c => c.id !== value.id)])
   }
+  function changeFolders(value:Folder[]) {
+    const stored=preference(folderKey)??'[]'
+    if(stored!==JSON.stringify(folders)) {
+      setNotice(t('As pastas mudaram em outra aba. Atualize antes de salvar.','Folders changed in another tab. Refresh before saving.','Las carpetas cambiaron en otra pestaña. Actualiza antes de guardar.'))
+      return false
+    }
+    if (!remember(folderKey, JSON.stringify(value))) return false
+    setFolders(value)
+    return true
+  }
   function organize(value: HistoryEntry) {
     const patch = {name:value.name,folder:value.folder}
     setList(old => old.map(c => c.id === value.id ? value : c))
@@ -396,7 +406,7 @@ function App({ initial }: { initial: Initial }) {
     }
   }
   function configure(value: Settings, keepOpen = false) {
-    if(s.vcs?.locked && panel!=='workshop' && (s.effort!==value.effort || s.model!==value.model)) {
+    if(s.vcs?.locked && panel!=='workshop' && (s.effort!==value.effort || s.pro!==value.pro || s.model!==value.model)) {
       setNotice(t('Raciocínio travado. Edite ou desative o VCS para alterar o modelo.','Reasoning locked. Edit or disable the VCS to change models.','Razonamiento bloqueado. Edita o desactiva el VCS para cambiar de modelo.'))
       return
     }
@@ -455,7 +465,7 @@ function App({ initial }: { initial: Initial }) {
     if (!location) requestAnimationFrame(() => textarea.current?.focus())
     return true
   }
-  async function visit(value: HistoryEntry | Conversation | Recent, location?: Location, swapping = false, fresh = false) {
+  async function visit(value: HistoryEntry | Conversation | Recent, location?: Location, swapping = false, fresh = false, initialDraft = '') {
     if (live || reading || moving) return
     if (value.id === chat.id && !conflict) {
       switchChat(last.current,location)
@@ -483,6 +493,11 @@ function App({ initial }: { initial: Initial }) {
         !await ask(t('A gravação falhou. Sair pode perder alterações. Continuar?','Could not save. Leaving may lose changes. Continue?','Error al guardar. Si sales, puedes perder cambios. ¿Continuar?'))) return
     if (direct) {
       switchChat(tempDrafts.current.get(value.id) ?? empty(value),location,swapping)
+      if(fresh && value.folder) {
+        // A new project chat already has a VCS. Persist even before the first keystroke.
+        setChat({...value})
+        setDraft(initialDraft)
+      }
       return
     }
     setMoving(true)
@@ -738,7 +753,7 @@ function App({ initial }: { initial: Initial }) {
     }
   }, [])
   useEffect(() => {
-    if (!db || (panel !== 'history' && panel !== 'tree') || (panel === 'tree' && chat.temporary)) return
+    if (!db || (panel !== 'history' && panel !== 'projects' && panel !== 'tree') || (panel === 'tree' && chat.temporary)) return
     let cancelled = false
     void db.list().then(chats => {
       if (!cancelled) setList(chats)
@@ -951,7 +966,7 @@ function App({ initial }: { initial: Initial }) {
     }
   })
   const newChat = () => void visit(conversation(defaults),undefined,false,true)
-  const activeTools = s.web || s.code || s.image || !['auto', 'none'].includes(s.effort)
+  const activeTools = s.pro || s.web || s.code || s.image || !['auto', 'none'].includes(s.effort)
   const openAccount = () => {
     if(!db || failed || writing || chat.temporary) {
       setDrawer(false)
@@ -975,6 +990,7 @@ function App({ initial }: { initial: Initial }) {
       </IconButton>
       <IconButton className="new" disabled={blocked} label={t('Nova conversa','New chat','Nuevo chat')} onClick={newChat}><Plus/><span>{t('Nova conversa','New chat','Nuevo chat')}</span></IconButton>
       <IconButton label={t('Histórico (Ctrl + K)','History (Ctrl + K)','Historial (Ctrl + K)')} disabled={blocked} onClick={() => open('history')}><Search/><span>{t('Buscar conversas','Search chats','Buscar chats')}</span><kbd>Ctrl K</kbd></IconButton>
+      <IconButton label={t('Projetos','Projects','Proyectos')} disabled={blocked} onClick={()=>open('projects')}><FolderKanban/><span>{t('Projetos','Projects','Proyectos')}</span></IconButton>
       <IconButton label={t('VCS e extensões','VCS & extensions','VCS y extensiones')} disabled={blocked} onClick={()=>open('workshop')}><Blocks/><span>{t('VCS e extensões','VCS & extensions','VCS y extensiones')}</span></IconButton>
       <IconButton label={t('Modo Teste','Test Mode','Modo de prueba')} disabled={blocked} onClick={()=>open('lab')}><FlaskConical/><span>{t('Modo Teste','Test Mode','Modo de prueba')}</span></IconButton>
       <IconButton label={t('Conversa temporária','Temporary chat','Chat temporal')} disabled={blocked} aria-pressed={chat.temporary} onClick={toggleTemporary}>
@@ -1018,9 +1034,9 @@ function App({ initial }: { initial: Initial }) {
         <IconButton label={t('Abrir menu','Open menu','Abrir menú')} className="mobile menu-btn" onClick={toggleSide}><Menu/></IconButton>
         {!side && <div className="brand">Lume</div>}
         <div data-popup className="anchor choose">
-          <button className="model" data-hint={modelTitle(s.model)} aria-label={modelTitle(s.model)} disabled={!!live} onClick={() => toggle('models')} aria-expanded={popup === 'models'}>
+          <button className="model" data-hint={modelTitle(s.model)+(s.pro?' Pro':'')} aria-label={modelTitle(s.model)+(s.pro?' Pro':'')} disabled={!!live} onClick={() => toggle('models')} aria-expanded={popup === 'models'}>
             <span>{(s.provider === 'groq' || s.provider === 'openrouter') &&
-              <span className="model-provider">{providers[s.provider]}</span>}{model.label.replace(/^(Groq|OpenRouter) · /,'')}</span>
+              <span className="model-provider">{providers[s.provider]}</span>}{model.label.replace(/^(Groq|OpenRouter) · /,'')}{s.pro?' Pro':''}</span>
             <ChevronDown size={16}/>
           </button>
           {popup === 'models' && <div className="popup"><ModelList studio={()=>open('studio')} images={()=>open('image')} access={access} current={model} defaultId={defaults.model}
@@ -1243,8 +1259,11 @@ function App({ initial }: { initial: Initial }) {
     {panel==='references' && s.vcs && <Suspense fallback={<Dialog heading={t('Referências','References','Referencias')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       <References suffix={suffix} settings={s} query={composed} room={preview.inputRoom} bytes={preview.remainingBytes} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
     </Suspense>}
-    {panel==='workshop' && <Suspense fallback={<Dialog heading={t('Oficina','Workshop','Taller')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
-      <Workshop suffix={suffix} chat={chat} draft={draft} access={access} close={close}
+    {(panel==='workshop'||panel==='projects') && <Suspense fallback={<Dialog heading={t('Oficina','Workshop','Taller')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
+      <Workshop projects={panel==='projects'?{
+        folders,history:list,visit,store:changeFolders,
+        start:(folder,settings,text)=>void visit({...conversation(settings),folder},undefined,false,true,text)
+      }:undefined} suffix={suffix} chat={chat} draft={draft} access={access} close={close}
         insert={text=>{setDraft(text);close();focusEnd()}} attach={input=>{close();void attach(input)}}
         apply={async value=>{
           if(value.provider!==s.provider || (value.provider==='studio' && value.model!==s.model)) {
@@ -1279,10 +1298,7 @@ function App({ initial }: { initial: Initial }) {
       enter={enter} setEnter={v => { setEnter(v); remember('enter', String(v)) }} apply={configure} close={close}/>}
     {panel === 'outline' && <Outline turns={history} close={close} select={index=>void visit(chat,{index,side:'prompt'})}/>}
     {panel === 'history' && <Library initialFavorites={onlyStars} active={chat} list={list} select={visit} remove={remove} update={organize}
-      compare={showReference} close={close} folders={folders} changeFolders={value => {
-        if (!remember(folderKey, JSON.stringify(value))) return false
-        setFolders(value); return true
-      }}/>}
+      compare={showReference} close={close} folders={folders} changeFolders={changeFolders}/>}
     {panel === 'tree' && <Tree active={chat} list={chat.temporary ? temporary : list} select={visit}
       compare={showReference} close={close} branch={()=>branchHere(chat.turns.length-1)}/>}
     {panel === 'revision' && target && <Revision chat={chat} target={target} close={close} connected={ready}

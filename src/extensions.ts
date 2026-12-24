@@ -25,6 +25,8 @@ export function tool(text:string,draft:string) {
   let output=draft
   for(const step of manifest.steps) {
     if(step==='trim') output=output.trim()
+    else if(step==='compact') output=output.split(/\r\n?|\n/).map(line=>line.trim()).filter(Boolean).join('\n')
+    else if(step==='number') output=output.split(/\r\n?|\n/).map((line,i)=>(i+1)+'. '+line).join('\n')
     else if(step==='sort') output=output.split('\n').sort().join('\n')
     else if(step==='unique') output=[...new Set(output.split('\n'))].join('\n')
     else if(step==='uppercase') output=output.toUpperCase()

@@ -7,8 +7,8 @@ import {probeDocuments,termsFor} from './vcsSearch.ts'
 
 const saved=new Map<string,File>()
 type Results=Awaited<ReturnType<typeof probeDocuments>>
-export function DocumentProbe({suffix,docs,pending=saved,active=true,initial='',useExcerpt,onQuery}:{
-  suffix:string,docs:Doc[],pending?:ReadonlyMap<string,File>,active?:boolean,initial?:string,useExcerpt?:(text:string)=>void,onQuery?:(query:string)=>void
+export function DocumentProbe({suffix,docs,pending=saved,active=true,initial='',useExcerpt,excerptLabel,onQuery}:{
+  suffix:string,docs:Doc[],pending?:ReadonlyMap<string,File>,active?:boolean,initial?:string,useExcerpt?:(text:string)=>void,excerptLabel?:string,onQuery?:(query:string)=>void
 }) {
   const [query,search]=useState(initial)
   const [result,show]=useState<Results>()
@@ -71,7 +71,7 @@ export function DocumentProbe({suffix,docs,pending=saved,active=true,initial='',
         <summary>{hit.name} <small>≈ {number(estimate(hit.text))} tokens</small></summary>
         <pre className="vcs-readout" tabIndex={0}>{hit.text}</pre>
         {useExcerpt && <button type="button" className="vcs-insert" onClick={()=>useExcerpt(hit.name+'\n\n'+hit.text)}>
-          {t('Adicionar ao resultado','Add to result','Añadir al resultado')}
+          {excerptLabel??t('Adicionar ao resultado','Add to result','Añadir al resultado')}
         </button>}
       </details>)}
     </>}

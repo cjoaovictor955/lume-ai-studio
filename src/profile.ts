@@ -30,6 +30,8 @@ function check(key:string,value:string) {
   if(group==='vcs.1' && (['automate','automatic','retrieve','deep'].some(k=>row[k]!==undefined && typeof row[k]!=='boolean') ||
       (row.description!==undefined && typeof row.description!=='string') ||
       ['skills','plugins','starters'].some(k=>row[k]!==undefined && (!Array.isArray(row[k]) || !row[k].every((x:unknown)=>typeof x==='string'))))) throw invalid()
+  if(group==='folders.1' && row.project!==undefined &&
+    (typeof row.project?.vcs!=='string' || typeof row.project.notes!=='string')) throw invalid()
   if(group==='folders.1' && row.parent!==undefined && typeof row.parent!=='string') throw invalid()
   if(group==='vcs.1' && (!resolveModel(row.settings?.model) || typeof row.settings?.system!=='string'
       || !Array.isArray(row.docs) || !row.docs.every((d:{id:string,name:string})=>typeof d?.id==='string' && typeof d.name==='string'))) throw invalid()
@@ -81,9 +83,10 @@ export async function profilePlan(store:Store,suffix:string,chats:Conversation[]
     }
     // Concurrent edits preserve both versions of user-authored material.
     rows[k]=a
-    if(b && collections.includes(group) && group!=='folders.1') {
+    if(b && collections.includes(group) && (group!=='folders.1' || JSON.parse(b).project)) {
       const copy=JSON.parse(b)
       copy.id=crypto.randomUUID()
+      if(group==='folders.1')copy.name+=' · 2'
       rows[group+'/'+copy.id]=JSON.stringify(copy)
       copies++
     }

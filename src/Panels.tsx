@@ -4,7 +4,7 @@ import {ask} from './interface.ts'
 import {profiles} from './connections.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FlaskConical, Blocks, TextQuote, Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
-import { catalogWithFavorite, rememberModels, effortLabels, getModel, models, engines as providers, withModel, type Model } from '../shared/models.ts'
+import { catalogWithFavorite, supportsPro, rememberModels, effortLabels, getModel, models, engines as providers, withModel, type Model } from '../shared/models.ts'
 import type { Effort, Provider, Settings } from '../shared/types.ts'
 import { download, exportFields, exportParts, plainOptions, modelTitle, type ExportOptions, keys, number, pages, short, type Conversation, type Keys } from './chat.ts'
 import { Dialog, IconButton, Logo, Switch } from './common.tsx'
@@ -175,6 +175,12 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
   </div>
 }
 
+export function ProMode({model,settings,change}:{model:Model,settings:Settings,change:(patch:Partial<Settings>)=>void}) {
+  if(!supportsPro(model) || settings.vcs?.locked)return null
+  return <Switch title="Pro" on={settings.pro===true} change={pro=>change({pro})}
+    text={t('Mais processamento por resposta. Pode aumentar o tempo e o custo em tokens.','More work per response. May increase latency and token costs.','Más procesamiento por respuesta. Puede aumentar el tiempo y el coste en tokens.')}/>
+}
+
 export function EffortSlider({ model, value, change }: { model: Model, value: Effort, change: (effort: Effort) => void }) {
   const [drag, setDrag] = useState<number>()
   if (model.efforts.length < 2) return <small className="footnote">{t('Raciocínio automático · sem ajustes para este modelo', 'Automatic reasoning · no settings for this model', 'Razonamiento automático · sin ajustes para este modelo')}</small>
@@ -244,6 +250,7 @@ export function ToolsPanel({ value, apply, more, images, prompts,workshop,lab,re
   return <div className="popup toolbox" role="group" id="tools" aria-label={t('Ferramentas', 'Tools', 'Herramientas')} ref={box}>
     {recover && <button onClick={recover}><RefreshCw size={17}/>{t('Recuperar texto interrompido','Recover interrupted text','Recuperar texto interrumpido')}<ChevronRight size={14}/></button>}
     <button onClick={images}><Image size={18}/>{t('Criar ou editar imagem', 'Create or edit an image', 'Crear o editar una imagen')}<ChevronRight size={14}/></button>
+    <ProMode model={model} settings={value} change={change}/>
     {!model.picture && !value.vcs?.locked && <EffortSlider model={model} value={value.effort} change={effort => change({effort})}/>}
     <div className="tool-divider"/>
     {([['web', t('Pesquisar na web', 'Search the web', 'Buscar en la web'), Globe], ['code', t('Executar código', 'Run code', 'Ejecutar código'), CodeXml],
@@ -357,6 +364,7 @@ export function SettingsPanel({ access, value, apply, save, close, defaults, ope
       <LanguagePicker/>
       <div className="field">{t('Modelo da conversa', 'Chat model', 'Modelo de la conversación')}<button className="brand-option" type="button" onClick={() => setChoosing(true)}>
         <Logo provider={s.provider}/>{model.label}<ChevronRight size={16}/></button></div>
+      <ProMode model={model} settings={s} change={change}/>
       {s.vcs?.locked?<small>{t('Raciocínio travado pelo VCS', 'Reasoning locked by VCS', 'Razonamiento bloqueado por VCS')}</small>:<EffortSlider model={model} value={s.effort} change={effort => change({effort})}/>}
       <div className="settings-output">
         <label className="field">{t('Tokens de saída', 'Output tokens', 'Tokens de salida')}

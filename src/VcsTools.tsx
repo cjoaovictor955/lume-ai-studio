@@ -103,7 +103,7 @@ export function Preview({settings, access, starters, suffix, active = true}: {
   const running = live !== undefined
   const {request, input, error: blocked} = useMemo(() => previewPlan(settings, access, prompt), [settings, access, prompt])
   const profile = settings.provider === 'studio' && profiles().find(p => p.id === settings.model)
-  const title = profile ? [profile.name, profile.model, profile.base].join(' · ') : modelTitle(settings.model)
+  const title = profile ? [profile.name, profile.model, profile.base].join(' · ') : modelTitle(settings.model)+(settings.pro?' Pro':'')
   const choices = [...new Set(starters.filter(s => typeof s === 'string' && s.trim()))]
 
   useEffect(() => {

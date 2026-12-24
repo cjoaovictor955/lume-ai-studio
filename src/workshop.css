@@ -147,3 +147,23 @@ dialog.workshop { max-height:min(88dvh,840px);scrollbar-gutter:stable;overscroll
   .workshop.vcs-editor .sticky-actions { position:static }
   .workshop.vcs-editor { scroll-padding-bottom:12px }
 }
+
+.projects .dialog-title h2,.project-list span { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.projects .dialog-title h2 { flex:1 }
+.projects form .row small { flex:1 1 135px }
+.projects .work-card { min-width:0;grid-template-columns:minmax(0,1fr) }
+.projects .work-card .field { margin:0 }
+.projects .work-card details { padding:8px 0 }
+.projects .work-card small,.projects .row small { line-height:1.5 }
+.projects textarea { font:inherit;line-height:1.5 }
+.projects .project-convert { color:var(--soft);font-size:13px;align-self:center }
+.project-list { display:grid;gap:4px;grid-template-columns:minmax(0,1fr) }
+.projects .project-list button { justify-content:flex-start;gap:10px;display:flex;padding:10px;border-radius:12px;text-align:left }
+.project-list button small { margin-left:auto;white-space:nowrap }
+.project-list svg { color:var(--soft);flex:none }
+.projects .project-list button:hover { background:var(--hover) }
+@media(max-width:460px) {
+  .projects .project-agent>.row { display:grid;grid-template-columns:minmax(0,1fr) auto }
+  .projects .project-agent>.row>button { padding-inline:8px;font-size:13px }
+  .projects .project-agent>.row>button:first-child { width:100% }
+}

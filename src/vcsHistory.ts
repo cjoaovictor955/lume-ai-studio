@@ -10,6 +10,10 @@ export type Agent={
 export type Revision={archived:number,system:string}
 export const historyLimit=10
 
+export function agentSettings(a:Agent):Settings {
+  return {...restoreSettings(a.settings),vcs:{id:a.id,name:a.name,locked:a.locked,automatic:a.automatic===true,retrieve:!!a.retrieve && !!a.docs.length}}
+}
+
 export function duplicateAgent(source:Agent,name:string):Agent {
   const settings=restoreSettings(source.settings)
   // A copy may point to the same immutable documents, never to the source's grants.

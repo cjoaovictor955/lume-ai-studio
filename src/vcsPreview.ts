@@ -1,4 +1,4 @@
-import { resolveModel, sampling } from '../shared/models.ts'
+import { resolveModel, sampling, supportsPro } from '../shared/models.ts'
 import type { ChatRequest, Settings } from '../shared/types.ts'
 import { applyEvent, estimate, newAnswer, reply, usageTable, type Answer, type Keys } from './chat.ts'
 import { conversationCost, costLabel, incomplete, overrides } from './pricing.ts'
@@ -49,6 +49,7 @@ export function previewPlan(s: Settings, access: Keys, text: string) {
   const request: ChatRequest = {
     model: model.id, provider: model.provider, system: s.system,
     effort, maxTokens, temperature, topP, repetition,
+    ...(s.pro===true && supportsPro(model) && {pro:true}),
     web: false, image: false, code: false, messages: [{ role: 'user', text }],
   }
   return { input, request }

@@ -14,6 +14,7 @@ const tabs={Texto:Text,Imagem:Image,Áudio:AudioLines,Vídeo:Video}
 const rules={
   exact:()=>t('Exata','Exact','Exacta'),
   flexible:()=>t('Ignorar maiúsculas e espaços extras','Ignore case and extra spaces','Ignorar mayúsculas y espacios extra'),
+  json:()=>t('Estrutura JSON','JSON structure','Estructura JSON'),
   lines:()=>t('Linhas em qualquer ordem','Lines in any order','Líneas en cualquier orden'),
 } as const
 function report(rows:ReturnType<typeof trialReport>){
@@ -232,7 +233,8 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
             </select>
           </label>
           <small>{t('Reavalia os resultados com gabarito sem novos envios.','Rescores results with an answer key without new requests.','Recalcula resultados con solución sin nuevos envíos.')}
-            {' '}{grading==='lines'?t('Linhas vazias são ignoradas. Repetições contam.','Blank lines are ignored. Duplicates count.','Se ignoran líneas vacías. Las repeticiones cuentan.'):
+            {' '}{grading==='json'?t('Ignora a ordem das chaves. Tipos e ordem das listas contam. Use um gabarito JSON válido.','Key order is ignored. Types and list order matter. Use a valid JSON key.','Se ignora el orden de las claves. Importan los tipos y el orden de las listas. Usa una solución JSON válida.'):
+            grading==='lines'?t('Linhas vazias são ignoradas. Repetições contam.','Blank lines are ignored. Duplicates count.','Se ignoran líneas vacías. Las repeticiones cuentan.'):
             grading==='exact'?t('Espaços nas extremidades são ignorados.','Leading and trailing whitespace is ignored.','Se ignoran los espacios en los extremos.'):null}
           </small>
           {misses>0 && <button type="button" aria-pressed={filtered} onClick={()=>filter(!filtered)}>

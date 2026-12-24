@@ -3,7 +3,7 @@ import { conversation, generations, newAnswer, title, type Generation, type Conv
 
 export type Side = 'prompt' | 'answer'
 export type Location = { index: number, side: Side, version?:boolean }
-export type Folder = { id: string, parent?: string, name: string }
+export type Folder = { id: string, parent?: string, name: string, project?: {vcs:string,notes:string} }
 export type Match = Location & { chat: HistoryEntry, snippet: string }
 
 export function automaticVersion({branch}:Pick<Conversation,'branch'>) {

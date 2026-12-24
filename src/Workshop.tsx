@@ -7,7 +7,7 @@ import {Blocks,FolderOpen,BookOpen,Plug,Network,PanelsTopLeft,Plus,Copy,Pencil,T
 import {getModel, sampling, withModel, engines} from '../shared/models.ts'
 import type {Settings} from '../shared/types.ts'
 import {Dialog,IconButton,Switch} from './common.tsx'
-import {EffortSlider,ModelList} from './Panels.tsx'
+import {EffortSlider,ModelList,ProMode} from './Panels.tsx'
 import {profiles} from './connections.ts'
 import {estimate,number,readFile,restoreSettings,storedSettings,type Keys,type Conversation} from './chat.ts'
 import {artifacts,connectMcp,documentFile,list,replace,tool,type Extension,type Doc} from './extensions.ts'
@@ -18,9 +18,10 @@ import {joinDraft,useTemplate} from './drafts.ts'
 import {fold} from './versions.ts'
 import {Guide,Preview} from './VcsTools.tsx'
 import {ImportVcs,ShareVcs} from './VcsShare.tsx'
-import {archiveInstructions,clearHistory,duplicateAgent,historyLimit,readHistory,unusedDocs,type Agent,type Revision} from './vcsHistory.ts'
+import {Projects,type ProjectActions} from './Projects.tsx'
+import {agentSettings,archiveInstructions,clearHistory,duplicateAgent,historyLimit,readHistory,unusedDocs,type Agent,type Revision} from './vcsHistory.ts'
 
-type Props={suffix:string,chat:Conversation,draft:string,access:Keys,close:()=>void,apply:(s:Settings)=>void,
+type Props={projects?:ProjectActions,suffix:string,chat:Conversation,draft:string,access:Keys,close:()=>void,apply:(s:Settings)=>void,
   insert:(s:string)=>void,attach:(files:File[])=>void}
 const tabs=['VCS','Documentos','Skills','Plugins','MCP','Artefatos'] as const
 type Tab=typeof tabs[number]
@@ -68,6 +69,7 @@ export default function Workshop(p:Props) {
   const matches=useMemo(()=>term ? agents.filter(a=>
     [a.name,a.description,getModel(a.settings.model).label,...a.docs.map(d=>d.name)]
       .some(value=>value && fold(value).includes(term))) : agents,[agents,term])
+  const [project,selectProject]=useState(p.projects?.folders.find(f=>f.project && f.id===p.chat.folder)?.id)
   const [edit,select]=useState<Agent>()
   const [original,remember]=useState('')
   const [discard,askDiscard]=useState(false)
@@ -86,10 +88,12 @@ export default function Workshop(p:Props) {
     fail('')
     move(0)
     showPreview(false)
+    findTools('')
     expand(false)
     remember(JSON.stringify(a))
     select(a)
   }
+  const [filterTools,findTools]=useState('')
   const [choosing,choose]=useState(false)
   const [tab,go]=useState<Tab>('VCS')
   const [error,fail]=useState('')
@@ -156,6 +160,11 @@ export default function Workshop(p:Props) {
         for(const doc of agent.docs) if(pending.has(doc.id)) await documentFile(p.suffix,doc.id,pending.get(doc.id))
         const next=[value,...agents.filter(a=>a.id!==agent.id)]
         save(next)
+        if(p.projects && project && !old) {
+          const folder=p.projects.folders.find(f=>f.id===project)
+          if(!folder?.project || !p.projects.store(p.projects.folders.map(f=>f===folder?{...f,project:{...folder.project!,vcs:value.id}}:f)))
+            fail(t('VCS salvo. Selecione-o de novo no projeto.','VCS saved. Select it again in the project.','VCS guardado. Vuelve a seleccionarlo en el proyecto.'))
+        }
         if(old && !await archiveInstructions(p.suffix,value.id,old.settings.system,s.system))
           fail(t('VCS salvo. Não foi possível guardar a versão anterior neste aparelho.','VCS saved. The previous version could not be stored on this device.','VCS guardado. No se pudo guardar la versión anterior en este dispositivo.'))
         pick(value.id);search('');stage(new Map());select(undefined)
@@ -224,6 +233,7 @@ export default function Workshop(p:Props) {
         </section>
         <section data-step="1" hidden={section!==1}>
         <button type="button" className="brand-option" onClick={()=>choose(true)}>{engines[s.provider]} · {model.label}<ChevronRight size={16}/></button>
+        <ProMode model={model} settings={s} change={change}/>
         <EffortSlider model={model} value={s.effort} change={effort=>change({effort})}/>
         {model.efforts.length>1 && <Switch title={t('Travar raciocínio','Lock reasoning','Bloquear razonamiento')} on={agent.locked} change={locked=>update({locked})}/>}
         <details open><summary>{t('Geração','Generation','Generación')}</summary>
@@ -262,9 +272,11 @@ export default function Workshop(p:Props) {
           })}</div>
           <small>{t('Por pergunta, até 100 ações e 50 rodadas extras. Zero em qualquer campo desliga as ações automáticas, inclusive MCP e consultas adicionais. Vazio usa os valores sugeridos.','Up to 100 actions and 50 extra rounds per question. Zero in either field disables automatic actions, including MCP and extra lookups. Leave blank to use suggested values.','Hasta 100 acciones y 50 rondas adicionales por pregunta. Un cero en cualquier campo desactiva las acciones automáticas, incluidas las de MCP y las consultas adicionales. Deja los campos vacíos para usar los valores sugeridos.')}</small>
           <small>{t('Importe os itens na Oficina e selecione-os abaixo. A autorização automática de ferramentas MCP fica na aba MCP deste aparelho.','Import items in the Workshop and select them below. Manage automatic MCP permissions in the MCP tab on this device.','Importa los elementos en el Taller y selecciónalos abajo. Los permisos automáticos de las herramientas MCP se gestionan en la pestaña MCP de este dispositivo.')}</small>
-          {(['skills','plugins'] as const).map(k=><div key={k}><h3>{k}</h3>
+          <input type="search" placeholder={t('Pesquisar Skills e plugins','Find Skills and plugins','Buscar Skills y plugins')} value={filterTools} onChange={e=>findTools(e.target.value)}/>
+          {(['skills','plugins'] as const).map(k=><div key={k}><h3>{k==='skills'?'Skills':'Plugins'} · {libraries?.[k].filter(x=>agent[k]?.includes(x.id)).length}</h3>
+            {agent[k]?.some(id=>!libraries?.[k].some(item=>item.id===id)) && <button type="button" onClick={()=>update({[k]:agent[k]?.filter(id=>libraries?.[k].some(x=>x.id===id))})}>{t('Desvincular itens ausentes','Unlink missing items','Desvincular elementos ausentes')}</button>}
             {!libraries?.[k].length && <small>{t('Nenhum item importado.','No items imported.','No hay elementos importados.')}</small>}
-            {libraries?.[k].map(x=><Switch key={x.id} title={x.name} on={!!agent[k]?.includes(x.id)}
+            {libraries?.[k].filter(x=>fold(x.name).includes(fold(filterTools.trim()))).map(x=><Switch key={x.id} title={x.name} on={!!agent[k]?.includes(x.id)}
               change={on=>update({[k]:on?[...agent[k]??[],x.id]:agent[k]?.filter(id=>id!==x.id)})}/>)}</div>)}
         </section>
         {tested && <section data-step="4" hidden={section!==4}>
@@ -279,9 +291,12 @@ export default function Workshop(p:Props) {
       </form>
     </Dialog>{overlay}</>
   }
-  function useAgent(a:Agent) {
-    p.apply({...restoreSettings(a.settings),vcs:{id:a.id,name:a.name,locked:a.locked,automatic:a.automatic===true,retrieve:!!a.retrieve && !!a.docs.length}})
-  }
+  const newAgent=(name:string):Agent=>({id:crypto.randomUUID(),name,description:'',docs:[],locked:false,retrieve:true,automatic:true,
+    settings:withModel(getModel(p.chat.settings.picture?undefined:p.chat.settings.model))})
+  if(p.projects)return <Projects {...p.projects} suffix={p.suffix} agents={agents} selected={project} error={error}
+    close={p.close} select={id=>{fail('');selectProject(id)}}
+    configure={(name,a)=>begin(a?{...a,settings:restoreSettings(a.settings)}:newAgent(name))}/>
+
   return <Dialog key="home" heading={t('Oficina','Workshop','Taller')} close={p.close} className="workshop">
     <div className="work-tabs office-nav">{tabs.map((name,i)=>{
       const Icon=icons[i]
@@ -294,8 +309,7 @@ export default function Workshop(p:Props) {
           id:crypto.randomUUID(),name,description,starters,docs:[],locked:false,retrieve:false,automatic:false,
           settings:{...withModel(getModel(p.chat.settings.picture?undefined:p.chat.settings.model)),system}
         })}/>
-        <button className="primary" onClick={()=>begin({id:crypto.randomUUID(),name:'',description:'',docs:[],locked:false,retrieve:true,automatic:true,
-          settings:withModel(getModel(p.chat.settings.picture?undefined:p.chat.settings.model))})}><Plus size={16}/>{t('Criar VCS','Create VCS','Crear VCS')}</button></div>
+        <button className="primary" onClick={()=>begin(newAgent(''))}><Plus size={16}/>{t('Criar VCS','Create VCS','Crear VCS')}</button></div>
       <small>{t('Usar aplica uma cópia das instruções e dos parâmetros. O histórico continua no chat. Reaplique para receber mudanças.','Using a VCS applies a copy of its instructions and settings. Chat history stays in place. Apply again to get updates.','Al usar un VCS se aplica una copia de sus instrucciones y ajustes. El historial se conserva en el chat. Vuelve a aplicarlo para recibir cambios.')}</small>
       {active && <button onClick={()=>p.apply(withModel(getModel(p.chat.settings.model)))}>{t('Voltar ao chat normal e restaurar parâmetros','Return to regular chat and restore settings','Volver al chat normal y restaurar los ajustes')}</button>}
       {!agents.length && <button className="office-empty" onClick={()=>go('Documentos')}><FolderOpen size={19}/><span>{t('Explore a Oficina','Explore the Workshop','Explorar el Taller')}<small>{t('Documentos, Skills e ferramentas do seu assistente','Documents, Skills and tools for your assistant','Documentos, Skills y herramientas de tu asistente')}</small></span><ChevronRight size={15}/></button>}
@@ -305,7 +319,7 @@ export default function Workshop(p:Props) {
       {matches.map(a=><div key={a.id} className={'work-card'+(a.id===active?.id?' active':'')}>
         <strong>{a.name}</strong>{a.description && <small>{a.description}</small>}<small>{getModel(a.settings.model).label} · {a.docs.length} {a.docs.length===1?t('documento','document','documento'):t('documentos','documents','documentos')}</small>
         <div className="row">
-          <button onClick={()=>useAgent(a)} disabled={getModel(a.settings.model).unavailable}>{a.id===active?.id?t('Reaplicar neste chat','Reapply in this chat','Volver a aplicar en este chat'):t('Usar neste chat','Use in this chat','Usar en este chat')}</button>
+          <button onClick={()=>p.apply(agentSettings(a))} disabled={getModel(a.settings.model).unavailable}>{a.id===active?.id?t('Reaplicar neste chat','Reapply in this chat','Volver a aplicar en este chat'):t('Usar neste chat','Use in this chat','Usar en este chat')}</button>
           <IconButton label={t('Editar ','Edit ','Editar ')+a.name} onClick={()=>begin({...a,settings:restoreSettings(a.settings)})}><Pencil size={16}/></IconButton>
           <IconButton label={t('Duplicar ','Duplicate ','Duplicar ')+a.name} onClick={()=>begin(duplicateAgent(a,t('Cópia de ','Copy of ','Copia de ')+a.name))}><Copy size={16}/></IconButton>
           <ShareVcs agent={a}/>
@@ -349,8 +363,21 @@ function Bench({suffix,chat,tab,target,draft,insert,attach}:Props & {tab:Tab,tar
   const selected=client?.tools[which]
   const [grants,grant]=useState(()=>list<string>(permissionKey(serverKey)))
   const [args,write]=useState('{}')
-  const [manifest,edit]=useState(tab==='Plugins'?JSON.stringify({name:t('Ordenar e remover duplicatas','Sort and remove duplicates','Ordenar y eliminar duplicados'),steps:['trim','unique','sort']}):'')
+  const [manifest,edit]=useState('')
+  async function loadEditor(text:string) {
+    if(manifest.trim() && manifest!==text && !await ask(t('Substituir o texto do editor?','Replace editor text?','¿Sustituir el texto del editor?')))return
+    edit(text);show('')
+  }
+  const [filter,find]=useState('')
   const pins=target?.[kind]??[]
+  const preset=tab==='Skills'?[
+    [t('Cruzar fontes','Cross-check sources','Contrastar fuentes'),t('Compare os documentos. Para cada divergência, cite os arquivos e trechos, separe fatos de hipóteses e indique o que falta verificar.','Compare documents. For each conflict, cite files and excerpts, separate facts from hypotheses and identify what needs verification.','Compara documentos. Para cada discrepancia, cita archivos y fragmentos, separa hechos de hipótesis e indica qué falta verificar.')],
+    [t('Mapa de decisões','Decision log','Registro de decisiones'),t('Extraia decisões, responsáveis, datas e pendências. Marque dados ausentes e indique a fonte de cada decisão.','Extract decisions, owners, dates and open issues. Mark missing data and cite the source for each decision.','Extrae decisiones, responsables, fechas y asuntos pendientes. Marca los datos ausentes y cita la fuente de cada decisión.')],
+    [t('Revisar código','Review code','Revisar código'),t('Ordene falhas observáveis por impacto. Indique trecho, reprodução, correção mínima e teste de regressão. Identifique hipóteses sem evidência.','Rank observable bugs by impact. Give location, reproduction, minimal fix and regression test. Label unverified assumptions.','Ordena fallos observables por impacto. Incluye ubicación, reproducción, corrección mínima y prueba de regresión. Identifica hipótesis sin verificar.')]
+  ]:[
+    [t('Limpar e numerar','Clean and number','Limpiar y numerar'),'compact','number'],
+    [t('Lista sem repetições','Distinct list','Lista sin repeticiones'),'compact','unique','sort']
+  ]
   async function run(fn:()=>Promise<void>) {
     if(busy)return
     wait(true);fail('')
@@ -384,17 +411,24 @@ function Bench({suffix,chat,tab,target,draft,insert,attach}:Props & {tab:Tab,tar
         {outputs.map((a,i)=><option key={a.name} value={i}>{a.name.replace(/^Resposta (?=\d+$)/,t('Resposta ','Response ','Respuesta ')).replace(/^Código · /,t('Código · ','Code · ','Código · '))}</option>)}</select>
     </>}
     {(tab==='Plugins'||tab==='Skills') && <>
-      <small>{tab==='Skills'?t('Importe um SKILL.md. As instruções entram no rascunho quando você escolher.','Import a SKILL.md file. Its instructions go into the draft when you choose.','Importa un archivo SKILL.md. Las instrucciones se añaden al borrador cuando tú lo decidas.'):t('Plugins locais em JSON. Etapas disponíveis — trim, sort, unique, uppercase, lowercase e template com {{rascunho}}.','Local JSON plugins. Available steps — trim, sort, unique, uppercase, lowercase and template with {{rascunho}}.','Plugins locales en JSON. Pasos disponibles — trim, sort, unique, uppercase, lowercase y template con {{rascunho}}.')}</small>
+      <small>{tab==='Skills'?t('Importe um SKILL.md. As instruções entram no rascunho quando você escolher.','Import a SKILL.md file. Its instructions go into the draft when you choose.','Importa un archivo SKILL.md. Las instrucciones se añaden al borrador cuando tú lo decidas.'):t('Plugins locais em JSON. Etapas disponíveis — trim, compact, number, sort, unique, uppercase, lowercase e template com {{rascunho}}.','Local JSON plugins. Available steps — trim, compact, number, sort, unique, uppercase, lowercase and template with {{rascunho}}.','Plugins locales en JSON. Pasos disponibles — trim, compact, number, sort, unique, uppercase, lowercase y template con {{rascunho}}.')}</small>
 
-      <PickFiles label={t('Importar ','Import ','Importar ')+tab} accept={tab==='Skills'?'.md,.txt':'.json'} more={tab==='Skills'?t('Markdown ou texto','Markdown or text','Markdown o texto'):t('Manifesto JSON','JSON manifest','Manifiesto JSON')} add={files=>void run(async()=>edit((await readFile(files[0])).data))}/>
+      <PickFiles label={t('Importar ','Import ','Importar ')+tab} accept={tab==='Skills'?'.md,.txt':'.json'} more={tab==='Skills'?t('Markdown ou texto','Markdown or text','Markdown o texto'):t('Manifesto JSON','JSON manifest','Manifiesto JSON')} add={files=>void run(async()=>loadEditor((await readFile(files[0])).data))}/>
+      <div className="vcs-choices">{preset.map(([name,...steps])=><button key={name} aria-label={t('Modelo de ','Template for ','Plantilla de ')+name}
+        onClick={()=>void loadEditor(tab==='Skills'?name+'\n'+steps[0]:JSON.stringify({name,steps},null,2))}>{name}</button>)}</div>
       <textarea rows={4} aria-label={tab} value={manifest} onChange={e=>edit(e.target.value)}/>
-      <button disabled={busy||!manifest.trim()} onClick={()=>run(async()=>{
+      <div className="row">
+      <button disabled={busy||!manifest.trim()} onClick={()=>run(async()=>show(tab==='Skills'?useTemplate(manifest,draft):tool(manifest,draft).output))}>{t('Testar no rascunho','Try on draft','Probar con borrador')}</button>
+      <button className="primary" disabled={busy||!manifest.trim()} onClick={()=>run(async()=>{
         const name=tab==='Plugins'?tool(manifest,'').name:manifest.match(/^name:\s*(.+)$/m)?.[1]??manifest.split('\n')[0].slice(0,70)
         if(!name.trim())throw Error(t('Dê um título à Skill na primeira linha.','Give the Skill a title on the first line.','Escribe el título de la Skill en la primera línea.'))
         save([{id:crypto.randomUUID(),name,text:manifest},...items]);edit('')
       })}>{t('Adicionar à biblioteca','Add to library','Añadir a la biblioteca')}</button>
-      {[...items].sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))).map(x=><div className="row" key={x.id}>
+      </div>
+      {!!items.length && <input type="search" value={filter} onChange={e=>find(e.target.value)} placeholder={t('Buscar na biblioteca','Search library','Buscar en la biblioteca')}/>}
+      {items.filter(item=>!filter.trim() || fold(item.name).includes(fold(filter.trim()))).sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))).map(x=><div className="row" key={x.id}>
         <button onClick={()=>run(async()=>show(tab==='Skills'?useTemplate(x.text,draft):tool(x.text,draft).output))}>{pins.includes(x.id)?'★ ':''}{x.name}</button>
+        <IconButton label={t('Adaptar uma cópia de ','Customize a copy of ','Adaptar una copia de ')+x.name} onClick={()=>void loadEditor(x.text)}><Copy size={15}/></IconButton>
         <IconButton label={t('Remover ','Remove ','Quitar ')+x.name} onClick={()=>run(async()=>{if(await ask(t('Remover “','Remove “','¿Quitar “')+x.name+t('” da biblioteca?','” from the library?','” de la biblioteca?'),t('Remover','Remove','Quitar'),t('Remover item?','Remove item?','¿Quitar elemento?')))save(items.filter(i=>i!==x))})}><Trash2 size={15}/></IconButton>
       </div>)}
     </>}

@@ -1,11 +1,11 @@
 import {useId,useLayoutEffect,useMemo,useRef,useState} from 'react'
-import {ArrowUpRight,Blocks,Download,FilePenLine,FlaskConical,GitBranch,ImagePlus,KeyRound,ListTree,Palette,ReceiptText,Search,Server,Settings2,TextQuote,type LucideIcon} from 'lucide-react'
+import {ArrowUpRight,Blocks,FolderKanban,Download,FilePenLine,FlaskConical,GitBranch,ImagePlus,KeyRound,ListTree,Palette,ReceiptText,Search,Server,Settings2,TextQuote,type LucideIcon} from 'lucide-react'
 import {Dialog} from './common.tsx'
 import {readPrompts} from './drafts.ts'
 import {t,locale} from './i18n.ts'
 import {fold} from './versions.ts'
 
-type Destination='write'|'prompts'|'history'|'workshop'|'image'|'studio'|'system'|'lab'|'costs'|'personal'|'settings'|'keys'|'download'|'outline'|'tree'|'export'
+type Destination='write'|'prompts'|'history'|'projects'|'workshop'|'image'|'studio'|'system'|'lab'|'costs'|'personal'|'settings'|'keys'|'download'|'outline'|'tree'|'export'
 type Item={title:string,icon:LucideIcon,aliases?:string,key?:string} & ({panel:Destination}|{template:string})
 
 function actions(hasTurns:boolean,native:boolean):Item[]{
@@ -13,6 +13,7 @@ function actions(hasTurns:boolean,native:boolean):Item[]{
     {panel:'write',title:t('Ampliar mensagem','Expand message','Ampliar mensaje'),icon:FilePenLine,aliases:'editor rascunho draft borrador'},
     {panel:'prompts',title:'Prompts',key:'Ctrl /',icon:TextQuote},
     {panel:'history',title:t('Buscar conversas','Search chats','Buscar chats'),aliases:'histórico history historial',key:'Ctrl K',icon:Search},
+    {panel:'projects',title:t('Projetos','Projects','Proyectos'),icon:FolderKanban,aliases:'pastas documentos workspace work vcs skills'},
     {panel:'workshop',title:t('VCS e extensões','VCS & extensions','VCS y extensiones'),icon:Blocks,aliases:'oficina workshop taller mcp skills plugins documentos documents'},
     {panel:'image',title:t('Criar imagem','Create image','Crear imagen'),icon:ImagePlus},
     {panel:'system',title:t('Prompt do sistema','System prompt','Prompt del sistema'),icon:TextQuote},
