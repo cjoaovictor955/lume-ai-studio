@@ -119,7 +119,11 @@ Conexões pessoais e suas chaves são salvas no cofre do IndexedDB neste perfil 
 
 ## Consumo e tarifas
 
-Clique no contador de tokens e abra **Custo da conversa**. O total em USD cobre os turnos salvos no ramo atual, inclusive os turnos antigos que já saíram da janela do modelo. Selecione um modelo para conferir as parcelas. Em conversas com várias perguntas, **Por turno deste modelo** mostra os valores em páginas, começando pelas mais recentes. A previsão da próxima entrada considera o modelo ativo, sem desconto de cache, saída ou ferramentas.
+Clique no contador de tokens e abra **Custo e saldo**. O cartão do provedor ativo abre o painel oficial. **Consultar saldo** usa a chave configurada apenas ao clicar, sem enviar mensagens. A DeepSeek informa valores por moeda. Na OpenRouter, se a conta negar acesso, o Lume tenta mostrar o limite restante da chave separadamente. Na Groq, as cotas exibidas são as da resposta mais recente do modelo nesta sessão, quando os cabeçalhos estão disponíveis.
+
+Em chats permanentes, **Estimar por saldo informado** salva o saldo atual em USD e o custo acumulado como referência neste aparelho. Só a diferença de gastos deste provedor no ramo atual será descontada. O valor pode divergir da conta se houver uso em outros chats, recargas, alterações de preço ou custos incompletos. Use **Limpar** para remover a referência.
+
+O total em USD cobre os turnos salvos no ramo atual, inclusive os turnos antigos que já saíram da janela do modelo. Selecione um modelo para conferir as parcelas. Em conversas com várias perguntas, **Por turno deste modelo** mostra os valores em páginas, começando pelas mais recentes. A previsão da próxima entrada considera o modelo ativo, sem desconto de cache, saída ou ferramentas.
 
 - O Lume soma as rodadas do VCS e preserva as medições ao salvar edições e regenerações parciais. Cada ramo inclui sua parte compartilhada com o original. Somar ramos repete esses turnos. Versões antigas, envios interrompidos e edições descartadas podem não ter registro.
 - O valor de entrada comum desconta os tokens lidos do cache. A economia é a diferença para a tarifa sem cache. Raciocínio já integra a saída. Uma chamada de busca pode incluir várias consultas. O Lume usa a contagem de chamadas confirmadas, sem cobrar cada termo ou fonte.
