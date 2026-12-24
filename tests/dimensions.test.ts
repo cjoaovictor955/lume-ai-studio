@@ -67,3 +67,16 @@ test('Cada alça é acessível pelo teclado e descreve como restaurar a medida',
     assert.equal(names.size,4)
   } finally {await vite.close()}
 })
+
+test('Os controles de arraste só voltam se o usuário ativá-los',async()=>{
+  const vite=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,ws:false,watch:null},optimizeDeps:{noDiscovery:true}})
+  try {
+    const {appearance}=await vite.ssrLoadModule('/src/Personal.tsx')
+    assert.equal(appearance(null).handles,false)
+    assert.equal(appearance('{"swipes":true}').handles,false)
+    assert.equal(appearance('{"handles":"true"}').handles,false)
+    const look=appearance('{"swipes":false,"handles":true}')
+    assert.equal(look.swipes,false)
+    assert.equal(appearance(JSON.stringify(look)).handles,true)
+  } finally {await vite.close()}
+})
