@@ -177,10 +177,17 @@ export function sampling(model:Model, effort:Effort) {
   }
 }
 
+// Pro is a Responses API mode, independent of the effort slider.
+export function supportsPro(model: Model) {
+  return model.provider==='openai' && !model.unavailable &&
+    /^gpt-(?:5\.6-(?:luna|sol|terra)|6(?:\.1)?-(?:luna|sol|terra)|6\.2-sol)(?:-\d{4}-\d{2}-\d{2})?$/.test(model.apiId??model.id)
+}
+
 export function withModel(model: Model, initial?: Settings): Settings {
   const effort = initial && model.efforts.includes(initial.effort) ? initial.effort : 'auto'
   return {
     model: model.id, provider: model.provider, effort,
+    ...(initial?.pro===true && initial.model===model.id && supportsPro(model) && {pro:true}),
     system: initial?.system ?? '',
     ...(initial?.compact ? { compact: true } : initial?.rolling ? { rolling: true } : {}),
     ...(initial?.recallWeb === false && { recallWeb: false }),

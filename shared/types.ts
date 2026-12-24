@@ -23,6 +23,7 @@ export interface Settings {
   model: string
   system: string
   effort: Effort
+  pro?: boolean
   web: boolean
   code: boolean
   image: boolean
