@@ -143,10 +143,9 @@ export function Resize({part,suffix,preset,onReset}:Props){
       }
       custom=within(drag.value+delta*limit.direction,limit)
       // No synchronous layout read or React update in the pointer stream.
-      if(root.dataset.motion==='false' || reduced.matches)paint(custom)
+      if(root.dataset.motion==='false')paint(custom)
       else if(!frame)frame=requestAnimationFrame(animate)
     }
-    const reduced=matchMedia('(prefers-reduced-motion: reduce)')
     node.addEventListener('pointermove',move,options)
     node.addEventListener('pointerup',e=>{
       if(!drag || drag.id!==e.pointerId)return

@@ -439,7 +439,7 @@ dialog.revision { width: min(650px, calc(100% - 22px)) }
 @keyframes enter {
   from { opacity: 0; translate: var(--entry-offset, 0 5px) }
 }
-@media (prefers-reduced-motion: no-preference) {
+@media screen {
   .wave { --entry-offset: 0 9px; animation: enter .46s var(--ease-out) }
   .intro h1 { animation: enter .32s var(--ease-out) .04s backwards }
   .welcome .compose-area { animation: fade-in .24s ease-out }
@@ -459,19 +459,16 @@ dialog.revision { width: min(650px, calc(100% - 22px)) }
   }
   .icon:active:enabled > svg, .system-btn:active:enabled svg { transform: scale(.9) }
 }
-@media (prefers-reduced-motion: no-preference) and (hover:hover) {
+@media screen and (hover:hover) {
   .send:hover:enabled:not(:active) > .lucide-arrow-up { transform: translateY(-2px) }
   :is(.brand-option,.folder):hover:enabled > svg:last-child { transform: translateX(2px) }
   footer button:hover:enabled svg:last-child { transform: translate(1px,-1px) }
 }
-@media (prefers-reduced-motion: no-preference) and (min-width:1101px) {
+@media screen and (min-width:1101px) {
   .expanded .rail .icon span, .expanded .recents { animation: fade-in .16s ease-out }
 }
-@media (prefers-reduced-motion: no-preference) and (max-width:1100px) {
+@media screen and (max-width:1100px) {
   .expanded .rail { --entry-offset: -14px 0; animation: enter .2s var(--ease-out) }
-}
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after, dialog::backdrop { animation: none!important; transition: none!important; scroll-behavior: auto!important }
 }
 .app[data-motion=false] *::before,.app[data-motion=false] *::after,.app[data-motion=false] dialog::backdrop {
   animation:none!important;transition:none!important

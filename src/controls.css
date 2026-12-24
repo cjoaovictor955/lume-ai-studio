@@ -12,7 +12,7 @@
 .lume-hint::before { content:'';position:absolute;width:8px;height:8px;left:calc(var(--tip) - 5px);background:inherit;transform:rotate(45deg) }
 .lume-hint[data-side=top]::before { bottom:-5px;border-right:inherit;border-bottom:inherit }
 .lume-hint[data-side=bottom]::before { top:-5px;border-left:inherit;border-top:inherit }
-@media(prefers-reduced-motion:no-preference) {
+@media screen {
   .app[data-motion=true] .lume-hint { animation:fade-in .13s ease-out }
 }
 dialog.lume-question { width:min(420px,calc(100vw - 28px));border-radius:22px }

@@ -14,7 +14,7 @@
   .app .exchange .actions .version-arrows button.icon { min-width:38px;min-height:40px }
 }
 .app[data-swipes=true] :is(.intro,.question > div:not(.files),.markdown > p,.version-arrows,.rail) { touch-action:pan-y pinch-zoom }
-@media (prefers-reduced-motion:no-preference) {
+@media screen {
   .app[data-motion=true] .version-arrows:focus { animation:version-tap .35s ease-out }
   @keyframes version-tap { from { background:var(--tint) } }
 }

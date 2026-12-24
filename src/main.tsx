@@ -47,7 +47,7 @@ import './controls.css'
 import {Commands,WritingRoom} from './Commands.tsx'
 import './shell.css'
 import {ask,bindHints} from './interface.ts'
-import {appearance,themeStyle,Personal} from './Personal.tsx'
+import {appearance,themeStyle,Personal,motionMode,type MotionMode} from './Personal.tsx'
 const Lab=lazy(()=>import('./Lab.tsx'))
 const References=lazy(()=>import('./References.tsx'))
 const Workshop=lazy(()=>import('./Workshop.tsx'))
@@ -130,6 +130,19 @@ function App({ initial }: { initial: Initial }) {
     } catch {return false}
   }
   const [look,previewLook]=useState(()=>appearance(preference('appearance.1'+suffix)))
+  // An explicit override belongs to this device, never to the Drive profile.
+  const [motionSetting,setMotionSetting]=useState(()=>preference('motion.1'+suffix))
+  const [motionPreview,previewMotion]=useState<MotionMode>()
+  const mode=motionPreview??motionMode(motionSetting,look.motion)
+  const [media]=useState(()=>matchMedia('(prefers-reduced-motion: reduce)'))
+  const [reduced,setReduced]=useState(media.matches)
+  useEffect(()=>{
+    const refresh=()=>setReduced(media.matches)
+    media.addEventListener('change',refresh)
+    refresh()
+    return ()=>media.removeEventListener('change',refresh)
+  },[media])
+  const animate=mode==='on'||(mode==='system'&&!reduced)
   const [light, setLight] = useState(() => preference('theme'+suffix) === 'light')
   const [enter, setEnter] = useState(() => preference('enter'+suffix) !== 'false')
   const [defaults, setDefaults] = useState(initial.defaults)
@@ -952,7 +965,7 @@ function App({ initial }: { initial: Initial }) {
 
   return <div inert={moving} style={themeStyle(look)} data-stats={look.stats} data-bubbles={look.bubbles}
     data-swipes={look.swipes} {...swipeHandlers}
-    data-drawer={drawer} data-tools={look.tools} data-motion={look.motion} data-dense={look.dense} className={'app' + (light ? ' light' : '') + (side || mobile ? ' expanded' : '') + (reference ? ' split' : '')}
+    data-drawer={drawer} data-tools={look.tools} data-motion={animate} data-dense={look.dense} className={'app' + (light ? ' light' : '') + (side || mobile ? ' expanded' : '') + (reference ? ' split' : '')}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!panel && !blocked) setDrag(true) } }}
     onDrop={e => { e.preventDefault(); setDrag(false); if (!panel) void attach([...e.dataTransfer.files]) }}>
     {mobile && <button inert={!drawer} className="shade" aria-label={t('Recolher menu','Close menu','Cerrar menú')} onClick={closeSide}/>}
@@ -1190,10 +1203,16 @@ function App({ initial }: { initial: Initial }) {
     {drag && <div className="drag" onDragLeave={() => setDrag(false)}>{t('Solte os arquivos aqui','Drop files here','Suelta los archivos aquí')}</div>}
     {panel==='costs' && <Costs storageId={chat.temporary?undefined:suffix+'.'+chat.id} quota={quota?.model===s.model?quota:undefined} turns={history} active={s.model} custom={rates} save={saveRate}
       close={close} nextInput={live?undefined:preview.tokens}/>}
-    {panel==='personal' && <Personal value={look} preview={previewLook} close={()=>{
+    {panel==='personal' && <Personal value={look} mode={mode} setMode={previewMotion} reduced={reduced} preview={previewLook} close={()=>{
+      previewMotion(undefined)
       previewLook(appearance(preference('appearance.1'+suffix)))
       close()
     }} apply={value=>{
+      if(motionPreview){
+        if(!remember('motion.1',motionPreview))return
+        setMotionSetting(motionPreview)
+        previewMotion(undefined)
+      }
       if(remember('appearance.1',JSON.stringify(value))) close()
     }}/>}
     {panel==='recovery' && partial && <Dialog className="recovery" close={close}

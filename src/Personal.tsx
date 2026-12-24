@@ -20,7 +20,6 @@ const colors={
 }
 const flags={
   wave:()=>t('Animação inicial', 'Intro animation', 'Animación inicial'),
-  motion:()=>t('Transições', 'Transitions', 'Transiciones'),
   swipes:()=>t('Gestos de deslizar','Swipe gestures','Gestos de deslizamiento'),
   handles:()=>t('Ajustar tamanhos por arraste','Drag to resize','Ajustar tamaños al arrastrar'),
   quick:()=>t('Atalhos iniciais', 'Home shortcuts', 'Atajos de inicio'),
@@ -48,6 +47,7 @@ export function appearance(raw:string|null) {
       const [,min,max]=ranges[k]
       if(Number.isFinite(data[k]) && data[k]>=min && data[k]<=max)result[k]=data[k]
     }
+    if(typeof data.motion==='boolean')result.motion=data.motion
     result.fluid=typeof data.fluid==='boolean'?data.fluid:result.width===original.width
     for(const k of ['title','placeholder'] as const) if(typeof data[k]==='string')result[k]=data[k]
     if(fonts.includes(data.font))result.font=data.font
@@ -59,8 +59,13 @@ export function themeStyle(v:Look) {
   return {fontFamily:v.font+', system-ui, sans-serif','--width':v.fluid?'92%':v.width+'px','--reading':v.size+'px','--curve':v.radius+'px',
     '--leading':v.leading,'--gap':v.gap+'px',...Object.fromEntries(Object.entries(v.palette).map(([k,val])=>['--'+k,val]))} as CSSProperties
 }
-export function Personal({value,preview,apply,close}:{value:Look,preview:(v:Look)=>void,apply:(v:Look)=>void,close:()=>void}) {
+export type MotionMode='system'|'on'|'off'
+export function motionMode(raw:string|null,legacy:boolean):MotionMode {
+  return raw==='on'||raw==='off'||raw==='system'?raw:legacy?'system':'off'
+}
+export function Personal({value,preview,apply,close,mode,setMode,reduced}:{mode:MotionMode,setMode:(mode:MotionMode)=>void,reduced:boolean,value:Look,preview:(v:Look)=>void,apply:(v:Look)=>void,close:()=>void}) {
   const [start]=useState(value)
+  const [initialMode]=useState(mode)
   const sample=useRef<HTMLDivElement>(null)
   const [resolved,setResolved]=useState<Record<string,string>>({})
   useLayoutEffect(()=>{
@@ -76,7 +81,7 @@ export function Personal({value,preview,apply,close}:{value:Look,preview:(v:Look
   const placeholder=value.placeholder===original.placeholder?t(original.placeholder,'Message…','Mensaje…'):value.placeholder
   return <Dialog className="workshop personal" heading={t('Personalizar', 'Customize', 'Personalizar')} close={cancel}>
     <div className="work-tabs">
-      <button onClick={()=>preview(original)}>{t('Padrão', 'Default', 'Predeterminado')}</button>
+      <button onClick={()=>{preview(original);setMode('system')}}>{t('Padrão', 'Default', 'Predeterminado')}</button>
       <button onClick={()=>patch({palette:{base:'#000000',rail:'#070707',panel:'#161616',sheet:'#151419',field:'#0d0c10',border:'#2e2a35',accent:'#c0adff',button:'#c0adff',body:'#e5e1ed',ink:'#ffffff',soft:'#cdc5da',muted:'#a19aa9'}})}>OLED</button>
       <button onClick={()=>patch({palette:{base:'#101c20',rail:'#0e181c',panel:'#1d3035',sheet:'#18282d',field:'#101b1f',border:'#2b434b',muted:'#a3bfc3',body:'#e0efed',ink:'#ffffff',soft:'#c1dfda',accent:'#85e5cc',button:'#85e5cc'}})}>{t('Maré', 'Tide', 'Marea')}</button>
       <button onClick={()=>patch({font:'Georgia',quick:false,wave:false,stats:false,gap:40,size:18,width:720,fluid:false})}>{t('Leitura', 'Reading', 'Lectura')}</button>
@@ -90,6 +95,13 @@ export function Personal({value,preview,apply,close}:{value:Look,preview:(v:Look
       {t('Pouco contraste nas respostas.', 'Low contrast in replies.', 'Poco contraste en las respuestas.')}
       <button onClick={()=>patch({palette:{...value.palette,body:readableText(resolved.base)}})}>{t('Ajustar texto','Adjust text','Ajustar texto')}</button>
     </div>}
+    <label className="field">{t('Animações neste dispositivo','Animations on this device','Animaciones en este dispositivo')}
+      <select value={mode} onChange={e=>setMode(motionMode(e.target.value,true))}>
+        <option value="system">{reduced?t('Seguir o sistema · movimento reduzido','Follow system · reduced motion','Seguir el sistema · movimiento reducido'):t('Seguir o sistema · animado','Follow system · animated','Seguir el sistema · animado')}</option>
+        <option value="on">{t('Sempre animar','Always animate','Animar siempre')}</option>
+        <option value="off">{t('Desativar','Off','Desactivar')}</option>
+      </select>
+    </label>
     <label className="field">{t('Saudação', 'Greeting', 'Saludo')}<input value={title} onChange={e=>patch({title:e.target.value})}/></label>
     <label className="field">{t('Dica do editor', 'Editor hint', 'Sugerencia del editor')}<input value={placeholder} onChange={e=>patch({placeholder:e.target.value})}/></label>
     <details open><summary>{t('Tipografia e espaço', 'Typography and spacing', 'Tipografía y espaciado')}</summary>
@@ -124,7 +136,7 @@ export function Personal({value,preview,apply,close}:{value:Look,preview:(v:Look
       )}</small>}
     </details>
     <div className="buttons sticky-actions">
-      <IconButton disabled={value===start} label={t('Desfazer alterações','Undo changes','Deshacer cambios')} onClick={()=>preview(start)}><RotateCcw size={16}/></IconButton>
+      <IconButton disabled={value===start && mode===initialMode} label={t('Desfazer alterações','Undo changes','Deshacer cambios')} onClick={()=>{preview(start);setMode(initialMode)}}><RotateCcw size={16}/></IconButton>
       <button onClick={cancel}>{t('Cancelar', 'Cancel', 'Cancelar')}</button><button className="primary" onClick={()=>apply(value)}>{t('Salvar visual', 'Save appearance', 'Guardar apariencia')}</button>
     </div>
   </Dialog>

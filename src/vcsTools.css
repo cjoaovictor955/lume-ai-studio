@@ -20,7 +20,7 @@
 .workshop .vcs-usage b { color:var(--accent);font-weight:550 }
 .workshop .vcs-stage { display:flex;align-items:center;gap:8px;color:var(--accent) }
 .workshop .vcs-stage::before { content:"";width:7px;height:7px;border-radius:50%;background:currentColor }
-@media (prefers-reduced-motion:no-preference) {
+@media screen {
   @keyframes vcs-turn { to { transform:rotate(360deg) } }
   .app[data-motion=true] .vcs-stage::before {
     width:13px;height:13px;flex:none;background:none;border:2px solid currentColor;

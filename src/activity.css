@@ -26,7 +26,7 @@
 @media(pointer:coarse) {
   .code-controls .code-fold,.code-block .code-controls .icon { min-width:40px;min-height:40px }
 }
-@media (prefers-reduced-motion:no-preference) {
+@media screen {
   .app[data-motion=true] .code-fold svg { transition:transform .16s }
 }
 /* Keep search controls outside selectable Markdown and make each result reachable by keyboard. */
@@ -66,7 +66,7 @@
   .web-research a { flex-wrap:wrap;gap:4px }
   .web-research summary span { flex-shrink:1 }
 }
-@media (prefers-reduced-motion:no-preference) {
+@media screen {
   @keyframes signal-wave {
     0%,100% { opacity:.5;transform:translateY(2px) }
     42% { opacity:1;transform:translateY(-4px) }

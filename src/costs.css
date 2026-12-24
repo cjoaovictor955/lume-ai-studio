@@ -40,7 +40,7 @@ dialog.costs { width:min(490px,calc(100% - 26px));font-variant-numeric:tabular-n
 .rate-editor .buttons { margin:12px 0;flex-wrap:wrap;gap:5px;font-size:12px }
 .rate-editor .buttons button { padding-inline:10px }
 .rate-editor small:not(:empty) { display:block;color:var(--soft);margin-bottom:10px }
-@media (prefers-reduced-motion:no-preference) {
+@media screen {
   .cost-models button,.app .context .spending { transition:background-color .16s,color .16s }
   .rate-editor[open] form { animation:rate-entry .16s ease-out }
   @keyframes rate-entry { from { opacity:0;translate:0 -3px } }

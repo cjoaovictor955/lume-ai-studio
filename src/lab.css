@@ -1,4 +1,4 @@
-@media(prefers-reduced-motion:no-preference) {
+@media screen {
   @keyframes lab-turn { to { transform:rotate(360deg) } }
   .app[data-motion=true] .lab-run button:not(.primary) { position:relative;gap:10px }
   .app[data-motion=true] .lab-run button:not(.primary)::before {

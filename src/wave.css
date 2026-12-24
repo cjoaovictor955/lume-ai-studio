@@ -1,5 +1,5 @@
-/* Keep the filaments still for reduced motion and when transitions are disabled. */
-@media (prefers-reduced-motion:no-preference) {
+/* The app resolves the system preference and device override in one place. */
+@media screen {
   @keyframes wave-rear {
     0%,100% { transform:translate(-1%,1%) rotate(-1deg) }
     50% { transform:translate(1%,-1%) rotate(1deg) scale(1.025,.94) }

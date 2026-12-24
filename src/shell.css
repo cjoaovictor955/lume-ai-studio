@@ -81,6 +81,6 @@
 .downloads a svg { color:var(--accent) }
 .downloads a span { margin-right:auto }
 .downloads a small { font-size:11px;margin-top:2px }
-@media(prefers-reduced-motion:no-preference) {
+@media screen {
   .app[data-motion=true] :is(.rail-controls button,.quick-start button,.command-options button,.downloads a) { transition:background-color .14s,color .14s,border-color .14s }
 }

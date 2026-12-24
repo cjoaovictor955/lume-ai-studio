@@ -64,7 +64,7 @@
 [data-resize][aria-orientation=horizontal][data-dragging]::before {
   left:50%;right:auto;top:auto;bottom:calc(100% + 4px);translate:-50% 0
 }
-@media (prefers-reduced-motion:no-preference) {
+@media screen {
   .app[data-motion=true] [data-resize]::after { transition:opacity .13s,background-color .13s,scale .18s ease-out }
   [data-resize]:is(:focus-visible,:hover,[data-dragging])::after { scale:1.15 }
   .app[data-motion=true][data-swipes=true] :is(.question,.answer,.intro) {
