@@ -112,7 +112,10 @@ export const anthropic: Adapter = async function* (request, key, signal) {
     if (type === 'message_start' && isRecord(event.message) && isRecord(event.message.usage)) {
       usage = event.message.usage
     } else if (type === 'content_block_start' && isRecord(block)) {
-      if (block.type === 'thinking') yield { type: 'status', stage: 'reasoning' }
+      if (block.type === 'thinking') {
+        yield { type: 'status', stage: 'reasoning' }
+        if (typeof block.thinking === 'string' && block.thinking) yield { type: 'summary', delta: block.thinking }
+      }
       if (block.type === 'text') yield { type: 'status', stage: 'answer' }
       if ((block.type === 'server_tool_use' || block.type==='tool_use') && typeof index === 'number' &&
           typeof block.name === 'string' && typeof block.id === 'string') {

@@ -1,5 +1,5 @@
 import {inputPart,measured} from '../shared/media.ts'
-import {audioFormats,audioMode,extensions,fileVoices,maxRecording,voices,type AudioRequest,type AudioResult} from '../shared/audio.ts'
+import {liveBackend,audioFormats,audioMode,extensions,fileVoices,maxRecording,voices,type AudioRequest,type AudioResult} from '../shared/audio.ts'
 import {isRecord,PublicError,upstreamError} from './transport.ts'
 
 export function validAudio(value:unknown):value is AudioRequest{
@@ -7,6 +7,9 @@ export function validAudio(value:unknown):value is AudioRequest{
   if(value.mode==='realtime')return typeof value.sdp==='string' && value.sdp.startsWith('v=0') &&
     (value.history===undefined || (Array.isArray(value.history) && value.history.length<=128 &&
       value.history.every(m=>isRecord(m) && (m.role==='assistant'||m.role==='user') && typeof m.text==='string'))) &&
+    (value.tools===undefined || (value.model!=='gpt-live-transcribe' && Array.isArray(value.tools) && value.tools.length<=66 &&
+      value.tools.every(c=>isRecord(c) && typeof c.name==='string' && /^lume_[a-z]+_\d+$/.test(c.name) &&
+        typeof c.description==='string' && isRecord(c.parameters) && c.parameters.type==='object'))) &&
     value.sdp.length<=65536 && typeof value.instructions==='string' && typeof value.voice==='string' && voices.includes(value.voice)
   if(typeof value.text!=='string')return false
   if(value.mode==='speech')return !!value.text.trim() && value.text.length<=4096 && typeof value.voice==='string' &&
@@ -36,14 +39,17 @@ export async function runAudio(req:AudioRequest,key:string,signal:AbortSignal):P
   const {model}=req
   if(req.mode==='realtime'){
     const instructions=req.instructions.trim()?req.instructions:undefined
+    const tools=req.tools?.map(({name,description,parameters})=>({type:'function',name,description,parameters}))
     let sdp:unknown
     if(model.startsWith('gpt-live-1.')){
-      const res=await post('live/sessions',{session:{model,instructions,...(req.history?.length && {input:req.history.map(inputPart)})},transport:{type:'webrtc',sdp:req.sdp}})
+      const delegation=tools?.length?{type:'responses',responses:{model:liveBackend,instructions,
+        tools:tools.map(tool=>({...tool,strict:false})),tool_choice:'auto',parallel_tool_calls:false}}:undefined
+      const res=await post('live/sessions',{session:{model,instructions,delegation,...(req.history?.length && {input:req.history.map(inputPart)})},transport:{type:'webrtc',sdp:req.sdp}})
       sdp=(await res.json()).transport?.sdp
     }else{
       const session=model==='gpt-live-transcribe'
         ? {type:'transcription',audio:{input:{transcription:{model},turn_detection:null}}}
-        : {type:'realtime',model,instructions,audio:{input:{transcription:{model:'gpt-transcribe'}},output:{voice:req.voice}}}
+        : {type:'realtime',model,instructions,...(tools?.length && {tools,tool_choice:'auto'}),audio:{input:{transcription:{model:'gpt-transcribe'}},output:{voice:req.voice}}}
       const secret=await (await post('realtime/client_secrets',{session})).json()
       if(typeof secret?.value!=='string'||!secret.value)throw new PublicError('Sessão de voz inválida.')
       const answer=await fetch('https://api.openai.com/v1/realtime/calls',{method:'POST',signal,

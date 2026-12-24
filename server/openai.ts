@@ -43,8 +43,9 @@ function requestBody(request: ChatRequest) {
   // Only request summaries for known reasoning models and their dated snapshots.
   const base = apiId.replace(/-\d{4}-\d{2}-\d{2}$/, '')
   const preset = resolveModel(base)
-  const supportsSummary = (preset?.provider === 'openai' && preset.efforts.includes('low')) ||
-    base === 'o3' || base === 'o4-mini'
+  // Dedicated Pro models start at medium, so 'low' alone misses them.
+  const supportsSummary = preset?.provider === 'openai' &&
+    preset.efforts.some(level => level !== 'auto' && level !== 'none')
   const selected=resolveModel(model)
   const mode=request.pro===true && selected && supportsPro(selected) ? 'pro' : undefined
   const entries=input(messages)
