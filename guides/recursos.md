@@ -120,7 +120,7 @@ Depois de editar uma pergunta ou de regenerar ou editar uma resposta, use as **s
 
 Entre na mesma conta Google em ambos os dispositivos. O Lume procura alterações ao voltar ao app e a cada 15 segundos com a tela ativa. Se você criou conversas antes do login, importe-as uma vez no aparelho original em **Minha conta → Trazer chats anteriores ao login**. Confira os [dados sincronizados e limites do Drive](../app/README.md#privacidade). Rascunhos, conversas temporárias e chaves de API ficam fora da sincronização.
 
-Em **Minha conta**, compare o código do histórico e a quantidade de conversas e versões após sincronizar os dois aparelhos. Códigos diferentes indicam arquivos diferentes. Confira o login e o projeto OAuth. Se houver um ponto âmbar no avatar, abra a conta para ver o aviso de sincronização. Os chats recebidos ficam disponíveis antes da transferência de documentos, preferências e cópias em Markdown.
+A sincronização automática acontece em segundo plano. Abra **Minha conta** para ver o progresso e o último horário de sincronização. Compare o código do histórico e a quantidade de conversas e versões após sincronizar os dois aparelhos. Códigos diferentes indicam arquivos diferentes. Confira o login e o projeto OAuth. Se houver um ponto âmbar no avatar, abra a conta para ver o aviso de sincronização. Os chats recebidos ficam disponíveis antes da transferência de documentos, preferências e cópias em Markdown.
 
 ### Receber uma resposta enquanto uso outro aplicativo
 
@@ -128,9 +128,9 @@ O [aplicativo instalado](../app/README.md#respostas-em-segundo-plano) pode conti
 
 ### Organização do histórico
 
-**Conversas** mostra uma linha por chat e outra para cada ramo criado com **Ramificar daqui**. A árvore segue a mesma regra. Para reconhecer um chat pelo primeiro pedido, ative **Mostrar início das conversas**. **Mostrar mais** revela os itens antigos na lateral.
+**Conversas** mostra uma linha por chat e outra para cada ramo criado com **Ramificar daqui**. Os caminhos salvos antes da versão 1.14 sem um identificador de versão continuam separados, mesmo se tiverem nomes como “Edição” ou “Nova resposta”. O símbolo de ramo permanece visível mesmo quando há um rascunho. Para reconhecer um chat pelo primeiro pedido, ative **Mostrar início das conversas**. **Mostrar mais** revela os itens antigos na lateral.
 
-A busca geral inclui todas as versões. Em **Histórico → Outras versões** ficam as alternativas, inclusive as de trocas de VCS antigas. Usar **Excluir esta versão** preserva as outras. Cada ramo manual recebe uma cópia independente das instruções.
+A busca geral inclui todas as versões. Em **Histórico → Outras versões** ficam as alternativas do mesmo chat. Usar **Excluir esta versão** preserva as outras. Cada ramo manual recebe uma cópia independente das instruções.
 
 - Use **Ctrl + K** (ou **⌘ + K**) para pesquisar títulos e o texto das perguntas e respostas. A busca ignora acentos e maiúsculas e abre a mensagem encontrada, inclusive nas páginas antigas. Dentro de uma pasta, a busca inclui as subpastas. Use **…** para mover ou renomear uma conversa.
 - A busca local usa **Rust e Tantivy** no navegador. O índice em memória começa a ser montado ao abrir o histórico e é liberado ao fechar. Digite, por exemplo, `revis relator` para encontrar “revisão do relatório”. Cada termo precisa aparecer no mesmo título ou mensagem. Termos exatos recebem peso adicional. Em conversas sem envio, a busca cobre o título do rascunho. O conteúdo de anexos e os registros de ferramentas ficam fora do índice.
@@ -138,7 +138,7 @@ A busca geral inclui todas as versões. Em **Histórico → Outras versões** fi
 - A estrela marca cada pergunta ou resposta separadamente. Use **Favoritos** para filtrá-las. O alfinete continua reservando espaço no contexto do modelo.
 - Clique no lápis para editar. O reenvio e a geração de outra resposta criam uma versão com o histórico anterior à pergunta. Marque **Enviar sem as mensagens anteriores** para começar só com a nova pergunta e seus anexos. O modelo e o prompt do sistema continuam valendo.
 - Na resposta, edite o texto manualmente ou selecione um trecho e peça uma alteração. Revise a proposta, aplique o trecho e salve a versão. **Enviar como pergunta** usa o texto da resposta como uma nova pergunta sem histórico. As mensagens posteriores permanecem no original.
-- **Ramificar daqui** cria uma cópia até aquela resposta. Abra **Ramos** (Ramificações) para navegar entre ramos. Use o ícone de duas colunas na árvore ou no histórico para comparar. A referência é somente leitura e fica acima do chat em telas pequenas. Troque os lados ou traga uma resposta para o rascunho antes de decidir o que enviar.
+- **Ramificar daqui** cria uma cópia até aquela resposta. Abra **Ramos** (Ramificações) para navegar entre ramos. Quando houver revisões, **Ramos e versões** exibe também as edições e respostas alternativas na árvore. Use o ícone de duas colunas na árvore ou no histórico para comparar. A referência é somente leitura e fica acima do chat em telas pequenas. Troque os lados ou traga uma resposta para o rascunho antes de decidir o que enviar.
 
 A busca, as edições manuais e a criação de ramos são locais. Cada ramo salvo ocupa espaço no navegador, incluindo os anexos copiados. Versões temporárias ficam em memória até sair da conversa temporária ou recarregar. Reenvios e regenerações usam a API selecionada e podem gerar cobrança. A regeneração de trecho envia a pergunta com seus anexos, o texto completo da resposta com a seleção indicada, a orientação e o contexto anterior que couber. As ferramentas de busca, código e geração de imagens ficam desligadas nessa operação.
 
