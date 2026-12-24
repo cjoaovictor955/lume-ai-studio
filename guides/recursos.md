@@ -83,7 +83,7 @@ Em **Minha conta**, compare o código do histórico e a quantidade de conversas 
 
 ### Receber uma resposta enquanto uso outro aplicativo
 
-O [aplicativo instalado](../app/README.md#respostas-em-segundo-plano) pode continuar recebendo a resposta. No site, mantenha a aba aberta. Se a geração for interrompida, procure a pergunta recuperada e **Resposta parcial** ao voltar. O texto parcial fica fora do contexto até você decidir aproveitá-lo. Não há reenvio automático.
+O [aplicativo instalado](../app/README.md#respostas-em-segundo-plano) pode continuar recebendo a resposta. No site, mantenha a aba aberta. Se a geração for interrompida, a pergunta volta ao rascunho. Se houver texto recuperável, abra **Ferramentas → Recuperar texto interrompido** para ler, descartar ou acrescentar ao rascunho. O texto parcial fica fora do contexto até você decidir aproveitá-lo. Não há reenvio automático.
 
 ### Organização do histórico
 
