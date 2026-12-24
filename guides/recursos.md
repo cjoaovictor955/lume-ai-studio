@@ -14,7 +14,7 @@
 
 Cada conversa nova começa sem prompt do sistema e sem VCS, mesmo com padrões de versões anteriores. **Usar como padrão em novos chats** salva o modelo, as ferramentas e os parâmetros. Para reutilizar as instruções, aplique um VCS. O Lume mantém o prompt próprio de cada conversa existente. Antes do primeiro envio, um prompt aplicado fica como rascunho local, exceto em conversas temporárias.
 
-- Durante a resposta, o Lume atualiza o Markdown em intervalos curtos. Tabelas, links e outros elementos podem mudar de forma até a sintaxe ficar completa. O indicador acompanha a etapa informada pelo provedor. Para desligar as animações, desative **Personalizar → Transições** ou use a preferência de movimento reduzido do sistema.
+- Durante a resposta, o Lume atualiza o Markdown em intervalos curtos. Tabelas, links e outros elementos podem mudar de forma até a sintaxe ficar completa. O indicador acompanha a etapa informada pelo provedor. Em **Personalizar → Animações neste dispositivo**, escolha **Seguir o sistema**, **Sempre animar** ou **Desativar** e salve o visual. A escolha vale neste navegador ou aplicativo e não altera o sistema nem outros aparelhos.
 
 - A caixa de mensagem começa em uma linha. Quando o texto quebra, os controles descem e a mensagem ganha a largura inteira. Use **Shift + Enter** para inserir uma nova linha.
 - Abra **Prompt do sistema** no topo e clique em **Aplicar** ou use **Ctrl + Enter** (**⌘ + Enter** no Mac). Um ponto indica que há instruções ativas. Para removê-las, use **Limpar → Aplicar**. As alterações valem para os próximos envios desta conversa.
@@ -71,7 +71,7 @@ Depois de editar uma pergunta ou de regenerar ou editar uma resposta, use as **s
 ### Gestos e tamanhos
 
 - Deslize para a esquerda sobre uma mensagem para abrir a edição ou para a direita sobre uma resposta para citá-la. Se o texto já tiver versões, os gestos passam à próxima ou voltam à anterior. Na primeira e na última, deslizar além do limite não faz nada.
-- Na tela inicial, deslize à esquerda para buscar conversas. No celular, deslize à direita na tela inicial ou a partir da margem esquerda da conversa para abrir o menu. Deslize à esquerda no menu para fechá-lo. Em **Personalizar → Elementos e movimento**, desative **Gestos de deslizar** se preferir usar os botões. Desligar **Transições** deixa a onda parada. **Animação inicial** oculta ou exibe a onda.
+- Na tela inicial, deslize à esquerda para buscar conversas. No celular, deslize à direita na tela inicial ou a partir da margem esquerda da conversa para abrir o menu. Deslize à esquerda no menu para fechá-lo. Em **Personalizar → Elementos e movimento**, desative **Gestos de deslizar** se preferir usar os botões. Desativar as animações deixa a onda parada. **Animação inicial** oculta ou exibe a onda.
 - Arraste o traço na borda da barra lateral para redimensioná-la. Na caixa de mensagem, o traço de cima ajusta a altura e o da direita ajusta a largura do chat. Ao comparar conversas, arraste a divisória entre elas. O Lume guarda as medidas no aparelho por perfil e faixa de tela.
 - Use dois cliques, dois toques ou **Enter** na alça para restaurar a medida. Com a alça em foco, use as setas para mover 10 pixels, **Shift** e as setas para mover um pixel ou **Home** e **End** para ir aos extremos. **Esc** cancela o arraste.
 
