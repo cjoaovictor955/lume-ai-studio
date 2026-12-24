@@ -1,9 +1,12 @@
+import {inputPart,measured} from '../shared/media.ts'
 import {audioFormats,audioMode,extensions,fileVoices,maxRecording,voices,type AudioRequest,type AudioResult} from '../shared/audio.ts'
 import {isRecord,PublicError,upstreamError} from './transport.ts'
 
 export function validAudio(value:unknown):value is AudioRequest{
   if(!isRecord(value)||typeof value.model!=='string'||!value.mode||audioMode(value.model)!==value.mode)return false
   if(value.mode==='realtime')return typeof value.sdp==='string' && value.sdp.startsWith('v=0') &&
+    (value.history===undefined || (Array.isArray(value.history) && value.history.length<=128 &&
+      value.history.every(m=>isRecord(m) && (m.role==='assistant'||m.role==='user') && typeof m.text==='string'))) &&
     value.sdp.length<=65536 && typeof value.instructions==='string' && typeof value.voice==='string' && voices.includes(value.voice)
   if(typeof value.text!=='string')return false
   if(value.mode==='speech')return !!value.text.trim() && value.text.length<=4096 && typeof value.voice==='string' &&
@@ -35,12 +38,12 @@ export async function runAudio(req:AudioRequest,key:string,signal:AbortSignal):P
     const instructions=req.instructions.trim()?req.instructions:undefined
     let sdp:unknown
     if(model.startsWith('gpt-live-1.')){
-      const res=await post('live/sessions',{session:{model,instructions},transport:{type:'webrtc',sdp:req.sdp}})
+      const res=await post('live/sessions',{session:{model,instructions,...(req.history?.length && {input:req.history.map(inputPart)})},transport:{type:'webrtc',sdp:req.sdp}})
       sdp=(await res.json()).transport?.sdp
     }else{
       const session=model==='gpt-live-transcribe'
         ? {type:'transcription',audio:{input:{transcription:{model},turn_detection:null}}}
-        : {type:'realtime',model,instructions,audio:{output:{voice:req.voice}}}
+        : {type:'realtime',model,instructions,audio:{input:{transcription:{model:'gpt-transcribe'}},output:{voice:req.voice}}}
       const secret=await (await post('realtime/client_secrets',{session})).json()
       if(typeof secret?.value!=='string'||!secret.value)throw new PublicError('Sessão de voz inválida.')
       const answer=await fetch('https://api.openai.com/v1/realtime/calls',{method:'POST',signal,
@@ -58,24 +61,28 @@ export async function runAudio(req:AudioRequest,key:string,signal:AbortSignal):P
     if(!bytes.length)throw new PublicError('A OpenAI não retornou áudio.')
     return {mp3:base64(bytes)}
   }
-  let text:unknown
+  let text:unknown,usage:unknown
   if(req.mode==='transcribe'){
     const form=new FormData()
     form.set('model',model)
     form.set('file',new Blob([Uint8Array.from(atob(req.data),c=>c.charCodeAt(0))],{type:audioFormats[req.ext]}),'audio.'+req.ext)
-    text=(await (await post('audio/transcriptions',form)).json()).text
+    const result=await (await post('audio/transcriptions',form)).json()
+    text=result.text;usage=result.usage
   }else if(model.startsWith('gpt-6.3-astra')){
     const result=await (await post('responses',{model,store:false,input:[{role:'user',content:[
       {type:'input_audio',audio_url:'data:'+audioFormats[req.ext]+';base64,'+req.data},
       {type:'input_text',text:req.text}]}]})).json()
     if(result.status!=='completed')throw new PublicError('A análise não foi concluída.')
+    usage=result.usage
     text=result.output?.flatMap((item:{content?:unknown[]})=>item.content??[])
       .filter((part:{type:string})=>part.type==='output_text').map((part:{text:string})=>part.text).join('\n')
   }else{
     const result=await (await post('chat/completions',{model,modalities:['text'],messages:[{role:'user',content:[
       {type:'text',text:req.text},{type:'input_audio',input_audio:{data:req.data,format:req.ext}}]}]})).json()
+    usage=result.usage
     text=result.choices?.[0]?.message?.content
   }
   if(typeof text!=='string'||!text.trim())throw new PublicError('Nenhum texto retornado. Confira se o arquivo tem som.')
-  return {text}
+  const meter=measured('audio',usage)
+  return {text,...(meter && {usage:meter})}
 }

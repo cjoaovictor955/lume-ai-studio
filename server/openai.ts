@@ -1,3 +1,4 @@
+import {imageEstimate,measured} from '../shared/media.ts'
 import { acceptsWav, resolveModel, supportsPro } from '../shared/models.ts'
 import type { Adapter, Attachment, ChatEvent, ChatRequest, Message } from '../shared/types.ts'
 import { cacheRead, isRecord, PublicError, streamJSON, upstreamError } from './transport.ts'
@@ -217,8 +218,10 @@ export const openai: Adapter = async function* (request, key, signal) {
       yield { type: 'code', code: item.code, output: logs.join('\n') || undefined }
     } else if (item.type === 'image_generation_call' && typeof item.result === 'string' && item.result) {
       finished.add(id)
+      const model=typeof item.model==='string'?item.model:'gpt-image-2'
+      const usage=measured('image',item.usage)??(item.model?imageEstimate(model,item.size,item.quality):undefined)
       const name = `imagem-${++imageCount}.png`
-      yield { type: 'image', file: { name, mime: 'image/png', data: item.result } }
+      yield { type: 'image', file: { name, mime: 'image/png', data: item.result }, ...(usage && {expense:{model,usage,finishedAt:Date.now()}}) }
     }
     if (item.status === 'failed') yield { type: 'warning', message: 'A OpenAI não conseguiu concluir uma das ferramentas.' }
   }

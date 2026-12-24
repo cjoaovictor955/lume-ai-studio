@@ -1,3 +1,4 @@
+import {imageEstimate,measured} from '../shared/media.ts'
 import { imageDefaults, resolveModel } from '../shared/models.ts'
 import type { Adapter, Attachment, ChatEvent, ChatRequest, ImageOptions } from '../shared/types.ts'
 import { isRecord, PublicError, upstreamError } from './transport.ts'
@@ -101,7 +102,7 @@ function build(request:ChatRequest,engine:Engine,model:string) {
   }
   return {path:'/images/edits',body:form}
 }
-function* parse(result:unknown):Generator<ChatEvent> {
+function* parse(result:unknown,engine:Engine,model:string):Generator<ChatEvent> {
   if(!isRecord(result)) throw new PublicError('Resposta de imagem inválida.')
   const images:unknown[]=[]
   if(Array.isArray(result.images)) images.push(...result.images)
@@ -122,6 +123,10 @@ function* parse(result:unknown):Generator<ChatEvent> {
     yield {type:'image',file:{name:'Lume-'+Date.now()+'-'+(++count)+'.'+ext,mime:'image/'+ext as Attachment['mime'],data}}
   }
   if(!count) throw new PublicError('O modelo não devolveu uma imagem. Confira o pedido, o modelo e o suporte a base64.')
+  const usage=measured('image',result.usage)??imageEstimate(model,result.size,result.quality,count)
+  if(engine==='openai' && usage)yield usage
+  if(engine==='openrouter' && isRecord(result.usage) && typeof result.usage.cost==='number')
+    yield {type:'usage',input:usage?.input??0,output:usage?.output??0,costUsd:result.usage.cost}
   yield {type:'done'}
 }
 export async function* generate(request:ChatRequest,engine:Engine,base:string,model:string,key:string,signal:AbortSignal):AsyncGenerator<ChatEvent> {
@@ -135,7 +140,7 @@ export async function* generate(request:ChatRequest,engine:Engine,base:string,mo
   if(!response.ok) throw new PublicError(upstreamError(response.status,response.headers.get('retry-after')))
   const result:unknown=await response.json()
   signal.throwIfAborted()
-  yield* parse(result)
+  yield* parse(result,engine,model)
 }
 export const images:Adapter=async function*(request,key,signal) {
   const m=resolveModel(request.model)

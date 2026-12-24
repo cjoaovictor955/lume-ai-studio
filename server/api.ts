@@ -6,6 +6,7 @@ import {queryBalance,supported} from './balance.ts'
 import { catalog } from '../shared/catalog.ts'
 import { resolveModel, acceptsWav, supportsPro, providers, type Model } from '../shared/models.ts'
 import { isRecord, PublicError } from './transport.ts'
+import {runSpecial,validSpecial} from './special.ts'
 import {runAudio,validAudio} from './audio.ts'
 import { images, validPicture } from './images.ts'
 import { openai } from './openai.ts'
@@ -102,7 +103,7 @@ export function createApi(
       (origin !== undefined || method !== 'GET') && origin !== 'http://' + host || req.headers['x-lume'] !== '1') {
       return send(res, 403, 'Origem inválida. Abra o Lume pelo endereço local.')
     }
-    if (!['/api/keys', '/api/chat', '/api/models', '/api/balance', '/api/audio'].includes(req.url ?? '')) return send(res, 404, 'Rota inválida.')
+    if (!['/api/keys', '/api/chat', '/api/models', '/api/balance', '/api/special', '/api/audio'].includes(req.url ?? '')) return send(res, 404, 'Rota inválida.')
     if (method !== 'GET' && req.headers['content-type']?.split(';')[0] !== 'application/json') {
       return send(res, 415, 'Envie JSON.')
     }
@@ -162,6 +163,22 @@ export function createApi(
             for (const m of list) session.catalog.set(m.id,m)
             return send(res,200,list)
           } catch { return send(res,502,'Falha ao consultar o catálogo.') }
+        }
+        if(req.url==='/api/special'){
+          const key=session.keys.openai
+          if(!key)return send(res,401,'Configure a chave da OpenAI.')
+          const data=await jsonBody(req,15*1024*1024)
+          if(!validSpecial(data))return send(res,400,'Entrada inválida.')
+          const abort=new AbortController()
+          res.once('close',()=>abort.abort())
+          try{
+            const result=await runSpecial(data,key,AbortSignal.any([abort.signal,AbortSignal.timeout(timeoutMs)]))
+            if(session.keys.openai!==key)return send(res,409,'Chave alterada.')
+            return send(res,200,result)
+          }catch(error){
+            if(!res.destroyed)send(res,502,error instanceof PublicError?error.message:'Falha ao processar o pedido.')
+            return
+          }
         }
         if(req.url==='/api/audio'){
           const key=session.keys.openai
