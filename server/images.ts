@@ -11,6 +11,7 @@ export function validPicture(value:unknown):value is ImageOptions {
     ['auto','low','medium','high'].some(q=>q===value.quality) &&
     (value.resolution===undefined || ['1K','2K','4K'].some(size=>size===value.resolution)) &&
     (value.complexity===undefined || ['low','medium','high'].some(level=>level===value.complexity)) &&
+    range(value.variants,1,4) && range(value.compression,0,100) &&
     range(value.steps,1,150) && range(value.strength,0,1,false) && range(value.seed,0,4294967295) &&
     (value.width===undefined && value.height===undefined ||
       typeof value.width==='number' && typeof value.height==='number' && range(value.width,64,8192) &&
@@ -35,6 +36,11 @@ const shapes = {'1:1':[1024,1024],'3:2':[1536,1024],'2:3':[1024,1536],'16:9':[15
 export function dataPart(f:Attachment) {
   return {type:'image_url',image_url:{url:'data:'+f.mime+';base64,'+f.data}}
 }
+export function allowedImageSize(width:number,height:number){
+  const area=width*height
+  return width%16===0 && height%16===0 && Math.max(width,height)<=3840 && area>=655360 && area<=8294400 &&
+    Math.max(width,height)<=3*Math.min(width,height)
+}
 function build(request:ChatRequest,engine:Engine,model:string) {
   const {files,options:o,prompt}=input(request)
   const ratio=o.ratio==='auto'?undefined:o.ratio
@@ -44,9 +50,7 @@ function build(request:ChatRequest,engine:Engine,model:string) {
   if(files.some(f=>f.mask) && (!mask || files.length!==1 || engine==='openrouter' || engine==='gemini'))
     throw new PublicError('Para usar a máscara, escolha uma única imagem e um modelo com edição localizada.')
   if(o.width && o.height && engine==='openai') {
-    const area=o.width*o.height
-    if(o.width%16 || o.height%16 || Math.max(o.width,o.height)>3840 || area<655360 || area>8294400 ||
-       Math.max(o.width,o.height)>3*Math.min(o.width,o.height)) throw new PublicError('Use múltiplos de 16 até 3840 px, entre 655.360 e 8.294.400 pixels e proporção máxima 3:1.')
+    if(!allowedImageSize(o.width,o.height)) throw new PublicError('Use múltiplos de 16 até 3840 px, entre 655.360 e 8.294.400 pixels e proporção máxima 3:1.')
   }
   if(engine==='sd') {
     if(o.width && o.height && (o.width%8 || o.height%8)) throw new PublicError('Use dimensões múltiplas de 8 para o WebUI.')
@@ -71,15 +75,19 @@ function build(request:ChatRequest,engine:Engine,model:string) {
       input_references:files.length?files.map(dataPart):undefined}}
   }
   const size=o.width && o.height ? o.width+'x'+o.height : ratio?w+'x'+h:undefined
-  const complexity=engine==='openai' && model.startsWith('gpt-image-2.5-')?o.complexity:undefined
+  const complexity=engine==='openai' && /^gpt-image-2\.[56]-/.test(model)?o.complexity:undefined
   const output_format=o.format
+  const n=engine==='openai' && o.variants && o.variants>1?o.variants:undefined
+  const output_compression=engine==='openai' && (output_format==='jpeg'||output_format==='webp')?o.compression:undefined
   const background=o.transparent?'transparent':undefined
   if(o.transparent && output_format==='jpeg') throw new PublicError('Use PNG ou WebP para transparência.')
-  if(!files.length) return {path:'/images/generations',body:{model,prompt,size,quality,complexity,output_format,background,
+  if(!files.length) return {path:'/images/generations',body:{model,prompt,size,quality,complexity,output_format,background,n,output_compression,
     response_format:engine==='images' && !model.startsWith('gpt-image-')?'b64_json':undefined}}
   const form=new FormData()
   form.set('model',model)
   form.set('prompt',prompt)
+  if(n)form.set('n',String(n))
+  if(output_compression!==undefined)form.set('output_compression',String(output_compression))
   if(size) form.set('size',size)
   if(complexity) form.set('complexity',complexity)
   if(engine==='images' && !model.startsWith('gpt-image-')) form.set('response_format','b64_json')

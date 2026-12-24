@@ -1,9 +1,10 @@
-import { resolveModel, supportsPro } from '../shared/models.ts'
+import { acceptsWav, resolveModel, supportsPro } from '../shared/models.ts'
 import type { Adapter, Attachment, ChatEvent, ChatRequest, Message } from '../shared/types.ts'
-import { cacheRead, isRecord, PublicError, streamJSON } from './transport.ts'
+import { cacheRead, isRecord, PublicError, streamJSON, upstreamError } from './transport.ts'
 
 type InputPart =
   | { type: 'input_text', text: string }
+  | { type:'input_audio', audio_url:string }
   | { type: 'input_file', filename: string, file_data: string }
   | { type: 'input_image', image_url: string, detail: 'auto' }
 
@@ -45,6 +46,13 @@ function requestBody(request: ChatRequest) {
     base === 'o3' || base === 'o4-mini'
   const selected=resolveModel(model)
   const mode=request.pro===true && selected && supportsPro(selected) ? 'pro' : undefined
+  const entries=input(messages)
+  if(request.audioWav!==undefined){
+    const last=entries.at(-1)
+    if(!selected || !acceptsWav(selected) || last?.role!=='user' || !request.lab)
+      throw new PublicError('Modelo incompatível com áudio.')
+    last.content.unshift({type:'input_audio',audio_url:'data:audio/wav;base64,'+request.audioWav})
+  }
   const tools = []
   for(const fn of request.capabilities??[])tools.push({type:'function',name:fn.name,description:fn.description,parameters:fn.parameters,strict:false})
   const include = []
@@ -59,7 +67,7 @@ function requestBody(request: ChatRequest) {
   if (image) tools.push({ type: 'image_generation', output_format: 'png' })
 
   return {
-    model: apiId, input: input(messages), instructions: system || undefined, stream: true, store: false,
+    model: apiId, input: entries, instructions: system || undefined, stream: !/^(?:gpt-5(?:\.\d+)?-pro|o[13]-pro)$/.test(base), store: false,
     tools, include, max_output_tokens: maxTokens,
     max_tool_calls: tools.length ? request.toolLimit : undefined,
     top_p: effort==='none' ? request.topP : undefined,
@@ -100,9 +108,22 @@ function* searches(action: Item, seen:Set<string>): Generator<ChatEvent> {
   }
 }
 
+async function* responses(request:ChatRequest,key:string,signal:AbortSignal){
+  const url='https://api.openai.com/v1/responses'
+  const headers={Authorization:'Bearer '+key}
+  const body=requestBody(request)
+  if(body.stream)return yield* streamJSON(url,headers,body,signal)
+  // Dedicated Pro IDs may only return a complete Response, not an SSE stream.
+  const result=await fetch(url,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+    body:JSON.stringify(body),signal,redirect:'error',credentials:'omit',referrerPolicy:'no-referrer'})
+  if(!result.ok)throw new PublicError(upstreamError(result.status,result.headers.get('retry-after')))
+  const response=await result.json()
+  if(!isRecord(response) || !['completed','incomplete'].includes(String(response.status)))throw new PublicError('A OpenAI não concluiu o pedido.')
+  yield {type:'response.'+response.status,response}
+}
+
 export const openai: Adapter = async function* (request, key, signal) {
-  const headers = { Authorization: `Bearer ${key}` }
-  const stream = streamJSON('https://api.openai.com/v1/responses', headers, requestBody(request), signal)
+  const stream=responses(request,key,signal)
   const sources = new Map<string, Source>()
   const finished = new Set<string>()
   const web = new Map<string,{queries:Set<string>,search?:boolean}>()

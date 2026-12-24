@@ -4,8 +4,9 @@ import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http
 import type { Adapter, ChatRequest, Message, Provider } from '../shared/types.ts'
 import {queryBalance,supported} from './balance.ts'
 import { catalog } from '../shared/catalog.ts'
-import { resolveModel, supportsPro, providers, type Model } from '../shared/models.ts'
+import { resolveModel, acceptsWav, supportsPro, providers, type Model } from '../shared/models.ts'
 import { isRecord, PublicError } from './transport.ts'
+import {runAudio,validAudio} from './audio.ts'
 import { images, validPicture } from './images.ts'
 import { openai } from './openai.ts'
 import { gemini } from './gemini.ts'
@@ -45,7 +46,7 @@ function validChat(input: unknown, list: Map<string,Model>): input is ChatReques
   }
   if (input.provider==='studio' || (input.picture!==undefined && (!model.picture || !validPicture(input.picture)))) return false
   if(input.lab!==undefined && typeof input.lab!=='boolean')return false
-  if(input.audioWav!==undefined && (!input.lab || input.provider!=='gemini' || typeof input.audioWav!=='string' ||
+  if(input.audioWav!==undefined && (!input.lab || !acceptsWav(model) || typeof input.audioWav!=='string' ||
      !/^UklGR[a-zA-Z0-9+/]+={0,2}$/.test(input.audioWav)))return false
   const caps=input.capabilities
   if(caps!==undefined && (!Array.isArray(caps)||caps.length>64||caps.some(c=>!isRecord(c)||
@@ -101,7 +102,7 @@ export function createApi(
       (origin !== undefined || method !== 'GET') && origin !== 'http://' + host || req.headers['x-lume'] !== '1') {
       return send(res, 403, 'Origem inválida. Abra o Lume pelo endereço local.')
     }
-    if (!['/api/keys', '/api/chat', '/api/models', '/api/balance'].includes(req.url ?? '')) return send(res, 404, 'Rota inválida.')
+    if (!['/api/keys', '/api/chat', '/api/models', '/api/balance', '/api/audio'].includes(req.url ?? '')) return send(res, 404, 'Rota inválida.')
     if (method !== 'GET' && req.headers['content-type']?.split(';')[0] !== 'application/json') {
       return send(res, 415, 'Envie JSON.')
     }
@@ -161,6 +162,22 @@ export function createApi(
             for (const m of list) session.catalog.set(m.id,m)
             return send(res,200,list)
           } catch { return send(res,502,'Falha ao consultar o catálogo.') }
+        }
+        if(req.url==='/api/audio'){
+          const key=session.keys.openai
+          if(!key)return send(res,401,'Configure a chave da OpenAI.')
+          const data=await jsonBody(req,34*1024*1024)
+          if(!validAudio(data))return send(res,400,'Pedido de áudio inválido.')
+          const abort=new AbortController()
+          res.once('close',()=>abort.abort())
+          try{
+            const result=await runAudio(data,key,AbortSignal.any([abort.signal,AbortSignal.timeout(timeoutMs)]))
+            if(session.keys.openai!==key)return send(res,409,'Chave alterada.')
+            return send(res,200,result)
+          }catch(error){
+            if(!res.destroyed)send(res,502,error instanceof PublicError?error.message:'Não foi possível processar o áudio.')
+            return
+          }
         }
         const input = await jsonBody(req, 32 * 1024 * 1024)
         if (!validChat(input, session.catalog) || input.provider==='studio') return send(res, 400, 'Confira a conversa, os anexos e as opções do modelo.')
