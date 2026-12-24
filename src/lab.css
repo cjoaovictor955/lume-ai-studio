@@ -1,3 +1,12 @@
+@media(prefers-reduced-motion:no-preference) {
+  @keyframes lab-turn { to { transform:rotate(360deg) } }
+  .app[data-motion=true] .lab-run button:not(.primary) { position:relative;gap:10px }
+  .app[data-motion=true] .lab-run button:not(.primary)::before {
+    content:'';position:absolute;left:11px;top:calc(50% - 12px);pointer-events:none;
+    border-radius:50%;width:24px;height:24px;border:2px solid currentColor;
+    border-right-color:transparent;animation:lab-turn 1s linear infinite
+  }
+}
 dialog.lab { width:min(910px,calc(100vw - 32px));max-height:91dvh }
 .lab-nav { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px;background:var(--field);border:1px solid var(--border);border-radius:16px }
 .lab-nav button { gap:8px;padding:6px;min-width:0;min-height:42px;font-size:14px;color:var(--soft);border-radius:12px }
