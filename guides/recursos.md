@@ -30,7 +30,7 @@ Cada conversa nova começa sem prompt do sistema e sem VCS, mesmo com padrões d
 
 - Durante a resposta, o Lume atualiza o Markdown em intervalos curtos. Tabelas, links e outros elementos podem mudar de forma até a sintaxe ficar completa. O indicador acompanha a etapa informada pelo provedor. Em **Personalizar → Animações neste dispositivo**, escolha **Seguir o sistema**, **Sempre animar** ou **Desativar** e salve o visual. A escolha vale neste navegador ou aplicativo e não altera o sistema nem outros aparelhos.
 
-- A caixa de mensagem começa em uma linha. Quando o texto quebra, os controles descem e a mensagem ganha a largura inteira. Use **Shift + Enter** para inserir uma nova linha.
+- A caixa de mensagem começa em uma linha. No celular, **Enter** sempre insere uma linha e a seta envia. Ao escrever, os controles descem, o texto ganha a largura inteira e o botão de ampliar fica disponível. No computador, **Shift + Enter** insere uma linha e **Enviar com Enter** segue o ajuste escolhido.
 - Abra **Prompt do sistema** no topo e clique em **Aplicar** ou use **Ctrl + Enter** (**⌘ + Enter** no Mac). Um ponto indica que há instruções ativas. Para removê-las, use **Limpar → Aplicar**. As alterações valem para os próximos envios desta conversa.
 - O editor mostra o campo usado pelo modelo de chat. O Lume envia as instruções em cada chamada e mantém o texto intacto mesmo ao reduzir o histórico. Em chats comuns, se houver espaço, o aviso de histórico parcial acompanha a pergunta como informação de contexto. Ele não altera a mensagem salva. Os modelos de imagem dedicados recebem as instruções no início do pedido. O provedor e o modelo determinam como seguem as instruções.
 
