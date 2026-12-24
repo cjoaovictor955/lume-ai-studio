@@ -5,7 +5,7 @@ import { ChevronRight, Columns2, Ellipsis, Folder as FolderIcon, FolderPlus, Git
 import { Dialog, IconButton } from './common.tsx'
 import { title, type Conversation, type HistoryEntry } from './chat.ts'
 import { useSearch } from './useSearch.ts'
-import { fold, folderPath, lineage, type Folder, type Location } from './versions.ts'
+import { automaticVersion, fold, folderPath, lineage, type Folder, type Location } from './versions.ts'
 
 interface Navigation {
   select: (chat: HistoryEntry, target?: Location) => void
@@ -41,6 +41,7 @@ export function Library({ initialFavorites, active, list, select, compare, close
 }) {
   const [query, setQuery] = useState('')
   const [fav, setFav] = useState(initialFavorites)
+  const [versions,showVersions]=useState(false)
   const [folder, enter] = useState<string>()
   const [count, setCount] = useState(40)
   const [edit, setEdit] = useState<HistoryEntry>()
@@ -54,13 +55,15 @@ export function Library({ initialFavorites, active, list, select, compare, close
   const current = folders.find(f => f.id === folder)
   const sub = folders.filter(f => f.parent === folder)
   const path = folderPath(folders, folder)
-  const scope = useMemo(() => {
+  const inFolder = useMemo(() => {
     if (!folder) return list
     const ids = new Set(folders.filter(f => folderPath(folders, f.id).some(p => p.id === folder)).map(f => f.id))
     return list.filter(c => c.folder && ids.has(c.folder))
   }, [list, folders, folder])
+  const scope=useMemo(()=>inFolder.filter(c=>automaticVersion(c)===versions),[inFolder,versions])
   const { hits,engine,pendingQuery,indexable } = useSearch(list,scope,term,fav,count + 1)
-  const chats = folder ? scope.filter(c => c.folder === folder) : list
+  const chats = folder ? scope.filter(c => c.folder === folder) : scope
+  const versionCount=versions ? scope.length : inFolder.length-scope.length
   const reset = () => { setAction(undefined); setEdit(undefined); setConfirm(false); setName(''); setError('') }
   function navigate(id?: string) {
     reset(); enter(id); setCount(40); setQuery(''); setFav(false)
@@ -93,12 +96,20 @@ export function Library({ initialFavorites, active, list, select, compare, close
       <IconButton label={t("Favoritos", "Favorites", "Favoritos")} aria-pressed={fav} onClick={() => { reset(); setFav(!fav); setCount(40) }}>
         <Star size={18} fill={fav ? 'currentColor' : 'none'}/></IconButton>
     </div>
+    {(versions || versionCount>0) && <div className="history-filter" role="group" aria-label={t('Exibir','Show','Mostrar')}>
+      <button aria-pressed={!versions} onClick={()=>{reset();setCount(40);showVersions(false)}}>
+        {t('Conversas','Chats','Chats')}
+      </button>
+      <button aria-pressed={versions} onClick={()=>{reset();setCount(40);showVersions(true)}}>
+        {t('Versões automáticas','Automatic versions','Versiones automáticas')} <span>{versionCount}</span>
+      </button>
+    </div>}
     <div className="row crumbs">
       <button onClick={() => navigate()}>{t("Tudo", "All", "Todo")}</button>
       {path.map(f => <span key={f.id}><ChevronRight size={12}/><button onClick={() => navigate(f.id)}>{f.name}</button></span>)}
       <div className="space"/>
       {current && <IconButton label={t("Renomear pasta", "Rename folder", "Cambiar nombre de carpeta")} onClick={() => { reset(); setName(current.name); setAction('rename') }}><Pencil size={15}/></IconButton>}
-      {current && !sub.length && !chats.length && <IconButton label={t("Excluir pasta vazia", "Delete empty folder", "Eliminar carpeta vacía")} onClick={async () => {
+      {current && !sub.length && !inFolder.length && <IconButton label={t("Excluir pasta vazia", "Delete empty folder", "Eliminar carpeta vacía")} onClick={async () => {
         if (await ask(t("A pasta “", "The folder “", "Se eliminará la carpeta «")+current.name+t("” será removida.", "” will be deleted.", "»."),t("Excluir", "Delete", "Eliminar"),t("Excluir pasta vazia?", "Delete empty folder?", "¿Eliminar carpeta vacía?")) && store(folders.filter(f => f !== current))) navigate(current.parent)
       }}><Trash2 size={15}/></IconButton>}
       <IconButton label={t("Nova pasta", "New folder", "Nueva carpeta")} onClick={() => { reset(); setQuery(''); setFav(false); setAction('new') }}><FolderPlus size={17}/></IconButton>

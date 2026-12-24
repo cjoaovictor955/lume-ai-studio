@@ -13,7 +13,7 @@ import { getModel, resolveModel, engines as providers, withModel } from '../shar
 import type { Message, Settings, Attachment } from '../shared/types.ts'
 import {
   acceptFiles, applyEvent, conversation, estimate, visibleTurns, pageSize, storedSettings,
-  keys, pages, modelTitle, newAnswer, textMeter, number, contextWindow, usageTable, readDefaults, readFile, reply, short, title,
+  keys, pages, modelTitle, newAnswer, textMeter, number, contextWindow, usageTable, chatDefaults, readDefaults, readFile, reply, short, title,
   type Conversation, type HistoryEntry, type Keys, type Turn,
 } from './chat.ts'
 import { Dialog, Files, IconButton } from './common.tsx'
@@ -124,7 +124,8 @@ function App({ initial }: { initial: Initial }) {
   const queued = useRef(false)
   const checkingDrive = useRef(false)
   const [syncTick,tick] = useState(0)
-  const [recent, setRecent] = useState(initial.recent)
+  const [allRecent, setRecent] = useState(initial.recent)
+  const recent=useMemo(()=>allRecent.filter(c=>!c.automatic),[allRecent])
   const [onlyStars, setOnlyStars] = useState(false)
   const [moving, setMoving] = useState(false)
   const [failed, setFailed] = useState(!db)
@@ -258,7 +259,8 @@ function App({ initial }: { initial: Initial }) {
     }
     catch { setNotice(t('Não foi possível salvar a preferência neste navegador.','Could not save this preference in this browser.','No se pudo guardar la preferencia en este navegador.')); return false }
   }
-  function saveDefaults(value: Settings) {
+  function saveDefaults(settings: Settings) {
+    const value=chatDefaults(settings)
     if (!remember('defaults.1', JSON.stringify(storedSettings(value)))) return false
     setDefaults(value)
     if (!chat.turns.length && !composed && !files.length && !chat.temporary && !live && !s.system && !s.vcs) {
@@ -412,7 +414,7 @@ function App({ initial }: { initial: Initial }) {
     const leavingTemp = chat.temporary && !('temporary' in value && value.temporary)
     if (leavingTemp && (temporary.length || composed || files.length || partial) &&
         !await ask(t('Esta conversa temporária e seu rascunho serão perdidos.','This temporary chat and draft will be lost.','Se perderán el chat temporal y el borrador.'),t('Descartar e sair','Discard and leave','Descartar y salir'),t('Sair da conversa?','Leave chat?','¿Salir del chat?'))) return
-    if (failed && !chat.temporary && (composed || files.length || partial || chat.turns.length) &&
+    if (failed && !chat.temporary && (composed || files.length || partial || chat.turns.length || s.system || s.vcs) &&
         !await ask(t('A gravação falhou. Sair pode perder alterações. Continuar?','Could not save. Leaving may lose changes. Continue?','Error al guardar. Si sales, puedes perder cambios. ¿Continuar?'))) return
     if (direct) {
       switchChat(tempDrafts.current.get(value.id) ?? empty(value),location,swapping)
@@ -473,12 +475,15 @@ function App({ initial }: { initial: Initial }) {
       const turns = chat.turns.slice()
       turns[index] = { ...turn, [kind]: !turn[kind] }
       save({ ...chat, turns })
-    } else if (kind === 'fork') activate(fork(chat,index,t('Ramo','Branch','Rama')))
+    } else if (kind === 'fork') branchHere(index)
     else if (kind === 'retry') resend(index,turn.prompt,false,true)
     else {
       setTarget({ index, side: kind === 'editPrompt' ? 'prompt' : 'answer' })
       open('revision')
     }
+  }
+  function branchHere(index:number) {
+    return activate(fork(chat,index,t('Ramo','Branch','Rama'),index+1,true))
   }
   // Keep the transcript memoized while typing without closing over a stale draft.
   const latestAction = useRef(action)
@@ -740,8 +745,8 @@ function App({ initial }: { initial: Initial }) {
         if(panelRef.current!=='personal') previewLook(appearance(preference('appearance.1'+suffix)))
         const restored=readDefaults(suffix)
         setDefaults(restored)
-        if(atStart===revision.current && !chat.turns.length && !composed && !files.length && !s.system && !s.vcs && s===defaults)
-          setChat({...chat,settings:restored})
+        if(atStart===revision.current && !chat.turns.length && !composed && !files.length && !s.system && !s.vcs && JSON.stringify(s)===JSON.stringify(defaults))
+          setChat({...chat,settings:{...restored}})
       }
       const fresh = await db.recent()
       if (atStart === revision.current) {
@@ -1119,7 +1124,7 @@ function App({ initial }: { initial: Initial }) {
         setFolders(value); return true
       }}/>}
     {panel === 'tree' && <Tree active={chat} list={chat.temporary ? temporary : list} select={visit}
-      compare={showReference} close={close} branch={() => activate(fork(chat,chat.turns.length-1,t('Ramo','Branch','Rama')))}/>}
+      compare={showReference} close={close} branch={()=>branchHere(chat.turns.length-1)}/>}
     {panel === 'revision' && target && <Revision chat={chat} target={target} close={close} connected={ready}
       submit={(prompt,fresh) => resend(target.index,prompt,fresh)}
       apply={(text,partial,revisions) => activate(editAnswer(chat,target.index,text,partial,revisions))}/>}

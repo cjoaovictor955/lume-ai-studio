@@ -6,11 +6,16 @@ export type Location = { index: number, side: Side }
 export type Folder = { id: string, parent?: string, name: string }
 export type Match = Location & { chat: HistoryEntry, snippet: string }
 
-export function fork(chat: Conversation, at: number, kind: string, keep = at + 1): Conversation {
+export function automaticVersion({branch}:Pick<Conversation,'branch'>) {
+  // Before 1.9.2 the action was recorded only as a localized label.
+  return !!branch && !(branch.manual ?? ['Ramo','Branch','Rama'].includes(branch.kind))
+}
+
+export function fork(chat: Conversation, at: number, kind: string, keep = at + 1, manual=false): Conversation {
   if (!chat.turns[at] || keep < 0 || keep > at + 1) throw new Error('Ponto de ramificação inválido.')
   return {
     ...conversation(chat.settings, chat.temporary), folder: chat.folder,
-    branch: { parent: chat.id, root: chat.branch?.root ?? chat.id, at, kind },
+    branch: { parent: chat.id, root: chat.branch?.root ?? chat.id, at, kind, manual },
     name: kind + ' · ' + (at + 1) + ' · ' + (chat.turns[at].prompt.text.trim().slice(0, 44) || 'Anexo'),
     turns: chat.turns.slice(0, keep).map(t => t.favoritePrompt || t.favoriteAnswer
       ? { ...t, favoritePrompt: false, favoriteAnswer: false } : t),

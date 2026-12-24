@@ -300,6 +300,11 @@ dialog.library, dialog.tree { width: min(540px, calc(100% - 24px)) }
 .library-search { gap: 10px }
 .library-search .searchbox { margin: 0; flex: 1; min-width: 0; gap: 8px }
 .library-search input { min-width: 0 }
+.history-filter { display:flex;align-items:center;gap:3px;padding:3px;margin-top:12px;background:var(--field);border-radius:12px }
+.history-filter button { flex:1 1 auto;min-height:34px;padding:5px 8px;font-size:12px;font-weight:500;color:var(--muted);gap:6px;border-radius:9px }
+.history-filter button[aria-pressed=true] { background:var(--touch);color:var(--ink) }
+.history-filter span { font-variant-numeric:tabular-nums;color:var(--soft);font-size:11px }
+.history-filter [aria-pressed=true] span { color:var(--accent) }
 .crumbs { flex-wrap: wrap; gap: 1px; margin: 8px 0; font-size: 12px; color: var(--muted) }
 .crumbs span { display: inline-flex; align-items: center; max-width: 100% }
 .crumbs button { padding: 0 6px; max-width: 155px; display: block }

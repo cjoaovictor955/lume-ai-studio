@@ -133,11 +133,15 @@ export interface Conversation {
   draftTitle?: string
   name?: string
   folder?: string
-  branch?: { parent: string, root: string, at: number, kind: string }
+  branch?: { parent: string, root: string, at: number, kind: string, manual?:boolean }
   temporary: boolean
 }
 export function conversation(settings: Settings, temporary = false): Conversation {
-  return { id: crypto.randomUUID(), updated: Date.now(), settings, turns: [], temporary }
+  return { id: crypto.randomUUID(), updated: Date.now(), settings:{...settings}, turns: [], temporary }
+}
+// A VCS can also grant access to documents and tools. Keep it scoped to its chat.
+export function chatDefaults({vcs: _vcs, ...settings}:Settings):Settings {
+  return {...settings,system:''}
 }
 export type ListedMessage = { text: string, files?: Pick<Attachment,'name'>[] }
 export type HistoryEntry = Omit<Conversation,'settings' | 'turns'> & {
@@ -175,7 +179,7 @@ export function restoreSettings(value: StoredSettings) {
 export function readDefaults(suffix=''): Settings {
   try {
     const value: Settings | null = JSON.parse(localStorage.getItem('lume.defaults.1'+suffix) ?? 'null')
-    if (value && typeof value.system === 'string') return restoreSettings(value)
+    if (value && typeof value.system === 'string') return chatDefaults(restoreSettings(value))
   } catch { /* Storage may be disabled. Use the built-in defaults. */ }
   return withModel(getModel())
 }
