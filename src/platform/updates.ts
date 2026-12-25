@@ -1,12 +1,13 @@
-export const version='1.15.0'
+export const version='1.15.1'
 const repo='cjoaovictor955/lume-ai-studio'
 export type Release={version:string,url:string,hash:string}
 type Asset={name:string,digest:string,browser_download_url:string,size:number}
 
 export const minute=60_000
-export function checkDue(last:number,now:number,foreground:boolean) {
+export function checkDue(last:number,now:number,foreground:boolean,failures=0) {
   const elapsed=now-last
-  return !Number.isFinite(last) || !last || elapsed<0 || elapsed>=(foreground?1:5)*minute
+  const minutes=failures>0 ? Math.min(5,2**(failures-1)) : foreground?1:5
+  return !Number.isFinite(last) || !last || elapsed<0 || elapsed>=minutes*minute
 }
 
 function isNewer(latest:unknown):latest is string {

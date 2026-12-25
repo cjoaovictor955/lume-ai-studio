@@ -95,15 +95,21 @@ const Research=memo(function Research({queries,sources,searching}:{
 const stamp = (ms: number) => new Date(ms).toLocaleString(locale(), {dateStyle:'short',timeStyle:'short'})
 const rate = (n: number) => n.toLocaleString(locale(),{maximumFractionDigits:1})
 
-const LiveClock = memo(function LiveClock({ start }: { start:number }) {
+type Average=(elapsed:number)=>number|undefined
+const LiveClock = memo(function LiveClock({ start,average }: { start:number,average?:Average }) {
   const ref = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     const node = ref.current!
-    let frame = 0, last = -Infinity
+    let frame = 0, last = -Infinity, sampled=-Infinity, suffix=''
     function update() {
       const now = performance.now()
       if (now - last >= 32) {
-        node.textContent = duration(now - start)
+        if(now-sampled>=400){
+          sampled=now
+          const current=average?.(now-start)
+          suffix=current===undefined?'':' · ≈'+rate(current)+' tok/s'
+        }
+        node.textContent = duration(now - start)+suffix
         last = now
       }
       frame = requestAnimationFrame(update)
@@ -119,7 +125,7 @@ const LiveClock = memo(function LiveClock({ start }: { start:number }) {
       if (observer) observer.disconnect()
       cancelAnimationFrame(frame)
     }
-  }, [start])
+  }, [start,average])
   return <span ref={ref} role="timer" aria-live="off" className="live-time"/>
 })
 
@@ -158,13 +164,13 @@ function Signal({stage}:{stage:Answer['stage']}) {
   return <span className="signal" aria-hidden><i/><i/><i/></span>
 }
 
-function Activity({ a, start, justCompleted }: { a: Answer, start?: number, justCompleted?:boolean }) {
+function Activity({ a, start, average, justCompleted }: { a: Answer, start?: number, average?:Average, justCompleted?:boolean }) {
   const live = start !== undefined
   return <>
     {live && <div className="progress" data-stage={a.stage ?? 'waiting'}>
       <Signal stage={a.stage}/>
       <span role="status"><span key={a.stage} className="stage-label">{a.stage ? stages[a.stage]() : t("Aguardando", "Waiting", "Esperando")}</span></span>
-      <LiveClock start={start}/>
+      <LiveClock start={start} average={average}/>
     </div>}
     <Research queries={a.queries} sources={a.sources} searching={live && a.stage==='web'} language={locale()}/>
     {!!a.activities?.length && <details className="activity vcs-report">
@@ -186,7 +192,7 @@ function Stats({ a }: { a:Answer }) {
       <ChevronRight size={14}/>
       {a.finishedAt && <span className="sent-at">{stamp(a.finishedAt)}</span>}
       <span>{duration(a.elapsed)}</span>
-      {a.speed && <span>≈{rate(a.speed.median)} tok/s</span>}
+      {a.speed && <span>≈{rate(a.delivery?.average??a.speed.median)} tok/s</span>}
     </summary>
     <div>
       <strong>{modelTitle(a.model)}</strong>
@@ -197,7 +203,9 @@ function Stats({ a }: { a:Answer }) {
       </>}
       <p>{t("Tempo total · ", "Total time · ", "Tiempo total · ")}{duration(a.elapsed)}</p>
       {a.speed ? <>
-        <p>{t("Mediana ≈ ", "Median ≈ ", "Mediana ≈ ")}{rate(a.speed.median)} tok/s · {t("Pico ≈ ", "Peak ≈ ", "Pico ≈ ")}{rate(a.speed.peak)} tok/s</p>
+        {a.delivery && <p>{t('Média de entrega','Delivery average','Media de entrega')} ≈ {rate(a.delivery.average)} tok/s · {duration(a.delivery.duration)}</p>}
+        {a.delivery?.measured && <small>{t('Ajustada à saída informada, descontado o raciocínio.','Adjusted to reported output excluding reasoning.','Ajustada a la salida informada sin razonamiento.')}</small>}
+        {(!a.delivery || a.delivery.duration>=1000) && <p>{t("Mediana ≈ ", "Median ≈ ", "Mediana ≈ ")}{rate(a.speed.median)} tok/s · {t("Pico ≈ ", "Peak ≈ ", "Pico ≈ ")}{rate(a.speed.peak)} tok/s</p>}
         <small>{t("Estimativa por segundo de texto recebido, incluindo pausas. A rede pode afetar os valores.", "Estimate per second of text received, including pauses. Network conditions may affect these values.", "Estimación por segundo de texto recibido, incluidas las pausas. La red puede afectar los valores.")}</small>
       </> : a.finishedAt && <small>{t("Sem amostras suficientes para medir a velocidade.", "Not enough samples to measure speed.", "No hay suficientes muestras para medir la velocidad.")}</small>}
       {!a.summary && !a.reasoningMs && !hasReasoningUsage(a) && <p>{t("Sem resumo de raciocínio nesta resposta.", "No reasoning summary for this response.", "Esta respuesta no incluye un resumen del razonamiento.")}</p>}
@@ -261,7 +269,8 @@ function VersionArrows({step,select,question=false}:{step:Step,select?:(to:Versi
   </span>
 }
 
-export default memo(function Exchange({ turn, start, justCompleted, act, pin, jump, reuse, preview, quote, choices, selectVersion, turnIndex, openVariant }: {
+export default memo(function Exchange({ turn, start, average, justCompleted, act, pin, jump, reuse, preview, quote, choices, selectVersion, turnIndex, openVariant }: {
+  average?:Average
   justCompleted?:boolean
   turnIndex?:number
   choices?:Choices
@@ -312,7 +321,7 @@ export default memo(function Exchange({ turn, start, justCompleted, act, pin, ju
       <IconButton label={t("Editar mensagem", "Edit message", "Editar mensaje")} onClick={() => act(turn,'editPrompt')}><Pencil size={15}/></IconButton>
     </>}</div>
     <div className="answer" tabIndex={-1}>
-      <Activity a={a} start={start} justCompleted={justCompleted}/>
+      <Activity a={a} start={start} average={average} justCompleted={justCompleted}/>
       <div className="markdown" aria-busy={start!==undefined}>
         {turn.voiceSession && !a.text && <small>{t('Sem resposta transcrita','No transcribed reply','Sin respuesta transcrita')}</small>}
         <LiveMarkdown language={locale()} text={a.text} live={start!==undefined}/>

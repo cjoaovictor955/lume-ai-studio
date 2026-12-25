@@ -1,7 +1,7 @@
 import { rankByScore } from '../platform/native.ts'
 import type { Message, Settings } from '../../shared/types.ts'
 import { getModel, resolveModel } from '../../shared/models.ts'
-import { estimate, forApi, textFileSize, textSize, type Turn } from './chat.ts'
+import { estimate, forApi, textFileSize, textSize, validUsage, visibleOutput, type Answer, type Turn } from './chat.ts'
 import { fold } from '../history/versions.ts'
 
 export function messageBytes(message: Message) {
@@ -136,15 +136,47 @@ export function outputReserve(s:Settings) {
   return s.maxTokens ?? (s.provider==='anthropic' ? Math.min(16384,getModel(s.model).maxOutput) : 0)
 }
 
-const instructions=new WeakMap<Settings,{text:string,tokens:number,bytes:number}>()
+const instructions=new WeakMap<Settings,{text:string,tokens:number,bytes:number,key:number}>()
 function instructionSize(settings:Settings) {
   const text=settings.system
   const measured=instructions.get(settings)
   if(measured?.text===text)return measured
   const size=textSize(text)
-  const value={text,tokens:text?Math.ceil(size.chars/3.5)+4:0,bytes:size.bytes}
+  // Cheap change detector for same-length instruction edits, cached with the scan.
+  let key=0
+  for(let i=0;i<text.length;i++)key=(Math.imul(key,31)+text.charCodeAt(i))|0
+  const value={text,tokens:text?Math.ceil(size.chars/3.5)+4:0,bytes:size.bytes,key}
   instructions.set(settings,value)
   return value
+}
+
+function signature(s:Settings) {
+  return JSON.stringify([s.provider,s.model,s.effort,s.pro,s.vcs?.id,s.system.length,instructionSize(s).key])
+}
+
+function reusable(a:Answer,s:Settings) {
+  return a.model===s.model && validUsage(a.usage) && a.usage.input>0 && !a.usage.media &&
+    !a.partialUsage && !a.priorUsage?.length && !a.activities?.length && !a.queries.length &&
+    !a.sources.length && !a.scripts.length && !a.files?.length && !s.web && !s.code && !s.image && !s.vcs
+}
+
+// Only the input actually replayed on the next request can be used as a baseline.
+export function inputBasis(plan:ReturnType<typeof prepare>,s:Settings,prompt:Message,a:Answer) {
+  if(plan.omitted || plan.webNotes || plan.extraTokens || prompt.files?.length ||
+     plan.prompt!==prompt || !reusable(a,s)) return
+  return {units:plan.rawInput,signature:signature(s)}
+}
+
+function adjustment(turns:Turn[],s:Settings,raw:number) {
+  const last=turns.at(-1), a=last?.answer, basis=a?.inputBasis
+  if(!a || !basis || last?.edited || last?.voiceSession || !reusable(a,s) ||
+    basis.signature!==signature(s))return
+  const local=messageTokens(a)
+  if(raw!==basis.units+local+4)return
+  // Keep cached input (still context), exclude hidden output and transient calls.
+  const replay=a.usage!.input+(visibleOutput(a)??local)+4
+  if(!Number.isSafeInteger(replay) || replay>getModel(s.model).context)return
+  return replay-raw
 }
 
 function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, ceiling = Infinity) {
@@ -161,7 +193,9 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
   let bytes = systemSize.bytes + messageBytes(prompt)
   let tokens = base
   const history=historySize(turns)
-  const full=base+history.cost
+  const rawInput=base+history.cost
+  const delta=adjustment(turns,s,systemSize.tokens+history.cost)
+  const full=rawInput+(delta??0)
   const fullBytes=bytes+history.bytes
   const overflow = full > budget || fullBytes > maxBytes
   const needsChoice = !s.compact && !s.rolling && overflow && !!turns.length
@@ -177,7 +211,8 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
     function take(i: number, required = false) {
       if (selected.has(i)) return true
       const size = stats(turns[i])
-      if (!required && (tokens + size.cost > available - reserve || bytes + size.bytes > byteLimit)) return false
+      if (!required && (tokens + size.cost > available - reserve || bytes + size.bytes > byteLimit ||
+        (selected.size+1===turns.length && full>budget))) return false
       selected.add(i)
       tokens += size.cost
       bytes += size.bytes
@@ -199,11 +234,14 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
       for (let i = last; i >= 0; i--) if (!take(i)) break
     }
     kept = turns.filter((_, i) => selected.has(i))
+    if(kept.length===turns.length) tokens=full
   } else {
     tokens = full
     bytes = fullBytes
   }
   const omitted = turns.length - kept.length
+  const historyTokens=tokens-base
+  const beforeExtras=tokens
   // Context metadata has no instruction authority. Never rewrite the system field.
   const system = s.system
   if (omitted && !s.vcs) {
@@ -252,6 +290,8 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
   }
   const inputRoom=bytes>=maxBytes ? 0 : Math.max(0,budget-tokens)
   return { messages, prompt: current, system, omitted, tokens, budget, reserved, inputRoom, needsChoice, webNotes, remainingBytes:maxBytes-bytes,
+    rawInput,calibrated:delta!==undefined && !omitted,historyTokens,systemTokens:systemSize.tokens,
+    draftTokens:base-systemSize.tokens,extraTokens:tokens-beforeExtras,
     tooLarge: bytes > maxBytes || tokens > Math.min(hard, ceiling) }
 }
 

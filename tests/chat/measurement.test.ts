@@ -1,0 +1,70 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {getModel,withModel} from '../../shared/models.ts'
+import {newAnswer,textMeter,visibleOutput,type Turn} from '../../src/chat/chat.ts'
+import {inputBasis,prepare,previewContext} from '../../src/chat/context.ts'
+
+const settings={...withModel(getModel('gpt-5.4-mini')),system:'Faça A',web:false,code:false,image:false}
+const prompt={role:'user' as const,text:'Pergunta'}
+const usage={type:'usage' as const,input:800,output:110,cached:700,reasoning:90}
+const next={role:'user' as const,text:'Testar'}
+function measured():Turn {
+  const answer={...newAnswer(settings.model),usage,text:'a'.repeat(70)}
+  const plan=prepare([],settings,prompt)
+  return {prompt,answer:{...answer,inputBasis:inputBasis(plan,settings,prompt,answer)}}
+}
+
+test('Contexto usa só o prefixo reaproveitado e inclui cache uma vez',()=>{
+  const turns=[measured()]
+  const view=previewContext(turns,settings,next)
+  assert.ok(view.calibrated)
+  assert.equal(view.tokens,800+20+4+6)
+  assert.equal(view.tokens,view.historyTokens+view.systemTokens+view.draftTokens+view.extraTokens)
+  assert.equal(prepare(turns,settings,next).tokens,view.tokens)
+  const more={...measured().answer,usage:{...usage,input:830}}
+  const basis=inputBasis(prepare(turns,settings,next),settings,next,more)
+  assert.equal(prepare([...turns,{prompt:next,answer:{...more,inputBasis:basis}}],settings,next).tokens,830+20+4+6)
+})
+
+test('Calibração respeita margem, rolagem, mudanças de sistema e rodadas de ferramentas',()=>{
+  const turn=measured()
+  assert.ok(prepare([turn],settings,next,700).needsChoice)
+  const rolled=prepare([turn],{...settings,rolling:true},next,700)
+  assert.equal(rolled.omitted,1)
+  assert.equal(rolled.calibrated,false)
+  assert.equal(rolled.tokens,rolled.historyTokens+rolled.systemTokens+rolled.draftTokens+rolled.extraTokens)
+  for(const config of [{system:'Faça B'},{web:true},{model:'gpt-5.6-sol'}]){
+    assert.equal(prepare([turn],{...settings,...config},next).calibrated,false)
+  }
+  for(const change of [{priorUsage:[usage]},{partialUsage:true},{queries:['Busca']}]){
+    const answer={...turn.answer,...change}
+    assert.equal(visibleOutput(answer),undefined)
+    assert.equal(prepare([{...turn,answer}],settings,next).calibrated,false)
+  }
+})
+
+test('Taxa de entrega exclui espera inicial, primeiro lote, raciocínio e espera após o texto',()=>{
+  const meter=textMeter()
+  meter.add('a'.repeat(35),5000)
+  meter.add('b'.repeat(35),5500)
+  assert.equal(meter.average(5500),20)
+  assert.equal(meter.average(6000),10)
+  const answer=measured().answer
+  const result=meter.finish({...answer,usage:{...usage,output:130},elapsed:12000})
+  assert.equal(result.firstTextMs,5000)
+  assert.deepEqual(result.delivery,{average:40,duration:500,measured:true})
+  assert.equal(result.speed?.peak,40)
+  assert.equal(meter.finish({...answer,usage:{...usage,reasoning:undefined}}).delivery?.measured,false)
+  assert.equal(meter.finish({...answer,usage:{...usage,reasoning:500}}).delivery?.average,20)
+})
+
+test('Leituras em rajada ou sem intervalo suficiente não fabricam uma velocidade',()=>{
+  const meter=textMeter()
+  meter.add('primeiro',100)
+  meter.add('segundo',100)
+  assert.equal(meter.average(500),undefined)
+  meter.add('terceiro',240)
+  assert.equal(meter.finish().speed,undefined)
+  meter.add('último',640)
+  assert.ok(meter.finish().delivery)
+})

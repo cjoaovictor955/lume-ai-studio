@@ -6,7 +6,7 @@ import {overrides,type Rates} from './usage/pricing.ts'
 import {locale,t} from './ui/i18n.ts'
 import {preserveOutside} from './media/pixels.ts'
 import { lazy, memo, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { prepare, previewContext } from './chat/context.ts'
+import { inputBasis, prepare, previewContext } from './chat/context.ts'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { checkpoints, replyTask } from './chat/replyTask.ts'
@@ -71,7 +71,7 @@ const Exchange = lazy(() => import('./chat/Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
 type Panel = 'manage' | 'voice' | 'voiceKeys' | 'recovery' | 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'projects' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
-type Live = { revision?:Conversation, original:string, citation:string, turn: Turn, start: number, tokens: number, omitted: number }
+type Live = { revision?:Conversation, original:string, citation:string, turn: Turn, start: number, tokens: number, omitted: number, average:ReturnType<typeof textMeter>['average'] }
 
 function preference(key: string) {
   try { return localStorage.getItem('lume.' + key) }
@@ -717,7 +717,7 @@ function App({ initial }: { initial: Initial }) {
     const quoteSize=change?change.size:prefix.length
     const parts=splitCitation(prompt.text,quoteSize)
     const makeTurn=():Turn=>({prompt,answer,...(parts.citation?{quoteSize}:{})})
-    const show = () => setLive({ start, revision:change?.version, original:parts.text, citation:parts.citation, turn: makeTurn(), tokens: plan.tokens + meter.tokens(), omitted: plan.omitted })
+    const show = () => setLive({ start, average:meter.average, revision:change?.version, original:parts.text, citation:parts.citation, turn: makeTurn(), tokens: plan.tokens + meter.tokens(), omitted: plan.omitted })
     setError(''); setPopup(undefined); announce(t('Gerando resposta','Generating response','Generando respuesta')); show()
     if(!change){setCitation(''); setDraft(''); setFiles([])}
     finishUpload.current?.()
@@ -755,7 +755,8 @@ function App({ initial }: { initial: Initial }) {
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; show() })
       }
       abort.signal.throwIfAborted()
-      answer = { ...answer, ...meter.finish(), elapsed: performance.now() - start }
+      answer = { ...answer, ...meter.finish(answer), elapsed: performance.now() - start,
+        inputBasis:inputBasis(plan,s,prompt,answer) }
       announce(t('Resposta concluída','Response complete','Respuesta completada'))
       complete=true
     } catch (e) {
@@ -1203,6 +1204,17 @@ function App({ initial }: { initial: Initial }) {
               {omitted>0 && <><dt>{t('Turnos no contexto','Turns in context','Turnos en contexto')}</dt><dd>{history.length-omitted} / {history.length}</dd></>}
               {!live && !!preview.webNotes && <><dt>{t('Turnos com buscas','Turns with searches','Turnos con búsquedas')}</dt><dd>{preview.webNotes}</dd></>}
             </dl>
+            {!live && !model.picture && tokens>0 && <details className="input-parts">
+              <summary>{t('Composição da entrada','Input breakdown','Desglose de entrada')}{preview.calibrated?' · '+t('ajustada','adjusted','ajustada'):''}</summary>
+              <dl>
+                {preview.calibrated ? <><dt>{t('Sistema e histórico','System and history','Sistema e historial')}</dt><dd>≈ {number(preview.systemTokens+preview.historyTokens)}</dd></> :
+                  <><dt>{t('Sistema','System','Sistema')}</dt><dd>≈ {number(preview.systemTokens)}</dd>
+                    <dt>{t('Histórico','History','Historial')}</dt><dd>≈ {number(preview.historyTokens)}</dd></>}
+                <dt>{t('Rascunho e anexos','Draft and files','Borrador y archivos')}</dt><dd>≈ {number(preview.draftTokens)}</dd>
+                {!!preview.extraTokens && <><dt>{t('Referências extras','Extra references','Referencias extra')}</dt><dd>≈ {number(preview.extraTokens)}</dd></>}
+              </dl>
+              {preview.calibrated && <small>{t('Ajuste pela última entrada informada pelo provedor.','Adjusted using the last reported input.','Ajuste según la última entrada informada.')}</small>}
+            </details>}
             {!!history.length && <>
               <table>
                 <thead><tr><th scope="col">Tokens</th><th scope="col">{t('Último turno','Last turn','Último turno')}</th>
@@ -1260,7 +1272,7 @@ function App({ initial }: { initial: Initial }) {
                   <button disabled={!page} onClick={() => { pendingEnd.current = false; setJump(undefined); setPage(page-1) }}>{t('Recentes','Recent','Recientes')}</button>
                 </div>}
                 {visible.map((turn, i) =>
-                  <Exchange locale={language} justCompleted={turn===completedTurn && shown?.slot!==firstIndex+i} turn={shown?.slot===firstIndex+i?shown.turn:turn}
+                  <Exchange locale={language} average={live?.turn===turn?live.average:undefined} justCompleted={turn===completedTurn && shown?.slot!==firstIndex+i} turn={shown?.slot===firstIndex+i?shown.turn:turn}
                     openVariant={shown?.slot===firstIndex+i?openVariant:undefined} quote={live?undefined:quote} preview={previewImage} start={live?.turn === turn ? live.start : undefined} reuse={blocked?undefined:reuse} key={(shown?.slot===firstIndex+i?shown.to.id:live?.revision?.id??chat.id) + '-' + (firstIndex+i)}
                     turnIndex={firstIndex+i} choices={steps[i]} selectVersion={blocked?undefined:selectVersion}
                     jump={jump && history[jump.index] === turn ? jump : undefined}

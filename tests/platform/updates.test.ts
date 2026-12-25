@@ -36,6 +36,13 @@ test('Verificação periódica, retorno ao app, relógio alterado e primeiro uso
   assert.equal(checkDue(start,start+4*minute,false),false)
   assert.equal(checkDue(start,start+5*minute,false),true)
 })
+test('Falhas temporárias têm novas tentativas progressivas sem consultas a cada foco',()=>{
+  for(const [i,minutes] of [1,2,4,5,5].entries()){
+    const due=10+minutes*minute
+    assert.equal(checkDue(10,due-1,true,i+1),false)
+    assert.equal(checkDue(10,due,false,i+1),true)
+  }
+})
 test('Site só recarrega a origem atual e ignora URLs remotas do manifesto',async t=>{
   let next=nextMajor
   t.mock.method(globalThis,'fetch',async(url:string,init:RequestInit)=>{

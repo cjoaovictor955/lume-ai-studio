@@ -32,6 +32,8 @@ export interface Answer extends Message {
   finishedAt?: number
   firstTextMs?: number
   speed?: { median: number, peak: number }
+  delivery?: { average:number, duration:number, measured:boolean }
+  inputBasis?: { units:number, signature:string }
   elapsed: number
   reasoningMs: number
 }
@@ -263,17 +265,32 @@ export function contextCount(chat: Conversation) {
   return estimate(chat.settings.system) + forApi(chat.turns).reduce((n, m) => n + estimate(m.text, m.files) + 4, 0)
 }
 
+// A usage total can include non-text output or multiple requests.
+export function visibleOutput(a:Answer) {
+  const u=a.usage
+  if(!validUsage(u) || !validTokens(u.reasoning,u.output) || u.reasoning===u.output ||
+    u.media || u.webCalls || a.partialUsage || a.priorUsage?.length || a.scripts.length ||
+    a.sources.length || a.queries.length || a.files?.length || a.activities?.length) return
+  return u.output-u.reasoning
+}
+
 // Sample visible text only. Usage totals can include hidden reasoning.
 // Keep one counter per second, never the full stream or per-chunk timestamps.
 export function textMeter() {
   let firstTextMs: number | undefined
   let lastMs = 0
   const bins: number[] = []
-  let chars=0
+  let chars=0, firstBatch=0
+  function average(now:number) {
+    if(firstTextMs===undefined || now-firstTextMs<250 || chars<=firstBatch)return
+    // The first buffered chunk arrived before the measured interval.
+    return (chars-firstBatch)/3.5*1000/(now-firstTextMs)
+  }
   return {
+    average,
     tokens:()=>Math.ceil(chars/3.5),
     add(delta: string, ms: number) {
-      if (!delta) return
+      if (!delta || !Number.isFinite(ms) || ms<lastMs) return
       firstTextMs ??= ms
       lastMs = ms
       const index = Math.min(3600,Math.max(0,Math.floor((ms-firstTextMs)/1000)))
@@ -283,11 +300,20 @@ export function textMeter() {
       const weight=textSize(delta).chars
       bins[index]+=weight
       chars+=weight
+      if(ms===firstTextMs)firstBatch=chars
     },
-    finish() {
+    finish(answer?:Answer) {
       const finishedAt = Date.now()
-      if (firstTextMs === undefined || lastMs === firstTextMs) return { finishedAt, firstTextMs }
-      return { finishedAt, firstTextMs, speed:speedStats(bins) }
+      const rate=average(lastMs)
+      if (firstTextMs === undefined || rate===undefined) return { finishedAt, firstTextMs }
+      const measured=answer && visibleOutput(answer)
+      const factor=measured===undefined?1:measured/(chars/3.5)
+      const duration=lastMs-firstTextMs
+      const delivery={average:rate*factor,duration,measured:measured!==undefined}
+      const raw=speedStats(bins)
+      const speed=duration<1000 ? {median:delivery.average,peak:delivery.average} :
+        {median:raw.median*factor,peak:raw.peak*factor}
+      return { finishedAt, firstTextMs, speed, delivery }
     },
   }
 }

@@ -40,12 +40,13 @@ export function Updates({disabled,web,idle}:{disabled:boolean,web:boolean,idle:b
   useEffect(()=>{
     let stopped=false, checking=false, manual=false, last=0
     let current:Release|undefined
-    let retry=false
+    let retry=false, metered=false, failures=0
     try { last=Number(localStorage.getItem(key)) } catch { /* In-memory schedule. */ }
     function receive(event:Event) {
       const state=(event as CustomEvent<string>).detail
       busy.current=false
       retry=state==='failed' || state==='metered'
+      metered=state==='metered'
       setStatus(state)
     }
     async function check(event?:Event) {
@@ -58,19 +59,27 @@ export function Updates({disabled,web,idle}:{disabled:boolean,web:boolean,idle:b
       const now=Date.now()
       if(checking || busy.current || (!manual && (document.hidden || !navigator.onLine))) return
       if(current && now>=remind.current) hide(false)
-      if(!manual && !checkDue(last,now,!!event)) return
+      // Reuse the validated release on a network change. Android rechecks cost
+      // before opening a connection, even if the browser reports Wi-Fi.
+      if(!manual && metered && current && (event?.type==='change' || event?.type==='online')) {
+        metered=retry=false
+        run('prepare',current)
+        return
+      }
+      if(!manual && !checkDue(last,now,!!event,failures)) return
       checking=true
       last=now
       try {
         const file=web ? await siteUpdate() : await latestRelease(windows)
         if(stopped || busy.current) return
+        failures=0
         const changed=file?.version!==current?.version || file?.hash!==current?.hash
         current=file
         setRelease(file)
         if(file) {
           if(changed || manual) {remind.current=0;hide(false)}
           if(!web && !windows && (changed || retry || manual)) {
-            retry=false
+            retry=metered=false
             run('prepare',file)
           }
         } else {
@@ -78,6 +87,7 @@ export function Updates({disabled,web,idle}:{disabled:boolean,web:boolean,idle:b
           try {localStorage.setItem(key,String(Date.now()))} catch { /* Retry on next launch. */ }
         }
       } catch {
+        failures++
         if (!stopped && manual) void ask(t("Confira sua conexão e tente de novo.", "Check your connection and try again.", "Comprueba tu conexión y vuelve a intentarlo."),'',t("GitHub indisponível", "GitHub unavailable", "GitHub no disponible"))
       } finally {checking=false;manual=false}
     }
