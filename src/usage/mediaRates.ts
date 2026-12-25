@@ -2,7 +2,7 @@ import type {Usage} from '../../shared/media.ts'
 
 // USD per million tokens unless priced by time or character. Standard service.
 // https://developers.openai.com/api/docs/pricing
-const perMinute:Record<string,number>={'gpt-transcribe':.0045,'gpt-live-transcribe':.017,'whisper-1':.006,
+export const perMinute:Record<string,number>={'gpt-transcribe':.0045,'gpt-live-transcribe':.017,'whisper-1':.006,
   'gpt-4o-mini-transcribe':.003,'gpt-4o-transcribe':.006,'gpt-4o-mini-tts':.015}
 export function mediaCost(id:string,u:Usage) {
   const m=u.media

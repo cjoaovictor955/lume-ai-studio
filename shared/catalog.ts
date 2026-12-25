@@ -12,6 +12,12 @@ const endpoints = {
 function limit(n: unknown) {
   return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && n <= 100_000_000 ? n : undefined
 }
+// OpenRouter reports USD per token, including literal zero for free routes.
+function perMillion(value:unknown) {
+  if(typeof value!=='number' && !(typeof value==='string' && /^\d+(?:\.\d+)?(?:e-?\d+)?$/i.test(value)))return
+  const n=Number(value)*1e6
+  if(Number.isFinite(n) && n>=0 && n<=1e6)return n
+}
 function excludes(list: unknown, item: string) {
   return Array.isArray(list) && !list.includes(item)
 }
@@ -47,7 +53,11 @@ export async function catalog(provider: Provider, key: string, signal: AbortSign
         const efforts = router
           ? modelEfforts(provider, item.reasoning?.supported_efforts, item.reasoning?.mandatory === false)
           : modelEfforts(provider, item.effort?.supported_levels, true)
-        result.set(id, catalogModel(provider, id, context, output, other || unsupported, efforts))
+        const model=catalogModel(provider, id, context, output, other || unsupported, efforts)
+        const inputRate=router?perMillion(item.pricing?.prompt):undefined
+        const outputRate=router?perMillion(item.pricing?.completion):undefined
+        result.set(id,inputRate!==undefined && outputRate!==undefined ?
+          {...model,catalogPrice:{input:inputRate,output:outputRate}}:model)
       } else {
         result.set(id, catalogModel(provider,id,limit(item.context_window) ?? limit(item.context_length) ?? limit(item.inputTokenLimit) ?? limit(item.max_input_tokens),
           limit(item.max_output_tokens) ?? limit(item.outputTokenLimit) ?? limit(item.max_completion_tokens) ?? limit(item.max_tokens),other))

@@ -1,4 +1,6 @@
 import {specialMode,specialModels} from '../../shared/special.ts'
+import {priceFormatter} from '../usage/modelPrice.ts'
+import type {Overrides} from '../usage/pricing.ts'
 import {audioMode,speechModels} from '../../shared/audio.ts'
 import {AudioLines} from 'lucide-react'
 import {LanguagePicker} from './LanguagePicker.tsx'
@@ -112,7 +114,8 @@ async function discover(provider: Provider, signal: AbortSignal): Promise<Model[
   return response.json()
 }
 
-export function ModelList({ current, defaultId, select, setDefault, access, studio, images, voice }: {
+export function ModelList({ current, defaultId, select, setDefault, access, studio, images, voice, rates }: {
+  rates:Overrides
   voice?:(id?:string)=>void
   studio?:()=>void, images?:()=>void
   current: Model, defaultId: string, select: (v: Model) => void, setDefault: (v: Model) => void, access: Keys
@@ -135,6 +138,7 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
   },[brand,connected,refresh])
   const clean = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '')
   const favorite = getModel(defaultId)
+  const price=priceFormatter(rates)
   const audio=voice && (!brand || brand==='openai') ? [...Object.values(speechModels).flat(),...specialModels]
     .filter(id=>id!=='gpt-6.3-astra').map(id=>catalogModel('openai',id)) : []
   const list = catalogWithFavorite(remote ?? [...models,...audio], favorite, brand)
@@ -151,10 +155,11 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
       </div>}
       <label className="searchbox"><Search size={16}/><input type="search" aria-label={t('Buscar modelo', 'Search models', 'Buscar modelo')}
         placeholder={brand ? t('Buscar em ', 'Search in ', 'Buscar en ') + brands[brand] : t('Buscar modelo ou empresa', 'Search models or providers', 'Buscar modelo o proveedor')} value={query} onChange={e => setQuery(e.target.value)}/></label>
+      <div className="price-key">{t('Entrada/saída · US$ por 1M tokens','Input/output · USD per 1M tokens','Entrada/salida · USD por 1M tokens')}</div>
     </div>
     {!brand && !searching && <button className="brand-option default-model" disabled={favorite.unavailable}
       onClick={() => select(favorite)} data-hint={modelTitle(favorite.id)}>
-      <Star size={16} fill="currentColor"/><span>{modelTitle(favorite.id)}</span><small>{t('Favorito · Padrão', 'Favorite · Default', 'Favorito · Predeterminado')}</small>
+      <Star size={16} fill="currentColor"/><span>{modelTitle(favorite.id)}<small>{t('Favorito · Padrão', 'Favorite · Default', 'Favorito · Predeterminado')}</small></span><b className="model-price">{price(favorite)}</b>
     </button>}
     {!brand && studio && <button className="brand-option" onClick={studio}><Server size={18}/>{t('Modelos locais e APIs', 'Local models and APIs', 'Modelos locales y API')}<ChevronRight size={15}/></button>}
     {voice && brand==='openai' && !searching && <button className="brand-option" onClick={()=>voice()}><AudioLines size={17}/>{t('Áudio e voz','Audio & voice','Audio y voz')}<ChevronRight size={15}/></button>}
@@ -173,6 +178,7 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
         return <div className="row model-entry" key={m.id}>
         <button disabled={!!m.unavailable&&!route} data-hint={m.apiId ?? m.id} aria-pressed={m.id === current.id} onClick={() => route ? voice(m.apiId) : select(m)}>
           {!brand && <Logo provider={m.provider}/>}<span>{brand ? m.label.replace(/^(Groq|OpenRouter|DeepSeek) · /,'') : modelTitle(m.id)}</span>
+          <b className="model-price">{price(m)}</b>
           <small>{route ? mode==='embed'?'Embeddings':mode==='moderate'?t('Moderação','Moderation','Moderación'):mode==='realtime'?'Realtime':t('Áudio','Audio','Audio') : m.unavailable ? t('Fora do chat', 'Unavailable in chat', 'No disponible en el chat') : m.picture ? t('Imagem', 'Image', 'Imagen') : m.estimated ? '—' : number(m.context)}</small>{m.id === current.id && <Check size={15}/>}
         </button>
         {!m.unavailable && <IconButton label={m.id === defaultId ? modelTitle(m.id) + t(' é o padrão', ' is the default', ' es el predeterminado') : t('Definir ', 'Set ', 'Establecer ') + modelTitle(m.id) + t(' como padrão', ' as default', ' como predeterminado')}
@@ -349,7 +355,8 @@ export function ContextPanel({ chat, apply, close, reason, tokens, budget, onExp
   </Dialog>
 }
 
-export function SettingsPanel({ access, value, apply, save, close, defaults, openKeys, touchInput, enter, setEnter }: Modal & {
+export function SettingsPanel({ access, rates, value, apply, save, close, defaults, openKeys, touchInput, enter, setEnter }: Modal & {
+  rates:Overrides
   access: Keys, value: Settings, defaults: Settings, apply: (v: Settings) => void, save: (value: Settings) => boolean,
   openKeys: () => void, touchInput:boolean, enter: boolean, setEnter: (v: boolean) => void
 }) {
@@ -361,7 +368,7 @@ export function SettingsPanel({ access, value, apply, save, close, defaults, ope
   const change = (patch: Partial<Settings>) => set(withModel(model, { ...s, ...patch }))
   const [choosing, setChoosing] = useState(false)
   if (choosing) return <Dialog key="picker" heading={t('Modelo da conversa', 'Chat model', 'Modelo de la conversación')} close={() => setChoosing(false)}>
-    <ModelList access={access} current={model} defaultId={defaults.model}
+    <ModelList rates={rates} access={access} current={model} defaultId={defaults.model}
       select={m => { set(withModel(m,s)); setChoosing(false) }} setDefault={m => { if(save(withModel(m,defaults))) set(withModel(m,s)) }}/>
   </Dialog>
   return <Dialog heading={t('Configurações', 'Settings', 'Configuración')} close={close} className="settings">

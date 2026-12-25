@@ -25,6 +25,7 @@ import {Projects,type ProjectActions} from '../history/Projects.tsx'
 import {agentSettings,archiveInstructions,clearHistory,duplicateAgent,historyLimit,readHistory,unusedDocs,type Agent,type Revision} from './vcsHistory.ts'
 
 type Props={projects?:ProjectActions,suffix:string,chat:Conversation,draft:string,access:Keys,close:()=>void,apply:(s:Settings)=>void,start:(s:Settings)=>void,
+  rates:import('../usage/pricing.ts').Overrides,
   prompt:Message,ceiling?:number,insert:(s:string)=>void,attach:(files:File[])=>void}
 const tabs=['VCS','Documentos','Skills','Plugins','MCP','Artefatos'] as const
 type Tab=typeof tabs[number]
@@ -145,7 +146,7 @@ export default function Workshop(p:Props) {
       {profiles().filter(m=>m.kind==='chat').map(m=><button key={m.id} className="brand-option" onClick={()=>{
         update({settings:withModel(getModel(m.id),s)}); choose(false)
       }}>{m.name} · {m.model}</button>)}
-      <ModelList current={model} defaultId={s.model} access={p.access} select={m=>{
+      <ModelList rates={p.rates} current={model} defaultId={s.model} access={p.access} select={m=>{
         update({settings:withModel(m,s)}); choose(false)
       }} setDefault={m=>{update({settings:withModel(m,s)});choose(false)}}/>
     </Dialog>:null

@@ -164,7 +164,18 @@ footer button:hover:not(:disabled) { color: var(--accent); background: none }
 .export-panel .buttons { justify-content: space-between }
 .popup h3 { margin: 9px 11px }
 .model-list { width: min(316px,100%) }
-.choose .model-list { width: 316px }
+.choose .model-list { width: min(410px, calc(100vw - 48px)) }
+.price-key { font-size:11px;color:var(--soft);padding:4px 12px 8px }
+.model-price { font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--accent);white-space:nowrap;margin-left:auto }
+.model-list .default-model small { display:block;text-align:left;margin-top:3px }
+.model-list .model-entry small { margin-left:0;min-width:58px;text-align:right;font-size:11px }
+.model-entry button:first-child { gap:7px }
+.model-entry button:first-child span { min-width:0 }
+@media(max-width:480px) {
+  .model-entry button:first-child { flex-wrap:wrap;row-gap:3px }
+  .model-entry button:first-child span { flex:1 1 90px }
+  .model-list .model-entry small { min-width:auto }
+}
 .catalog-head { position: sticky; top: -8px; background: var(--sheet); z-index: 1 }
 .brand-option { width: 100%; justify-content: flex-start; padding: 12px; gap: 12px; overflow-wrap: anywhere }
 .brand-option > svg:last-child { margin-left: auto; color: var(--muted) }

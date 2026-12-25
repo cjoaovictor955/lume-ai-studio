@@ -1,6 +1,7 @@
 import type { Effort, Provider, Settings, Engine, ImageOptions } from './types.ts'
 
 export interface Model {
+  catalogPrice?: {input:number,output:number}
   apiId?: string
   unavailable?: boolean
   estimated?: boolean
