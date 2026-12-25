@@ -29,8 +29,18 @@ dialog.lab { width:min(910px,calc(100vw - 32px));max-height:91dvh }
 .lab-stats button { grid-column:2;grid-row:1/3;max-width:128px }
 .lab-grading { display:grid;gap:8px;padding:12px;background:var(--hover);border-radius:15px;min-width:0 }
 .lab-grading select { text-overflow:ellipsis }
-.lab .lab-key,.lab-grading button { justify-self:start;align-self:start;color:var(--accent);background:var(--tint);padding:6px 10px }
-.lab-grading button[aria-pressed=true] { box-shadow:inset 0 0 0 1px var(--accent) }
+.lab-filters { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:10px;align-items:end }
+.lab-retry { display:grid;gap:8px }
+.lab .lab-key,.lab-retry button { justify-self:start;align-self:start;color:var(--accent);background:var(--tint);padding:6px 10px }
+.lab-retry button { min-height:40px;gap:7px }
+.lab-suite[open] { display:grid;gap:10px;min-width:0 }
+.lab-suite summary { cursor:pointer;padding-block:4px }
+.lab-suite ol { display:grid;gap:4px;list-style:none;padding:0;margin:0;max-height:30dvh;overflow:auto }
+.lab-suite li { display:flex;align-items:start;gap:6px;min-width:0;border-bottom:1px solid var(--border) }
+.lab-suite li details { flex:1;min-width:0;overflow-wrap:anywhere }
+.lab-suite li summary { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-block:10px }
+.lab-suite li pre { max-height:16dvh;white-space:pre-wrap;overflow-wrap:anywhere }
+.lab .suite-start { min-height:42px;background:var(--tint);color:var(--accent);gap:8px }
 .lab-expected { white-space:pre-wrap;max-height:18dvh;overflow:auto }
 .lab-cost { font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--accent) }
 .lab-cost-table { min-width:0;overflow-x:auto;container-type:inline-size }

@@ -117,17 +117,6 @@ footer button:hover:not(:disabled) { color: var(--accent); background: none }
 .popup, dialog { background: var(--sheet); color: var(--ink); border-radius: 20px; border: 1px solid var(--outline); box-shadow: var(--shadow) }
 .popup { position: absolute; top: calc(100% + 10px); z-index: 4; padding: 8px; font-size: 14px; min-width: 204px; max-height: min(490px, 68dvh); overflow: auto }
 .tool-anchor { display: flex }
-.popup.toolbox { bottom: calc(100% + 16px); top: auto; width: min(258px, calc(100vw - 36px));
-  padding: 6px; border-radius: 17px; border-color: var(--border); box-shadow: 0 10px 36px #0003, 0 2px 8px #0001; z-index: 5 }
-.toolbox button { display: flex; justify-content: flex-start; align-items: center; width: 100%; gap: 11px;
-  min-height: 41px; font-size: 13px; font-weight: 455; color: var(--body); padding: 0 11px; border-radius: 11px }
-.toolbox svg { color: var(--soft) }
-.toolbox [aria-checked=true] svg { color: var(--accent) }
-.toolbox .switch { margin-left: auto; width: 30px; height: 18px }
-.toolbox .switch::before { width: 12px; height: 12px }
-.toolbox [aria-checked=true] .switch::before { transform: translateX(12px) }
-.tool-divider { border-top: 1px solid var(--border); margin: 4px 9px }
-.toolbox button:last-child { color: var(--soft) }
 .effort-slider { padding: 10px 11px 6px; color: var(--body); font-size: 13px; font-weight: 475 }
 .effort-slider .row { gap: 11px }
 .effort-slider output { color: var(--accent); margin-left: auto; font-size: 12px }
@@ -309,7 +298,6 @@ dialog input, dialog select, dialog textarea { background: var(--field); border:
 .compose-area .alert { max-height: 16dvh; overflow: auto; overflow-wrap: anywhere }
 .composer { position: relative }
 .composer .tool-anchor { position: static }
-.composer .popup.toolbox { bottom: calc(100% + 9px) }
 .ref-bar > span, .folder span, .hit small, .crumbs button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 dialog.library, dialog.tree { width: min(540px, calc(100% - 24px)) }
 .library-search { gap: 10px }

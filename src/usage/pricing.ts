@@ -43,8 +43,18 @@ const standard=new Map<string,Listed>([
   ['@openrouter:openrouter/free',price(0,0,0)]
 ])
 
+function rateId(id:string) {
+  const model=resolveModel(id)
+  if(model?.provider==='openai' && model.apiId){
+    const base=model.apiId.replace(/-\d{4}-\d{2}-\d{2}$/,'')
+    // Only known OpenAI IDs may inherit a base price. Other providers can
+    // share an API identifier, and embeddings aren't in the chat catalog.
+    if(resolveModel(base)?.provider==='openai' || base.startsWith('text-embedding-'))return base
+  }
+  return model?.id??id
+}
 export function listedRates(model:string) {
-  return standard.get(resolveModel(model)?.id??model)
+  return standard.get(rateId(model))
 }
 export function validRates(value:unknown):value is Rates {
   return !!value && typeof value==='object' && ['input','cached','output','web'].every(k=>{
@@ -63,7 +73,9 @@ export function overrides(raw:string|null):Overrides {
 export const longThreshold=272_000
 export function rateFor(id:string,input:number,custom:Overrides,time?:number) {
   if(Object.hasOwn(custom,id) && validRates(custom[id])) return custom[id]
-  const rate=listedRates(id)
+  const base=rateId(id)
+  if(base!==id && Object.hasOwn(custom,base) && validRates(custom[base]))return custom[base]
+  const rate=standard.get(base)
   if(!rate)return
   // Long-context prices apply to all tokens in the individual request.
   const long=rate.long && input>longThreshold

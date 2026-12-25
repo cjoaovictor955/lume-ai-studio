@@ -64,6 +64,14 @@ test('Preço de pico usa UTC, ignora o fim de semana e respeita a tarifa fixa',(
   assert.deepEqual(rateFor(id,100,{[id]:free},peak),free)
 })
 
+test('Custo preserva a versão da OpenAI e aplica a faixa longa da família',()=>{
+  const id='@openai:gpt-5.4-2026-01-01'
+  const {total,models}=conversationCost([turn(id,{usage:{...usage,input:300000}})])
+  assert.equal(incomplete(total),false)
+  assert.deepEqual([...models.keys()],[id])
+  near(total.total,(299600*5+400*.5+200*22.5)/1e6)
+})
+
 test('Valor informado pelo OpenRouter prevalece sobre tabela e tarifas próprias, inclusive zero e BYOK',()=>{
   const id='@openrouter:openai/gpt-oss-20b'
   const {total,last}=conversationCost([

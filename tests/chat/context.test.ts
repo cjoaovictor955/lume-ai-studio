@@ -2,9 +2,23 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { getModel, withModel } from '../../shared/models.ts'
 import { conversation, estimate, exportParts, newAnswer, visibleTurns, type Turn } from '../../src/chat/chat.ts'
-import { messageBytes, prepare, previewContext } from '../../src/chat/context.ts'
+import { inputByModel, messageBytes, prepare, previewContext } from '../../src/chat/context.ts'
 
 const config = withModel(getModel('gpt-5.6-sol'))
+test('O seletor estima a faixa de preço com a janela do candidato, inclusive ao recuperar histórico',()=>{
+  const small=getModel('llama-3.1-8b-instant')
+  const large=getModel('gpt-5.6-sol')
+  const settings={...withModel(small),rolling:true}
+  const turns=Array.from({length:10},()=>({
+    prompt:{role:'user' as const,text:'abc'.repeat(35000)},answer:{...newAnswer(small.id),text:'ok'}
+  }))
+  const prompt={role:'user' as const,text:'oi'}
+  const input=inputByModel({turns,prompt,rejected:{model:small.id,ceiling:70000}},settings)
+  assert.ok(input(small)<70000)
+  assert.ok(input(large)>272000)
+  assert.equal(input(large),prepare(turns,withModel(large,settings),prompt).tokens)
+  assert.ok(inputByModel({turns,prompt},{...settings,compact:true,rolling:false})(large)<32001)
+})
 test('A previsão preserva o texto latino e considera a densidade de outros alfabetos e emojis',()=>{
   assert.equal(estimate('á'.repeat(35)),10)
   assert.equal(estimate('a'.repeat(350)),100)

@@ -22,7 +22,8 @@ import {
   type Conversation, type HistoryEntry, type Keys, type Turn,
 } from './chat/chat.ts'
 import { Dialog, Files, IconButton, PanelBoundary } from './ui/common.tsx'
-import { ContextPanel, ExportPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './ui/Panels.tsx'
+import { ContextPanel, ExportPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel } from './ui/Panels.tsx'
+import { ToolsPanel } from './ui/ToolsPanel.tsx'
 import { Picture, SelectionQuote } from './chat/Details.tsx'
 import { joinDraft, quoteText, splitCitation } from './chat/drafts.ts'
 import {usePromptFields} from './chat/PromptFields.tsx'
@@ -292,6 +293,17 @@ function App({ initial }: { initial: Initial }) {
   }
   const controller = useRef<AbortController | null>(null)
   const s = chat.settings
+  // A one-off selection belongs to the composer, never to a saved chat or revision.
+  const [nextTools,setNextTools]=useState<{id:string,original:Settings,value:Settings}>()
+  const once=nextTools?.id===chat.id && nextTools.original===s
+  const outbound=once?nextTools.value:s
+  useEffect(()=>{
+    if(nextTools && !once)setNextTools(undefined)
+  },[nextTools,once])
+  function selectTools(value:Settings){
+    if(once)setNextTools({id:chat.id,original:s,value})
+    else configure(value,true)
+  }
   const model = getModel(s.model)
   const ready=s.provider==='studio'?!model.unavailable:access[s.provider]
   const blank = !chat.turns.length && !live
@@ -321,8 +333,10 @@ function App({ initial }: { initial: Initial }) {
   if (live) visible.push(live.turn)
   const ceiling = rejected?.chat === chat.id && rejected.model === s.model ? rejected.ceiling : undefined
   const previewText = useDeferredValue(live ? '' : composed)
-  const preview = useMemo(() => previewContext(history, s, { role: 'user', text: previewText, files }, ceiling),
-    [history, s, files, ceiling, previewText, model.context, model.maxOutput])
+  const modelContext=useMemo(()=>({turns:history,prompt:{role:'user' as const,text:composed,files},
+    rejected:rejected?.chat===chat.id?rejected:undefined}),[history,composed,files,rejected,chat.id])
+  const preview = useMemo(() => previewContext(history, outbound, { role: 'user', text: previewText, files }, ceiling),
+    [history, outbound, files, ceiling, previewText, model.context, model.maxOutput])
   const needsChoice = preview.needsChoice
   const tokens = live ? live.tokens + estimate('',live.turn.answer.files) : preview.tokens
   const {remaining,percent}=contextWindow(tokens,model.context)
@@ -690,6 +704,7 @@ function App({ initial }: { initial: Initial }) {
 
   async function send(change?: { version: Conversation, prompt: Message, size?:number },references?:Attachment[]) {
     if (controller.current || reading) return
+    const s=change?chat.settings:outbound
     const base = change?.version ?? chat
     const prompt: Message = change?.prompt ?? { role: 'user', text: composed, files:references?.length?[...files,...references]:files }
     if (!prompt.text.trim() && !prompt.files?.length) { textarea.current?.focus(); return }
@@ -740,6 +755,7 @@ function App({ initial }: { initial: Initial }) {
         show()
       }
       const request={...s,system:plan.system,messages:[...plan.messages,plan.prompt]}
+      if(!change && once)setNextTools(undefined)
       const stream=workshop?workshop.runVcs(request,suffix,abort.signal):reply(request,abort.signal)
       for await (const event of stream) {
         abort.signal.throwIfAborted()
@@ -1102,7 +1118,7 @@ function App({ initial }: { initial: Initial }) {
     }
   })
   const newChat = () => void visit(conversation(defaults),undefined,false,true)
-  const activeTools = s.pro || s.web || s.code || s.image || !['auto', 'none'].includes(s.effort)
+  const activeTools = once || s.pro || s.web || s.code || s.image || !['auto', 'none'].includes(s.effort)
   const openAccount = () => {
     if(!db || failed || writing || chat.temporary) {
       setDrawer(false)
@@ -1179,7 +1195,7 @@ function App({ initial }: { initial: Initial }) {
               <span className="model-provider">{providers[s.provider]}</span>}{model.label.replace(/^(Groq|OpenRouter) · /,'')}{s.pro?' Pro':''}</span>
             <ChevronDown size={16}/>
           </button>
-          {popup === 'models' && <div className="popup"><ModelList input={preview.tokens} rates={rates} voice={openVoice} studio={()=>open('studio')} images={()=>open('image')} access={access} current={model} defaultId={defaults.model}
+          {popup === 'models' && <div className="popup"><ModelList context={modelContext} settings={s} rates={rates} voice={openVoice} studio={()=>open('studio')} images={()=>open('image')} access={access} current={model} defaultId={defaults.model}
             select={m => selectEngine(withModel(m,s))} setDefault={m => saveDefaults(withModel(m, defaults))}/></div>}
         </div>
         <div className="space"/>
@@ -1341,10 +1357,16 @@ function App({ initial }: { initial: Initial }) {
             <div className="composer-actions">
             <IconButton label={t('Anexar imagens e arquivos','Attach images and files','Adjuntar imágenes y archivos')} disabled={blocked} onClick={() => upload.current?.click()}><Plus size={21}/></IconButton>
             <div data-popup className="anchor tool-anchor">
-              <IconButton className={activeTools || popup === 'tools' ? 'on' : ''} label={t('Ferramentas','Tools','Herramientas')}
+              <IconButton className={activeTools || popup === 'tools' ? 'on' : ''}
+                label={once?t('Ferramentas · Próximo envio','Tools · Next message','Herramientas · Próximo envío'):t('Ferramentas','Tools','Herramientas')}
                 aria-expanded={popup === 'tools'} aria-controls={popup === 'tools' ? 'tools' : undefined}
-                disabled={!!live} onClick={() => toggle('tools')}><SlidersHorizontal size={18}/></IconButton>
-              {popup === 'tools' && <ToolsPanel voice={()=>openVoice()} recover={partial?.trim()?()=>open('recovery'):undefined} lab={()=>open('lab')} workshop={()=>open('workshop')} images={()=>open('image')} prompts={()=>open('prompts')} value={s} apply={v => configure(v, true)} more={() => open('settings')}/>}
+                disabled={!!live} onClick={() => toggle('tools')}><SlidersHorizontal size={18}/>
+                {once && <span className="tool-once" aria-hidden>1×</span>}</IconButton>
+              {popup === 'tools' && <ToolsPanel value={outbound} apply={selectTools} once={once}
+                scope={temporary=>setNextTools(temporary?{id:chat.id,original:s,value:outbound}:undefined)}
+                voice={()=>openVoice()} recover={partial?.trim()?()=>open('recovery'):undefined}
+                lab={()=>open('lab')} workshop={()=>open('workshop')} images={()=>open('image')}
+                prompts={()=>open('prompts')} more={() => open('settings')}/>}
             </div>
             {(touchInput ? !!draft : draft.length>120 || draft.includes('\n')) && <IconButton className="expand-draft"
               label={t('Ampliar mensagem','Expand message','Ampliar mensaje')} onClick={()=>open('write')}><Maximize2 size={16}/></IconButton>}
@@ -1406,7 +1428,7 @@ function App({ initial }: { initial: Initial }) {
       <Lab suffix={suffix} initial={s.model} access={access} close={close}/>
     </Suspense>}
     {panel==='references' && s.vcs && <Suspense fallback={<Dialog heading={t('Referências','References','Referencias')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
-      <References suffix={suffix} settings={s} query={composed} room={preview.inputRoom} bytes={preview.remainingBytes} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
+      <References suffix={suffix} settings={outbound} query={composed} room={preview.inputRoom} bytes={preview.remainingBytes} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
     </Suspense>}
     {panel==='manage' && managed && <Dialog heading={t('Conversa','Chat','Conversación')} close={close} className="chat-options">
       <form key={managed.id} className="row" onSubmit={e=>{
@@ -1470,7 +1492,7 @@ function App({ initial }: { initial: Initial }) {
     {panel==='voiceKeys' && <KeyPanel selected="openai" state={access} update={a=>{keyCheck.current++;setAccess(a);setError('')}} close={()=>setPanel('voice')}/>}
     {panel === 'keys' && <KeyPanel selected={s.provider==='studio'?'openai':s.provider} state={access} update={a => { keyCheck.current++; setQuota(undefined); setAccess(a); setError('') }} close={close}/>}
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
-    {panel === 'settings' && <SettingsPanel input={preview.tokens} rates={rates} access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
+    {panel === 'settings' && <SettingsPanel context={modelContext} rates={rates} access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
       touchInput={touchInput} enter={enter} setEnter={v => { setEnter(v); remember('enter', String(v)) }} apply={configure} close={close}/>}
     {panel === 'outline' && <Outline turns={history} close={close} select={index=>void visit(chat,{index,side:'prompt'})}/>}
     {panel === 'history' && <Library initialFavorites={onlyStars} active={chat} list={list} select={visit} remove={remove} update={organize}

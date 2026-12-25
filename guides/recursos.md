@@ -92,9 +92,13 @@ Para permitir consultas sucessivas, escolha **Documentos → Automática → Apr
 
 ## Modo Teste
 
-O Lume verifica os dois modelos antes de iniciar uma comparação. Ao cancelar, as rodadas concluídas continuam disponíveis. **Pares sem equivalência** mostra onde as respostas diferem segundo o critério escolhido, inclusive sem gabarito. Mudar o critério recalcula a avaliação localmente. Na comparação às cegas, A e B são sorteados em cada rodada. Vote quando as duas respostas chegarem. Revelar os modelos encerra a votação dessas rodadas. Em **Por modelo**, confira acertos, votos e tempos médios até o primeiro texto e até o fim.
+Abra o **Modo Teste** pela barra lateral ou por **Ferramentas**. Cada experimento conserva o enunciado, a dificuldade e o gabarito enquanto o painel estiver aberto. Ao voltar a um experimento com arquivo próprio, selecione o arquivo novamente. Os modelos recebem a tarefa e a amostra, sem o histórico, as instruções do VCS ou o gabarito.
 
-Abra pela barra lateral ou pelo menu **Ferramentas**. Escolha uma tarefa, ajuste o enunciado e confira o modelo, as repetições e o número de envios antes de executar. O laboratório cria pedidos independentes do chat, sem instruções do VCS ou histórico. Cada modelo recebe a mesma amostra na comparação. Na comparação às cegas, a ordem de A e B é aleatória. Vote e depois revele os nomes. Os resultados, votos e métricas ficam na sessão. A exportação em texto inclui modelos, respostas e gabaritos, sem os arquivos originais.
+Em **Texto → Bateria de testes**, adicione a tarefa atual ou gere quatro desafios. **Baixar bateria** salva a lista com os gabaritos. **Importar JSON** acrescenta uma lista como `[{"text":"Quanto é 2 + 3?","expected":"5"}]`. Cada tarefa aceita apenas os campos de texto `text`, `expected` e `title`. Só `text` é obrigatório. A importação é local. **Executar bateria** pede confirmação e verifica todas as tarefas antes do primeiro envio. Cada tarefa vai uma vez a cada modelo, independentemente das repetições do teste individual.
+
+Confira o total de envios e o provedor. Cada chamada pode ter custo. Se um envio falhar, **Retomar bateria** permite confirmar apenas os envios pendentes. No teste individual, **Tentar de novo** usa a amostra original da rodada interrompida. Ao cancelar, as respostas concluídas continuam disponíveis. O Lume nunca repete uma chamada automaticamente.
+
+Na comparação às cegas, A e B são sorteados a cada rodada. Vote quando as duas respostas chegarem. Revelar os modelos encerra a votação dessas rodadas. Em **Mostrar**, filtre acertos, divergências, respostas sem gabarito e pares sem voto ou sem equivalência. Alterar o critério recalcula a avaliação localmente. Em **Por modelo**, confira acertos, votos e tempos médios até o primeiro texto e até o fim. Exporte os resultados antes de sair. A exportação às cegas omite os nomes dos modelos.
 
 - **Texto** tem tarefas de memória, cálculo, ordenação, instruções concorrentes, JSON, inversão, rastreamento e leitura crítica. Os testes gerados usam gabarito local por igualdade exata, ignorando espaços externos. Se editar o exercício, confira o gabarito.
 - **Imagem** permite gerar padrões, contar formas, ler códigos, testar filtros ou recortar uma imagem própria. Marque a região com o mouse ou o dedo. O serviço recebe o recorte em JPEG.
@@ -193,7 +197,9 @@ Referências da tabela padrão de 23/12/2026 em [OpenAI](https://developers.open
 
 ## Ferramentas
 
-Clique no botão de controles ao lado do clipe para escolher o raciocínio e ativar busca, código ou imagens conforme o modelo. A mudança vale imediatamente para esta conversa. O menu abre acima do botão e se fecha com Esc ou um clique fora dele. Use **Mais ajustes** para definir limites e padrões. O nome do modelo usado aparece nos detalhes de cada resposta. O Lume recupera o texto dos eventos finais da OpenAI quando os trechos transmitidos estão incompletos. Se o provedor encerrar sem conteúdo, o rascunho volta ao editor sem reenvio automático.
+Abra o botão de controles da caixa de mensagem. **Neste chat** salva o raciocínio e as ferramentas compatíveis na conversa. Para uma exceção, selecione **Próximo envio** antes de mudar os controles. O indicador **1×** vale para a próxima mensagem nova. Edições e regenerações continuam com os ajustes da conversa. Trocar de chat, alterar a configuração permanente ou recarregar a página descarta a exceção.
+
+Nos modelos OpenAI compatíveis, **Limites** permite escolher o número de chamadas por resposta, a memória do ambiente de código e a reutilização de fontes e resultados. Busca, código e imagem compartilham o limite. Memória extra pode custar mais. Use **Esc** para voltar ou fechar o menu. Em **Ajustes**, configure os padrões. O nome do modelo usado aparece nos detalhes de cada resposta. Se o provedor encerrar sem conteúdo, o rascunho volta ao editor sem reenvio automático.
 
 | Integração | Raciocínio | Pesquisa web | Código hospedado | Gerar imagem |
 | --- | --- | --- | --- | --- |

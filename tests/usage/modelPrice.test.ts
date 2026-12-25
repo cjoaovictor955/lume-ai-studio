@@ -3,6 +3,34 @@ import assert from 'node:assert/strict'
 import {catalog} from '../../shared/catalog.ts'
 import {catalogModel,getModel,models} from '../../shared/models.ts'
 import {priceFormatter} from '../../src/usage/modelPrice.ts'
+import {rateFor,listedRates} from '../../src/usage/pricing.ts'
+
+test('Seletor e custo usam a mesma tarifa de pico da DeepSeek em UTC',()=>{
+  const flash=getModel('@deepseek:deepseek-flash')
+  const peak=Date.parse('2026-12-23T06:00:00Z')
+  assert.equal(priceFormatter({},peak)(flash),'$0,3/$1,2')
+  assert.equal(priceFormatter({},peak-1)(flash),'$0,15/$0,6')
+  assert.equal(priceFormatter({[flash.id]:{input:1,cached:0,output:2,web:0}},peak)(flash),'$1/$2')
+})
+
+test('Versões datadas conhecidas da OpenAI preservam tarifas, faixas e empresa',()=>{
+  const id='gpt-5.4-2026-01-01'
+  const snapshot=catalogModel('openai',id)
+  assert.deepEqual(listedRates(snapshot.id),listedRates('gpt-5.4'))
+  assert.deepEqual(rateFor(snapshot.id,272001,{}),rateFor('gpt-5.4',272001,{}))
+  assert.equal(priceFormatter({})(snapshot,272001),'$5/$22,5')
+  const custom={'gpt-5.4':{input:1,output:2,cached:0,web:0}}
+  assert.deepEqual(rateFor(snapshot.id,272001,custom),custom['gpt-5.4'])
+  const specific={input:3,output:4,cached:0,web:0}
+  const exact={...custom,[snapshot.id]:specific}
+  assert.equal(priceFormatter(exact)(snapshot),'$3/$4')
+  assert.deepEqual(rateFor(snapshot.id,272001,exact),specific)
+  for(const other of [catalogModel('groq',id),catalogModel('openai','claude-sonnet-5-6-2026-01-01'),catalogModel('openai','ft:'+id)]){
+    assert.equal(listedRates(other.id),undefined)
+    assert.equal(priceFormatter(custom)(other),'—')
+  }
+  assert.equal(priceFormatter({})(catalogModel('openai','text-embedding-3-small')),'$0,02/$0')
+})
 
 test('O seletor mostra entrada/saída, aceita valores locais e distingue gratuito de desconhecido',()=>{
   const price=priceFormatter({})

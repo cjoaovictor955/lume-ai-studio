@@ -171,7 +171,7 @@ export function supportsVision(id:string) {
   if(!m || m.picture || m.unavailable)return false
   return ['openai','anthropic','gemini','studio'].includes(m.provider)||vision(m.apiId??id,m.provider)
 }
-function requestFor(model:string,sample:Sample):ChatRequest {
+export function requestFor(model:string,sample:Sample):ChatRequest {
   const selected=resolveModel(model)
   if(!selected || selected.picture || selected.unavailable)throw Error(t('Escolha um modelo de conversa.','Choose a chat model.','Elige un modelo de chat.'))
   if(sample.audioWav && !acceptsWav(selected))throw Error(t('O envio de áudio neste modo precisa de Gemini ou GPT-6.3 Astra.','Audio input in this mode requires Gemini or GPT-6.3 Astra.','El envío de audio en este modo requiere Gemini o GPT-6.3 Astra.'))
@@ -261,7 +261,7 @@ export function resultsByModel(rows:readonly Trial[]) {
   return totals
 }
 
-export function comparisons(rows:readonly Trial[],grading:Grading){
+export function comparisons(rows:readonly Trial[],grading:Grading,revealedThrough=0){
   const batches=new Map<number,Trial[]>()
   const models=new Map<string,{starts:number,firstMs:number,votes:number,decisions:number}>()
   for(const row of rows){
@@ -273,7 +273,7 @@ export function comparisons(rows:readonly Trial[],grading:Grading){
     group.push(row)
     batches.set(row.batch,group)
   }
-  const complete=new Set<number>(),different=new Set<number>(),blind=new Set<number>()
+  const complete=new Set<number>(),different=new Set<number>(),blind=new Set<number>(),pending=new Set<number>()
   let voted=0
   for(const [batch,group] of batches){
     if(group.length!==2)continue
@@ -283,7 +283,10 @@ export function comparisons(rows:readonly Trial[],grading:Grading){
     if(left===undefined || left!==comparable(b.response,grading))different.add(batch)
     if(!a.alias || !b.alias || a.alias===b.alias)continue
     blind.add(batch)
-    if(!!a.vote===!!b.vote)continue
+    if(!!a.vote===!!b.vote){
+      if(batch>revealedThrough)pending.add(batch)
+      continue
+    }
     voted++
     for(const row of group){
       const stats=models.get(row.model)!
@@ -291,7 +294,7 @@ export function comparisons(rows:readonly Trial[],grading:Grading){
       if(row.vote)stats.votes++
     }
   }
-  return {complete,different,blind,voted,models}
+  return {complete,different,blind,pending,voted,models}
 }
 
 export function toggleVote(rows:Trial[],batch:number,alias:string,revealedThrough:number){

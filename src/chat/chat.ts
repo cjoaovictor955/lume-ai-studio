@@ -3,7 +3,7 @@ import {locale,t} from '../ui/i18n.ts'
 import { runConnection } from '../models/connections.ts'
 import { speedStats } from '../platform/native.ts'
 import type { Attachment, ChatEvent, ChatRequest, Message, Provider, Settings } from '../../shared/types.ts'
-import { catalogModel, getModel, modelEfforts, models, engines as providers, rememberModels, resolveModel, withModel } from '../../shared/models.ts'
+import { catalogModel, getModel, modelEfforts, models, outputLimit, engines as providers, rememberModels, resolveModel, withModel } from '../../shared/models.ts'
 
 export function modelTitle(id: string) {
   const m = resolveModel(id)
@@ -196,7 +196,11 @@ export function restoreSettings(value: StoredSettings) {
       ? modelEfforts(m.provider,levels,Array.isArray(levels) && levels.includes('none')) : undefined
     rememberModels([catalogModel(m.provider,m.apiId??m.id,limits.context,limits.maxOutput,false,efforts)])
   }
-  return withModel(getModel(value.model), value)
+  const model=getModel(value.model)
+  const settings=withModel(model,value)
+  // Older versions allowed reserving the entire context for output.
+  if(settings.maxTokens!==undefined && settings.maxTokens>outputLimit(model))settings.maxTokens=undefined
+  return settings
 }
 export function readDefaults(suffix=''): Settings {
   try {

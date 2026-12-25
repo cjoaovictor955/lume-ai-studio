@@ -123,22 +123,29 @@ export function toolSession(tools:VoiceTools,h:Hooks){
           h.status(action.label)
           h.record({type:'activity',label:action.label})
           const bounded=AbortSignal.any([signal,AbortSignal.timeout(90000)])
+          const checkResult=()=>{
+            bounded.throwIfAborted()
+            const current=tools.limits()
+            if(used>current.limit||round>current.rounds)throw Error('permission')
+            action.check?.()
+          }
+          action.check?.()
           const result=await action.run(args,bounded)
-          bounded.throwIfAborted()
-          const current=tools.limits()
-          if(used>current.limit||round>current.rounds)throw Error('permission')
+          checkResult()
           if(typeof result==='string')text=result||'(empty)'
           else {
             const picture=result.find(file=>file.mime.startsWith('image/'))
             const parts=result.filter(file=>file.mime==='text/plain').map(file=>file.name+'\n'+file.data)
             if(picture){
               image=await voiceImage(picture,Math.min(240000,h.maxBytes()-4096))
+              checkResult()
               parts.unshift(picture.name+(result.length>1?' (first image only)':''))
             }
             text=parts.join('\n\n')||'No matching content'
           }
         }catch{
           if(signal.aborted)return
+          image=''
           text='Tool failed or permission changed. Tell the user. Do not repeat.'
           h.record({type:'activity',label:action.label+' · '+t('indisponível','unavailable','no disponible')})
         }
@@ -187,5 +194,14 @@ export function toolSession(tools:VoiceTools,h:Hooks){
       await execute(calls)
     }
   }
-  return {ingest,cancel:()=>operation.abort()}
+  // Descriptions can include names of private files. Recheck after SDP negotiation.
+  function specs(){
+    const {limit,rounds}=tools.limits()
+    if(!limit || !rounds)return undefined
+    return Array.from(tools.enabled.values(),action=>{
+      action.check?.()
+      return action.spec
+    })
+  }
+  return {ingest,specs,cancel:()=>operation.abort()}
 }

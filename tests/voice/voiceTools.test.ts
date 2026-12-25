@@ -138,6 +138,35 @@ test('Imagem vira mensagem visual no Realtime e saída multimodal na delegação
     assert.deepEqual(output.at(-1),{type:'response.create'})
   }
 })
+test('Voz impede envio de descrição e execução se a permissão mudou durante a conexão',async()=>{
+  const f=await fixture({...settings,vcs:undefined,web:true})
+  const action=f.tools.enabled.get('lume_web_0')!
+  let ran=false
+  action.check=()=>{throw Error('revogada')}
+  action.run=async()=>{ran=true;return 'privado'}
+  assert.throws(()=>f.specs(),/revogada/)
+  await f.ingest(done(call('lume_web_0','x',{query:'teste'})))
+  assert.equal(ran,false)
+  assert.doesNotMatch(JSON.stringify(f.output),/privado/)
+})
+test('Voz descarta a imagem se o acesso ou o limite muda enquanto ela é preparada',async()=>{
+  for(const reason of ['permission','limit']){
+    const output:object[]=[]
+    const name='lume_document_0'
+    let revoked=false
+    const tools:VoiceTools={limits:()=>({limit:revoked && reason==='limit'?0:3,rounds:2}),enabled:new Map([[name,{
+      label:'Foto',spec:{name,description:'',parameters:{}},
+      check:()=>{if(revoked && reason==='permission')throw Error('revogada')},
+      run:async()=>[{name:'foto.png',mime:'image/png',data:'AQID'}]
+    }]])}
+    const bridge=toolSession(tools,{live:false,signal:new AbortController().signal,send:e=>output.push(e),
+      maxBytes:()=>{queueMicrotask(()=>{revoked=true});return 65536},charge:()=>{},record:()=>{},status:()=>{}})
+    await bridge.ingest(done(call(name,'img')))
+    assert.ok(revoked)
+    assert.match(JSON.stringify(output),/permission changed/)
+    assert.doesNotMatch(JSON.stringify(output),/foto.png|input_image|AQID/)
+  }
+})
 test('Interrupção cancela ferramenta e descarta resposta tardia',async()=>{
   const f=await fixture({...settings,vcs:undefined,web:true})
   let signal:AbortSignal|undefined

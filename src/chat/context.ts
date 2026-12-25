@@ -1,6 +1,6 @@
 import { rankByScore } from '../platform/native.ts'
 import type { Message, Settings } from '../../shared/types.ts'
-import { getModel, resolveModel } from '../../shared/models.ts'
+import { getModel, resolveModel, withModel, type Model } from '../../shared/models.ts'
 import { estimate, forApi, textFileSize, textSize, validUsage, visibleOutput, type Answer, type Turn } from './chat.ts'
 import { fold } from '../history/versions.ts'
 
@@ -301,4 +301,21 @@ export function prepare(turns: Turn[], s: Settings, prompt: Message, ceiling?: n
 
 export function previewContext(turns: Turn[], s: Settings, prompt: Message, ceiling?: number) {
   return plan(turns, s, prompt, true, ceiling)
+}
+
+export type ModelContext={turns:Turn[], prompt:Message, rejected?:{model:string,ceiling:number}}
+
+// Window, output reserve and rolling history can change on selection. Evaluate
+// lazily for tiered rows only and reuse the result while searching the list.
+export function inputByModel({turns,prompt,rejected}:ModelContext, settings:Settings) {
+  const tokens=new WeakMap<Model,number>()
+  return (model:Model)=>{
+    let count=tokens.get(model)
+    if(count===undefined){
+      const ceiling=rejected?.model===model.id?rejected.ceiling:undefined
+      count=previewContext(turns,withModel(model,settings),prompt,ceiling).tokens
+      tokens.set(model,count)
+    }
+    return count
+  }
 }

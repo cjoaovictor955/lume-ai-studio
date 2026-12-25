@@ -238,7 +238,6 @@ export async function connectVoice(config:Session,stream:MediaStream,player:HTML
     const tools=await prepareTools(ui.suffix,ui.settings,signal,charge,record)
     signal.throwIfAborted()
     if(tools.enabled.size){
-      config={...config,tools:Array.from(tools.enabled.values(),a=>a.spec)}
       bridge=toolSession(tools,{signal,live,status:ui.tool,record,charge,
         maxBytes:()=>Math.min(262144,pc.sctp?.maxMessageSize||65536),
         send:event=>{
@@ -251,6 +250,7 @@ export async function connectVoice(config:Session,stream:MediaStream,player:HTML
   const offer=await pc.createOffer()
   await pc.setLocalDescription(offer)
   signal.throwIfAborted()
+  if(bridge)config={...config,tools:bridge.specs()}
   const result=await requestAudio({...config,history:live?config.history:undefined,sdp:offer.sdp!},signal)
   signal.throwIfAborted()
   if(!('sdp' in result))throw Error('SDP')

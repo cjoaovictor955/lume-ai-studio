@@ -1,11 +1,10 @@
-import {previewContext} from '../chat/context.ts'
 import {t,locale} from '../ui/i18n.ts'
 import {ask} from '../ui/interface.ts'
 import {useEffect,useState,useMemo,useRef} from 'react'
 import {Documents,PickFiles} from './Documents.tsx'
 import {permission,permissionKey,readOnly,actionBounds} from './automation.ts'
 import {Blocks,FolderOpen,BookOpen,Plug,Network,PanelsTopLeft,Plus,Copy,Pencil,Trash2,ChevronRight,FileText,Maximize2,Minimize2,SquarePen,Undo2} from 'lucide-react'
-import {getModel, sampling, withModel, engines} from '../../shared/models.ts'
+import {getModel, outputLimit, sampling, withModel, engines} from '../../shared/models.ts'
 import type {Message,Settings} from '../../shared/types.ts'
 import {Preflight} from './Preflight.tsx'
 import {Dialog,IconButton,Switch} from '../ui/common.tsx'
@@ -147,7 +146,8 @@ export default function Workshop(p:Props) {
       {profiles().filter(m=>m.kind==='chat').map(m=><button key={m.id} className="brand-option" onClick={()=>{
         update({settings:withModel(getModel(m.id),s)}); choose(false)
       }}>{m.name} · {m.model}</button>)}
-      <ModelList input={previewContext(p.chat.turns,s,p.prompt,p.ceiling).tokens} rates={p.rates} current={model} defaultId={s.model} access={p.access} select={m=>{
+      <ModelList context={{turns:p.chat.turns,prompt:p.prompt,rejected:p.ceiling===undefined?undefined:{model:p.chat.settings.model,ceiling:p.ceiling}}}
+        settings={agentSettings(agent)} rates={p.rates} current={model} defaultId={s.model} access={p.access} select={m=>{
         update({settings:withModel(m,s)}); choose(false)
       }} setDefault={m=>{update({settings:withModel(m,s)});choose(false)}}/>
     </Dialog>:null
@@ -260,7 +260,7 @@ export default function Workshop(p:Props) {
         {model.efforts.length>1 && <Switch title={t('Travar raciocínio','Lock reasoning','Bloquear razonamiento')} on={agent.locked} change={locked=>update({locked})}/>}
         <details open><summary>{t('Geração','Generation','Generación')}</summary>
           <div className="duo">
-          {([['maxTokens',t('Tokens de saída','Output tokens','Tokens de salida'),16,Math.min(model.maxOutput,model.context-1),1,true],['temperature',t('Temperatura','Temperature','Temperatura'),0,2,0.01,caps.adjustable],
+          {([['maxTokens',t('Tokens de saída','Output tokens','Tokens de salida'),16,outputLimit(model),1,true],['temperature',t('Temperatura','Temperature','Temperatura'),0,2,0.01,caps.adjustable],
             ['topP','Top-P',0.01,1,0.01,caps.adjustable],['repetition',t('Penalidade de repetição','Repetition penalty','Penalización por repetición'),0.01,2,0.01,caps.repetition]] as const)
             .map(([k,name,min,max,step,visible])=>visible && <label className="field" key={k}>{name}
               <input type="number" min={min} max={max} step={step} placeholder={t('Automático','Automatic','Automático')} value={s[k]??''}

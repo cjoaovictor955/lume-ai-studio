@@ -141,16 +141,6 @@ dialog.workshop { max-height:min(88dvh,840px);scrollbar-gutter:stable;overscroll
 .workshop .work-card > strong { font-size:15px;font-weight:550;letter-spacing:-.02em }
 .workshop .work-card>.row>.icon { width:38px;min-height:38px }
 .workshop [hidden] { display:none!important }
-.app .popup.toolbox { width:min(304px,calc(100vw - 26px));padding:7px;scrollbar-gutter:stable;overscroll-behavior:contain;background:var(--sheet);border:1px solid var(--outline);border-radius:19px;box-shadow:0 12px 40px #0004 }
-.app .popup.toolbox button { font-size:13px;min-height:42px;margin:0;gap:11px;color:var(--body);background:transparent;border-radius:11px }
-.app .popup.toolbox button:not(:disabled):hover { background:var(--hover) }
-.popup.toolbox button>svg:last-child:not(:first-child) { margin-left:auto;color:var(--muted) }
-.popup.toolbox .tool-divider { display:block;height:1px;background:var(--border);margin:4px 9px }
-.popup.toolbox .tool-divider+.tool-divider { display:none }
-.popup.toolbox .effort-slider { padding:12px 11px;margin:3px 2px 7px }
-.popup.toolbox .effort-slider small { padding-top:5px }
-.popup.toolbox button[aria-checked=true] { color:var(--accent) }
-.popup.toolbox button kbd { background:var(--hover);border:1px solid var(--border);padding:2px 5px;border-radius:6px }
 .vcs-report small { display:block;margin:5px 0 5px 12px;overflow-wrap:anywhere }
 @media(max-width:575px) {
   dialog.workshop { width:calc(100% - 16px);max-width:none;max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 32px);scrollbar-gutter:auto }

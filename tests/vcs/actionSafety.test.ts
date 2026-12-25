@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import {IDBFactory} from 'fake-indexeddb'
 import {getModel,withModel} from '../../shared/models.ts'
 import type {ChatRequest,ChatEvent} from '../../shared/types.ts'
-import {permission,permissionKey,runVcs} from '../../src/vcs/automation.ts'
-import {connectMcp,tool} from '../../src/vcs/extensions.ts'
+import {permission,permissionKey,references,runVcs} from '../../src/vcs/automation.ts'
+import {connectMcp,documentFile,tool} from '../../src/vcs/extensions.ts'
 
 const url='https://example.org/mcp'
 const search={name:'buscar',inputSchema:{type:'object'},annotations:{readOnlyHint:true}}
 const request:ChatRequest={...withModel(getModel()),vcs:{id:'a',name:'A',locked:false},messages:[{role:'user',text:'teste'}]}
 const signal=new AbortController().signal
-async function collect(send:(input:ChatRequest)=>AsyncGenerator<ChatEvent>){
-  for await(const event of runVcs(request,'',signal,send))assert.notEqual(event.type,'error')
+async function collect(send:(input:ChatRequest)=>AsyncGenerator<ChatEvent>,input=request){
+  for await(const event of runVcs(input,'',signal,send))assert.notEqual(event.type,'error')
 }
 function device(){
   const data=new Map<string,string>()
@@ -96,7 +97,8 @@ test('Revogar uma Skill durante outra ação impede enviar seu resultado pendent
 test('Autorizações inválidas ou conflitantes não iniciam uma conexão MCP',async t=>{
   const data=device()
   const invalid=JSON.stringify([url,search.name,null,search.inputSchema,{readOnlyHint:true,destructiveHint:'true'}])
-  data.set(permissionKey('lume.mcp.1.a'),JSON.stringify(['{',invalid]))
+  const missingSchema=JSON.stringify([url,search.name,null,null,search.annotations])
+  data.set(permissionKey('lume.mcp.1.a'),JSON.stringify(['{',invalid,missingSchema]))
   const fetch=t.mock.method(globalThis,'fetch',server(()=>({tools:[]})))
   await collect(async function*(input){
     assert.equal(input.capabilities,undefined)
@@ -108,4 +110,125 @@ test('Autorizações inválidas ou conflitantes não iniciam uma conexão MCP',a
 test('Plugin remove linhas repetidas e ordena com quebras Windows e Mac',()=>{
   const json='{"name":"Lista","steps":["unique","sort"]}'
   assert.equal(tool(json,'z\r\na\ra\nz').output,'a\nz')
+})
+
+test('Revalida referências automáticas após descobrir o MCP e antes de cada rodada',async t=>{
+  const data=device()
+  Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true})
+  t.after(()=>{Reflect.deleteProperty(globalThis,'indexedDB')})
+  const docs=[{id:'arquivo',name:'pessoal.txt'}]
+  const vcs={...request.vcs!,automatic:true,retrieve:true}
+  const save=(automatic:boolean)=>data.set('lume.vcs.1',JSON.stringify([{...vcs,docs,automatic}]))
+  await documentFile('','arquivo',new File(['trecho reservado'],'pessoal.txt'))
+  let stage=''
+  t.mock.method(globalThis,'fetch',server(()=>{
+    if(stage==='list')save(false)
+    return {tools:[search]}
+  },()=>save(false)))
+  for(stage of ['list','call']){
+    save(true)
+    const {files}=await references('',{...request,vcs},'trecho',signal)
+    assert.deepEqual(files.map(f=>f.data),['trecho reservado'])
+    const input={...request,vcs,messages:[{...request.messages[0],files}]}
+    let sends=0
+    async function* send():AsyncGenerator<ChatEvent>{
+      if(++sends===1)yield {type:'invoke',name:'lume_mcp_0',args:'{}'}
+      yield {type:'done'}
+    }
+    await assert.rejects(collect(send,input),/Reaplique/)
+    assert.equal(sends,stage==='list'?0:1)
+  }
+})
+
+test('Não oferece a descrição de uma Skill revogada durante a descoberta MCP',async t=>{
+  const data=device()
+  data.set('lume.vcs.1',JSON.stringify([{id:'a',docs:[],automate:true,skills:['s']}]))
+  data.set('lume.skills.1',JSON.stringify([{id:'s',name:'Revisão',text:'description: instruções privadas'}]))
+  t.mock.method(globalThis,'fetch',server(()=>{
+    data.set('lume.skills.1','[]')
+    return {tools:[search]}
+  }))
+  let sends=0
+  await assert.rejects(collect(async function*(){sends++;yield {type:'done'}}),/revogada/)
+  assert.equal(sends,0)
+})
+
+test('Zerar ações ou rodadas durante a descoberta MCP preserva o chat sem oferecer ferramentas',async t=>{
+  const data=device()
+  let limit=''
+  t.mock.method(globalThis,'fetch',server(()=>{
+    data.set('lume.vcs.1',JSON.stringify([{id:'a',docs:[],[limit]:0}]))
+    return {tools:[search]}
+  }))
+  let sends=0
+  for(limit of ['actionLimit','roundLimit']){
+    data.set('lume.vcs.1',JSON.stringify([{id:'a',docs:[]}]))
+    await collect(async function*(input){
+      assert.equal(input.capabilities,undefined)
+      sends++
+      yield {type:'done'}
+    })
+  }
+  assert.equal(sends,2)
+})
+
+test('Índice de uma biblioteca grande aceita consultar a próxima página',async()=>{
+  const data=device()
+  data.delete('lume.mcp.1.a')
+  const vcs={...request.vcs!,automatic:true,retrieve:true}
+  const docs=Array.from({length:52},(_,i)=>({id:String(i),name:'documento-'+(i+1)+'.txt'}))
+  data.set('lume.vcs.1',JSON.stringify([{...vcs,docs,deep:true,actionLimit:2}]))
+  let sends=0
+  async function* send(input:ChatRequest):AsyncGenerator<ChatEvent>{
+    const files=input.messages[0].files??[]
+    if(sends===1)assert.equal(files[0].data.split('\n').length,50)
+    if(sends===2){
+      assert.equal(input.capabilities,undefined)
+      assert.equal(files[1].data,'51 documento-51.txt\n52 documento-52.txt')
+    }else{
+      const index=input.capabilities?.find(c=>c.name.startsWith('lume_catalog_'))
+      assert.ok(index)
+      yield {type:'invoke',name:index.name,args:JSON.stringify({inicio:sends*50+1})}
+    }
+    sends++
+    yield {type:'done'}
+  }
+  await collect(send,{...request,vcs})
+  assert.equal(sends,3)
+})
+
+test('Índice e consulta de documentos rejeitam seletores inválidos sem ampliar a consulta',async()=>{
+  const data=device()
+  data.delete('lume.mcp.1.a')
+  const vcs={...request.vcs!,automatic:true,retrieve:true}
+  const docs=Array.from({length:52},(_,i)=>({id:String(i),name:'documento-'+(i+1)+'.txt'}))
+  data.set('lume.vcs.1',JSON.stringify([{...vcs,docs,deep:true}]))
+  for(const [kind,args] of [['document',{arquivo:true,busca:''}],['document',{arquivo:[1],busca:''}],
+    ['catalog',{inicio:0}],['catalog',{busca:false}]] as const){
+    let sends=0
+    await assert.rejects(collect(async function*(input){
+      if(++sends===1){
+        const action=input.capabilities?.find(c=>c.name.startsWith('lume_'+kind+'_'))
+        assert.ok(action)
+        yield {type:'invoke',name:action.name,args:JSON.stringify(args)}
+      }
+      yield {type:'done'}
+    },{...request,vcs}),/Consulta inválida/)
+    assert.equal(sends,1)
+  }
+})
+
+test('Repetir uma consulta MCP não descarta outros argumentos no mesmo lote',async t=>{
+  device()
+  let calls=0,sends=0
+  t.mock.method(globalThis,'fetch',server(()=>({tools:[search]}),()=>{calls++}))
+  await collect(async function*(input){
+    if(++sends===1){
+      const name=input.capabilities![0].name
+      for(const page of [1,1,2])yield {type:'invoke',name,args:JSON.stringify({page})}
+    }else assert.equal(input.messages[0].files?.length,2)
+    yield {type:'done'}
+  })
+  assert.equal(calls,2)
+  assert.equal(sends,2)
 })

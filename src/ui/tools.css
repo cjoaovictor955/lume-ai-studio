@@ -1,0 +1,61 @@
+.composer .tool-anchor > button { position:relative }
+.tool-once {
+  position:absolute; top:-3px; right:-5px; padding:1px 4px; font-size:10px;
+  font-weight:650; line-height:14px; border-radius:9px; color:var(--base); background:var(--accent)
+}
+.app .composer .popup.toolbox {
+  width:min(348px,calc(100vw - 26px)); max-width:100%; z-index:5; top:auto;
+  padding:9px; border-radius:21px; border:1px solid var(--outline);
+  background:var(--sheet); box-shadow:0 12px 42px #0004; scrollbar-width:thin;
+  overscroll-behavior:contain; font-size:13px; color:var(--body)
+}
+.app .composer[data-touch=true] .popup.toolbox { width:100% }
+.toolbox button {
+  display:flex; align-items:center; justify-content:flex-start; min-width:0; min-height:40px;
+  border-radius:11px; padding:6px 10px; gap:10px; font-size:13px; font-weight:480;
+  color:var(--body); text-align:left; white-space:normal; overflow-wrap:anywhere
+}
+.toolbox svg { color:var(--soft); flex-shrink:0 }
+.toolbox button:hover,.toolbox button:focus-visible { background:var(--hover) }
+.tool-launch,.tool-links,.tool-scope { display:grid; gap:4px; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr) }
+.tool-launch button,.tool-links button {
+  flex-direction:column; align-items:center; justify-content:center; padding:9px 2px;
+  gap:6px; font-size:12px; text-align:center
+}
+.tool-launch button { background:var(--hover) }
+.tool-launch button:hover { background:var(--tint) }
+.tool-launch button:first-child svg { color:var(--accent) }
+.tool-launch button:nth-child(2) svg { color:color-mix(in srgb,#b48af4 80%,var(--ink)) }
+.tool-launch button:nth-child(3) svg { color:color-mix(in srgb,#42c8a4 75%,var(--ink)) }
+.tool-links { border-top:1px solid var(--border); margin-top:6px; padding-top:5px }
+.tool-links button { color:var(--soft); padding-block:6px; font-size:11.5px }
+.tool-scope { margin:9px 1px 3px; padding:3px; background:var(--field); border-radius:12px }
+.tool-scope button { justify-content:center; border-radius:9px; min-height:32px; font-size:12px; color:var(--soft) }
+.tool-scope button[aria-pressed=true] { background:var(--hover); color:var(--ink); box-shadow:0 1px 4px #0002 }
+.tool-scope button:last-child[aria-pressed=true] { color:var(--accent); background:var(--tint) }
+.tool-lock { display:flex; align-items:center; gap:7px; padding:9px; color:var(--soft) }
+.toolbox .effort-slider { padding:10px 10px 0 }
+.toolbox .effort-slider .slider-line { margin-top:1px }
+.toolbox .tool-toggle,.tool-limits button,.tool-recover,.limits-back { width:100% }
+.toolbox .tool-toggle small { font-size:11px; font-weight:400; color:var(--muted) }
+.toolbox .tool-toggle[aria-checked=true] { background:var(--tint); color:var(--accent) }
+.toolbox .tool-toggle[aria-checked=true] svg { color:currentColor }
+.tool-toggle + .tool-toggle { margin-top:2px }
+.toolbox .switch { margin-left:auto; width:30px; height:18px; flex:none }
+.toolbox .switch::before { width:12px; height:12px }
+.toolbox [aria-checked=true] .switch::before { transform:translateX(12px) }
+.tool-limits { padding:0 6px 4px }
+.tool-limits label { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:10px }
+.tool-limits select { padding:7px; font-size:13px; max-width:50%; background:var(--field); border:1px solid var(--border); border-radius:10px }
+.tool-limits small { display:block; font-size:11.5px; font-weight:400; line-height:1.45; color:var(--soft); margin:4px 0 9px }
+.tool-limits button { border-top:1px solid var(--border); padding:8px 1px; border-radius:0 }
+.tool-limits button small { margin-bottom:0 }
+@media (pointer:coarse) {
+  .toolbox .tool-toggle { min-height:43px }
+  .tool-scope button { min-height:36px }
+}
+@media (max-height:600px) {
+  .tool-launch button { padding-block:5px; gap:4px }
+  .toolbox .tool-toggle { min-height:39px }
+  .tool-links { padding-top:2px; margin-top:3px }
+}

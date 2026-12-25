@@ -13,7 +13,7 @@ const openai=new Map<string,[number,number]>([
   ['o3',[2,8]],['o3-mini',[1.1,4.4]],['o4-mini',[1.1,4.4]],['omni-moderation-latest',[0,0]],
 ])
 
-export function priceFormatter(custom:Overrides) {
+export function priceFormatter(custom:Overrides,time=Date.now()) {
   const format=new Intl.NumberFormat(locale(),{maximumFractionDigits:8,useGrouping:false})
   const value=(n:number) => '$'+(n>0 && n<1e-8?n.toExponential(2):format.format(n))
   const pair=(input:number,output:number)=>value(input)+'/'+value(output)
@@ -22,7 +22,7 @@ export function priceFormatter(custom:Overrides) {
     if(Object.hasOwn(custom,id) && validRates(custom[id]))return pair(custom[id].input,custom[id].output)
     if(provider==='openrouter' && catalogPrice)return pair(catalogPrice.input,catalogPrice.output)
     const base=provider==='openai'?(model.apiId??id).replace(/-\d{4}-\d{2}-\d{2}$/,''):id
-    const rates=rateFor(base,input,custom)
+    const rates=rateFor(id,input,custom,time)
     if(rates)return pair(rates.input,rates.output)
     if(id==='@openrouter:openai/gpt-oss-20b')return pair(.03,.13)
     if(provider!=='openai')return '—'

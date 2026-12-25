@@ -3,7 +3,29 @@ import assert from 'node:assert/strict'
 import { catalog } from '../../shared/catalog.ts'
 import { getModel, rememberModels, withModel, resolveModel } from '../../shared/models.ts'
 import { direct, session } from '../../src/models/direct.ts'
-import { textMeter } from '../../src/chat/chat.ts'
+import { restoreSettings, textMeter } from '../../src/chat/chat.ts'
+import { previewContext } from '../../src/chat/context.ts'
+
+test('Ao reabrir chats antigos a reserva de saída deixa espaço para a pergunta',()=>{
+  const target=getModel('llama-3.1-8b-instant')
+  const saved={...withModel(target),maxTokens:target.context}
+  const restored=restoreSettings(saved)
+  assert.equal(restored.maxTokens,undefined)
+  assert.equal(previewContext([],restored,{role:'user',text:'x'}).tooLarge,false)
+  assert.equal(restoreSettings({...saved,maxTokens:16384}).maxTokens,16384)
+  assert.equal(saved.maxTokens,target.context)
+})
+
+test('Trocar de modelo libera a reserva de saída que impediria qualquer mensagem',()=>{
+  const from={...withModel(getModel('@deepseek:deepseek-flash')),maxTokens:131072}
+  const target=getModel('llama-3.1-8b-instant')
+  const next=withModel(target,from)
+  assert.equal(next.maxTokens,undefined)
+  assert.equal(previewContext([],next,{role:'user',text:'x'}).tooLarge,false)
+  assert.equal(withModel(target,{...from,maxTokens:target.context-4}).maxTokens,undefined)
+  assert.equal(withModel(target,{...from,maxTokens:target.context-5}).maxTokens,target.context-5)
+  assert.equal(from.maxTokens,131072)
+})
 
 for (const [p, cursor] of [['openai','after'],['anthropic','after_id'],['gemini','pageToken'],['groq',''],
   ['openrouter',''],['deepseek','']] as const) {

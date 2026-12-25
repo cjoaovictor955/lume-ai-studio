@@ -226,8 +226,14 @@ export function supportsPro(model: Model) {
     /^gpt-(?:5\.6-(?:luna|sol|terra)|6(?:\.1)?-(?:luna|sol|terra)|6\.2-sol)(?:-\d{4}-\d{2}-\d{2})?$/.test(model.apiId??model.id)
 }
 
+// Keep room for the four-token message envelope and one token of text.
+export function outputLimit(model:Model) {
+  return Math.min(model.maxOutput,model.context-5)
+}
+
 export function withModel(model: Model, initial?: Settings): Settings {
   const effort = initial && model.efforts.includes(initial.effort) ? initial.effort : 'auto'
+  const maxTokens=initial?.maxTokens && Math.min(initial.maxTokens,model.maxOutput)
   return {
     model: model.id, provider: model.provider, effort,
     ...(initial?.pro===true && initial.model===model.id && supportsPro(model) && {pro:true}),
@@ -241,7 +247,7 @@ export function withModel(model: Model, initial?: Settings): Settings {
     image: !!model.picture || (model.image && !!initial?.image && !initial.picture),
     ...(model.picture && {picture:initial?.model===model.id && initial.picture ? initial.picture : imageDefaults}),
     web: model.web && !!initial?.web,
-    maxTokens: initial?.maxTokens && Math.min(initial.maxTokens, model.maxOutput),
+    maxTokens: initial?.model!==model.id && maxTokens!==undefined && maxTokens>outputLimit(model) ? undefined : maxTokens,
     ...(initial?.vcs && {vcs:initial.vcs}),
     temperature: sampling(model,effort).adjustable ? initial?.temperature : undefined,
     ...(sampling(model,effort).adjustable && initial?.topP!==undefined && {topP:initial.topP}),

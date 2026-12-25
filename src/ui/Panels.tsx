@@ -1,5 +1,6 @@
 import {specialMode,specialModels} from '../../shared/special.ts'
 import {priceFormatter} from '../usage/modelPrice.ts'
+import {inputByModel,type ModelContext} from '../chat/context.ts'
 import {longThreshold,type Overrides} from '../usage/pricing.ts'
 import {audioMode,speechModels} from '../../shared/audio.ts'
 import {AudioLines} from 'lucide-react'
@@ -7,9 +8,9 @@ import {LanguagePicker} from './LanguagePicker.tsx'
 import {locale, t} from './i18n.ts'
 import {ask} from './interface.ts'
 import {profiles} from '../models/connections.ts'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { FlaskConical, Blocks, TextQuote, Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, CodeXml, FileDown, Globe, Image, Infinity as InfinityIcon, Minimize2, Settings2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
-import { catalogModel, catalogWithFavorite, supportsPro, rememberModels, effortLabels, getModel, models, engines as providers, withModel, type Model } from '../../shared/models.ts'
+import { useEffect, useMemo, useState } from 'react'
+import { Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, FileDown, Image, Infinity as InfinityIcon, Minimize2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
+import { catalogModel, catalogWithFavorite, supportsPro, rememberModels, effortLabels, getModel, models, outputLimit, engines as providers, withModel, type Model } from '../../shared/models.ts'
 import type { Effort, Provider, Settings } from '../../shared/types.ts'
 import { download, exportFields, exportParts, plainOptions, modelTitle, type ExportOptions, keys, number, pages, type Conversation, type Keys } from '../chat/chat.ts'
 import { Dialog, IconButton, Logo, Switch } from './common.tsx'
@@ -114,8 +115,9 @@ async function discover(provider: Provider, signal: AbortSignal): Promise<Model[
   return response.json()
 }
 
-export function ModelList({ current, defaultId, select, setDefault, access, studio, images, voice, rates, input }: {
-  input:number
+export function ModelList({ current, defaultId, select, setDefault, access, studio, images, voice, rates, context, settings }: {
+  context:ModelContext
+  settings:Settings
   rates:Overrides
   voice?:(id?:string)=>void
   studio?:()=>void, images?:()=>void
@@ -139,13 +141,22 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
   },[brand,connected,refresh])
   const clean = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '')
   const favorite = getModel(defaultId)
-  const price=priceFormatter(rates)
+  const [time,updateTime]=useState(Date.now)
+  useEffect(()=>{
+    // Peak rates switch at UTC hour boundaries. Refresh on return from sleep too.
+    const tick=()=>updateTime(Date.now())
+    const timer=setTimeout(tick,3600000-Date.now()%3600000+50)
+    document.addEventListener('visibilitychange',tick)
+    return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',tick)}
+  },[time])
+  const price=priceFormatter(rates,time)
+  const input=useMemo(()=>inputByModel(context,settings),[context,settings])
   const [compare,setCompare]=useState(false)
-  const long=input>longThreshold
   const tierLabel=t('Acima de ','Above ','Por encima de ')+number(longThreshold)+t(' tokens de entrada',' input tokens',' tokens de entrada')
   function badge(m:Model){
     const base=price(m),higher=price(m,longThreshold+1)
     if(base===higher)return <b className="model-price">{base}</b>
+    const long=input(m)>longThreshold
     return <b className={compare?"model-price tier-price":"model-price"} data-hint={tierLabel+' · '+base+' → '+higher}>
       {(!long || compare) && <span className={long?'secondary-rate':''}>{base}</span>}
       <span className={long?'active-rate':compare?'secondary-rate':''}>↗{(long || compare) && higher}</span>
@@ -213,7 +224,7 @@ export function ProMode({model,settings,change}:{model:Model,settings:Settings,c
     text={t('Mais processamento por resposta. Pode aumentar o tempo e o custo em tokens.','More work per response. May increase latency and token costs.','Más procesamiento por respuesta. Puede aumentar el tiempo y el coste en tokens.')}/>
 }
 
-export function EffortSlider({ model, value, change }: { model: Model, value: Effort, change: (effort: Effort) => void }) {
+export function EffortSlider({ model, value, change, compact }: { compact?:boolean, model: Model, value: Effort, change: (effort: Effort) => void }) {
   const [drag, setDrag] = useState<number>()
   if (model.efforts.length < 2) return <small className="footnote">{t('Raciocínio automático · sem ajustes para este modelo', 'Automatic reasoning · no settings for this model', 'Razonamiento automático · sin ajustes para este modelo')}</small>
   const max = model.efforts.length - 1
@@ -238,65 +249,11 @@ export function EffortSlider({ model, value, change }: { model: Model, value: Ef
         onPointerUp={e => { change(model.efforts[e.currentTarget.valueAsNumber]); setDrag(undefined) }}
         onChange={e => drag === undefined ? change(model.efforts[e.target.valueAsNumber]) : setDrag(e.target.valueAsNumber)}/>
     </div>
-    <div className="ends"><small>{labels[model.efforts[0]]}</small><small>{labels[model.efforts[max]]}</small></div>
+    {!compact && <><div className="ends"><small>{labels[model.efforts[0]]}</small><small>{labels[model.efforts[max]]}</small></div>
     <small className="effort-note">{model.efforts[current] === 'auto'
       ? t('O modelo decide e pode pular o raciocínio. Escolha um nível para solicitá-lo.', 'The model decides whether to reason. Choose a level to request reasoning.', 'El modelo decide si razona. Elige un nivel para solicitar razonamiento.')
       : model.efforts[current] === 'none' ? t('Raciocínio desativado para os próximos envios.', 'Reasoning is off for future messages.', 'Razonamiento desactivado para los próximos mensajes.')
-        : t('O texto aparece no chat quando o provedor o disponibiliza.', 'The text appears in the chat when the provider makes it available.', 'El texto aparece en el chat cuando el proveedor lo ofrece.')}</small>
-  </div>
-}
-
-export function ToolsPanel({ value, apply, more, images, prompts,workshop,lab,recover,voice }: {
-  voice:()=>void
-  recover?:()=>void
-  lab:()=>void
-  workshop:()=>void
-  prompts:()=>void
-  images:()=>void
-  value: Settings, apply: (s: Settings) => void, more: () => void
-}) {
-  const box = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const menu = box.current!
-    const anchor = menu.parentElement!
-    const position = () => {
-      const parent = menu.offsetParent ?? anchor
-      const rect = parent.getBoundingClientRect()
-      const mobile = parent !== anchor
-      const top = mobile ? document.querySelector('main header')?.getBoundingClientRect().bottom ?? 0 : 0
-      menu.style.maxHeight = Math.max(60, rect.top - top - 20) + 'px'
-      menu.style.left = Math.min(innerWidth-rect.left-menu.offsetWidth-10,Math.max(mobile ? 0 : -40, 10 - rect.left)) + 'px'
-    }
-    position()
-    const resize = new ResizeObserver(position)
-    resize.observe(anchor.closest('.composer') ?? anchor)
-    window.addEventListener('resize', position)
-    document.addEventListener('scroll', position, true)
-    return () => {
-      resize.disconnect()
-      window.removeEventListener('resize', position)
-      document.removeEventListener('scroll', position, true)
-    }
-  }, [])
-  const model = getModel(value.model)
-  const change = (patch: Partial<Settings>) => apply(withModel(model, { ...value, ...patch }))
-  return <div className="popup toolbox" role="group" id="tools" aria-label={t('Ferramentas', 'Tools', 'Herramientas')} ref={box}>
-    {recover && <button onClick={recover}><RefreshCw size={17}/>{t('Recuperar texto interrompido','Recover interrupted text','Recuperar texto interrumpido')}<ChevronRight size={14}/></button>}
-    <div className="tool-primary"><button onClick={images}><Image size={19}/>{t('Criar ou editar imagem', 'Create or edit an image', 'Crear o editar una imagen')}</button>
-    <button onClick={voice}><AudioLines size={18}/>{t('Áudio e voz','Audio & voice','Audio y voz')}</button></div>
-    <ProMode model={model} settings={value} change={change}/>
-    {!model.picture && !value.vcs?.locked && <EffortSlider model={model} value={value.effort} change={effort => change({effort})}/>}
-    <div className="tool-divider"/>
-    {([['web', t('Pesquisar na web', 'Search the web', 'Buscar en la web'), Globe], ['code', t('Executar código', 'Run code', 'Ejecutar código'), CodeXml],
-      ['image', t('Imagens no chat', 'Images in chat', 'Imágenes en el chat'), Image]] as const).map(([key, name, Icon]) =>
-      !model.picture && model[key] && <button key={key} role="switch" aria-checked={value[key]} onClick={() => change({ [key]: !value[key] })}>
-        <Icon size={17}/>{name}<span className="switch"/>
-      </button>)}
-    <div className="tool-divider"/>
-    <div className="tool-shortcuts"><button onClick={prompts}><TextQuote size={17}/>Prompts</button>
-    <button onClick={lab}><FlaskConical size={17}/>{t('Modo Teste', 'Test mode', 'Modo de prueba')}</button>
-    <button onClick={workshop}><Blocks size={17}/>{t('VCS e extensões', 'VCS and extensions', 'VCS y extensiones')}</button>
-    <button onClick={more}><Settings2 size={17}/>{t('Mais ajustes', 'More settings', 'Más ajustes')}</button></div>
+        : t('O texto aparece no chat quando o provedor o disponibiliza.', 'The text appears in the chat when the provider makes it available.', 'El texto aparece en el chat cuando el proveedor lo ofrece.')}</small></>}
   </div>
 }
 
@@ -371,8 +328,8 @@ export function ContextPanel({ chat, apply, close, reason, tokens, budget, onExp
   </Dialog>
 }
 
-export function SettingsPanel({ access, rates, input, value, apply, save, close, defaults, openKeys, touchInput, enter, setEnter }: Modal & {
-  input:number
+export function SettingsPanel({ access, rates, context, value, apply, save, close, defaults, openKeys, touchInput, enter, setEnter }: Modal & {
+  context:ModelContext
   rates:Overrides
   access: Keys, value: Settings, defaults: Settings, apply: (v: Settings) => void, save: (value: Settings) => boolean,
   openKeys: () => void, touchInput:boolean, enter: boolean, setEnter: (v: boolean) => void
@@ -385,7 +342,7 @@ export function SettingsPanel({ access, rates, input, value, apply, save, close,
   const change = (patch: Partial<Settings>) => set(withModel(model, { ...s, ...patch }))
   const [choosing, setChoosing] = useState(false)
   if (choosing) return <Dialog key="picker" heading={t('Modelo da conversa', 'Chat model', 'Modelo de la conversación')} close={() => setChoosing(false)}>
-    <ModelList rates={rates} input={input} access={access} current={model} defaultId={defaults.model}
+    <ModelList rates={rates} context={context} settings={s} access={access} current={model} defaultId={defaults.model}
       select={m => { set(withModel(m,s)); setChoosing(false) }} setDefault={m => { if(save(withModel(m,defaults))) set(withModel(m,s)) }}/>
   </Dialog>
   return <Dialog heading={t('Configurações', 'Settings', 'Configuración')} close={close} className="settings">
@@ -404,7 +361,7 @@ export function SettingsPanel({ access, rates, input, value, apply, save, close,
       {s.vcs?.locked?<small>{t('Raciocínio travado pelo VCS', 'Reasoning locked by VCS', 'Razonamiento bloqueado por VCS')}</small>:<EffortSlider model={model} value={s.effort} change={effort => change({effort})}/>}
       <div className="settings-output">
         <label className="field">{t('Tokens de saída', 'Output tokens', 'Tokens de salida')}
-          <input type="number" min={16} max={Math.min(model.maxOutput,model.context-1)} placeholder={s.provider === 'anthropic' ? String(Math.min(16384,model.maxOutput)) : t('Automático', 'Automatic', 'Automático')}
+          <input type="number" min={16} max={outputLimit(model)} placeholder={s.provider === 'anthropic' ? String(Math.min(16384,model.maxOutput)) : t('Automático', 'Automatic', 'Automático')}
             value={s.maxTokens ?? ''} onChange={e => change({ maxTokens: e.target.value ? Number(e.target.value) : undefined })}/>
         </label>
       </div>

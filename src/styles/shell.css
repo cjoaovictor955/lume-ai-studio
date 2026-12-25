@@ -58,8 +58,6 @@
 .app .composer { background:color-mix(in srgb,var(--panel),var(--ink) 2%);border-color:var(--outline) }
 .app .composer:focus-within { border-color:color-mix(in srgb,var(--outline),var(--soft) 34%) }
 .app .composer:has(> textarea:not([data-expanded])):has(.expand-draft) { grid-template-columns:auto minmax(0,1fr) auto auto auto }
-.app .composer .popup.toolbox { max-width:100%;left:0;max-height:min(510px,60dvh);overscroll-behavior:contain }
-.app .composer:has(> textarea:not([data-expanded])) .popup.toolbox { left:auto;right:0 }
 .app .composer .send:disabled { background:var(--touch);color:var(--muted) }
 .app .composer .icon:not(.send):hover { color:var(--ink);background:var(--touch) }
 .app :is(dialog,.popup,.rail,.recents) { overscroll-behavior:contain }
@@ -106,9 +104,7 @@
 .app .composer[data-touch=true] > textarea {padding-inline:9px}
 .app .composer .voice-start {background:var(--ink);color:var(--panel)}
 .app .composer .voice-start:hover {background:var(--accent);color:var(--panel)}
-.app .composer[data-touch=true] .popup.toolbox {width:100%;max-width:100%;bottom:calc(100% + 6px);border-radius:21px}
 .app .composer[data-touch=true] .tool-anchor {position:static}
-.app .composer[data-touch=true] .popup.toolbox button {min-height:43px}
 .app .composer[data-touch=true] .composer-actions .icon { width:42px;height:42px;min-height:42px }
 .app .composer[data-touch=true] .composer-actions .send { border-radius:50% }
 .app .composer[data-touch=true] .composer-actions .expand-draft { margin-left:auto }
@@ -126,14 +122,3 @@
 @media (max-height:330px) {
   .app:not([data-sized-editor]) .composer[data-touch=true] textarea[data-expanded] { max-height:48px }
 }
-
-.app .composer .popup.toolbox {width:min(342px,calc(100vw - 28px));padding:9px;border-radius:21px;scrollbar-width:thin;box-shadow:0 12px 45px #0004}
-.toolbox .tool-primary,.toolbox .tool-shortcuts {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
-.app .popup.toolbox .tool-primary button {background:var(--hover);flex-direction:column;justify-content:center;padding:10px 3px;gap:7px;font-size:12px;white-space:normal;text-align:center}
-.app .popup.toolbox .tool-primary button:first-child svg {color:var(--accent)}
-.app .popup.toolbox .tool-primary button:last-child svg {color:#b48af4}
-.app .popup.toolbox .tool-primary button:hover {background:var(--tint)}
-.app .popup.toolbox .tool-shortcuts button {white-space:normal;font-size:12px;padding:5px;text-align:left;gap:7px}
-.app .popup.toolbox .tool-shortcuts svg {flex-shrink:0}
-.app .popup.toolbox .effort-slider {padding:9px 10px;margin:3px 0}
-.app .popup.toolbox button[aria-checked=true] {background:var(--tint);color:var(--accent)}

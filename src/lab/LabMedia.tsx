@@ -2,10 +2,11 @@ import {t} from '../ui/i18n.ts'
 import {useEffect,useLayoutEffect,useRef,useState,type RefObject} from 'react'
 import {PickFiles} from '../vcs/Documents.tsx'
 import {envelope,movement,wav,type Mode,type Sample} from './experiments.ts'
+import type {Pattern} from './session.ts'
 import {Switch} from '../ui/common.tsx'
 
 export type Capture=(signal:AbortSignal,live?:boolean)=>Promise<Sample>
-type Props={bridge:RefObject<Capture|null>,title:string,level:number,mode:Mode,nativeAudio:boolean,seed:number}
+type Props={bridge:RefObject<Capture|null>,title:string,level:number,mode:Mode,nativeAudio:boolean,drawing?:Pattern,onEdit:()=>void}
 const whole={x:0,y:0,w:1,h:1}
 type Box=typeof whole
 function canvas(w:number,h:number){
@@ -16,29 +17,29 @@ function canvas(w:number,h:number){
 function photo(c:HTMLCanvasElement){
   return {name:'amostra.jpg',mime:'image/jpeg' as const,data:c.toDataURL('image/jpeg',.92).split(',')[1]}
 }
-function pattern(title:string,level:number){
+function pattern(drawing:Pattern,level:number){
   const c=canvas(800,400),ctx=c.getContext('2d')!
   ctx.fillStyle='#131b2b';ctx.fillRect(0,0,800,400)
   ctx.fillStyle='#bee4ff'
-  if(title==='Código minúsculo'){
-    const code=Math.random().toString(36).slice(2,10).toUpperCase()
+  if('code' in drawing){
+    const {code}=drawing
     ctx.font='bold '+(52-8*level)+'px monospace'
     ctx.textAlign='center';ctx.fillText(code,400,208)
     return {c,expected:code}
   }
   const cols=4+level*2,step=800/cols
   let n=0
-  for(let i=0;i<cols*cols/2;i++){
+  for(let i=0;i<drawing.circles.length;i++){
     const x=(i%cols+.5)*step,y=(Math.floor(i/cols)+.5)*step
     ctx.fillStyle=['#acd2fc','#b9eed9','#e6c6ff'][i%3]
-    if(Math.random()<.45){
+    if(drawing.circles[i]){
       n++;ctx.beginPath();ctx.arc(x,y,step*.31,0,2*Math.PI);ctx.fill()
     }else ctx.fillRect(x-step*.31,y-step*.31,step*.62,step*.62)
   }
   return {c,expected:String(n)}
 }
 
-function Sound({bridge,nativeAudio,title}:Props) {
+function Sound({bridge,nativeAudio,title,onEdit}:Props) {
   const [file,set]=useState<File>()
   const [url,link]=useState('')
   const [buffer,decoded]=useState<AudioBuffer>()
@@ -91,6 +92,7 @@ function Sound({bridge,nativeAudio,title}:Props) {
   return <>
     <PickFiles label={file?.name??t('Abrir áudio','Open audio','Abrir audio')} more={t('Clipe curto · WAV, MP3 ou outro formato compatível','Short clip · WAV, MP3 or another supported format','Clip corto · WAV, MP3 u otro formato compatible')} accept="audio/*" add={([f])=>{
       // A rejected replacement must not leave the previous clip ready to send.
+      onEdit()
       player.current?.pause()
       bridge.current=null
       play(false);decoded(undefined);seek(0)
@@ -112,7 +114,7 @@ function Sound({bridge,nativeAudio,title}:Props) {
       }}/></label>
       <label className="field">{t('Duração · até','Duration · up to','Duración · hasta')} {seconds} s<input type="range" min={1} max={30} value={seconds} onChange={e=>duration(e.target.valueAsNumber)}/></label>
     </>}
-    {nativeAudio && <Switch title={t('Enviar somente energia','Send energy only','Enviar solo energía')} on={signalOnly} change={toggle}/>}
+    {nativeAudio && <Switch title={t('Enviar somente energia','Send energy only','Enviar solo energía')} on={signalOnly} change={next=>{onEdit();toggle(next)}}/>}
     <small>{native?t('O modelo recebe o recorte em WAV mono.','The model receives the clip as mono WAV.','El modelo recibe el fragmento en WAV mono.'):t('Só as medidas de energia são enviadas. Para análise de fala, escolha Gemini ou GPT-6.3 Astra nos dois lados ou desative a comparação.','Only energy measurements are sent. For speech analysis, select Gemini or GPT-6.3 Astra on both sides or disable comparison.','Solo se envían mediciones de energía. Para analizar el habla, elige Gemini o GPT-6.3 Astra en ambos lados o desactiva la comparación.')}</small>
   </>
 }
@@ -140,11 +142,12 @@ function collection(frames:{c:HTMLCanvasElement,t:number}[],percent:number):Samp
   return {span,files:[photo(sheet)],text:t('Sequência sem áudio, da esquerda para a direita, linha a linha. ','Silent sequence, left to right, row by row. ','Secuencia sin audio, de izquierda a derecha, fila por fila. ')+frames.length+t(' quadros em ',' frames in ',' fotogramas en ')+span+t('. Variação média de pixels na região: ','. Average pixel change in region: ','. Variación media de píxeles en la región: ')+percent.toFixed(2)+'%.'}
 }
 
-function Visual({mode,title,bridge,level,seed}:Props){
+function Visual({mode,bridge,level,drawing,onEdit}:Props){
   const video=mode==='Vídeo'
-  const generated=!video && (title==='Contar formas'||title==='Código minúsculo')
+  const generated=!!drawing
   const [src,url]=useState(''),[file,setFile]=useState<File>()
-  const [box,select]=useState(whole),[filter,adjust]=useState('none')
+  const [box,setBox]=useState(whole),[filter,adjust]=useState('none')
+  const select=(next:Box)=>{onEdit();setBox(next)}
   const [ready,loaded]=useState(false),[error,fail]=useState('')
   const [rate,speed]=useState(1)
   const [count,setCount]=useState(9)
@@ -154,12 +157,11 @@ function Visual({mode,title,bridge,level,seed}:Props){
   const motionGrid=useRef<HTMLCanvasElement|null>(null)
   const expected=useRef('')
   const drag=useRef<{id:number,x:number,y:number}|null>(null)
-  const recipe=generated?title+level+'-'+seed:''
   useEffect(()=>{
     loaded(false)
-    select(whole);fail('');expected.current='';delta(0)
-    if(generated){
-      const sample=pattern(title,level)
+    setBox(whole);fail('');expected.current='';delta(0)
+    if(drawing){
+      const sample=pattern(drawing,level)
       expected.current=sample.expected
       url(sample.c.toDataURL())
     }else if(file){
@@ -167,7 +169,7 @@ function Visual({mode,title,bridge,level,seed}:Props){
       url(u)
       return ()=>URL.revokeObjectURL(u)
     }else url('')
-  },[generated,file,recipe])
+  },[drawing,file,level])
   useLayoutEffect(()=>{
     bridge.current=null
     const v=movie.current
@@ -268,7 +270,7 @@ function Visual({mode,title,bridge,level,seed}:Props){
     }
   },[ready,box,bridge,video,filter,rate,count,error])
   return <>
-    {!generated && <PickFiles label={file?.name??(video?t('Abrir vídeo','Open video','Abrir vídeo'):t('Abrir imagem','Open image','Abrir imagen'))} more={video?t('MP4 ou WebM · análise sem som','MP4 or WebM · silent analysis','MP4 o WebM · análisis sin sonido'):t('PNG, JPEG ou WebP · clique ou arraste','PNG, JPEG or WebP · click or drag','PNG, JPEG o WebP · haz clic o arrastra')} accept={video?'video/*':'image/png,image/jpeg,image/webp'} add={([f])=>{loaded(false);setFile(f)}}/>}
+    {!generated && <PickFiles label={file?.name??(video?t('Abrir vídeo','Open video','Abrir vídeo'):t('Abrir imagem','Open image','Abrir imagen'))} more={video?t('MP4 ou WebM · análise sem som','MP4 or WebM · silent analysis','MP4 o WebM · análisis sin sonido'):t('PNG, JPEG ou WebP · clique ou arraste','PNG, JPEG or WebP · click or drag','PNG, JPEG o WebP · haz clic o arrastra')} accept={video?'video/*':'image/png,image/jpeg,image/webp'} add={([f])=>{onEdit();loaded(false);setFile(f)}}/>}
     {src && <div className="lab-stage">
       {video?<video key={src} playsInline muted ref={movie} src={src} onLoadedData={()=>loaded(true)} onError={()=>fail(t('Não foi possível abrir o vídeo.','Could not open video.','No se pudo abrir el vídeo.'))}/>:
         <img ref={image} src={src} alt={t('Amostra do teste','Test sample','Muestra de prueba')} style={{filter}} onLoad={()=>loaded(true)} onError={()=>fail(t('Não foi possível abrir a imagem.','Could not open image.','No se pudo abrir la imagen.'))}/>}
