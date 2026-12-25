@@ -5,7 +5,7 @@ import {Dialog,Switch} from '../ui/common.tsx'
 import {estimate,modelTitle,type Keys} from '../chat/chat.ts'
 import {resolveModel,acceptsWav,models} from '../../shared/models.ts'
 import {profiles} from '../models/connections.ts'
-import {answerKey,exerciseLabel,challenge,exercises,compareSample,gradeTrial,resultsByModel,supportsVision,trialCosts,trialReport,type Grading,type Mode,type Trial} from './experiments.ts'
+import {answerKey,exerciseLabel,challenge,exercises,compareSample,comparisons,gradeTrial,resultsByModel,supportsVision,toggleVote,trialCosts,trialReport,type Grading,type Mode,type Trial} from './experiments.ts'
 import {costLabel,incomplete,overrides} from '../usage/pricing.ts'
 import {LabMedia,type Capture} from './LabMedia.tsx'
 import './lab.css'
@@ -42,10 +42,11 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
   const [blindFailure,hideFailure]=useState(false)
   const [trials,save]=useState<Trial[]>([])
   const [grading,grade]=useState<Grading>('exact')
-  const [missesOnly,filter]=useState(false)
+  const [view,filter]=useState<'all'|'misses'|'pairs'>('all')
   const results=useMemo(()=>trials.map(row=>gradeTrial(row,grading)),[trials,grading])
   const capture=useRef<Capture|null>(null),stop=useRef<AbortController|null>(null)
   const [blind,hide]=useState(false),[revealed,reveal]=useState(false)
+  const [revealedThrough,lockVotes]=useState(0)
   const sequence=useRef(0)
   const [confirm,ask]=useState(false)
   const showRef=useRef<HTMLDivElement>(null)
@@ -68,20 +69,25 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
     mode==='Imagem' && ['Código minúsculo','Contar formas'].includes(title)
   const auto=generated && manual===undefined && task===original.text
   const stats=useMemo(()=>resultsByModel(results),[results])
+  const pairs=useMemo(()=>comparisons(trials,grading),[trials,grading])
   const tests=[...stats.values()].reduce((sum,group)=>({
     hits:sum.hits+group.hits,graded:sum.graded+group.graded,elapsed:sum.elapsed+group.elapsed
   }),{hits:0,graded:0,elapsed:0})
   const misses=tests.graded-tests.hits
-  const filtered=missesOnly && misses>0
+  const filtered=view==='misses' && misses>0
+  const differences=view==='pairs' && pairs.different.size>0
   const visible=useMemo(()=>results.map((row,i)=>({row,id:results.length-i}))
-    .filter(({row})=>!filtered || row.match===false),[results,filtered])
+    .filter(({row})=>differences ? row.batch!==undefined && pairs.different.has(row.batch)
+      : !filtered || row.match===false),[results,filtered,differences,pairs])
   const hiddenModels=(results.some(r=>r.alias) || !!error && blindFailure) && !revealed
   const custom=useMemo(()=>{
     try{return overrides(localStorage.getItem('lume.rates.1'+suffix))}
     catch{return {}}
   },[suffix])
   const costs=useMemo(()=>trialCosts(trials,custom),[trials,custom])
-  const download=()=>report(trialReport(results,custom,revealed))
+  const download=()=>report(trialReport(results.map(row=>
+    row.batch!==undefined && pairs.complete.has(row.batch)?{...row,grading}:row
+  ),custom,revealed))
   const seconds=(ms:number)=>(ms/1000).toLocaleString(locale(),{minimumFractionDigits:2,maximumFractionDigits:2})+' s'
   useEffect(()=>()=>stop.current?.abort(),[])
   function choose(next:Mode,name:string,difficulty=level){
@@ -100,7 +106,7 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
     const signal=control.signal
     fail('')
     ask(false)
-    filter(false)
+    filter('all')
     const pair=other && blind
     let sending=false
     // Only update the streaming text, without re-rendering every task, model and past result.
@@ -111,10 +117,8 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
         frame=0
         const node=preview.current
         if(!node)return
-        const follow=node.hidden || node.scrollTop+node.clientHeight>=node.scrollHeight-3
         node.hidden=false
         node.textContent=pending
-        if(follow)node.scrollTop=node.scrollHeight
       })
     }
     function resetStream(){
@@ -126,7 +130,6 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
       }
     }
     hideFailure(false)
-    const order=pair && Math.random()<.5?[other,id]:targets
     if(pair)reveal(false)
     state(t('Preparando amostra…','Preparing sample…','Preparando muestra…'))
     try {
@@ -136,6 +139,7 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
         const text=[task,sample.text].filter(Boolean).join('\n\n')
         if(!task)throw Error(t('Escreva uma tarefa para o modelo.','Enter a task for the model.','Escribe una tarea para el modelo.'))
         const batch=++sequence.current
+        const order=pair && Math.random()<.5?[other,id]:targets
         const aliasFor=(key:string)=>pair?(key===order[0]?'A':'B'):undefined
         const started=(key:string)=>{
           sending=true
@@ -163,6 +167,10 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
         ;(alert??result)?.scrollIntoView({block:'nearest'})
       })
     }
+  }
+  const column={
+    hits:t('Acertos','Correct','Aciertos'),votes:t('Votos','Votes','Votos'),
+    first:t('Início médio','Avg. start','Inicio medio'),time:t('Tempo médio','Avg. time','Tiempo medio')
   }
   return <Dialog className="workshop lab" heading={t('Modo Teste','Test mode','Modo de prueba')} close={leave}>
     <div className="lab-nav" inert={locked}>
@@ -202,7 +210,7 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
             <option value="">{t('Sem comparação','No comparison','Sin comparación')}</option>
             {options.filter((_,i)=>choices[i]!==id)}
           </select></label>
-          {other && <Switch title={t('Comparação às cegas','Blind comparison','Comparación a ciegas')} text={t('A e B em ordem aleatória. Avalie antes de revelar os modelos.','A and B in random order. Rate before revealing the models.','A y B en orden aleatorio. Evalúa antes de revelar los modelos.')} on={blind} change={hide}/>}
+          {other && <Switch title={t('Comparação às cegas','Blind comparison','Comparación a ciegas')} text={t('A e B são sorteados a cada rodada. Vote antes de revelar os modelos.','A and B are randomized each round. Vote before revealing the models.','A y B se sortean en cada ronda. Vota antes de revelar los modelos.')} on={blind} change={hide}/>}
           <label className="field">{video?t('Sequências','Sequences','Secuencias'):t('Repetições','Repetitions','Repeticiones')}<select value={count} onChange={e=>repeat(+e.target.value)}>
             {[1,2,3,5,10].map(n=><option key={n} value={n}>{n}</option>)}
           </select></label>
@@ -226,18 +234,25 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
           {!hiddenModels && <span className="lab-cost">USD {costLabel(costs.total)}</span>}
           <button onClick={download}>{hiddenModels?t('Exportar às cegas','Blind export','Exportar a ciegas'):t('Exportar','Export','Exportar')}</button>
         </div>}
-        {tests.graded>0 && <div className="lab-grading">
+        {(tests.graded>0 || pairs.complete.size>0) && <div className="lab-grading">
           <label className="field">{t('Avaliação da sessão','Session grading','Evaluación de la sesión')}
-            <select value={grading} onChange={e=>{grade(e.target.value as Grading);filter(false)}}>
+            <select value={grading} onChange={e=>{grade(e.target.value as Grading);filter('all')}}>
               {(Object.keys(rules) as Grading[]).map(key=><option value={key} key={key}>{rules[key]()}</option>)}
             </select>
           </label>
-          <small>{t('Reavalia os resultados com gabarito sem novos envios.','Rescores results with an answer key without new requests.','Recalcula resultados con solución sin nuevos envíos.')}
+          <small>{t('Compara pares e corrige respostas com gabarito sem novos envios.','Compares pairs and grades keyed responses without new requests.','Compara pares y evalúa respuestas con solución sin nuevos envíos.')}
             {' '}{grading==='json'?t('Ignora a ordem das chaves. Tipos e ordem das listas contam. Use um gabarito JSON válido.','Key order is ignored. Types and list order matter. Use a valid JSON key.','Se ignora el orden de las claves. Importan los tipos y el orden de las listas. Usa una solución JSON válida.'):
             grading==='lines'?t('Linhas vazias são ignoradas. Repetições contam.','Blank lines are ignored. Duplicates count.','Se ignoran líneas vacías. Las repeticiones cuentan.'):
             grading==='exact'?t('Espaços nas extremidades são ignorados.','Leading and trailing whitespace is ignored.','Se ignoran los espacios en los extremos.'):null}
           </small>
-          {misses>0 && <button type="button" aria-pressed={filtered} onClick={()=>filter(!filtered)}>
+          {pairs.complete.size>0 && <small aria-live="polite">
+            {t('Pares equivalentes','Matching pairs','Pares equivalentes')} · {pairs.complete.size-pairs.different.size}/{pairs.complete.size}
+            {pairs.blind.size>0 && <> · {t('Votos','Votes','Votos')} {pairs.voted}/{pairs.blind.size}</>}
+          </small>}
+          {pairs.different.size>0 && <button type="button" aria-pressed={differences} onClick={()=>filter(differences?'all':'pairs')}>
+            {differences?t('Ver todas','Show all','Ver todas'):t('Pares sem equivalência','Nonmatching pairs','Pares no equivalentes')} · {differences?results.length:pairs.different.size}
+          </button>}
+          {misses>0 && <button type="button" aria-pressed={filtered} onClick={()=>filter(filtered?'all':'misses')}>
             {filtered?t('Ver todas','Show all','Ver todas'):t('Só divergências','Mismatches only','Solo diferencias')} · {filtered?results.length:misses}
           </button>}
         </div>}
@@ -245,29 +260,37 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
           t('* Parcial. Há custos sem dados.','* Partial. Some costs are unavailable.','* Parcial. Faltan datos de coste.'):
           t('Sem tarifa ou consumo informado.','Rate or usage unavailable.','Sin tarifa o consumo informado.')}</small>}
         {!hiddenModels && costs.total.unknownCache && <small>{t('Cache desconhecido calculado como entrada comum.','Unknown cache priced as regular input.','Caché desconocida calculada como entrada normal.')}</small>}
-        {hiddenModels && <button disabled={locked} onClick={()=>reveal(true)}>{t('Revelar modelos','Reveal models','Revelar modelos')}</button>}
+        {hiddenModels && <button disabled={locked} onClick={()=>{lockVotes(sequence.current);reveal(true)}}>{t('Revelar modelos e encerrar votação','Reveal models and close voting','Revelar modelos y cerrar la votación')}</button>}
         {!hiddenModels && stats.size>1 && <details className="lab-comparison">
           <summary>{t('Por modelo','By model','Por modelo')}</summary>
           <div className="lab-cost-table" tabIndex={0}><table>
-            <thead><tr><th scope="col">{t('Modelo','Model','Modelo')}</th><th scope="col">{t('Acertos','Correct','Aciertos')}</th><th scope="col">{t('Tempo médio','Avg. time','Tiempo medio')}</th><th scope="col">USD</th></tr></thead>
-            <tbody>{[...stats].map(([key,g])=><tr key={key}>
+            <thead><tr><th scope="col">{t('Modelo','Model','Modelo')}</th><th scope="col">{column.hits}</th>
+              {pairs.voted>0 && <th scope="col">{column.votes}</th>}
+              <th scope="col">{column.first}</th><th scope="col">{column.time}</th><th scope="col">USD</th></tr></thead>
+            <tbody>{[...stats].map(([key,g])=>{
+              const metrics=pairs.models.get(key)!
+              return <tr key={key}>
               <th scope="row">{modelTitle(key)} ({g.count})</th>
-              <td>{g.graded?g.hits+'/'+g.graded:'—'}</td>
-              <td>{seconds(g.elapsed/g.count)}</td>
-              <td>{costLabel(costs.models.get(key)!)}</td>
-            </tr>)}</tbody>
+              <td data-label={column.hits}>{g.graded?g.hits+'/'+g.graded:'—'}</td>
+              {pairs.voted>0 && <td data-label={column.votes}>{metrics.decisions?metrics.votes+'/'+metrics.decisions:'—'}</td>}
+              <td data-label={column.first}>{metrics.starts?Math.round(metrics.firstMs/metrics.starts)+' ms':'—'}</td>
+              <td data-label={column.time}>{seconds(g.elapsed/g.count)}</td>
+              <td data-label="USD">{costLabel(costs.models.get(key)!)}</td>
+            </tr>})}</tbody>
           </table></div>
         </details>}
         <div className="lab-trials" ref={trialRef}>
           {!results.length && !running && <div className="lab-empty"><FlaskConical size={24}/><strong>{t('Resultados da sessão','Session results','Resultados de la sesión')}</strong><small>{t('Compare respostas, tempo e tokens.','Compare responses, time and tokens.','Compara respuestas, tiempo y tokens.')}</small></div>}
           {visible.map(({row:r,id},i)=><details key={id} open={i===0}>
-            <summary><ChevronDown size={15}/>{r.alias?`#${r.batch} · ${r.alias}${revealed?' · '+modelTitle(r.model):''}`:modelTitle(r.model)}{r.match!==undefined && <b data-mismatch={!r.match||undefined}>{r.match?t('Acertou','Correct','Correcto'):t('Divergiu','Mismatch','No coincide')}</b>}</summary>
+            <summary><ChevronDown size={15}/>{r.batch!==undefined && (r.alias || pairs.complete.has(r.batch)) && '#'+r.batch+' · '}{r.alias?r.alias+(revealed?' · '+modelTitle(r.model):''):modelTitle(r.model)}{r.match!==undefined && <b data-mismatch={!r.match||undefined}>{r.match?t('Acertou','Correct','Correcto'):t('Divergiu','Mismatch','No coincide')}</b>}</summary>
             <small>{exerciseLabel(r.title)} · {r.span && r.span+' · '}{seconds(r.elapsed)}{r.first!==undefined?t(' · início ',' · start ',' · inicio ')+Math.round(r.first)+' ms':''}
               {r.input!==undefined?' · '+r.input+t(' entrada / ',' input / ',' entrada / ')+r.output+t(' saída',' output',' salida'):''}</small>
             <pre>{r.response}</pre>
             {r.expected && <small className="lab-expected">{t('Esperado ·','Expected ·','Esperado ·')} {r.expected}</small>}
-            {r.alias && <button className="lab-vote" aria-pressed={!!r.vote} onClick={()=>save(old=>old.map(item=>item.batch===r.batch?{...item,vote:item.alias===r.alias && !r.vote}:item))}>
-              {r.vote?t('Minha escolha','My choice','Mi elección'):t('Prefiro esta resposta','I prefer this response','Prefiero esta respuesta')}</button>}
+            {r.alias && r.batch!==undefined && pairs.blind.has(r.batch) && (r.batch<=revealedThrough ?
+              r.vote && <strong className="lab-choice">{t('Minha escolha','My choice','Mi elección')}</strong> :
+              <button className="lab-vote" aria-pressed={!!r.vote} onClick={()=>save(old=>toggleVote(old,r.batch!,r.alias!,revealedThrough))}>
+              {r.vote?t('Minha escolha','My choice','Mi elección'):t('Prefiro esta resposta','I prefer this response','Prefiero esta respuesta')}</button>)}
             {r.warning && (!r.alias || revealed) && <p role="alert">{r.warning}</p>}
           </details>)}
         </div>

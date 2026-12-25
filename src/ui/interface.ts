@@ -109,6 +109,12 @@ export function bindHints(){
     if(!(node instanceof HTMLElement || node instanceof SVGElement))return
     const keyboard=e.type==='focusin'
     if(keyboard?!node.matches(':focus-visible'):(e as PointerEvent).pointerType==='touch')return
+    // showModal can focus the close icon before the first input. Its hint
+    // would cover the tabs until the reader moves focus by hand.
+    if(keyboard && node.closest('.dialog-title')){
+      const from=e.relatedTarget
+      if(!(from instanceof Node) || !node.closest('dialog')?.contains(from))return
+    }
     const next=node.closest<HTMLElement>('[data-hint]')
     if(!next?.dataset.hint)return
     if(next===anchor && hint.isConnected){clearTimeout(timer);return}

@@ -3,9 +3,10 @@ import {ask} from '../ui/interface.ts'
 import {useEffect,useState,useMemo,useRef} from 'react'
 import {Documents,PickFiles} from './Documents.tsx'
 import {permission,permissionKey,readOnly,actionBounds} from './automation.ts'
-import {Blocks,FolderOpen,BookOpen,Plug,Network,PanelsTopLeft,Plus,Copy,Pencil,Trash2,ChevronRight,FileText,Maximize2,Minimize2} from 'lucide-react'
+import {Blocks,FolderOpen,BookOpen,Plug,Network,PanelsTopLeft,Plus,Copy,Pencil,Trash2,ChevronRight,FileText,Maximize2,Minimize2,SquarePen,Undo2} from 'lucide-react'
 import {getModel, sampling, withModel, engines} from '../../shared/models.ts'
-import type {Settings} from '../../shared/types.ts'
+import type {Message,Settings} from '../../shared/types.ts'
+import {Preflight} from './Preflight.tsx'
 import {Dialog,IconButton,Switch} from '../ui/common.tsx'
 import {EffortSlider,ModelList,ProMode} from '../ui/Panels.tsx'
 import {profiles} from '../models/connections.ts'
@@ -16,13 +17,15 @@ import {excerpts} from './vcsSearch.ts'
 import {outputReserve} from '../chat/context.ts'
 import {joinDraft,useTemplate} from '../chat/drafts.ts'
 import {fold} from '../history/versions.ts'
-import {Guide,Preview} from './VcsTools.tsx'
+import {Difference,Guide,Preview} from './VcsTools.tsx'
+import {FieldHelp} from '../chat/PromptFields.tsx'
+import {regularSettings,hasOriginalSettings} from '../chat/vcsSession.ts'
 import {ImportVcs,ShareVcs} from './VcsShare.tsx'
 import {Projects,type ProjectActions} from '../history/Projects.tsx'
 import {agentSettings,archiveInstructions,clearHistory,duplicateAgent,historyLimit,readHistory,unusedDocs,type Agent,type Revision} from './vcsHistory.ts'
 
-type Props={projects?:ProjectActions,suffix:string,chat:Conversation,draft:string,access:Keys,close:()=>void,apply:(s:Settings)=>void,
-  insert:(s:string)=>void,attach:(files:File[])=>void}
+type Props={projects?:ProjectActions,suffix:string,chat:Conversation,draft:string,access:Keys,close:()=>void,apply:(s:Settings)=>void,start:(s:Settings)=>void,
+  prompt:Message,ceiling?:number,insert:(s:string)=>void,attach:(files:File[])=>void}
 const tabs=['VCS','Documentos','Skills','Plugins','MCP','Artefatos'] as const
 type Tab=typeof tabs[number]
 const icons=[Blocks,FolderOpen,BookOpen,Plug,Network,PanelsTopLeft]
@@ -54,6 +57,7 @@ function InstructionHistory({suffix,id,system,saved,restore}:{
           {rows.map((row,i)=><option value={i} key={i}>{new Date(row.archived).toLocaleString(locale())} · {row.system.length.toLocaleString(locale())} {t('caracteres','characters','caracteres')}</option>)}
         </select>
         <pre tabIndex={0}>{selected.system || t('Instruções em branco','Blank instructions','Instrucciones en blanco')}</pre>
+        <Difference text={system} baseline={selected.system} captions={[t('Versão arquivada','Archived version','Versión archivada'),t('Rascunho','Draft','Borrador')]}/>
         <button type="button" disabled={selected.system===system} onClick={async()=>{
           if(system!==saved && !await ask(t('Substituir as instruções ainda não salvas?','Replace unsaved instructions?','¿Reemplazar las instrucciones sin guardar?'),t('Restaurar','Restore','Restaurar')))return
           restore(selected.system)
@@ -66,9 +70,13 @@ export default function Workshop(p:Props) {
   const [agents,set]=useState(()=>list<Agent>(key))
   const [query,search]=useState('')
   const term=fold(query.trim())
-  const matches=useMemo(()=>term ? agents.filter(a=>
-    [a.name,a.description,getModel(a.settings.model).label,...a.docs.map(d=>d.name)]
-      .some(value=>value && fold(value).includes(term))) : agents,[agents,term])
+  const active=p.chat.settings.vcs
+  const matches=useMemo(()=>{
+    const filtered=term ? agents.filter(a=>
+      [a.name,a.description,getModel(a.settings.model).label,...a.docs.map(d=>d.name),...a.starters??[]]
+        .some(value=>value && fold(value).includes(term))) : agents
+    return active ? filtered.slice().sort((a,b)=>Number(b.id===active.id)-Number(a.id===active.id)) : filtered
+  },[agents,term,active])
   const [project,selectProject]=useState(p.projects?.folders.find(f=>f.project && f.id===p.chat.folder)?.id)
   const [edit,select]=useState<Agent>()
   const [original,remember]=useState('')
@@ -97,7 +105,6 @@ export default function Workshop(p:Props) {
   const [choosing,choose]=useState(false)
   const [tab,go]=useState<Tab>('VCS')
   const [error,fail]=useState('')
-  const active=p.chat.settings.vcs
   const [selected,pick]=useState(active?.id??agents[0]?.id)
   const target=agents.find(a=>a.id===selected)
   const [section,move]=useState(0)
@@ -142,7 +149,7 @@ export default function Workshop(p:Props) {
         update({settings:withModel(m,s)}); choose(false)
       }} setDefault={m=>{update({settings:withModel(m,s)});choose(false)}}/>
     </Dialog>:null
-    async function finish() {
+    async function finish(applyNow:boolean) {
       if(saving || !agent.name.trim())return
       if(pendingGuide.current && !await ask(t('O guia tem texto ainda não adicionado às instruções. Salvar sem ele?',
         'The guide contains text that hasn’t been added to the instructions. Save without it?',
@@ -165,10 +172,15 @@ export default function Workshop(p:Props) {
           if(!folder?.project || !p.projects.store(p.projects.folders.map(f=>f===folder?{...f,project:{...folder.project!,vcs:value.id}}:f)))
             fail(t('VCS salvo. Selecione-o de novo no projeto.','VCS saved. Select it again in the project.','VCS guardado. Vuelve a seleccionarlo en el proyecto.'))
         }
-        if(old && !await archiveInstructions(p.suffix,value.id,old.settings.system,s.system))
+        const archived=!old || await archiveInstructions(p.suffix,value.id,old.settings.system,s.system)
+        if(!archived)
           fail(t('VCS salvo. Não foi possível guardar a versão anterior neste aparelho.','VCS saved. The previous version could not be stored on this device.','VCS guardado. No se pudo guardar la versión anterior en este dispositivo.'))
-        pick(value.id);search('');stage(new Map());select(undefined)
-        await discardUnused(old?.docs??[],next)
+        try {
+          await discardUnused(old?.docs??[],next)
+        } finally {
+          pick(value.id);search('');stage(new Map());select(undefined)
+        }
+        if(applyNow && archived)p.apply(agentSettings(value))
       } catch(e){fail(message(e))} finally {busy(false)}
     }
     // Keep draft fields, previews and scroll state mounted behind short-lived dialogs.
@@ -186,7 +198,10 @@ export default function Workshop(p:Props) {
           e.preventDefault()
           requestAnimationFrame(()=>{if(input.isConnected && input.getClientRects().length)input.reportValidity()})
         }
-      }} onSubmit={e=>{e.preventDefault();void finish()}}>
+      }} onSubmit={e=>{
+        e.preventDefault()
+        void finish((e.nativeEvent as SubmitEvent).submitter?.getAttribute('name')==='apply')
+      }}>
         <div className="step-tabs" role="group" aria-label={t('Seções do VCS','VCS sections','Secciones del VCS')}>{sections.map((name,i)=><button key={name} type="button" aria-pressed={i===section}
           onClick={e=>{
             if(i===4)showPreview(true)
@@ -228,6 +243,11 @@ export default function Workshop(p:Props) {
               value={agent.starters?.join('\n')??''} onChange={e=>update({starters:e.target.value.split('\n')})}/>
           </label>
           <small>{t('Use {{rascunho}} para inserir o texto da caixa de mensagem.','Use {{rascunho}} to insert the text in the message box.','Usa {{rascunho}} para insertar el texto del cuadro de mensaje.')}</small>
+          <FieldHelp/>
+          <button type="button" className="starter-example" onClick={()=>{
+            const example=t('Explique {{?Tema}} em {{?Formato|Tópicos|Parágrafos}}. {{rascunho}}','Explain {{?Topic}} using {{?Format|Bullets|Paragraphs}}. {{rascunho}}','Explica {{?Tema}} en {{?Formato|Viñetas|Párrafos}}. {{rascunho}}')
+            update({starters:[...new Set([...(agent.starters??[]),example])]})
+          }}><Plus size={15}/>{t('Adicionar exemplo com campos','Add a form example','Añadir ejemplo con campos')}</button>
         </details>
         {old && <InstructionHistory suffix={p.suffix} id={agent.id} system={s.system} saved={old.settings.system} restore={system=>change({system})}/>}
         </section>
@@ -259,6 +279,11 @@ export default function Workshop(p:Props) {
           </select></label>
           {agent.retrieve && <small>{agent.automatic?t('O Lume seleciona trechos, páginas ou imagens sem enviar o PDF inteiro.','Lume selects excerpts, pages or images without sending the whole PDF.','Lume selecciona fragmentos, páginas o imágenes sin enviar el PDF completo.'):t('Escolha os anexos antes de enviar.','Choose attachments before sending.','Elige los archivos adjuntos antes de enviar.')} {t('A leitura de imagens exige um modelo com visão.','Reading images requires a vision model.','Para leer imágenes se necesita un modelo con visión.')}</small>}
           {agent.retrieve && agent.automatic && <Switch title={t('Aprofundar consulta','Deeper search','Profundizar en la consulta')} text={t('Permite ao modelo pedir novos trechos ou páginas. Usa ações e rodadas. Exige chamadas de função.','Lets the model request more excerpts or pages. Uses actions and rounds. Requires function calling.','Permite al modelo solicitar más fragmentos o páginas. Usa acciones y rondas. Requiere llamadas a funciones.')} on={!!agent.deep} change={deep=>update({deep})}/>}
+          {agent.retrieve && <Switch title={t('Só arquivos com correspondência','Matching files only','Solo archivos coincidentes')}
+            text={t('Na seleção inicial, exige um termo inteiro no nome ou no trecho. Para imagens, use o nome. Consultas adicionais ainda podem abrir outros arquivos.',
+              'Initial selection requires a whole term in the name or passage. For images, use the name. Follow-up lookups can still open other files.',
+              'La selección inicial requiere un término completo en el nombre o fragmento. Para imágenes, usa el nombre. Las consultas adicionales aún pueden abrir otros archivos.')}
+            on={!!agent.matchesOnly} change={matchesOnly=>update({matchesOnly})}/>}
           <Documents suffix={p.suffix} docs={agent.docs} pending={pending} change={(docs,next)=>{stage(next);update({docs})}} fail={fail}/>
           {agent.docs.length>0 && <DocumentProbe suffix={p.suffix} docs={agent.docs} pending={pending} active={section===2 && !discard && !saving}/>}
         </section>
@@ -281,13 +306,20 @@ export default function Workshop(p:Props) {
         </section>
         {tested && <section data-step="4" hidden={section!==4}>
           <fieldset className="vcs-test" disabled={section!==4}>
+            {section===4 && libraries && <Preflight agent={agent} libraries={libraries} access={p.access}
+              prompt={p.prompt} turns={p.chat.turns} ceiling={p.chat.settings.model===s.model?p.ceiling:undefined}
+              navigate={index=>{
+                move(index)
+                requestAnimationFrame(()=>instructions.current?.closest('dialog')?.scrollTo(0,0))
+              }}/>}
             <Preview suffix={p.suffix} settings={s} access={p.access} starters={agent.starters??[]} active={section===4}/>
           </fieldset>
         </section>}
         {error && <p role="alert">{error}</p>}
         {(model.unavailable || model.picture) && <p role="alert">{t('Escolha um modelo de conversa disponível na aba Modelo.','Choose an available chat model in the Model tab.','Elige un modelo de chat disponible en la pestaña Modelo.')}</p>}
         <div className="buttons sticky-actions"><button type="button" onClick={cancel}>{t('Cancelar','Cancel','Cancelar')}</button>
-          <button className="primary" disabled={model.picture || model.unavailable}>{t('Salvar VCS','Save VCS','Guardar VCS')}</button></div>
+          <button className={p.projects?'primary':''} disabled={model.picture || model.unavailable}>{t('Salvar VCS','Save VCS','Guardar VCS')}</button>
+          {!p.projects && <button className="primary" name="apply" disabled={model.picture || model.unavailable}>{t('Salvar e usar','Save and use','Guardar y usar')}</button>}</div>
       </form>
     </Dialog>{overlay}</>
   }
@@ -311,13 +343,30 @@ export default function Workshop(p:Props) {
         })}/>
         <button className="primary" onClick={()=>begin(newAgent(''))}><Plus size={16}/>{t('Criar VCS','Create VCS','Crear VCS')}</button></div>
       <small>{t('Usar aplica uma cópia das instruções e dos parâmetros. O histórico continua no chat. Reaplique para receber mudanças.','Using a VCS applies a copy of its instructions and settings. Chat history stays in place. Apply again to get updates.','Al usar un VCS se aplica una copia de sus instrucciones y ajustes. El historial se conserva en el chat. Vuelve a aplicarlo para recibir cambios.')}</small>
-      {active && <button onClick={()=>p.apply(withModel(getModel(p.chat.settings.model)))}>{t('Voltar ao chat normal e restaurar parâmetros','Return to regular chat and restore settings','Volver al chat normal y restaurar los ajustes')}</button>}
+      {active && <button className="restore-chat" onClick={()=>{
+        const previous=regularSettings(p.chat)
+        if(previous)p.apply(previous)
+        else fail(t('O modelo está indisponível neste aparelho.','Model unavailable on this device.','El modelo no está disponible en este dispositivo.'))
+      }}><Undo2 size={16}/>{hasOriginalSettings(p.chat)
+        ?t('Restaurar modelo, prompt e ajustes do chat','Restore chat model, prompt and settings','Restaurar modelo, prompt y ajustes del chat')
+        :t('Sair do VCS e usar padrões do modelo','Leave VCS and use model defaults','Salir del VCS y usar ajustes del modelo')}</button>}
       {!agents.length && <button className="office-empty" onClick={()=>go('Documentos')}><FolderOpen size={19}/><span>{t('Explore a Oficina','Explore the Workshop','Explorar el Taller')}<small>{t('Documentos, Skills e ferramentas do seu assistente','Documents, Skills and tools for your assistant','Documentos, Skills y herramientas de tu asistente')}</small></span><ChevronRight size={15}/></button>}
       {(agents.length>3 || !!query) && <input type="search" value={query} onChange={e=>search(e.target.value)}
         aria-label={t('Buscar VCS','Find VCS','Buscar VCS')} placeholder={t('Nome, descrição, modelo ou documento','Name, description, model or document','Nombre, descripción, modelo o documento')}/>}
       {term && !matches.length && <small role="status">{t('Nenhum VCS encontrado.','No VCS found.','No se encontró ningún VCS.')}</small>}
       {matches.map(a=><div key={a.id} className={'work-card'+(a.id===active?.id?' active':'')}>
-        <strong>{a.name}</strong>{a.description && <small>{a.description}</small>}<small>{getModel(a.settings.model).label} · {a.docs.length} {a.docs.length===1?t('documento','document','documento'):t('documentos','documents','documentos')}</small>
+        <div className="row vcs-card-title"><strong>{a.name}</strong><div className="space"/>
+          <button disabled={getModel(a.settings.model).unavailable} onClick={()=>p.start(agentSettings(a))}>
+            <SquarePen size={15}/>{p.chat.temporary?t('Novo temporário','New temporary chat','Nuevo temporal'):t('Novo chat','New chat','Nuevo chat')}
+          </button>
+        </div>
+        {a.description && <small>{a.description}</small>}
+        <small>{getModel(a.settings.model).label} · {a.docs.length} {a.docs.length===1?t('documento','document','documento'):t('documentos','documents','documentos')}
+          {!!a.skills?.length && ' · '+a.skills.length+' Skills'}{!!a.plugins?.length && ' · '+a.plugins.length+' Plugins'}</small>
+        {a.id===active?.id && p.chat.settings.system!==a.settings.system &&
+          <details className="compare-instructions"><summary>{t('Instruções diferentes neste chat','Instructions differ in this chat','Instrucciones distintas en este chat')}</summary>
+            <Difference baseline={p.chat.settings.system} text={a.settings.system} captions={[t('Neste chat','In this chat','En este chat'),'VCS']}/>
+          </details>}
         <div className="row">
           <button onClick={()=>p.apply(agentSettings(a))} disabled={getModel(a.settings.model).unavailable}>{a.id===active?.id?t('Reaplicar neste chat','Reapply in this chat','Volver a aplicar en este chat'):t('Usar neste chat','Use in this chat','Usar en este chat')}</button>
           <IconButton label={t('Editar ','Edit ','Editar ')+a.name} onClick={()=>begin({...a,settings:restoreSettings(a.settings)})}><Pencil size={16}/></IconButton>

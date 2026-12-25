@@ -1,0 +1,7 @@
+.prompt-fields { width:min(510px,calc(100vw - 24px));overflow-wrap:anywhere }
+.prompt-fields form { display:grid;gap:16px;grid-template-columns:minmax(0,1fr) }
+.prompt-fields .field { margin:0 }
+.prompt-fields :is(select,textarea,pre) { width:100%;font:inherit;line-height:1.55;min-width:0;background:var(--field);border-radius:12px;padding:11px 13px }
+.prompt-fields pre { margin:6px 0 0;white-space:pre-wrap;max-height:27dvh;overflow:auto;color:var(--body) }
+.field-help code { color:var(--accent);overflow-wrap:anywhere }
+@media(max-width:575px){.prompt-fields :is(select,textarea){font-size:16px}}

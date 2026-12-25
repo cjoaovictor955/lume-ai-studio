@@ -1,4 +1,5 @@
 import {withVoice} from './voice/voiceHistory.ts'
+import {applyAssistant} from './chat/vcsSession.ts'
 import type {Expense} from '../shared/media.ts'
 import {Costs,Spending} from './usage/Costs.tsx'
 import {overrides,type Rates} from './usage/pricing.ts'
@@ -23,7 +24,9 @@ import {
 import { Dialog, Files, IconButton, PanelBoundary } from './ui/common.tsx'
 import { ContextPanel, ExportPanel, KeyPanel, ModelList, SettingsPanel, SystemPanel, ToolsPanel } from './ui/Panels.tsx'
 import { Picture, SelectionQuote } from './chat/Details.tsx'
-import { joinDraft, quoteText, splitCitation, useTemplate } from './chat/drafts.ts'
+import { joinDraft, quoteText, splitCitation } from './chat/drafts.ts'
+import {usePromptFields} from './chat/PromptFields.tsx'
+import {templateLabel} from './chat/fields.ts'
 import { Outline } from './chat/Outline.tsx'
 import { Reference, Revision } from './chat/Revision.tsx'
 import { editAnswer, fork, organizedHistory, revisionBranch, versionGroups, type Folder, type Location } from './history/versions.ts'
@@ -293,13 +296,14 @@ function App({ initial }: { initial: Initial }) {
   const ready=s.provider==='studio'?!model.unavailable:access[s.provider]
   const blank = !chat.turns.length && !live
   const starters=useMemo(()=>{
-    if(!blank || !s.vcs || !look.quick) return []
+    if(!s.vcs || (!blank && panel!=='prompts' && panel!=='commands')) return []
     try {
       const agents:unknown=JSON.parse(preference('vcs.1'+suffix)??'[]')
       const lines=Array.isArray(agents) && agents.find(a=>a?.id===s.vcs?.id)?.starters
       return Array.isArray(lines)?[...new Set(lines.filter((x):x is string=>typeof x==='string' && !!x.trim()).map(x=>x.trim()))]:[]
     } catch { return [] }
-  },[blank,s.vcs?.id,look.quick,suffix,panel,syncState])
+  },[blank,s.vcs?.id,suffix,panel,syncState])
+  const prompts=usePromptFields(draft,text=>{setDraft(text);close();focusEnd()})
   const history = live?.revision?.turns??chat.turns
   const totals=useMemo(()=>popup==='context'?usageTable(history):null,[popup,history,language])
   const visible = visibleTurns(history, page)
@@ -529,15 +533,16 @@ function App({ initial }: { initial: Initial }) {
       }
     }
     const direct = 'settings' in value && (fresh || value.temporary)
-    const leavingTemp = chat.temporary && !('temporary' in value && value.temporary)
-    if (leavingTemp && (temporary.length || composed || files.length || partial) &&
+    const leavingTemp = chat.temporary && (fresh || !('temporary' in value && value.temporary))
+    if (leavingTemp && (temporary.length || composed || files.length || partial || s.system || s.vcs) &&
         !await ask(t('Esta conversa temporária e seu rascunho serão perdidos.','This temporary chat and draft will be lost.','Se perderán el chat temporal y el borrador.'),t('Descartar e sair','Discard and leave','Descartar y salir'),t('Sair da conversa?','Leave chat?','¿Salir del chat?'))) return
     if (failed && !chat.temporary && (composed || files.length || partial || chat.turns.length || s.system || s.vcs) &&
         !await ask(t('A gravação falhou. Sair pode perder alterações. Continuar?','Could not save. Leaving may lose changes. Continue?','Error al guardar. Si sales, puedes perder cambios. ¿Continuar?'))) return
     if (direct) {
+      if (leavingTemp && value.temporary) {setTemporary([]);tempDrafts.current.clear()}
       switchChat(tempDrafts.current.get(value.id) ?? empty(value),location,swapping)
-      if(fresh && value.folder) {
-        // A new project chat already has a VCS. Persist even before the first keystroke.
+      if(fresh && (value.folder || value.settings.vcs)) {
+        // A new assistant or project chat should survive a reload before typing.
         setChat({...value})
         setDraft(initialDraft)
       }
@@ -915,7 +920,7 @@ function App({ initial }: { initial: Initial }) {
     }
   }, [blank, chat.id, page])
 
-  const syncBlocked=panel && !['account','history','tree'].includes(panel)
+  const syncBlocked=!!prompts.dialog || !!panel && !['account','history','tree'].includes(panel)
   async function refresh(probe=false) {
     if (!db || !account) return
     if (account.web && account.expires<=Date.now()) {
@@ -1016,7 +1021,7 @@ function App({ initial }: { initial: Initial }) {
       queued.current=undefined
       if(mode==='sync' || !document.hidden) void refreshRef.current(mode==='probe')
     }
-  },[syncing,live,reading,writing,moving,failed,chat.temporary,panel])
+  },[syncing,live,reading,writing,moving,failed,chat.temporary,panel,syncBlocked])
   useEffect(()=>{
     if (!account) return
     if(account.web){
@@ -1234,14 +1239,12 @@ function App({ initial }: { initial: Initial }) {
       {chat.temporary && <div className="temporary"><MessageCircleDashed size={15}/>{t(' Temporária · sem histórico',' Temporary · no history',' Temporal · sin historial')}</div>}
       <div className={'stage ' + (blank ? 'welcome' : 'talking')}>
         {blank ? <div className="intro">{look.wave && <><Wave light={light}/>{!animate && <button className="wave-play" onClick={enableAnimations}>{t('Ativar animações','Enable animations','Activar animaciones')}</button>}</>}<h1>{look.title==='Como posso ajudar?'?t('Como posso ajudar?','How can I help?','¿Cómo puedo ayudarte?'):look.title}</h1>
-          {starters.length>0?<div className="vcs-starters" role="group" aria-label={t('Sugestões do VCS','VCS starters','Sugerencias del VCS')}>
-            {starters.map(text=>{
-              const label=text.replaceAll('{{rascunho}}',t('meu rascunho','my draft','mi borrador'))
-              return <button key={text} disabled={blocked} data-hint={label} onClick={()=>{
-                setDraft(current=>useTemplate(text,current))
-                focusEnd()
-              }}><span>{label}</span><ArrowUpRight size={15}/></button>
+          {look.quick && starters.length>0?<div className="vcs-starters" role="group" aria-label={t('Sugestões do VCS','VCS starters','Sugerencias del VCS')}>
+            {starters.slice(0,4).map(text=>{
+              const label=templateLabel(text,t('meu rascunho','my draft','mi borrador'))
+              return <button key={text} disabled={blocked} data-hint={label} onClick={()=>prompts.prepare(text)}><span>{label}</span><ArrowUpRight size={15}/></button>
             })}
+            {starters.length>4 && <button disabled={blocked} onClick={()=>open('prompts')}>{t('Ver todos','See all','Ver todos')} ({starters.length})<ChevronDown size={15}/></button>}
           </div>:look.quick && <div className="quick-start">
             <button disabled={blocked} onClick={()=>open('image')}><ImagePlus size={16}/>{t('Criar imagem','Create image','Crear imagen')}</button>
             <button disabled={blocked} onClick={()=>open('prompts')}><TextQuote size={16}/>Prompts</button>
@@ -1373,8 +1376,9 @@ function App({ initial }: { initial: Initial }) {
         }}>{t('Trazer para o rascunho','Add to draft','Añadir al borrador')}</button>
       </div>
     </Dialog>}
+    {prompts.dialog}
     {panel==='commands' && <Commands suffix={suffix} hasTurns={!!history.length} native={nativeApp} close={close}
-      open={open} insert={text=>{setDraft(current=>useTemplate(text,current));close();focusEnd()}}/>}
+      starters={starters} open={open} insert={prompts.prepare}/>}
     {panel==='write' && <WritingRoom value={draft} change={setDraft} close={()=>{close();focusEnd()}}/>}
     {panel==='download' && <Dialog heading={t('Baixar Lume','Download Lume','Descargar Lume')} className="downloads" close={close}>
       <small>{t('Última versão estável no GitHub','Latest stable version on GitHub','Última versión estable en GitHub')}</small>
@@ -1420,6 +1424,8 @@ function App({ initial }: { initial: Initial }) {
         folders,history:versionGroups(list,chat.id).visible,visit,store:changeFolders,
         start:(folder,settings,text)=>void visit({...conversation(settings),folder},undefined,false,true,text)
       }:undefined} suffix={suffix} chat={chat} draft={draft} access={access} close={close}
+        prompt={{role:'user',text:composed,files}} ceiling={ceiling}
+        start={settings=>void visit(conversation(settings,!!chat.temporary),undefined,false,true)}
         insert={text=>{setDraft(text);close();focusEnd()}} attach={input=>{close();void attach(input)}}
         apply={async value=>{
           if(value.provider!==s.provider || (value.provider==='studio' && value.model!==s.model)) {
@@ -1427,13 +1433,13 @@ function App({ initial }: { initial: Initial }) {
             if(!await ask(t('O próximo envio incluirá o histórico e anexos para ','The next message will send history and attachments to ','El próximo envío incluirá el historial y los archivos adjuntos para ')+dest+t('. Continuar?','. Continue?','. ¿Continuar?'))) return
           }
           // Applying a VCS is a settings change. Only the explicit branch command forks a conversation.
-          save({...chat,settings:value,usageValid:false})
+          save(applyAssistant(chat,value))
           close()
         }}/>
     </Suspense>}
     {panel === 'picture' && picture && <Picture file={picture} close={()=>{setPicture(undefined); close()}}/>}
     {panel === 'prompts' && <Prompts suffix={db?.suffix ?? ''} draft={draft} close={close}
-      insert={text=>{setDraft(text); close(); focusEnd()}}/>}
+      suggestions={starters} insert={prompts.prepare}/>}
     {panel === 'limit' && <ContextPanel chat={chat} reason={reason} tokens={preview.tokens}
       budget={preview.budget} apply={value => { configure(value); setError('') }} onExport={() => open('export')} close={close}/>}
     {panel === 'export' && <ExportPanel chat={chat} close={close}/>}

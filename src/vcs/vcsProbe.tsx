@@ -4,6 +4,7 @@ import {estimate,number} from '../chat/chat.ts'
 import {t} from '../ui/i18n.ts'
 import type {Doc} from './extensions.ts'
 import {probeDocuments,termsFor} from './vcsSearch.ts'
+import {fold} from '../history/versions.ts'
 
 const saved=new Map<string,File>()
 type Results=Awaited<ReturnType<typeof probeDocuments>>
@@ -16,7 +17,8 @@ export function DocumentProbe({suffix,docs,pending=saved,active=true,initial='',
   const [error,fail]=useState(false)
   const request=useRef<AbortController|null>(null)
   const busy=processed!==undefined
-  const allowed=termsFor(query).length>0
+  const terms=termsFor(query)
+  const allowed=terms.length>0
   function stop(){
     request.current?.abort()
     request.current=null
@@ -68,8 +70,12 @@ export function DocumentProbe({suffix,docs,pending=saved,active=true,initial='',
         {!!result.failed && ' · '+t('Falhas de leitura','Read errors','Errores de lectura')+' '+result.failed}
       </small>
       {result.hits.map((hit,i)=><details key={i}>
-        <summary>{hit.name} <small>≈ {number(estimate(hit.text))} tokens</small></summary>
-        <pre className="vcs-readout" tabIndex={0}>{hit.text}</pre>
+        <summary>{hit.name} <small>{hit.score}/{terms.length} {t('termos','terms','términos')} · ≈ {number(estimate(hit.text))} tokens</small></summary>
+        <pre className="vcs-readout" tabIndex={0}>{hit.text.split(/([\p{L}\p{M}\d_-]+)/u).map((part,index)=>{
+          if(index%2===0)return part
+          const word=fold(part)
+          return terms.some(term=>word.includes(term))?<mark key={index}>{part}</mark>:part
+        })}</pre>
         {useExcerpt && <button type="button" className="vcs-insert" onClick={()=>useExcerpt(hit.name+'\n\n'+hit.text)}>
           {excerptLabel??t('Adicionar ao resultado','Add to result','Añadir al resultado')}
         </button>}

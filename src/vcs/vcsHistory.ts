@@ -5,7 +5,7 @@ import {restoreSettings} from '../chat/chat.ts'
 export type Agent={
   id:string,name:string,description:string,settings:Settings,locked:boolean,
   automatic?:boolean,automate?:boolean,actionLimit?:number,roundLimit?:number,
-  deep?:boolean,retrieve?:boolean,docs:Doc[],skills?:string[],plugins?:string[],starters?:string[]
+  deep?:boolean,retrieve?:boolean,matchesOnly?:boolean,docs:Doc[],skills?:string[],plugins?:string[],starters?:string[]
 }
 export type Revision={archived:number,system:string}
 export const historyLimit=10
@@ -23,7 +23,7 @@ export function duplicateAgent(source:Agent,name:string):Agent {
     id:crypto.randomUUID(),name,description:source.description,locked:source.locked,
     settings:{...settings,web:false,code:false,image:false},
     actionLimit:source.actionLimit,roundLimit:source.roundLimit,
-    retrieve:source.retrieve,automatic:false,automate:false,deep:false,
+    retrieve:source.retrieve,matchesOnly:source.matchesOnly,automatic:false,automate:false,deep:false,
     starters:source.starters?.slice(),docs:source.docs.map(({id,name,size})=>({id,name,size}))
   }
 }

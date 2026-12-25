@@ -131,6 +131,8 @@ export interface Conversation {
   id: string
   updated: number
   settings: Settings
+  // Stored with the conversation only, never part of a provider request.
+  beforeVcs?: StoredSettings
   turns: Turn[]
   expenses?:import('../../shared/media.ts').Expense[]
   starred?:boolean
@@ -152,7 +154,7 @@ export function chatDefaults({vcs: _vcs, ...settings}:Settings):Settings {
   return {...settings,system:''}
 }
 export type ListedMessage = { text: string, files?: Pick<Attachment,'name'>[] }
-export type HistoryEntry = Omit<Conversation,'settings' | 'turns'> & {
+export type HistoryEntry = Omit<Conversation,'settings' | 'beforeVcs' | 'turns'> & {
   turns: (Pick<Turn,'favoritePrompt' | 'favoriteAnswer'> & { prompt: ListedMessage, answer: ListedMessage })[]
 }
 

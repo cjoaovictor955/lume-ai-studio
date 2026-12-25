@@ -29,6 +29,11 @@ test('Comandos e editor de rascunho',async suite=>{
       assert.ok(selected && active.includes(' id="'+selected+'"'))
       assert.equal(active.match(/aria-selected="true"/g)?.length,1)
     })
+    await suite.test('Iniciadores do VCS aparecem sem expor as opções do formulário',()=>{
+      const html=renderToStaticMarkup(createElement(Commands,{hasTurns:true,native:false,suffix:'.test',starters:['Explicar {{?Tema|Cinema|Artes}}'] }))
+      assert.match(html,/Explicar ‹Tema›/)
+      assert.doesNotMatch(html,/Cinema|Artes/)
+    })
     await suite.test('O editor preserva quebras de linha e trata o conteúdo como texto',()=>{
       const html=renderToStaticMarkup(createElement(WritingRoom,{value:'Ideia\n</textarea><script>1</script>'}))
       assert.match(html,/Ideia\n&lt;\/textarea&gt;&lt;script&gt;/)

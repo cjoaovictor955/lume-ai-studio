@@ -1,7 +1,8 @@
 import {documentFile,passages,type Doc} from './extensions.ts'
-import {fold} from '../history/versions.ts'
+import {passageRanker} from './relevance.ts'
+export {termsFor} from './relevance.ts'
 
-type Hit={name:string,text:string,score:number}
+type Hit={name:string,text:string,score:number,relevance:number}
 type Progress=(processed:number)=>void
 
 export async function excerpts(file:File,name:string,query:string,signal:AbortSignal) {
@@ -10,15 +11,11 @@ export async function excerpts(file:File,name:string,query:string,signal:AbortSi
   return results.filter((part):part is string=>typeof part==='string')
 }
 
-export function termsFor(query:string){
-  return [...new Set(fold(query.slice(0,2000)).match(/[\p{L}\d_-]{2,}/gu))].slice(0,24)
-}
-
 // Process one file at a time, retaining one representative passage per source.
 // A weak match in a PDF should never displace a stronger text result.
 export async function probeDocuments(suffix:string,docs:Doc[],pending:ReadonlyMap<string,File>,query:string,
   signal:AbortSignal,progress:Progress) {
-  const terms=termsFor(query)
+  const {rank}=passageRanker(query)
   const hits:Hit[]=[]
   let missing=0,images=0,failed=0,matches=0
   for(const [index,doc] of docs.entries()){
@@ -30,14 +27,13 @@ export async function probeDocuments(suffix:string,docs:Doc[],pending:ReadonlyMa
       if(file.type.startsWith('image/') || /\.(png|webp|jpe?g)$/i.test(doc.name)){images++;continue}
       let best:Hit|undefined
       for(const text of await excerpts(file,doc.name,query,signal)){
-        const normalized=fold(text)
-        const score=terms.reduce((n,term)=>n+Number(normalized.includes(term)),0)
-        if(score && (!best || score>best.score))best={name:doc.name,text,score}
+        const relevance=rank(text)
+        if(relevance && (!best || relevance>best.relevance))best={name:doc.name,text,score:Math.floor(relevance),relevance}
       }
       if(best){
         matches++
         hits.push(best)
-        hits.sort((a,b)=>b.score-a.score)
+        hits.sort((a,b)=>b.relevance-a.relevance)
         if(hits.length>8)hits.pop()
       }
     }catch{

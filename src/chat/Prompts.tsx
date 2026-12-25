@@ -1,9 +1,11 @@
 import {t} from '../ui/i18n.ts'
 import {ask} from '../ui/interface.ts'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowUpRight, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { Dialog, IconButton } from '../ui/common.tsx'
-import { readPrompts, writePrompts, useTemplate, type SavedPrompt } from './drafts.ts'
+import { readPrompts, writePrompts, type SavedPrompt } from './drafts.ts'
+import {FieldHelp} from './PromptFields.tsx'
+import {templateLabel} from './fields.ts'
 import { fold } from '../history/versions.ts'
 
 const starters = (): SavedPrompt[] => [
@@ -17,7 +19,8 @@ function load(key:string) {
   catch { return undefined }
 }
 
-export function Prompts({ suffix, draft, insert, close }: {
+export function Prompts({ suffix, draft, insert, close, suggestions=[] }: {
+  suggestions?:string[]
   suffix:string, draft:string, insert:(text:string)=>void, close:()=>void
 }) {
   const key = 'lume.prompts.1' + suffix
@@ -26,6 +29,9 @@ export function Prompts({ suffix, draft, insert, close }: {
   const [editor, edit] = useState<SavedPrompt>()
   const [error, fail] = useState('')
   const [deleting, confirm] = useState(false)
+  const suggestionRows=useMemo(()=>suggestions.map((text,i)=>({
+    text,id:'vcs-'+i,title:templateLabel(text,t('meu rascunho','my draft','mi borrador'))
+  })),[suggestions])
   const original = saved?.find(item=>item.id===editor?.id)
   function back() {
     edit(undefined)
@@ -60,6 +66,7 @@ export function Prompts({ suffix, draft, insert, close }: {
         <label className="field">{t('Texto', 'Text', 'Texto')}<textarea rows={7} required value={editor.text}
           onChange={e=>{confirm(false); edit({...editor,text:e.target.value})}}/></label>
         <small>{t('Use', 'Use', 'Usa')} <code>{'{{rascunho}}'}</code> {t('onde quiser encaixar a mensagem atual. Sem esse campo, o prompt entra no fim do rascunho.', 'where you want to insert the current message. Without this field, the prompt is appended to the draft.', 'donde quieras insertar el mensaje actual. Sin este campo, el prompt se añade al final del borrador.')}</small>
+        <FieldHelp/>
         {error && <p role="alert">{error}</p>}
         <div className="buttons">
           {original && <button className="danger" type="button" onClick={()=>deleting?persist(true):confirm(true)}>
@@ -75,10 +82,11 @@ export function Prompts({ suffix, draft, insert, close }: {
   const matches = (item:SavedPrompt) => !term || fold(item.title+' '+item.text).includes(term)
   const own = saved?.filter(matches) ?? []
   const examples = starters().filter(matches)
-  function row(item:SavedPrompt, personal:boolean) {
+  const vcs=suggestionRows.filter(matches)
+  function row(item:SavedPrompt, personal:boolean, suggestion=false) {
     return <div className="row prompt-row" key={item.id}>
-      <button onClick={()=>insert(useTemplate(item.text,draft))}>
-        <span>{item.title}<small>{item.text.slice(0,140)}</small></span>
+      <button onClick={()=>insert(item.text)}>
+        <span>{item.title}{!suggestion && <small>{item.text.slice(0,140)}</small>}</span>
         <ArrowUpRight size={15}/>
       </button>
       {personal && <IconButton label={t('Editar ', 'Edit ', 'Editar ')+item.title} onClick={()=>edit(item)}><Pencil size={15}/></IconButton>}
@@ -92,9 +100,10 @@ export function Prompts({ suffix, draft, insert, close }: {
     </div>
     <small>{saved?(suffix?t('Sincronizados pelo Drive. Selecione para inserir sem enviar.', 'Synced via Drive. Select to insert without sending.', 'Sincronizados con Drive. Selecciona para insertar sin enviar.'):t('Salvos neste dispositivo. Selecione para inserir sem enviar.', 'Saved on this device. Select to insert without sending.', 'Guardados en este dispositivo. Selecciona para insertar sin enviar.')):t('Lista local indisponível. Os exemplos continuam disponíveis.', 'Local list unavailable. Examples are still available.', 'La lista local no está disponible. Puedes seguir usando los ejemplos.')}</small>
     <div className="book-list">
+      {!!vcs.length && <><h3>VCS</h3>{vcs.map(item=>row(item,false,true))}</>}
       {own.length>0 && <><h3>{t('Meus prompts', 'My prompts', 'Mis prompts')}</h3>{own.map(item=>row(item,true))}</>}
       {examples.length>0 && <><h3>{t('Exemplos', 'Examples', 'Ejemplos')}</h3>{examples.map(item=>row(item,false))}</>}
-      {!examples.length && !own.length && <p role="status">{t('Nenhum prompt encontrado.', 'No prompts found.', 'No se encontraron prompts.')}</p>}
+      {!examples.length && !own.length && !vcs.length && <p role="status">{t('Nenhum prompt encontrado.', 'No prompts found.', 'No se encontraron prompts.')}</p>}
     </div>
   </Dialog>
 }

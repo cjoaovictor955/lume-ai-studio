@@ -3,16 +3,17 @@ import type {Attachment,Capability,ChatEvent,ChatRequest,Settings} from '../../s
 import {estimate,readFile,reply,textSize,validUsage} from '../chat/chat.ts'
 import {maxBytes,messageBytes,messageTokens,outputReserve} from '../chat/context.ts'
 import {fold} from '../history/versions.ts'
+import {passageRanker} from './relevance.ts'
 import {getModel} from '../../shared/models.ts'
 import {vision} from '../../server/providers/compatible.ts'
-import {connectMcp,documentFile,list,passages,tool,type McpTool,type Doc,type Extension} from './extensions.ts'
+import {connectMcp,documentFile,list,passages,tool,type McpTool,type Extension} from './extensions.ts'
+import type {Agent} from './vcsHistory.ts'
 
 export const actionBounds={
   actionLimit:{label:'Ações por pergunta',initial:6,max:100},
   roundLimit:{label:'Rodadas extras',initial:3,max:50}
 }
-type Agent={id:string,deep?:boolean,automatic?:boolean,retrieve?:boolean,actionLimit?:number,roundLimit?:number,docs:Doc[],skills?:string[],plugins?:string[],automate?:boolean}
-export type Action={spec:Capability,label:string,run:(args:Record<string,unknown>,operation?:AbortSignal)=>Promise<string|Attachment[]>}
+export type Action={spec:Capability,label:string,check?:()=>void,run:(args:Record<string,unknown>,operation?:AbortSignal)=>Promise<string|Attachment[]>}
 function bound(agent:Agent|undefined,k:keyof typeof actionBounds) {
   const rule=actionBounds[k]
   const n=agent?.[k]??rule.initial
@@ -20,7 +21,8 @@ function bound(agent:Agent|undefined,k:keyof typeof actionBounds) {
   return n
 }
 type Call=Extract<ChatEvent,{type:'invoke'}>
-export const readOnly=(t:McpTool)=>t.annotations?.readOnlyHint===true && t.annotations.destructiveHint!==true
+export const readOnly=(t:McpTool)=>t.annotations?.readOnlyHint===true &&
+  (t.annotations.destructiveHint===undefined || t.annotations.destructiveHint===false)
 export const permissionKey=(serverKey:string)=>serverKey+'.allowed'
 export function permission(url:string,t:McpTool) {
   return JSON.stringify([url,t.name,t.description,t.inputSchema,t.annotations])
@@ -29,7 +31,7 @@ function agentFor(suffix:string,id:string) {
   return list<Agent>('lume.vcs.1'+suffix).find(a=>a.id===id)
 }
 function checkAutomaticAccess(current:Agent|undefined,opened:Agent,deep:boolean) {
-  if(!current?.retrieve || !current.automatic || (deep && !current.deep) ||
+  if(!current?.retrieve || !current.automatic || (deep && !current.deep) || current.matchesOnly!==opened.matchesOnly ||
      current.docs.length!==opened.docs.length || current.docs.some((doc,i)=>doc.id!==opened.docs[i].id)) {
     throw Error(t('A consulta do VCS mudou. Reaplique o VCS na Oficina antes de enviar.',
       'VCS lookup changed. Reapply the VCS in the Workshop before sending.',
@@ -61,8 +63,9 @@ export async function references(suffix:string,s:Settings,query:string,signal:Ab
   if(automatic)checkAutomaticAccess(target,target,only!==undefined)
   const model=getModel(s.model)
   const images=includeImages && (['openai','anthropic','gemini','studio'].includes(s.provider) || vision(model.apiId??model.id,s.provider))
-  const terms=[...new Set(fold(query.slice(0,2000)).match(/[\p{L}\d_-]{3,}/gu)??[])].slice(0,24)
-  const rank=(text:string)=>{const key=fold(text);return terms.reduce((n,t)=>n+Number(key.includes(t)),0)}
+  // This switch controls the initial selection. Deep tool calls have an explicit target.
+  const selective=only===undefined && target.matchesOnly===true
+  const {rank}=passageRanker(query,selective)
   const notes:string[]=[]
   const candidates:{file:Attachment,score:number,cost:number,bytes:number}[]=[]
   // Keep the highest-ranked passages across files, independent of library size.
@@ -97,7 +100,9 @@ export async function references(suffix:string,s:Settings,query:string,signal:Ab
       const isPDF=file.type==='application/pdf'||/\.pdf$/i.test(doc.name)
       const isImage=file.type.startsWith('image/')||/\.(png|jpe?g|webp)$/i.test(doc.name)
       const score=rank(doc.name)*5
+      const needMatch=selective && !score
       if(isImage) {
+        if(needMatch)continue
         if(!images)notes.push(doc.name+t(' · requer modelo com visão',' · requires a vision model',' · requiere un modelo con visión'))
         else offer(await imageReference(file,doc.name),score+1)
         continue
@@ -114,8 +119,9 @@ export async function references(suffix:string,s:Settings,query:string,signal:Ab
         else notes.push(doc.name+t(' · fim do arquivo',' · end of file',' · fin del archivo'))
         continue
       }
-      const found=isPDF?await (await import('./pdf.ts')).pdfPassages(file,query,signal,images):await passages(file,query,signal)
+      const found=isPDF?await (await import('./pdf.ts')).pdfPassages(file,query,signal,images,needMatch):await passages(file,query,signal,needMatch)
       if(!found.length){
+        if(needMatch)continue
         notes.push(doc.name+t(' · sem trechos correspondentes',' · no matching passages',' · sin fragmentos coincidentes'))
         if(!isPDF && only===undefined){
           const preview=await file.slice(0,2400).text()
@@ -140,10 +146,10 @@ async function actions(suffix:string,input:Settings,signal:AbortSignal,agent?:Ag
   const id=input.vcs!.id
   const enabled=new Map<string,Action>()
   if(!agent)return enabled
-  function add(kind:string,label:string,description:string,parameters:Record<string,unknown>,run:Action['run']) {
+  function add(kind:string,label:string,description:string,parameters:Record<string,unknown>,run:Action['run'],check:()=>void) {
     const name='lume_'+kind+'_'+enabled.size
     if(enabled.size>=64) throw Error(t('Selecione no máximo 64 ferramentas por VCS.','Select up to 64 tools per VCS.','Selecciona hasta 64 herramientas por VCS.'))
-    enabled.set(name,{spec:{name,description:(label+' · '+description).slice(0,800),parameters},label,run})
+    enabled.set(name,{spec:{name,description:(label+' · '+description).slice(0,800),parameters},label,run,check})
   }
   if(agent.automate===true) for(const kind of ['skills','plugins'] as const) {
     const library='lume.'+kind+'.1'+suffix
@@ -158,23 +164,24 @@ async function actions(suffix:string,input:Settings,signal:AbortSignal,agent?:Ag
       }
       if(kind==='skills') add('skill','Skill · '+item.name,
         item.text.match(/^description:\s*(.+)$/m)?.[1] || 'Consultar estas instruções quando forem relevantes.',
-        {type:'object',properties:{}},async()=>authorizedText())
+        {type:'object',properties:{}},async()=>authorizedText(),authorizedText)
       else add('plugin','Plugin · '+item.name,'Aplicar a transformação local ao texto informado.',
         {type:'object',properties:{text:{type:'string'}},required:['text']},async args=>{
           if(typeof args.text!=='string')throw Error(t('O plugin precisa de texto.','The plugin requires text.','El plugin necesita texto.'))
           return tool(authorizedText(),args.text).output
-        })
+        },authorizedText)
     }
   }
   if(agent.deep===true && agent.retrieve && agent.automatic && input.vcs?.automatic && input.vcs.retrieve && agent.docs.length) {
+    const check=()=>checkAutomaticAccess(agentFor(suffix,id),agent,true)
     if(agent.docs.map(d=>d.name).join(', ').length+agent.docs.length*6>590){
       add('catalog','Índice do VCS','Localize arquivos pelo nome. Inicio é o primeiro número da lista, começando em 1.',
         {type:'object',properties:{inicio:{type:'integer',minimum:1},busca:{type:'string'}}},async args=>{
-          checkAutomaticAccess(agentFor(suffix,id),agent,true)
+          check()
           const start=typeof args.inicio==='number'&&Number.isSafeInteger(args.inicio)?Math.max(1,args.inicio):1
           const query=typeof args.busca==='string'?fold(args.busca):''
           return agent.docs.flatMap((d,i)=>i>=start-1 && fold(d.name).includes(query)?[(i+1)+' '+d.name]:[]).slice(0,50).join('\n')
-        })
+        },check)
     }
     add('document','Biblioteca do VCS','Consulte imagens, texto e PDF. Use arquivo, busca e opcionalmente pagina do PDF ou bloco de 8192 bytes. Índices começam em 1. Arquivos: '+agent.docs.map((d,i)=>(i+1)+' '+d.name).join(', '),
       {type:'object',properties:{arquivo:{type:'integer',minimum:1,maximum:agent.docs.length},busca:{type:'string'},
@@ -189,29 +196,37 @@ async function actions(suffix:string,input:Settings,signal:AbortSignal,agent?:Ag
         const query=(args.pagina?'página '+args.pagina+' ':'')+args.busca
         const result=await references(suffix,input,query,operation,getModel(input.model).context,maxBytes,index,Number(args.bloco)||undefined)
         return result.files.length?result.files:result.notes.join(', ')
-      })
+      },check)
   }
   const key='lume.mcp.1'+suffix+'.'+id
   const url=localStorage.getItem(key)
   const allowed=()=>list<string>(permissionKey(key))
-  if(url && allowed().some(v=>JSON.parse(v)[0]===url)) {
+  const initial=new Set(url?allowed():[])
+  if(url && [...initial].some(value=>{
+    try {
+      const grant=JSON.parse(value)
+      return Array.isArray(grant) && grant.length===5 && grant[0]===url && typeof grant[1]==='string' &&
+        readOnly({name:grant[1],inputSchema:grant[3],annotations:grant[4]})
+    } catch {return false}
+  })) {
     const client=await connectMcp(url,signal)
+    const current=new Set(allowed())
+    if(localStorage.getItem(key)!==url || !agentFor(suffix,id))return enabled
     for(const entry of client.tools) {
       const grant=permission(url,entry)
-      if(!readOnly(entry)||!allowed().includes(grant)) continue
+      if(!readOnly(entry)||!initial.has(grant)||!current.has(grant)) continue
       if(!entry.inputSchema || !('type' in entry.inputSchema) || entry.inputSchema.type!=='object')
         throw Error(t('A ferramenta MCP precisa de um esquema de entrada do tipo objeto.','The MCP tool requires an object input schema.','La herramienta MCP necesita un esquema de entrada de tipo objeto.'))
-      if(client.tools.filter(t=>t.name===entry.name).length!==1)throw Error(t('Nome MCP duplicado.','Duplicate MCP name.','Nombre MCP duplicado.'))
+      const check=()=>{
+        if(!agentFor(suffix,id) || localStorage.getItem(key)!==url || !allowed().includes(grant))
+          throw Error(t('Permissão MCP revogada.','MCP permission revoked.','Permiso MCP revocado.'))
+      }
       add('mcp','MCP · '+entry.name,entry.description??'',entry.inputSchema as Record<string,unknown>,async (args,operation)=>{
-        const check=()=>{
-          if(!agentFor(suffix,id) || localStorage.getItem(key)!==url || !allowed().includes(grant))
-            throw Error(t('Permissão MCP revogada.','MCP permission revoked.','Permiso MCP revocado.'))
-        }
         check()
         const result=await client.call(entry.name,JSON.stringify(args),operation)
         check()
         return result
-      })
+      },check)
     }
   }
   return enabled
@@ -240,12 +255,19 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
   const rounds=bound(agent,'roundLimit')
   const enabled=limit && rounds?await actions(suffix,input,signal,agent):new Map<string,Action>()
   const results:Attachment[]=[]
+  const checks=new WeakMap<Attachment,Action['check']>()
   const extra={role:'user' as const,text:'',files:results}
   const originalTokens=estimate(input.system)+(input.system?4:0)+input.messages.reduce((n,m)=>n+messageTokens(m)+4,0)
   const originalBytes=textSize(input.system).bytes+input.messages.reduce((n,m)=>n+messageBytes(m),0)
   const seen=new Set<string>()
   let used=0,prior=0,measured=0
   let partial=false
+  const checkLimits=(round:number)=>{
+    const current=agentFor(suffix,vcs.id)
+    if(!current || used>bound(current,'actionLimit') || round>bound(current,'roundLimit'))
+      throw Error(t('Os limites de ações do VCS mudaram. Repita a pergunta.',
+        'VCS action limits changed. Ask again.','Los límites de acciones del VCS cambiaron. Repite la pregunta.'))
+  }
   for(let round=0;round<=rounds;round++) {
     signal.throwIfAborted()
     const available=round<rounds && used<limit?[...enabled.values()].map(t=>t.spec):[]
@@ -264,6 +286,9 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
     const messages=results.length?[...input.messages.slice(0,-1),{...last,files:[...last.files??[],...results]}]:input.messages
     const calls:Call[]=[]
     let finished=false,warning=false,reported=false
+    // A previous result may have been revoked while another action was running.
+    if(used)checkLimits(round)
+    for(const check of new Set(results.map(file=>checks.get(file))))check?.()
     for await(const event of send({...input,messages,capabilities:available.length?available:undefined},signal)) {
       signal.throwIfAborted()
       if(event.type==='invoke') {
@@ -305,15 +330,22 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
       used++
       yield {type:'activity',label:t('Consulta · ','Query · ','Consulta · ')+action.label}
       signal.throwIfAborted()
+      checkLimits(round+1)
       const value=await action.run(args)
       signal.throwIfAborted()
+      checkLimits(round+1)
       if(typeof value!=='string'){
         results.push(...value)
-        for(const f of value)yield {type:'activity',label:t('Referência · ','Reference · ','Referencia · ')+f.name}
+        for(const f of value){
+          checks.set(f,action.check)
+          yield {type:'activity',label:t('Referência · ','Reference · ','Referencia · ')+f.name}
+        }
         continue
       }
       if(value.length>32000)throw Error(t('Resultado extenso demais. Use uma consulta menor.','Result too large. Use a shorter query.','Resultado demasiado extenso. Usa una consulta más corta.'))
-      results.push({mime:'text/plain',name:action.label+'.txt',data:value||'(vazio)'})
+      const file:Attachment={mime:'text/plain',name:action.label+'.txt',data:value||'(vazio)'}
+      checks.set(file,action.check)
+      results.push(file)
     }
     if(!results.length)throw Error(t('A ferramenta não retornou conteúdo.','The tool returned no content.','La herramienta no devolvió contenido.'))
     const count=measured?' · '+prior+(incomplete?'*':'')+t(' tokens de saída acumulados',' output tokens so far',' tokens de salida acumulados'):''

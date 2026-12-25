@@ -21,8 +21,12 @@ function comparable(text:string,grading:Grading){
   if(grading==='json'){
     try{
       // Sort object keys recursively, retaining array order and JSON value types.
-      return JSON.stringify(JSON.parse(text),(_,value)=>value && typeof value==='object' && !Array.isArray(value)
-        ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])) : value)
+      return JSON.stringify(JSON.parse(text),(_,value)=>{
+        // JSON.stringify would otherwise silently turn overflow into null.
+        if(typeof value==='number' && !Number.isFinite(value))throw RangeError()
+        return value && typeof value==='object' && !Array.isArray(value)
+          ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])) : value
+      })
     }catch{return undefined}
   }
   if(grading==='flexible')return text.trim().normalize('NFC').toLowerCase().replace(/\s+/gu,' ')
@@ -255,6 +259,47 @@ export function resultsByModel(rows:readonly Trial[]) {
     totals.set(row.model,group)
   }
   return totals
+}
+
+export function comparisons(rows:readonly Trial[],grading:Grading){
+  const batches=new Map<number,Trial[]>()
+  const models=new Map<string,{starts:number,firstMs:number,votes:number,decisions:number}>()
+  for(const row of rows){
+    const stats=models.get(row.model)??{starts:0,firstMs:0,votes:0,decisions:0}
+    if(row.first!==undefined){stats.starts++;stats.firstMs+=row.first}
+    models.set(row.model,stats)
+    if(row.batch===undefined)continue
+    const group=batches.get(row.batch)??[]
+    group.push(row)
+    batches.set(row.batch,group)
+  }
+  const complete=new Set<number>(),different=new Set<number>(),blind=new Set<number>()
+  let voted=0
+  for(const [batch,group] of batches){
+    if(group.length!==2)continue
+    const [a,b]=group
+    complete.add(batch)
+    const left=comparable(a.response,grading)
+    if(left===undefined || left!==comparable(b.response,grading))different.add(batch)
+    if(!a.alias || !b.alias || a.alias===b.alias)continue
+    blind.add(batch)
+    if(!!a.vote===!!b.vote)continue
+    voted++
+    for(const row of group){
+      const stats=models.get(row.model)!
+      stats.decisions++
+      if(row.vote)stats.votes++
+    }
+  }
+  return {complete,different,blind,voted,models}
+}
+
+export function toggleVote(rows:Trial[],batch:number,alias:string,revealedThrough:number){
+  if(batch<=revealedThrough)return rows
+  const group=rows.filter(row=>row.batch===batch)
+  const selected=group.find(row=>row.alias===alias)
+  if(group.length!==2 || !selected || !group.some(row=>row.alias && row.alias!==alias))return rows
+  return rows.map(row=>row.batch===batch?{...row,vote:row===selected && !selected.vote}:row)
 }
 
 // Short, mono PCM excerpts only. Neither the source file nor its metadata leaves the lab.

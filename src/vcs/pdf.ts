@@ -2,10 +2,11 @@ import {getDocument,GlobalWorkerOptions,PDFDataRangeTransport} from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?worker&url'
 import type {Attachment} from '../../shared/types.ts'
 import {fold} from '../history/versions.ts'
+import {passageRanker} from './relevance.ts'
 
 GlobalWorkerOptions.workerSrc=worker
 
-export async function pdfPassages(file:File,query:string,signal:AbortSignal,vision:boolean):Promise<string[]|Attachment[]> {
+export async function pdfPassages(file:File,query:string,signal:AbortSignal,vision:boolean,wholeOnly=false):Promise<string[]|Attachment[]> {
   signal.throwIfAborted()
   // PDF.js requests only byte ranges needed for the current page and its resources.
   const range=new PDFDataRangeTransport(file.size,null,true)
@@ -22,7 +23,7 @@ export async function pdfPassages(file:File,query:string,signal:AbortSignal,visi
   signal.addEventListener('abort',stop,{once:true})
   try {
     const pdf=await task.promise
-    const terms=[...new Set(fold(query.slice(0,2000)).match(/[\p{L}\d_-]{2,}/gu)??[])].slice(0,24)
+    const {terms,rank}=passageRanker(query,wholeOnly)
     const ranked:{score:number,text:string}[]=[]
     const pages:number[]=[]
     const specific=Number(fold(query).match(/\b(?:pagina|pag|page)\.?\s*(\d+)/)?.[1])
@@ -36,8 +37,8 @@ export async function pdfPassages(file:File,query:string,signal:AbortSignal,visi
       if(!raw && pages.length<3)pages.push(n)
       for(let offset=0;offset<raw.length;offset+=2100) {
         const text=raw.slice(offset,offset+2350)
-        const norm=fold(text)
-        const score=terms.reduce((sum,t)=>sum+Number(norm.includes(t)),n===specific?30:0)
+        const score=rank(text)
+        if(wholeOnly && !score)continue
         ranked.push({score,text:'Página '+n+'\n'+text})
         ranked.sort((a,b)=>b.score-a.score)
         if(ranked.length>4) ranked.pop()
@@ -46,6 +47,7 @@ export async function pdfPassages(file:File,query:string,signal:AbortSignal,visi
       if(!exact && !ranked.length && pages.length===3 && !terms.length)break
     }
     if(ranked.length)return ranked.map(t=>t.text)
+    if(wholeOnly)return []
     if(!vision)throw Error('PDF sem texto selecionável. Selecione um modelo com visão.')
     const images:Attachment[]=[]
     for(const n of pages) {

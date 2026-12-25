@@ -30,3 +30,7 @@
   .app[data-motion=true] .workshop .vcs-output { animation:fade-in .18s ease-out }
 }
 .workshop .vcs-preview :is(details,summary) { font-size:13px }
+.workshop .vcs-difference { display:grid;gap:8px;margin-block:7px;min-width:0 }
+.workshop .vcs-difference > div { background:var(--field);padding:8px 12px;border-radius:12px;min-width:0 }
+.workshop .vcs-difference code { display:block;white-space:pre-wrap;overflow-wrap:anywhere }
+.workshop .vcs-difference mark { color:var(--accent);background:var(--tint);border:1px solid currentColor;border-radius:4px;padding:0 2px }

@@ -27,7 +27,7 @@ function check(key:string,value:string) {
   if(row?.id!==id) throw invalid()
   if(group==='prompts.1') readPrompts('['+value+']')
   else if(typeof row.name!=='string') throw invalid()
-  if(group==='vcs.1' && (['automate','automatic','retrieve','deep'].some(k=>row[k]!==undefined && typeof row[k]!=='boolean') ||
+  if(group==='vcs.1' && (['automate','automatic','retrieve','deep','matchesOnly'].some(k=>row[k]!==undefined && typeof row[k]!=='boolean') ||
       (row.description!==undefined && typeof row.description!=='string') ||
       ['skills','plugins','starters'].some(k=>row[k]!==undefined && (!Array.isArray(row[k]) || !row[k].every((x:unknown)=>typeof x==='string'))))) throw invalid()
   if(group==='folders.1' && row.project!==undefined &&

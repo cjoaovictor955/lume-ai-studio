@@ -94,6 +94,7 @@ export function fork(chat: Conversation, at: number, kind: string, keep = at + 1
   if (!chat.turns[at] || keep < 0 || keep > at + 1) throw new Error('Ponto de ramificação inválido.')
   return {
     ...conversation(chat.settings, chat.temporary), folder: chat.folder,
+    ...(chat.beforeVcs && {beforeVcs:chat.beforeVcs}),
     branch: { parent: chat.id, root: chat.branch?.root ?? chat.id, at, kind, manual, change:'context' },
     name: kind + ' · ' + (at + 1) + ' · ' + (chat.turns[at].prompt.text.trim().slice(0, 44) || 'Anexo'),
     ...expensesUntil(chat,keep),
@@ -106,6 +107,7 @@ export function revisionBranch(chat:Conversation, at:number, kind:string, side:S
   if (!chat.turns[at] || keep < 0 || keep > at + 1) throw new Error('Ponto de edição inválido.')
   const version=conversation(chat.settings,chat.temporary)
   return {...version,folder:chat.folder,starred:chat.starred,organizedAt:chat.organizedAt,name:chat.name,autoTitle:chat.autoTitle??title(chat),
+    ...(chat.beforeVcs && {beforeVcs:chat.beforeVcs}),
     branch:{parent:chat.id,root:chat.branch?.root??chat.id,thread:chat.branch?.thread??chat.id,
       at,kind,manual:false,change:side,created:version.updated,fresh:side==='prompt' && keep===0 && at>0},
     ...expensesUntil(chat,keep),turns:chat.turns.slice(0,keep)}

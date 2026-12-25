@@ -2,6 +2,7 @@ import {useId,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {ArrowUpRight,AudioLines,Blocks,FolderKanban,Download,FilePenLine,FlaskConical,GitBranch,ImagePlus,KeyRound,ListTree,Palette,ReceiptText,Search,Server,Settings2,TextQuote,type LucideIcon} from 'lucide-react'
 import {Dialog} from './common.tsx'
 import {readPrompts} from '../chat/drafts.ts'
+import {templateLabel} from '../chat/fields.ts'
 import {t,locale} from './i18n.ts'
 import {fold} from '../history/versions.ts'
 
@@ -46,7 +47,8 @@ export function findActions(rows:Item[],text:string){
   return ranked.filter(row=>row.rank<3).sort((a,b)=>a.rank-b.rank).map(row=>row.item)
 }
 
-export function Commands({suffix,hasTurns,native,open,insert,close}:{
+export function Commands({suffix,hasTurns,native,open,insert,close,starters}:{
+  starters?:string[]
   suffix:string,hasTurns:boolean,native:boolean,open:(panel:Destination)=>void,insert:(text:string)=>void,close:()=>void
 }){
   const [query,search]=useState('')
@@ -56,12 +58,13 @@ export function Commands({suffix,hasTurns,native,open,insert,close}:{
   const language=locale()
   const rows=useMemo(()=>{
     const options=actions(hasTurns,native)
+    for(const template of starters??[])options.push({template,icon:Blocks,aliases:'vcs prompts',title:templateLabel(template,t('rascunho','draft','borrador'))})
     try{
       const saved=readPrompts(localStorage.getItem('lume.prompts.1'+suffix))
       for(const p of saved)options.push({title:p.title,template:p.text,aliases:'prompts',icon:TextQuote})
     }catch{ /* Prompt management reports unreadable storage. Navigation still works. */ }
     return options
-  },[suffix,hasTurns,native,language])
+  },[suffix,hasTurns,native,language,starters])
   const matches=useMemo(()=>findActions(rows,query).slice(0,60),[rows,query])
   const current=matches[index]
   function run(item:Item){

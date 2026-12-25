@@ -3,10 +3,12 @@ import { Play, Plus, Square } from 'lucide-react'
 import type { Settings } from '../../shared/types.ts'
 import { modelTitle, newAnswer, number, type Answer, type Keys } from '../chat/chat.ts'
 import { profiles } from '../models/connections.ts'
-import { useTemplate } from '../chat/drafts.ts'
+import { usePromptFields } from '../chat/PromptFields.tsx'
+import { templateLabel } from '../chat/fields.ts'
 import { t } from '../ui/i18n.ts'
 import { duration } from '../chat/timing.ts'
-import { appendGuide, firstDifference, guideLabels, previewPlan, previewStats, testInstructions, type GuideFields, type PreviewResult } from './vcsPreview.ts'
+import { appendGuide, guideLabels, previewPlan, previewStats, testInstructions, type GuideFields, type PreviewResult } from './vcsPreview.ts'
+import { differenceContext } from './vcsDifference.ts'
 import './vcsTools.css'
 
 export function Guide({system, apply, pending}: {system: string, apply: (text: string) => void, pending?: Ref<HTMLButtonElement>}) {
@@ -56,10 +58,27 @@ function Reasoning({answer}: {answer: Answer}) {
   </details>
 }
 
+export function Difference({text, baseline, previous=false, captions}: {text:string, baseline:string, previous?:boolean, captions?:[string,string]}) {
+  const diff=useMemo(()=>differenceContext(text,baseline),[text,baseline])
+  if(!diff && captions)return <small>{t('Instruções idênticas','Identical instructions','Instrucciones idénticas')}</small>
+  if(!diff)return <small>{previous
+    ? t('Respostas idênticas','Identical responses','Respuestas idénticas')
+    : t('Igual ao gabarito', 'Matches the answer key', 'Coincide con la respuesta esperada')}</small>
+  const labels=captions??[previous ? t('Anterior','Previous','Anterior') : t('Gabarito','Answer key','Respuesta esperada'),
+    t('Resposta','Response','Respuesta')]
+  return <div className="vcs-difference">
+    <small>{t('Primeira diferença', 'First difference', 'Primera diferencia')} · {t('linha ', 'line ', 'línea ')}{diff.line}
+      {t(', coluna ', ', column ', ', columna ')}{diff.column}</small>
+    {[diff.expected,diff.actual].map(({prefix,char,suffix},i)=><div key={i}>
+      <small>{labels[i]}</small>
+      <code>{prefix}<mark>{char==='\n'?'↵':char==='\t'?'⇥':char===' '?'␣':char||t('fim','end','fin')}</mark>{suffix}</code>
+    </div>)}
+  </div>
+}
+
 function Result({run}: {run: Run}) {
   const { text, warning, expected, stats } = run
   const { tokens } = stats
-  const difference = useMemo(() => expected && firstDifference(text, expected), [text, expected])
   return <div className="vcs-output">
     <small>{run.title}{run.servedModel && run.servedModel !== run.model && ' → ' + run.servedModel} · {duration(run.elapsed)}</small>
     <small className="vcs-usage">
@@ -75,12 +94,9 @@ function Result({run}: {run: Run}) {
     <Reasoning answer={run}/>
     <div className="vcs-readout" tabIndex={0}>{text}</div>
     {warning && <small role="alert">{warning}</small>}
+    {expected && <Difference text={text} baseline={expected}/>}
     {expected && <details>
-      <summary>{difference
-        ? t('Primeira diferença', 'First difference', 'Primera diferencia') + ' · ' +
-          t('linha ', 'line ', 'línea ') + difference.line + t(', coluna ', ', column ', ', columna ') + difference.column
-        : t('Igual ao gabarito', 'Matches the answer key', 'Coincide con la respuesta esperada')}</summary>
-      <small>{t('Gabarito deste teste', 'Answer key for this run', 'Respuesta esperada en esta prueba')}</small>
+      <summary>{t('Gabarito deste teste', 'Answer key for this run', 'Respuesta esperada en esta prueba')}</summary>
       <pre className="vcs-readout" tabIndex={0}>{expected}</pre>
     </details>}
     <details>
@@ -95,6 +111,7 @@ export function Preview({settings, access, starters, suffix, active = true}: {
   settings: Settings, access: Keys, starters: string[], suffix: string, active?: boolean
 }) {
   const [prompt, write] = useState('')
+  const fill = usePromptFields(prompt,write)
   const [expected, expect] = useState('')
   const [results, setResults] = useState<Run[]>([])
   const [live, stream] = useState<Answer>()
@@ -146,6 +163,7 @@ export function Preview({settings, access, starters, suffix, active = true}: {
     }
   }
   return <div className="vcs-preview">
+    {fill.dialog}
     <div className="vcs-destination"><strong>{title}</strong>
       <small>{t('O teste envia apenas as instruções e a pergunta. Não usa o histórico, documentos ou ferramentas. Pode haver cobrança.',
         'Only instructions and the question are sent. No history, documents or tools. Charges may apply.',
@@ -158,7 +176,7 @@ export function Preview({settings, access, starters, suffix, active = true}: {
     </details>
     {choices.length > 0 && <div className="vcs-choices">
       {choices.map(value => <button type="button" key={value} disabled={running}
-        onClick={() => write(current => useTemplate(value, current))}>{value}</button>)}
+        onClick={() => fill.prepare(value)}>{templateLabel(value,t('rascunho','draft','borrador'))}</button>)}
     </div>}
     <label className="field">{t('Pergunta de teste', 'Test question', 'Pregunta de prueba')}
       <textarea rows={3} value={prompt} readOnly={running} onChange={e => write(e.target.value)}/>
@@ -200,6 +218,7 @@ export function Preview({settings, access, starters, suffix, active = true}: {
       <Result key={results[0].finishedAt} run={results[0]}/>
       {results[1] && <details key={results[1].finishedAt}>
         <summary>{t('Comparar com a anterior', 'Compare with previous', 'Comparar con la anterior')}</summary>
+        <Difference text={results[0].text} baseline={results[1].text} previous/>
         <Result run={results[1]}/>
       </details>}
     </>}
