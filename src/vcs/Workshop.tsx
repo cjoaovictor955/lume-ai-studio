@@ -1,3 +1,4 @@
+import {previewContext} from '../chat/context.ts'
 import {t,locale} from '../ui/i18n.ts'
 import {ask} from '../ui/interface.ts'
 import {useEffect,useState,useMemo,useRef} from 'react'
@@ -146,7 +147,7 @@ export default function Workshop(p:Props) {
       {profiles().filter(m=>m.kind==='chat').map(m=><button key={m.id} className="brand-option" onClick={()=>{
         update({settings:withModel(getModel(m.id),s)}); choose(false)
       }}>{m.name} · {m.model}</button>)}
-      <ModelList rates={p.rates} current={model} defaultId={s.model} access={p.access} select={m=>{
+      <ModelList input={previewContext(p.chat.turns,s,p.prompt,p.ceiling).tokens} rates={p.rates} current={model} defaultId={s.model} access={p.access} select={m=>{
         update({settings:withModel(m,s)}); choose(false)
       }} setDefault={m=>{update({settings:withModel(m,s)});choose(false)}}/>
     </Dialog>:null

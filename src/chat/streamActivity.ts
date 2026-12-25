@@ -1,4 +1,9 @@
-import type { Source } from './chat.ts'
+import type { Answer, Source } from './chat.ts'
+
+// Project the same accumulated intervals used by applyEvent onto the live clock.
+export function reasoningStart(start:number, answer:Answer) {
+  return start+(answer.elapsed-answer.reasoningMs)
+}
 
 export function publicLink(raw?:string) {
   if(typeof raw!=='string' || !/^https?:\/\//i.test(raw))return

@@ -11,7 +11,7 @@ import type { Attachment } from '../../shared/types.ts'
 import { Files, data, IconButton } from '../ui/common.tsx'
 import { modelTitle, type Answer, type Source, type Turn } from './chat.ts'
 import { duration } from './timing.ts'
-import { markdownInterval, markdownParts, publicLink, researchLinks } from './streamActivity.ts'
+import { markdownInterval, markdownParts, publicLink, reasoningStart, researchLinks } from './streamActivity.ts'
 import './activity.css'
 
 function CodeBlock({ children, node }: ExtraProps & { children?: ReactNode }) {
@@ -140,7 +140,7 @@ function Reasoning({ a, live, justCompleted }: { a:Answer, live:boolean, justCom
   useEffect(() => {
     if (open && choice === undefined) choose(true)
   }, [open, choice])
-  if (!a.summary && !hasReasoningUsage(a) && (!a.reasoningMs || live)) return null
+  if (!a.summary && !hasReasoningUsage(a) && (!a.reasoningMs || (live && a.stage==='reasoning'))) return null
   return <div className="reasoning">
     <button aria-expanded={open} onClick={() => choose(!open)}>
       <Brain size={16}/>{t("Raciocínio", "Reasoning", "Razonamiento")}
@@ -170,7 +170,8 @@ function Activity({ a, start, average, justCompleted }: { a: Answer, start?: num
     {live && <div className="progress" data-stage={a.stage ?? 'waiting'}>
       <Signal stage={a.stage}/>
       <span role="status"><span key={a.stage} className="stage-label">{a.stage ? stages[a.stage]() : t("Aguardando", "Waiting", "Esperando")}</span></span>
-      <LiveClock start={start} average={average}/>
+      {a.stage==='reasoning' ? <LiveClock start={reasoningStart(start,a)}/> :
+        <LiveClock start={start} average={average}/>}
     </div>}
     <Research queries={a.queries} sources={a.sources} searching={live && a.stage==='web'} language={locale()}/>
     {!!a.activities?.length && <details className="activity vcs-report">

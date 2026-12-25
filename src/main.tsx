@@ -755,7 +755,9 @@ function App({ initial }: { initial: Initial }) {
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; show() })
       }
       abort.signal.throwIfAborted()
-      answer = { ...answer, ...meter.finish(answer), elapsed: performance.now() - start,
+      const elapsed=performance.now()-start
+      if(answer.stage)answer=applyEvent(answer,{type:'done'},elapsed)
+      answer = { ...answer, ...meter.finish(answer), elapsed,
         inputBasis:inputBasis(plan,s,prompt,answer) }
       announce(t('Resposta concluída','Response complete','Respuesta completada'))
       complete=true
@@ -1177,7 +1179,7 @@ function App({ initial }: { initial: Initial }) {
               <span className="model-provider">{providers[s.provider]}</span>}{model.label.replace(/^(Groq|OpenRouter) · /,'')}{s.pro?' Pro':''}</span>
             <ChevronDown size={16}/>
           </button>
-          {popup === 'models' && <div className="popup"><ModelList rates={rates} voice={openVoice} studio={()=>open('studio')} images={()=>open('image')} access={access} current={model} defaultId={defaults.model}
+          {popup === 'models' && <div className="popup"><ModelList input={preview.tokens} rates={rates} voice={openVoice} studio={()=>open('studio')} images={()=>open('image')} access={access} current={model} defaultId={defaults.model}
             select={m => selectEngine(withModel(m,s))} setDefault={m => saveDefaults(withModel(m, defaults))}/></div>}
         </div>
         <div className="space"/>
@@ -1468,7 +1470,7 @@ function App({ initial }: { initial: Initial }) {
     {panel==='voiceKeys' && <KeyPanel selected="openai" state={access} update={a=>{keyCheck.current++;setAccess(a);setError('')}} close={()=>setPanel('voice')}/>}
     {panel === 'keys' && <KeyPanel selected={s.provider==='studio'?'openai':s.provider} state={access} update={a => { keyCheck.current++; setQuota(undefined); setAccess(a); setError('') }} close={close}/>}
     {panel === 'system' && <SystemPanel settings={s} apply={configure} close={close}/>}
-    {panel === 'settings' && <SettingsPanel rates={rates} access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
+    {panel === 'settings' && <SettingsPanel input={preview.tokens} rates={rates} access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
       touchInput={touchInput} enter={enter} setEnter={v => { setEnter(v); remember('enter', String(v)) }} apply={configure} close={close}/>}
     {panel === 'outline' && <Outline turns={history} close={close} select={index=>void visit(chat,{index,side:'prompt'})}/>}
     {panel === 'history' && <Library initialFavorites={onlyStars} active={chat} list={list} select={visit} remove={remove} update={organize}

@@ -165,7 +165,12 @@ footer button:hover:not(:disabled) { color: var(--accent); background: none }
 .popup h3 { margin: 9px 11px }
 .model-list { width: min(316px,100%) }
 .choose .model-list { width: min(410px, calc(100vw - 48px)) }
-.price-key { font-size:11px;color:var(--soft);padding:4px 12px 8px }
+.price-key { display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--soft);padding:4px 10px 8px }
+.price-key .tier-toggle { font:inherit;padding:5px 7px;min-height:28px;background:var(--tint);color:var(--accent);border-radius:8px }
+.price-key .tier-toggle[aria-pressed=true] { color:var(--base);background:var(--accent) }
+.tier-price { display:flex;flex-direction:column;align-items:end }
+.tier-price .secondary-rate { color:var(--soft);font-size:11px }
+.tier-price .active-rate { color:var(--accent) }
 .model-price { font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--accent);white-space:nowrap;margin-left:auto }
 .model-list .default-model small { display:block;text-align:left;margin-top:3px }
 .model-list .model-entry small { margin-left:0;min-width:58px;text-align:right;font-size:11px }
@@ -173,7 +178,7 @@ footer button:hover:not(:disabled) { color: var(--accent); background: none }
 .model-entry button:first-child span { min-width:0 }
 @media(max-width:480px) {
   .model-entry button:first-child { flex-wrap:wrap;row-gap:3px }
-  .model-entry button:first-child span { flex:1 1 90px }
+  .model-entry button:first-child > span { flex:1 1 75px }
   .model-list .model-entry small { min-width:auto }
 }
 .catalog-head { position: sticky; top: -8px; background: var(--sheet); z-index: 1 }

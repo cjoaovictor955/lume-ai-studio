@@ -11,6 +11,12 @@ type Listed=Rates & {long?:boolean,peak?:boolean}
 export type Overrides=Record<string,Rates>
 const price=(input:number,cached:number,output:number,web=0,long=false):Listed=>({input,cached,output,web,long})
 const standard=new Map<string,Listed>([
+  ['gpt-6.2-astra',price(8,.4,40,.01,true)],
+  ['gpt-6-astra',price(10,1,50,.01,true)],
+  ['gpt-6.1-sol',price(2,.1,10,.01,true)],
+  ['gpt-6-sol',price(2,.2,10,.01,true)],
+  ['gpt-5.5-pro',price(30,30,180,.01,true)],
+  ['gpt-5.4-pro',price(30,30,180,.01,true)],
   ['text-embedding-3-small',price(.02,.02,0)],
   ['text-embedding-3-large',price(.13,.13,0)],
   ['text-embedding-ada-002',price(.10,.10,0)],
@@ -54,12 +60,13 @@ export function overrides(raw:string|null):Overrides {
   } catch {return {}}
 }
 
+export const longThreshold=272_000
 export function rateFor(id:string,input:number,custom:Overrides,time?:number) {
   if(Object.hasOwn(custom,id) && validRates(custom[id])) return custom[id]
   const rate=listedRates(id)
   if(!rate)return
   // Long-context prices apply to all tokens in the individual request.
-  const long=rate.long && input>272000
+  const long=rate.long && input>longThreshold
   const date=new Date(time??0),hour=date.getUTCHours()
   const peak=rate.peak && date.getUTCDay()>0 && date.getUTCDay()<6 &&
     ((hour>=1 && hour<4) || (hour>=6 && hour<10))
