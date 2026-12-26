@@ -7,7 +7,7 @@ export {mergeHistory} from './syncHistory.ts'
 
 import { renew, type Session } from './oauth.ts'
 
-export type Account = Session & { pass:string, id:string, email?:string, exports?:boolean, folder?:string }
+export type Account = Session & { pass:string, id:string, email?:string, exports?:boolean, jsonCopies?:boolean, folder?:string }
 const utf8 = new TextEncoder()
 async function derive(account:Account, salt:Uint8Array<ArrayBuffer>) {
   const key = await crypto.subtle.importKey('raw',utf8.encode(account.pass),'PBKDF2',false,['deriveKey'])
@@ -81,14 +81,18 @@ const lastRead=new WeakMap<Account,{id:string,history:Version,profile?:Version}>
 // pending local change when hidden and check Drive again on every return.
 export function watchDrive(refresh:(probe:boolean)=>void) {
   let pending:ReturnType<typeof setTimeout>|undefined
+  let urgent=false
   let lastCheck=-Infinity
   function flush() {
     clearTimeout(pending)
     pending=undefined
+    urgent=false
     lastCheck=Date.now()
     refresh(false)
   }
   function schedule(delay=650) {
+    if(urgent)return
+    urgent=delay===0
     clearTimeout(pending)
     if(document.hidden) flush()
     else pending=setTimeout(flush,delay)
@@ -112,7 +116,7 @@ export function watchDrive(refresh:(probe:boolean)=>void) {
   window.addEventListener('pagehide',hide)
   document.addEventListener('visibilitychange',visibility)
   schedule(150)
-  return {schedule,dispose(){
+  return {schedule,completed:()=>schedule(0),dispose(){
     clearTimeout(pending)
     clearInterval(timer)
     window.removeEventListener('online',flush)
@@ -240,19 +244,39 @@ async function exportChats(account:Account,chats:Conversation[]) {
     body:JSON.stringify({name:'Lume',mimeType,appProperties:{lume:'exports-v1'}})
   })).json()
   account.folder=checkedId(folder)
-  const files=await listFiles(account,"'"+account.folder+"' in parents and mimeType='text/markdown'")
+  // A first export can span many files. Prioritize the latest conversation
+  // and keep Markdown working even when a JSON upload fails.
+  const recent=[...chats].sort((a,b)=>b.updated-a.updated)
+  let failed=false
+  for(const format of ['json','md'] as const){
+    if(format==='json'?account.jsonCopies!==true:!account.exports)continue
+    try { await exportFormat(account,recent,account.folder,format) }
+    catch { failed=true }
+  }
+  if(failed)throw Error('Exportação pendente.')
+}
+
+async function exportFormat(account:Account,chats:Conversation[],folder:string,format:'md'|'json'){
+  const type=format==='json'?'application/json':'text/markdown'
+  const files=await listFiles(account,"'"+folder+"' in parents and mimeType='"+type+"'")
   const known=new Map(files.filter(f=>f.appProperties?.chat && !f.shared && f.sha256Checksum &&
     f.sha256Checksum===f.appProperties.hash).map(f=>[f.appProperties!.chat!,f]))
   for(const chat of chats) {
     if(chat.temporary || !chat.turns.length) continue
-    const body=new Blob(exportParts(chat,undefined,true),{type:'text/markdown'})
+    // Explicit allowlist. Visible files are never trusted as sync input.
+    const body=new Blob(format==='md'?exportParts(chat,undefined,true):[JSON.stringify({
+      version:1,id:chat.id,title:chat.name || chat.autoTitle || '',
+      messages:chat.turns.flatMap(({prompt,answer})=>[
+        {role:'user',content:prompt.text},{role:'assistant',content:answer.text}
+      ])
+    },null,2)],{type})
     const digest=await crypto.subtle.digest('SHA-256',await body.arrayBuffer())
     const hash=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')
     const previous=known.get(chat.id)
     if(previous?.sha256Checksum===hash) continue
     const label=(chat.name || chat.turns[0].prompt.text).replace(/[\\/:*?"<>|\s]+/g,' ').trim().slice(0,64)
-    const metadata={name:(label || 'Conversa')+' · '+chat.id.slice(0,8)+'.md',
-      appProperties:{chat:chat.id,hash},...(previous?{}:{parents:[account.folder]})}
+    const metadata={name:(label || 'Conversa')+' · '+chat.id.slice(0,8)+'.'+format,
+      appProperties:{chat:chat.id,hash},...(previous?{}:{parents:[folder]})}
     const path=previous?'/'+checkedId(previous):''
     await request(account,'/upload'+root+'/files'+path+'?uploadType=multipart',{
       method:previous?'PATCH':'POST',body:multipart(metadata,body)
@@ -363,7 +387,7 @@ export async function sync(db:Workspace,account:Account,store?:StoragePair,
   const {local,plan,packed}=await historyPlan(db,{suffix:db.suffix,file:remote.file,data:remote.data})
   if(packed) await write(account,packed,remote.file)
   // Commit chats before optional data. Broken profile JSON, document transfers
-  // and Markdown exports must never hide a successful history merge.
+  // and visible exports must never hide a successful history merge.
   const applied=await db.applyCloud(local,plan.changes,plan.next,remote.file.id)
   const code=(await checksum(utf8.encode(remote.file.id))).slice(0,8)
   await receive?.(plan.changes,plan.chats.length,code)
@@ -408,9 +432,9 @@ export async function sync(db:Workspace,account:Account,store?:StoragePair,
   } catch(error) {
     warning='Histórico salvo. Perfil ou documentos pendentes. '+(error instanceof Error && error.constructor===Error?error.message:'Verifique os ajustes e o espaço disponível.')
   }
-  if(account.exports) {
+  if(account.exports || account.jsonCopies===true) {
     try { await exportChats(account,plan.chats) }
-    catch { warning+=' Histórico sincronizado. Não foi possível atualizar os arquivos .md. Confira as permissões e se a pasta Lume é privada.' }
+    catch { warning+=' Histórico sincronizado. Cópias pendentes. Confira as permissões e se a pasta Lume é privada.' }
   }
   // After a write, read back on the next cycle before trusting a version.
   if(store && !wrote && !warning) lastRead.set(account,{id:account.id,history:remote.file,profile:profileVersion})

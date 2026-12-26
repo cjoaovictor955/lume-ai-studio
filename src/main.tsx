@@ -189,6 +189,7 @@ function App({ initial }: { initial: Initial }) {
   // Merely reopening a pending request must not supersede a tab still streaming it.
   const last = useRef({...initial.state,pending:false})
   const pendingWrite = useRef<Promise<boolean> | undefined>(undefined)
+  const completedChat=useRef<Conversation|undefined>(undefined)
   const activeTask=useRef<ReturnType<typeof replyTask>>(undefined)
   const tempDrafts = useRef(new Map<string, Snapshot>())
   const revision = useRef(0)
@@ -406,8 +407,10 @@ function App({ initial }: { initial: Initial }) {
       return row ? [row, ...others] : others
     })
     setWriting(true)
+    const finalAnswer=completedChat.current===chat
+    if(finalAnswer)completedChat.current=undefined
     const transaction = db.save(current,failed ? undefined : related).then(() => {
-      if (chat.turns.length && chat !== previous.chat && account) tick(n=>n+1)
+      if (!finalAnswer && chat.turns.length && chat !== previous.chat && account) tick(n=>n+1)
       if (revision.current === id) { setWriting(false); setFailed(false); setConflict(false) }
       return true
     }).catch(error => {
@@ -803,7 +806,9 @@ function App({ initial }: { initial: Initial }) {
           setPartial(change ? partial : !partial?.trim() || answer.text.startsWith(partial) ? undefined : partial)
           const turn=makeTurn()
           completed(turn)
-          save(stableTopic({ ...base, updated: Date.now(), turns: [...turns, turn], usageValid: true }))
+          const next=stableTopic({ ...base, updated: Date.now(), turns: [...turns, turn], usageValid: true })
+          if(account && !next.temporary)completedChat.current=next
+          save(next)
         }else if(change){
           setPartial(joinDraft(partial ?? '',answer.text.trim() ? answer.text : '') || undefined)
           if(prompt.text!==chat.turns[change.version.branch!.at]?.prompt.text){
@@ -816,11 +821,11 @@ function App({ initial }: { initial: Initial }) {
         setRevisionText('')
         setLive(undefined)
       })
-      if(finish){
+      if(finish || (complete && account && !base.temporary)){
         const saved=await pendingWrite.current
-        if(activeTask.current===finish){
+        const ok=!!saved && complete && !base.temporary
+        if(finish && activeTask.current===finish){
           activeTask.current=undefined
-          const ok=!!saved && complete && !base.temporary
           if(ok && account && navigator.onLine){
             // Retain the native host for the upload, not for optional exports.
             const release=()=>{
@@ -830,9 +835,9 @@ function App({ initial }: { initial: Initial }) {
             }
             const timer=window.setTimeout(release,45000)
             finishUpload.current=release
-            watcher.current?.schedule(0)
           }else finish(ok)
         }
+        if(ok && account)watcher.current?.completed()
       }
       requestAnimationFrame(() => { if (document.activeElement === document.body && !document.querySelector('dialog[open]')) textarea.current?.focus() })
     }

@@ -21,7 +21,7 @@ function sample() {
   return {...empty(chat),text:'Não sincronizar rascunho',partial:'Somente local'}
 }
 function simulate(t:TestContext) {
-  const exports=new Map<string,{text:string,hash:string,chat:string}>()
+  const exports=new Map<string,{text:string,hash:string,chat:string,mime:string}>()
   const profile={version:0,content:new Blob()}
   const state={user:'42',fileId:'doc',content:new Blob(),puts:0,conflict:false,folder:false,shared:false,exports,edits:0,mediaReads:0,expired:false}
   t.mock.method(globalThis,'fetch',async (url:string,init:RequestInit)=>{
@@ -37,7 +37,7 @@ function simulate(t:TestContext) {
       const q=new URL(url).searchParams.get('q')!
       if(q.includes('google-apps.folder')) return Response.json({files:state.folder?[{id:'lume',shared:state.shared}]:[]})
       assert.ok(q.includes("'lume' in parents"))
-      return Response.json({files:[...exports].map(([id,{text,chat,hash}])=>({id,
+      return Response.json({files:[...exports].filter(([,file])=>q.includes("'"+file.mime+"'")).map(([id,{text,chat,hash}])=>({id,
         sha256Checksum:text==='edited'?'different':hash,appProperties:{chat,hash}}))})
     }
     if(url===root+'/files?fields=id,shared') {
@@ -47,16 +47,17 @@ function simulate(t:TestContext) {
       return Response.json({id:'lume',shared:false})
     }
     if(init.body instanceof Blob && init.body.type.startsWith('multipart/') &&
-      (await init.body.text()).includes('Content-Type: text/markdown')) {
+      (await init.body.text()).includes('"appProperties":{"chat":')) {
       const [,meta,body]=(await init.body.text()).split('\r\n\r\n')
       const data=JSON.parse(meta.split('\r\n')[0])
       const id=init.method==='PATCH'?new URL(url).pathname.split('/').at(-1)!:'file'+exports.size
       if(init.method==='POST') assert.deepEqual(data.parents,['lume'])
-      assert.ok(data.name.endsWith('.md'))
+      const mime=meta.endsWith('Content-Type: application/json')?'application/json':'text/markdown'
+      assert.ok(data.name.endsWith(mime==='application/json'?'.json':'.md'))
       const text=body.split('\r\n--')[0]
       const digest=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))).toString('hex')
       assert.equal(data.appProperties.hash,digest)
-      exports.set(id,{text,...data.appProperties})
+      exports.set(id,{text,mime,...data.appProperties})
       state.edits++
       return Response.json({id})
     }
@@ -294,6 +295,22 @@ test('Duas instalações recebem conversas em ambos os sentidos por atualizaçã
   assert.equal(back?.chat.name,'Alterado no celular')
   assert.equal(back?.text,original.text)
   assert.equal(remote.puts,3)
+})
+
+test('Resposta concluída antecipa a fila e o retorno da conexão força novo envio',t=>{
+  const {host}=lifecycle(t)
+  const events:boolean[]=[]
+  const drive=watchDrive(probe=>events.push(probe))
+  drive.schedule()
+  drive.completed()
+  drive.schedule()
+  t.mock.timers.tick(1)
+  assert.deepEqual(events,[false])
+  t.mock.timers.tick(1000)
+  assert.deepEqual(events,[false])
+  host.dispatchEvent(new Event('online'))
+  assert.deepEqual(events,[false,false])
+  drive.dispose()
 })
 
 test('Ao ocultar envia o pendente uma vez, ao voltar verifica de imediato e dispensa consultas em segundo plano',async t=>{
@@ -572,6 +589,64 @@ test('Uma renovação Android que retorna outra conta bloqueia até a leitura do
   const mock=t.mock.method(globalThis,'fetch',async()=>Response.json({user:{permissionId:'43'}}))
   await assert.rejects(sync(await device(),{...credentials(),id:'42',expires:0}),/diferente/)
   assert.equal(mock.mock.callCount(),1)
+})
+
+test('Ativar JSON em histórico antigo preserva as conversas quando o envio de uma cópia falha',async t=>{
+  const remote=simulate(t)
+  const pc=await device(),phone=await device()
+  const account=await connect({...credentials(),pass:''})
+  const first=sample(),second=sample()
+  await pc.save(first)
+  await pc.save(second)
+  await sync(pc,account)
+  assert.equal(remote.exports.size,0)
+  account.jsonCopies=true
+  remote.folder=true
+  remote.shared=true
+  assert.match((await sync(pc,account)).warning,/pendentes/)
+  assert.equal(remote.exports.size,0)
+  const mobile=await connect({...credentials(),pass:''})
+  await sync(phone,mobile)
+  assert.deepEqual((await phone.read(first.chat.id))?.chat,first.chat)
+  assert.deepEqual((await phone.read(second.chat.id))?.chat,second.chat)
+  remote.shared=false
+  await sync(pc,account)
+  assert.equal(remote.exports.size,2)
+  account.jsonCopies=false
+  await sync(pc,account)
+  assert.equal(remote.exports.size,2)
+  assert.equal(remote.puts,2)
+})
+
+test('JSON por chat é atualizado entre dispositivos sem substituir Markdown, arquivos editados ou prompts privados',async t=>{
+  const remote=simulate(t)
+  const pc=await device(),phone=await device()
+  const account=await connect({...credentials(),exports:true,jsonCopies:true})
+  const original=sample()
+  original.chat.settings.system='restrita'
+  original.chat.turns[0].answer.summary='privado'
+  await pc.save(original)
+  await sync(pc,account)
+  assert.equal(remote.exports.size,2)
+  const [id,file]=[...remote.exports].find(([,f])=>f.mime==='application/json')!
+  assert.deepEqual(JSON.parse(file.text).messages,[
+    {role:'user',content:'Pergunta confidencial'},{role:'assistant',content:'Resposta do projeto'}])
+  assert.doesNotMatch(file.text,/restrita|privado|rascunho|Somente local/)
+  const mobile=await connect({...credentials(),jsonCopies:true})
+  await sync(phone,mobile)
+  assert.equal(remote.edits,2)
+  const saved=(await phone.read(original.chat.id))!
+  const next=structuredClone(saved)
+  next.chat.turns.push(sample().chat.turns[0])
+  await phone.save(next,saved)
+  await sync(phone,mobile)
+  assert.equal(JSON.parse(remote.exports.get(id)!.text).messages.length,4)
+  assert.equal(remote.edits,3)
+  remote.exports.get(id)!.text='edited'
+  await sync(pc,account)
+  assert.equal(remote.exports.get(id)!.text,'edited')
+  assert.equal(remote.exports.size,3)
+  assert.deepEqual((await pc.read(original.chat.id))!.chat,next.chat)
 })
 
 test('Só a conta Google basta para sincronizar sem senha extra. Markdown exclui anexos, ferramentas e rascunhos.',async t=>{

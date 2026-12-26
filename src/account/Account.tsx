@@ -34,6 +34,7 @@ export function AccountPanel({account,db,close,refresh,status,syncing,summary,is
   const [busy,setBusy]=useState(false)
   const [extra,setExtra]=useState(false)
   const [exportsOn,setExportsOn]=useState(account?.exports ?? true)
+  const [jsonOn,setJsonOn]=useState(!!account?.jsonCopies)
   const [message,setMessage]=useState('')
   async function reconnect() {
     if(!account || syncing || busy) return
@@ -61,7 +62,7 @@ export function AccountPanel({account,db,close,refresh,status,syncing,summary,is
         const pass=String(form.get('pass') ?? '')
         if(extra && pass!==form.get('again')) throw Error(t("As senhas não coincidem.", "Passwords do not match.", "Las contraseñas no coinciden."))
         const session=await login(form.get('config') as File | undefined)
-        const profile=await connect({...session,pass,id:'',exports:exportsOn})
+        const profile=await connect({...session,pass,id:'',exports:exportsOn,jsonCopies:jsonOn})
         if (form.has('import')) await copyLocalHistory(profile,db)
         await persist('history-sync',JSON.stringify(profile))
       } else await persist('history-sync')
@@ -87,17 +88,21 @@ export function AccountPanel({account,db,close,refresh,status,syncing,summary,is
     } catch {setMessage(t('Não foi possível importar os dados locais.','Unable to import local data.','No se pudieron importar los datos locales.'))}
     finally {setBusy(false)}
   }
-  async function toggleExports(enable:boolean) {
+  async function toggleExports(enable:boolean,key:'exports'|'jsonCopies'='exports') {
     if(!account || busy || syncing) return
     setBusy(true)
     try {
-      await persist('history-sync',JSON.stringify({...account,exports:enable}))
-      account.exports=enable
-      setExportsOn(enable)
+      await persist('history-sync',JSON.stringify({...account,[key]:enable}))
+      account[key]=enable
+      if(key==='exports')setExportsOn(enable)
+      else setJsonOn(enable)
       if(enable) refresh()
     } catch { setMessage(t("Não foi possível salvar a preferência.", "Unable to save the preference.", "No se pudo guardar la preferencia.")) }
     finally { setBusy(false) }
   }
+  const jsonChoice=<label className="row drive-choice"><span>{t('Cópias JSON no Drive','JSON copies in Drive','Copias JSON en Drive')}
+    <small>{t('Perguntas e respostas legíveis, um arquivo por conversa.','Readable questions and answers, one file per chat.','Preguntas y respuestas legibles, un archivo por conversación.')}</small></span>
+    <input type="checkbox" checked={jsonOn} disabled={busy||syncing} onChange={e=>account?void toggleExports(e.target.checked,'jsonCopies'):setJsonOn(e.target.checked)}/></label>
   return <Dialog heading={account?t("Minha conta", "My account", "Mi cuenta"):t("Entrar no Lume", "Sign in to Lume", "Iniciar sesión en Lume")} className="account" close={()=>{if(!busy)close()}}>
     {account ? <>
       <div className="row identity"><img src={google} width="22" height="22" alt="Google"/>{account.email || 'Google Drive'}</div>
@@ -108,10 +113,11 @@ export function AccountPanel({account,db,close,refresh,status,syncing,summary,is
       <button disabled={busy||syncing} onClick={()=>void importLocal()}><HardDrive size={16}/>{t('Trazer chats anteriores ao login','Import signed-out chats','Importar chats anteriores al inicio de sesión')}</button>
       <label className="row"><input type="checkbox" checked={exportsOn} disabled={busy || syncing}
         onChange={e=>void toggleExports(e.target.checked)}/>{t("Salvar cópias em Markdown no Drive", "Save Markdown copies to Drive", "Guardar copias en Markdown en Drive")}</label>
+      {jsonChoice}
       {account.folder && <a className="row drive-link" href={'https://drive.google.com/drive/folders/'+account.folder}
         target="_blank" rel="noreferrer">{t("Abrir pasta Lume", "Open Lume folder", "Abrir carpeta de Lume")} <ArrowUpRight size={15}/></a>}
       <details><summary>{t("Privacidade e armazenamento", "Privacy and storage", "Privacidad y almacenamiento")}</summary>
-        <p>{account.pass?t("O arquivo de sincronização usa sua senha extra.", "The sync file uses your extra password.", "El archivo de sincronización usa tu contraseña adicional."):t("O arquivo de sincronização é protegido pela sua conta Google.", "Your Google account protects the sync file.", "Tu cuenta de Google protege el archivo de sincronización.")} {t("Os arquivos .md são legíveis e continuam no Drive mesmo se você apagar uma conversa. Prompts, VCS, extensões locais de texto, pastas, favoritos e ajustes acompanham o histórico. As chaves de IA, autorizações MCP e rascunhos ficam no aparelho. Os documentos dos VCS são sincronizados na área privada do Drive.", "The .md files are readable and stay in Drive even if you delete a chat. Prompts, VCS, local text extensions, folders, favorites and settings sync with your history. AI keys, MCP permissions and drafts stay on your device. VCS documents sync to private storage in Drive.", "Los archivos .md son legibles y siguen en Drive aunque elimines una conversación. Los prompts, VCS, extensiones de texto locales, carpetas, favoritos y ajustes se sincronizan con el historial. Las claves de IA, autorizaciones MCP y borradores permanecen en el dispositivo. Los documentos de los VCS se sincronizan en el área privada de Drive.")}</p>
+        <p>{account.pass?t("O arquivo de sincronização usa sua senha extra.", "The sync file uses your extra password.", "El archivo de sincronización usa tu contraseña adicional."):t("O arquivo de sincronização é protegido pela sua conta Google.", "Your Google account protects the sync file.", "Tu cuenta de Google protege el archivo de sincronización.")} {t("Os arquivos .md e .json são legíveis e continuam no Drive mesmo se você apagar uma conversa. Prompts, VCS, extensões locais de texto, pastas, favoritos e ajustes acompanham o histórico. As chaves de IA, autorizações MCP e rascunhos ficam no aparelho. Os documentos dos VCS são sincronizados na área privada do Drive.", "The .md and .json files are readable and stay in Drive even if you delete a chat. Prompts, VCS, local text extensions, folders, favorites and settings sync with your history. AI keys, MCP permissions and drafts stay on your device. VCS documents sync to private storage in Drive.", "Los archivos .md y .json son legibles y siguen en Drive aunque elimines una conversación. Los prompts, VCS, extensiones de texto locales, carpetas, favoritos y ajustes se sincronizan con el historial. Las claves de IA, autorizaciones MCP y borradores permanecen en el dispositivo. Los documentos de los VCS se sincronizan en el área privada de Drive.")}</p>
         <button disabled={busy||syncing} onClick={async()=>{
           if(!await ask(t("Adicionar prompts, VCS com documentos, Skills, plugins, pastas e padrões do perfil sem login a esta conta do Drive? Itens existentes serão mantidos.", "Add prompts, VCS with documents, Skills, plugins, folders and defaults from the signed-out profile to this Drive account? Existing items will be kept.", "¿Añadir prompts, VCS con documentos, Skills, plugins, carpetas y valores predeterminados del perfil sin sesión a esta cuenta de Drive? Se conservarán los elementos existentes."),t("Importar", "Import", "Importar"),t("Importar para o Drive?", "Import to Drive?", "¿Importar a Drive?")))return
           try {setBusy(true);await importPreferences(localStorage,db.suffix);location.reload()}
@@ -142,19 +148,20 @@ export function AccountPanel({account,db,close,refresh,status,syncing,summary,is
         {busy?t("Conectando…", "Connecting…", "Conectando…"):provider==='loading'?t("Preparando o Google…", "Preparing Google sign-in…", "Preparando el acceso con Google…"):t("Continuar com Google", "Continue with Google", "Continuar con Google")}</button>
       <label className="row drive-choice"><FolderOpen size={18}/><span>{t("Salvar cópias no Drive", "Save copies to Drive", "Guardar copias en Drive")}<small>{t("Uma conversa por arquivo Markdown", "One chat per Markdown file", "Una conversación por archivo Markdown")}</small></span>
         <input type="checkbox" checked={exportsOn} disabled={busy} onChange={e=>setExportsOn(e.target.checked)}/></label>
+      {jsonChoice}
       <label className="row drive-choice"><HardDrive size={18}/><span>{t("Incluir dados deste aparelho", "Include data from this device", "Incluir datos de este dispositivo")}<small>{t("Chats concluídos, pastas, prompts, VCS, documentos e preferências", "Completed chats, folders, prompts, VCS, documents and preferences", "Conversaciones terminadas, carpetas, prompts, VCS, documentos y preferencias")}</small></span><input type="checkbox" name="import" disabled={busy}/></label>
       <p className="privacy-note"><ShieldCheck size={15}/>{t("As chaves de IA ficam neste aparelho.", "AI keys stay on this device.", "Las claves de IA permanecen en este dispositivo.")}</p>
       <details><summary>{t("Privacidade e senha extra", "Privacy and extra password", "Privacidad y contraseña adicional")}</summary>
         <label className="row"><input type="checkbox" checked={extra} onChange={e=>{
           setExtra(e.target.checked)
-          if(e.target.checked) setExportsOn(false)
+          if(e.target.checked){setExportsOn(false);setJsonOn(false)}
         }}/>{t("Usar senha extra no histórico privado", "Use an extra password for private history", "Usar contraseña adicional para el historial privado")}</label>
         {extra && <>
           <label className="field">{t("Senha do histórico", "History password", "Contraseña del historial")}<input name="pass" type="password" placeholder={t("Pelo menos 12 caracteres", "At least 12 characters", "Al menos 12 caracteres")} minLength={12} autoComplete="new-password" required/></label>
           <label className="field">{t("Repita a senha", "Repeat password", "Repite la contraseña")}<input name="again" type="password" minLength={12} autoComplete="new-password" required/></label>
-          <p>{t("Use a mesma senha extra nos dois aparelhos. Ela não é recuperável. As cópias .md ficam legíveis se ativadas.", "Use the same extra password on both devices. It cannot be recovered. The .md copies remain readable if enabled.", "Usa la misma contraseña adicional en ambos dispositivos. No se puede recuperar. Las copias .md son legibles si las activas.")}</p>
+          <p>{t("Use a mesma senha extra nos dois aparelhos. Ela não é recuperável. As cópias .md e .json ficam legíveis se ativadas.", "Use the same extra password on both devices. It cannot be recovered. The .md and .json copies remain readable if enabled.", "Usa la misma contraseña adicional en ambos dispositivos. No se puede recuperar. Las copias .md y .json son legibles si las activas.")}</p>
         </>}
-        <p>{t("A pasta Lume guarda perguntas e respostas em arquivos .md. O histórico completo inclui anexos, instruções e atividade. Sem senha extra, a proteção depende da sua conta Google. As cópias .md continuam no Drive após excluir um chat.", "The Lume folder stores questions and responses in .md files. Full history includes attachments, instructions and activity. Without an extra password, protection depends on your Google account. The .md copies stay in Drive after you delete a chat.", "La carpeta Lume guarda preguntas y respuestas en archivos .md. El historial completo incluye archivos adjuntos, instrucciones y actividad. Sin contraseña adicional, la protección depende de tu cuenta de Google. Las copias .md siguen en Drive tras eliminar una conversación.")}</p>
+        <p>{t("A pasta Lume guarda perguntas e respostas em arquivos .md e .json. O histórico completo inclui anexos, instruções e atividade. Sem senha extra, a proteção depende da sua conta Google. As cópias .md e .json continuam no Drive após excluir um chat.", "The Lume folder stores questions and responses in .md and .json files. Full history includes attachments, instructions and activity. Without an extra password, protection depends on your Google account. The .md and .json copies stay in Drive after you delete a chat.", "La carpeta Lume guarda preguntas y respuestas en archivos .md y .json. El historial completo incluye archivos adjuntos, instrucciones y actividad. Sin contraseña adicional, la protección depende de tu cuenta de Google. Las copias .md y .json siguen en Drive tras eliminar una conversación.")}</p>
         <a href="https://github.com/cjoaovictor955/lume-ai-studio/blob/main/app/README.md" target="_blank" rel="noreferrer">{t("Guia de configuração", "Setup guide", "Guía de configuración")}</a>
       </details>
     </form>}

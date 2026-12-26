@@ -129,7 +129,9 @@ Depois de editar uma pergunta ou de regenerar ou editar uma resposta, use as **s
 
 ### Continuar em outro aparelho
 
-Entre na mesma conta Google em ambos os dispositivos. O Lume procura alterações ao voltar ao app e a cada 15 segundos com a tela ativa. Se você criou conversas antes do login, importe-as uma vez no aparelho original em **Minha conta → Trazer chats anteriores ao login**. Confira os [dados sincronizados e limites do Drive](../app/README.md#privacidade). Rascunhos, conversas temporárias e chaves de API ficam fora da sincronização.
+Entre na mesma conta Google em ambos os dispositivos. Ao concluir uma resposta, o Lume salva o turno no aparelho e dá prioridade à sincronização com o Drive. O outro aparelho procura alterações ao voltar ao app e a cada 15 segundos com a tela ativa. Se você criou conversas antes do login, importe-as uma vez no aparelho original em **Minha conta → Trazer chats anteriores ao login**. Confira os [dados sincronizados e limites do Drive](../app/README.md#privacidade). Rascunhos, conversas temporárias e chaves de API ficam fora da sincronização.
+
+**Minha conta → Cópias JSON no Drive** cria um arquivo legível por conversa em **Meu Drive → Lume**. Ative a opção nos aparelhos que devem atualizar as cópias. O arquivo inclui o identificador, o título e uma lista `messages` com `role` e `content`. A primeira sincronização inclui as conversas antigas. As próximas atualizam o arquivo quando o conteúdo muda. Desativar a opção preserva os arquivos. O histórico privado continua responsável pela sincronização. Editar ou remover uma cópia visível não altera a conversa no Lume.
 
 A sincronização automática acontece em segundo plano. Abra **Minha conta** para ver o progresso e o último horário de sincronização. Compare o código do histórico e a quantidade de conversas e versões após sincronizar os dois aparelhos. Códigos diferentes indicam arquivos diferentes. Confira o login e o projeto OAuth. Se houver um ponto âmbar no avatar, abra a conta para ver o aviso de sincronização. Os chats recebidos ficam disponíveis antes da transferência de documentos, preferências e cópias em Markdown.
 
