@@ -49,7 +49,7 @@ import { remoteChanged, sync, watchDrive, type Account } from './account/sync.ts
 import { unlock } from './account/vault.ts'
 import { Wave } from './ui/Wave.tsx'
 import '@fontsource-variable/inter'
-import { WorkspaceConflict, empty, openWorkspace, pointTo, summarize, type Recent, type Snapshot, type Workspace } from './history/workspace.ts'
+import { WorkspaceConflict, empty, openWorkspace, pointTo, summarize, type Recent, type RestoredParts, type Snapshot, type Workspace } from './history/workspace.ts'
 import {loadConnections,profiles} from './models/connections.ts'
 import './styles/style.css'
 import './styles/resume.css'
@@ -114,7 +114,7 @@ function resizeEditor(box: HTMLTextAreaElement) {
   box.scrollTop = bottom && box.selectionEnd===box.value.length ? box.scrollHeight : top
 }
 const narrow = matchMedia('(max-width: 539px)')
-type Initial = { account?:Account, state: Snapshot, db?: Workspace, recent: Recent[], defaults: Settings, restoredDraft?:string }
+type Initial = { account?:Account, state: Snapshot, db?: Workspace, recent: Recent[], defaults: Settings, restoredDraft?:string, restoredParts?:RestoredParts }
 
 // Keep the last confirmed status visible during short, successive IndexedDB writes.
 function DraftStatus({writing,live}:{writing:boolean,live:boolean}) {
@@ -237,10 +237,11 @@ function App({ initial }: { initial: Initial }) {
   // Keep last.current on the actual database snapshot. A recovered draft goes
   // through the normal revision guard before it can become durable.
   const [draft, setDraft] = useState(initial.restoredDraft ?? initial.state.text)
-  const [citation,setCitation]=useState(initial.state.citation??'')
+  const parts=initial.restoredParts??initial.state
+  const [citation,setCitation]=useState(parts.citation??'')
   const prefix=useMemo(()=>citation?quoteText(citation):'',[citation])
   const composed=prefix+draft
-  const [files, setFiles] = useState<Attachment[]>(initial.state.files)
+  const [files, setFiles] = useState<Attachment[]>(parts.files)
   const [maskIndex,chooseMask]=useState(0)
   const [reading, setReading] = useState(false)
   const [drag, setDrag] = useState(false)
@@ -285,7 +286,11 @@ function App({ initial }: { initial: Initial }) {
   const [error, setError] = useState('')
   const [rejected, setRejected] = useState<{ chat: string, model: string, ceiling: number }>()
   const [reason, setReason] = useState('')
-  const [notice, setNotice] = useState(initial.state.pending ? t('Envio interrompido. Pergunta recuperada sem reenviar.','Interrupted. Your question was recovered without resending.','Envío interrumpido. Pregunta recuperada sin reenviar.') : '')
+  const [notice, setNotice] = useState(initial.restoredParts?.review ? t(
+    'Rascunho recuperado. Confira os anexos e a citação antes de enviar.',
+    'Draft restored. Check the attachments and quote before sending.',
+    'Borrador recuperado. Revisa los archivos y la cita antes de enviar.'
+  ) : initial.state.pending ? t('Envio interrompido. Pergunta recuperada sem reenviar.','Interrupted. Your question was recovered without resending.','Envío interrumpido. Pregunta recuperada sin reenviar.') : '')
   const textarea = useRef<HTMLTextAreaElement>(null)
   const upload = useRef<HTMLInputElement>(null)
   const log = useRef<HTMLDivElement>(null)
@@ -405,7 +410,7 @@ function App({ initial }: { initial: Initial }) {
   useLayoutEffect(()=>{
     if(!db)return
     const leaving=(event:PageTransitionEvent)=>{
-      if(!event.persisted && pendingWrite.current)db.keepDraft(last.current)
+      if(!event.persisted)db.keepDraft(last.current)
     }
     window.addEventListener('pagehide',leaving)
     return ()=>window.removeEventListener('pagehide',leaving)

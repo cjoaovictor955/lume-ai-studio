@@ -272,11 +272,68 @@ pub fn resume_draft(record: &JsValue, id: &JsValue, state: &JsValue, version: &J
         && get(record, "turns") == arr(&get(state, "chat"), "turns").length()
         && !flag(state, "pending")
         && !flag(state, "edit")
-        && get(state, "text") != text
+        && (get(state, "text") != text || recovery_parts(record, version).is_object())
     {
         return text;
     }
     JsValue::UNDEFINED
+}
+
+// Each entry describes how the files from that exact committed version
+// relate to the editor at page exit. The last revision already matches it.
+fn recovery_parts(record: &JsValue, version: &JsValue) -> JsValue {
+    if !any(record, "versions") || !any(record, "parts") {
+        return JsValue::UNDEFINED;
+    }
+    let index = arr(record, "versions").index_of(version, 0);
+    if index < 0 {
+        return JsValue::UNDEFINED;
+    }
+    arr(record, "parts").get(index as u32)
+}
+
+#[wasm_bindgen]
+pub fn resume_parts(record: &JsValue, state: &JsValue, version: &JsValue) -> JsValue {
+    let plan = recovery_parts(record, version);
+    if !plan.is_object() {
+        return JsValue::UNDEFINED;
+    }
+    let files = if any(state, "files") {
+        arr(state, "files")
+    } else {
+        Array::new()
+    };
+    let selected = Array::new();
+    let mut review = flag(&plan, "review");
+    if get(&plan, "count") == files.length() && Array::is_array(&get(&plan, "keep")) {
+        let keep = arr(&plan, "keep");
+        // A removal keeps the items in their initial order. Invalid indices
+        // must never turn into a different attachment.
+        let mut next = 0;
+        for index in keep.iter() {
+            let Some(n) = index.as_f64().filter(|&n| {
+                n.fract() == 0.0 && n >= f64::from(next) && n < f64::from(files.length())
+            }) else {
+                selected.set_length(0);
+                review = true;
+                break;
+            };
+            selected.push(&files.get(n as u32));
+            next = n as u32 + 1;
+        }
+    } else {
+        review = true;
+    }
+    let quote = if get(&plan, "quote").as_bool() == Some(true) {
+        get(state, "citation")
+    } else {
+        JsValue::UNDEFINED
+    };
+    obj(&[
+        ("files", selected.into()),
+        ("citation", quote),
+        ("review", review.into()),
+    ])
 }
 
 #[wasm_bindgen]
@@ -316,6 +373,8 @@ pub fn restore_snapshot(
     let row = get(record, "row");
     if row.is_truthy() {
         versions.set(id, &revision(&row));
+    } else if get(record, "blankVersion").is_string() {
+        versions.set(id, &get(record, "blankVersion"));
     } else {
         versions.delete(id);
     }

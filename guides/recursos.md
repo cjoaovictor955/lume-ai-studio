@@ -118,12 +118,17 @@ Os prompts salvos e os iniciadores do VCS aceitam campos de texto e listas. Expe
 
 ## Histórico, versões e comparação
 
-Se você recarregar enquanto o Lume ainda salva um rascunho, ele tenta guardar
-o texto pendente na sessão da aba. Ao abrir, confere a conta, a conversa e a
+Se você recarregar durante o salvamento ou após uma falha de gravação local,
+o Lume tenta guardar o texto pendente na sessão da aba. Ao abrir, confere a conta, a conversa e a
 versão local antes de repor o texto no editor. Uma edição mais recente em
-outra aba continua valendo. A cópia de recuperação exclui anexos, conversas
-temporárias e envios em andamento. Espere a confirmação de salvamento antes
-de fechar a aba, especialmente se o armazenamento de sessão estiver bloqueado.
+outra aba continua valendo, inclusive se você limpou ou excluiu o rascunho.
+O Lume pode lembrar quais anexos já salvos foram mantidos e se a citação
+continua a mesma. A cópia da aba não recebe os arquivos, os nomes ou o texto
+da citação. Se um anexo novo ou uma citação não chegou a ser salvo, confira
+o aviso e adicione esse conteúdo de novo antes de enviar. Conversas
+temporárias e envios em andamento ficam fora desse recurso. Espere a
+confirmação de salvamento antes de fechar a aba, especialmente se o
+armazenamento de sessão estiver bloqueado.
 
 Depois de editar uma pergunta ou de regenerar ou editar uma resposta, use as **setas ao lado de 1 / 2** na própria mensagem. Cada lado tem sua contagem. As setas mostram uma prévia do turno no mesmo lugar. As mensagens seguintes, o contexto de envio e o rascunho continuam no ramo atual. **Voltar à atual** fecha a prévia. **Usar versão** carrega a continuação e o rascunho associados à mensagem. Uma regeneração só se torna a versão atual depois de concluída. Também é possível focar uma seta e usar ← e → no teclado.
 

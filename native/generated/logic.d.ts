@@ -187,6 +187,8 @@ export function restore_snapshot(id: any, record: any, versions: Map<any, any>, 
 
 export function resume_draft(record: any, id: any, state: any, version: any): any;
 
+export function resume_parts(record: any, state: any, version: any): any;
+
 export function revision_branch(host: any, chat: any, at: number, kind: string, side: string, keep: number): any;
 
 export function rewrite_prompt(turn: any, text: string, start: number, end: number, instruction: string): any;
@@ -307,6 +309,7 @@ export interface InitOutput {
     readonly remote_changed: (a: any, b: any) => any;
     readonly restore_snapshot: (a: any, b: any, c: any, d: any) => [number, number, number];
     readonly resume_draft: (a: any, b: any, c: any, d: any) => any;
+    readonly resume_parts: (a: any, b: any, c: any) => any;
     readonly revision_branch: (a: any, b: any, c: number, d: any, e: number, f: number, g: number) => [number, number, number];
     readonly rewrite_prompt: (a: any, b: any, c: number, d: number, e: any) => [number, number, number];
     readonly save_id: (a: any) => [number, number, number];
@@ -344,7 +347,7 @@ export interface InitOutput {
     readonly versiongroups_visible_indices: (a: number) => [number, number];
     readonly versionindex_at: (a: number, b: any, c: number, d: any) => any;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__94: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__95: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
