@@ -19,13 +19,27 @@
 .app.expanded .rail > .new svg { color:var(--accent) }
 .app.expanded .rail .chat-nav { margin:2px 0 0;padding:6px 0 0;gap:2px }
 .app.expanded .rail .chat-nav .icon { padding:4px 2px;min-height:40px }
-.app.expanded .rail .chat-link {display:flex;align-items:center;border-radius:12px;min-width:0;margin:2px 0}
+.recent-block {
+  --row:39px;--extra:15px;--gap:2px;
+  display:flow-root;margin-block:var(--gap);
+}
+@supports (content-visibility:auto) and (overflow-clip-margin:5px) and selector(:has(small)) {
+  .recent-block {
+    content-visibility:auto;
+    overflow-clip-margin:5px;
+    /* Offscreen blocks must resize immediately when previews are toggled. */
+    block-size:calc(var(--rows) * (var(--row) + var(--gap)) + var(--previews) * var(--extra) - var(--gap));
+  }
+}
+.app.expanded .rail .chat-link {display:flex;align-items:center;border-radius:12px;min-width:0;margin:var(--gap) 0}
+.app.expanded .rail .chat-link:first-child {margin-top:0}
+.app.expanded .rail .chat-link:last-child {margin-bottom:0}
 .app.expanded .rail .chat-link:has([aria-current=true]),.rail .chat-link:hover {background:var(--touch)}
-.app.expanded .rail .chat-link button {height:39px;min-height:0;margin:0;padding:0 8px;gap:6px;background:none}
+.app.expanded .rail .chat-link button {height:var(--row);min-height:0;margin:0;padding:0 8px;gap:6px;background:none}
 .app.expanded .rail .chat-link button:first-child {min-width:0;flex:1;justify-content:flex-start;font-size:13px}
 .chat-link span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .chat-link svg {flex-shrink:0}
-.app.expanded .rail .chat-link button:first-child:has(small) {height:54px;text-align:left}
+.app.expanded .rail .chat-link button:first-child:has(small) {height:calc(var(--row) + var(--extra));text-align:left}
 .chat-link span small {display:block;overflow:hidden;text-overflow:ellipsis;margin-top:3px;color:var(--muted);font-size:11.5px;font-weight:400}
 .chat-options .chat-opening {display:block;padding:10px 4px;overflow-wrap:anywhere;line-height:1.5}
 .app.expanded .rail .chat-link button:last-child {width:36px;justify-content:center;color:var(--soft)}

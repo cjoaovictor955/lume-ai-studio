@@ -5,7 +5,7 @@ import {existsSync,readdirSync,readFileSync} from 'node:fs'
 import {resolve,sep} from 'node:path'
 import {chromium} from 'playwright-core'
 import {conversation,newAnswer} from '../../src/chat/chat.ts'
-import {getModel,withModel} from '../../shared/models.ts'
+import {catalogModel,getModel,withModel} from '../../shared/models.ts'
 
 const root=resolve(process.env.LUME_TEST_DIST||'dist')
 const base='https://localhost/'
@@ -15,7 +15,7 @@ let browser
 before(async()=>{browser=await chromium.launch({channel:process.env.LUME_CHROMIUM||'chrome'})})
 after(async()=>{await browser?.close()})
 
-async function setup(t,mobile=false,unavailable=false){
+async function setup(t,mobile=false,unavailable=false,extraChats=0){
   const context=await browser.newContext({
     viewport:mobile?{width:390,height:810}:{width:1360,height:860},
     hasTouch:mobile,isMobile:mobile,reducedMotion:'reduce',locale:'pt-BR',serviceWorkers:'block'
@@ -48,7 +48,7 @@ async function setup(t,mobile=false,unavailable=false){
   chat.turns=Array.from({length:12},(_,i)=>({prompt:{role:'user',text:'Pergunta '+i},
     answer:{...newAnswer(settings.model),text:i===0?code:'Resposta '+i}}))
   await p.goto(base+'seed')
-  await p.evaluate(async chat=>{
+  await p.evaluate(async ({chat,extraChats})=>{
     const db=await new Promise((resolve,reject)=>{
       const r=indexedDB.open('lume-local',2)
       r.onupgradeneeded=()=>{
@@ -62,10 +62,16 @@ async function setup(t,mobile=false,unavailable=false){
     const done=new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)})
     tx.objectStore('chats').put(chat)
     tx.objectStore('recent').put({id:chat.id,label:chat.name,updated:chat.updated,version:crypto.randomUUID()})
+    for(let i=1;i<=extraChats;i++){
+      const id='sidebar-'+i,name='Conversa '+i,updated=chat.updated-i
+      tx.objectStore('chats').put({...chat,id,name,updated,turns:[chat.turns[1]]})
+      tx.objectStore('recent').put({id,label:name,opening:'Pergunta 1',topicVersion:2,updated,
+        version:crypto.randomUUID(),branch:false,pending:false,draft:false})
+    }
     sessionStorage.setItem('lume.active.1',chat.id)
     await done
     db.close()
-  },chat)
+  },{chat,extraChats})
   await p.goto(base)
   if(unavailable){
     await p.getByRole('alert').filter({hasText:'WebAssembly'}).waitFor()
@@ -125,8 +131,102 @@ async function setup(t,mobile=false,unavailable=false){
     assert.equal(await reader.locator('[data-line="270"] mark').textContent(),'TestMarker')
     assert(await reader.getByRole('searchbox').evaluate(el=>document.activeElement===el))
   }
-  return {p,turn,input,button,send,finish,open,stillReading,loads:()=>loads}
+  return {p,turn,input,button,frames,send,finish,open,stillReading,loads:()=>loads}
 }
+
+test('A lateral preserva a altura, o teclado e o rascunho ao deslocar uma linha entre blocos',async t=>{
+  const {p,input,frames}=await setup(t,false,false,84)
+  const links=p.locator('.chat-link')
+  const more=p.locator('.recents > button')
+  await more.click()
+  await more.click()
+  assert.equal(await links.count(),85)
+  const previews=p.locator('.recent-head [aria-pressed]')
+  const height=()=>p.locator('.recents').evaluate(el=>el.scrollHeight)
+  const compact=await height()
+  await previews.click()
+  const expanded=await height()
+  assert(expanded>compact)
+  await links.last().scrollIntoViewIfNeeded()
+  assert.equal(await height(),expanded)
+  await previews.click()
+  assert.equal(await height(),compact)
+  await p.locator('.rail .new').click()
+  await input.waitFor()
+  const options=p.getByRole('button',{name:'Opções de Conversa 19',exact:true})
+  const focused=locator=>locator.evaluate(el=>document.activeElement===el)
+  await options.focus()
+  await p.keyboard.press('Tab')
+  assert(await focused(links.nth(20).locator('button').first()))
+  await p.keyboard.press('Shift+Tab')
+  assert(await focused(options))
+  // Insert a row without moving focus, as a background refresh would.
+  await input.evaluate(el=>{
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'P')
+    el.dispatchEvent(new Event('input',{bubbles:true}))
+  })
+  const active=p.locator('.chat-link [aria-current=true]')
+  await active.filter({hasText:'P'}).waitFor()
+  await frames()
+  assert.equal(await links.nth(20).locator('button').last().getAttribute('aria-label'),'Opções de Conversa 19')
+  assert(await focused(options))
+  await input.focus()
+  await input.press('End')
+  await input.pressSequentially('rimeira nota')
+  await active.filter({hasText:'Primeira nota'}).waitFor()
+  await p.locator('.saved-draft').filter({hasText:'salvo'}).waitFor()
+  await p.reload()
+  await active.filter({hasText:'Primeira nota'}).waitFor()
+  assert.equal(await input.inputValue(),'Primeira nota')
+})
+
+test('O seletor filtra o catálogo completo, compara faixas e atualiza os preços sem perder a busca',async t=>{
+  const {p,button}=await setup(t)
+  let connected=true
+  await p.context().route('**/api/keys',route=>route.fulfill({json:{openrouter:connected}}))
+  let rate=.25
+  await p.context().route('**/api/models',route=>route.fulfill({json:Array.from({length:512},(_,i)=>({
+    ...catalogModel('openrouter','demo/model-'+i,131072,8192),catalogPrice:{input:rate,output:2}
+  }))}))
+  await p.reload()
+  await p.locator('button.model').click()
+  const list=p.locator('.model-list')
+  const search=list.getByRole('searchbox')
+  const rows=list.locator('.model-entry')
+  await search.fill('gpt-5.6-sol')
+  await list.locator('.tier-toggle').click()
+  assert.match(await rows.first().locator('.model-price').textContent(),/\$5\/\$30↗\$10\/\$45/)
+  await search.fill('')
+  await list.locator('.brand-option').filter({hasText:'OpenRouter'}).click()
+  await list.getByRole('status').filter({hasText:'512 modelos'}).waitFor()
+  assert.equal(await rows.count(),512)
+  assert.equal(await list.locator('.tier-toggle').count(),0)
+  await search.fill('DEMO model 511')
+  assert.equal(await rows.count(),1)
+  assert.equal(await rows.locator('.model-price').textContent(),'$0,25/$2')
+  assert(await search.evaluate(el=>el===document.activeElement))
+  rate=.5
+  await button(list,'Atualizar catálogo').click()
+  await rows.locator('.model-price').filter({hasText:'$0,5/$2'}).waitFor()
+  assert.equal(await search.inputValue(),'DEMO model 511')
+  connected=false
+  await p.evaluate(()=>window.dispatchEvent(new Event('online')))
+  await list.getByRole('status').filter({hasText:'Lista local'}).waitFor()
+  assert.equal(await rows.count(),0)
+  connected=true
+  rate=.75
+  await p.evaluate(()=>window.dispatchEvent(new Event('online')))
+  await rows.locator('.model-price').filter({hasText:'$0,75/$2'}).waitFor()
+  await rows.locator('.icon').click()
+  await search.fill('')
+  assert.equal(await rows.count(),512)
+  assert.match(await rows.first().textContent(),/demo\/model-511/)
+  await search.press('Tab')
+  assert(await rows.first().locator('button').first().evaluate(el=>el===document.activeElement))
+  await p.keyboard.press('Enter')
+  await button(p.locator('.lume-question').filter({hasText:'OpenRouter'}),'Continuar').click()
+  await p.locator('button.model').filter({hasText:'demo/model-511'}).waitFor()
+})
 
 test('Falha de inicialização preserva o chat. No celular, Enter insere uma linha e o rascunho volta.',async t=>{
   const {p,input,loads}=await setup(t,true,true)

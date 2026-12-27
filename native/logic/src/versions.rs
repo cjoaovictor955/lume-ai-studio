@@ -364,9 +364,16 @@ pub struct VersionGroups {
     rows: Array,
     graph: Groups,
     summaries: Vec<(u32, u16)>,
+    components: navigation::Components,
 }
 
 impl VersionGroups {
+    pub(crate) fn unique_row(&self, id: &JsValue) -> Option<JsValue> {
+        // Legacy snapshots can repeat an ID. The restore policy takes the
+        // first occurrence whereas by_id records the last one.
+        (!self.graph.duplicates).then(|| self.row(self.graph.by_id[self.find(id)]))
+    }
+
     pub(crate) fn first_id(&self) -> JsValue {
         self.graph
             .visible
@@ -396,6 +403,11 @@ impl VersionGroups {
 
 #[wasm_bindgen]
 impl VersionGroups {
+    // No text, attachments or titles cross the Wasm boundary.
+    pub fn navigation_rows(&self, active: &JsValue) -> Vec<u32> {
+        self.components.rows(self.find(active), &self.summaries)
+    }
+
     // With duplicated legacy IDs the last occurrence wins on selection,
     // even when the previously displayed row had the same ID.
     pub fn selection_changes_head(&self, active: &JsValue) -> bool {
@@ -477,14 +489,24 @@ pub fn version_groups(list: Array, slots: Map, data: &[f64], active: &JsValue) -
     };
     let selected = slots.get(active).as_f64().unwrap_or_default() as usize;
     let graph = Groups::build(&rows, 0..list.length() as usize, selected, false);
+    let mut components = navigation::Components::default();
     let summaries = (0..list.length() as usize)
-        .map(|i| (rows.slot(i, ID) as u32, rows.slot(i, FLAGS) as u16))
+        .map(|i| {
+            let id = rows.slot(i, ID);
+            let flags = rows.slot(i, FLAGS);
+            if flags & LINK != 0 && rows.slot(i, PARENT) != 0 {
+                components.join(rows.slots, id, rows.slot(i, PARENT));
+            }
+            (id as u32, flags as u16)
+        })
         .collect();
+    components.finish();
     VersionGroups {
         rows: list,
         slots,
         graph,
         summaries,
+        components,
     }
 }
 

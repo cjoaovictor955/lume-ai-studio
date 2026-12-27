@@ -10,7 +10,7 @@ export type Folder = { id: string, parent?: string, name: string, project?: {vcs
 export type Match = Location & { chat: HistoryEntry, snippet: string }
 type TreeRow = {chat:HistoryEntry,level:number,rails:boolean[]}
 type RecordRow = Pick<HistoryEntry,'id'|'updated'|'branch'|'organizedAt'|'turns'> | {
-  organizedAt?:number, draft?:boolean, link?:unknown, starred?:boolean,
+  organizedAt?:number, draft?:boolean, link?:{parent:string}|null, starred?:boolean,
   id:string, updated:number, branch:boolean, automatic?:boolean, thread?:string|null
 }
 
@@ -65,29 +65,34 @@ function columns(list:readonly RecordRow[],mode:'groups'|'tree'|'metadata',key=l
       data[offset+2]=flags
     }else{
       if(typeof row.thread==='string' && row.thread)data[offset+1]=intern(row.thread)
+      if(!metadata && row.thread && row.link)data[offset+5]=intern(row.link.parent)
       data[offset+2]=256 | (row.automatic?512:0) | (row.link?1024:0) | (row.draft?2048:0) | (b?4096:0) | (row.starred?8192:0)
     }
   }
   return {ids,data}
 }
 
-export function versionGroups<T extends RecordRow>(list:readonly T[],active?:string){
+export function versionSnapshot<T extends RecordRow>(list:readonly T[],active?:string){
   const {ids,data}=columns(list,'groups')
   const snapshot=list.slice()
   const groups=logic().version_groups(snapshot,ids,data,active)
-  const indices=groups.visible_indices()
-  const visible=new Array<T>(indices.length)
-  for(let i=0;i<indices.length;i++)visible[i]=list[indices[i]]
   return {
     native:groups,
     snapshot,
-    visible,
     head:(id:string):T|undefined=>groups.head(id),
     base:(id:string):T|undefined=>groups.base(id),
     metadata:(id:string):T|undefined=>groups.metadata(id),
     multiple:(id:string)=>groups.multiple(id),
     hasDraft:(id:string)=>groups.has_draft(id),
   }
+}
+
+export function versionGroups<T extends RecordRow>(list:readonly T[],active?:string){
+  const view=versionSnapshot(list,active)
+  const indices=view.native.visible_indices()
+  const visible=new Array<T>(indices.length)
+  for(let i=0;i<indices.length;i++)visible[i]=list[indices[i]]
+  return {...view,visible}
 }
 
 export function organizedHistory(list:HistoryEntry[]):HistoryEntry[]{

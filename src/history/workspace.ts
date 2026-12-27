@@ -1,7 +1,7 @@
 import {readCatalog,type Catalog} from './catalog.ts'
 import type { Attachment, Settings } from '../../shared/types.ts'
 import {joinDraft} from '../chat/drafts.ts'
-import {organizedHistory,versionGroups} from './versions.ts'
+import {organizedHistory,versionSnapshot} from './versions.ts'
 import {bindings,ensureLogic,logic} from '../platform/logic.ts'
 import type {Link} from './messageVersions.ts'
 import {t} from '../ui/i18n.ts'
@@ -20,7 +20,7 @@ export function summarize(state:Snapshot):Recent|undefined{
   ensureLogic()
   return bindings.summarize_snapshot(state,host)
 }
-export function sidebarRows(groups:ReturnType<typeof versionGroups<Recent>>,active?:string):Recent[]{
+export function sidebarRows(groups:ReturnType<typeof versionSnapshot<Recent>>,active?:string):Recent[]{
   const order=groups.native.sidebar_indices(active)
   const rows=new Array<Recent>(order.length/3)
   for(let i=0,j=0;i<order.length;i+=3,j++){
@@ -279,7 +279,7 @@ export class Workspace {
   async read(id:string) { return (await this.readRecord(id)).state }
   async start(defaults: Settings) {
     const recent = await this.recent()
-    const id:string|undefined=logic().start_id(recent,activeId(this.suffix),versionGroups(recent).native)
+    const id:string|undefined=logic().start_id(recent,activeId(this.suffix),versionSnapshot(recent).native)
     const record = id ? await this.readRecord(id) : undefined
     const state = record?.state
     const recovery=this.takeDraft(id,state,record?.version??null)

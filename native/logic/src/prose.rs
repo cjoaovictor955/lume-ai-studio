@@ -206,8 +206,21 @@ fn plan(text: &str, document: bool) -> Option<Vec<u32>> {
     };
     let mut last_list = None;
     for chunk in text.split("\n\n") {
-        let block = chunk.trim_matches('\n');
+        let mut block = chunk.trim_matches('\n');
         out.offset += (chunk.len() - chunk.trim_start_matches('\n').len()) as u32;
+        // ATX headings end at the first LF even without a blank line. Only
+        // consume them at the start, never inside a fence or another block.
+        while block.starts_with('#') {
+            let (line, rest) = block.split_once('\n').unwrap_or((block, ""));
+            let (tag, skip) = heading(line)?;
+            let head = out.begin(tag);
+            out.offset += skip as u32;
+            out.inline(&line[skip..])?;
+            out.end(head);
+            out.offset += u32::from(!rest.is_empty());
+            last_list = None;
+            block = rest;
+        }
         let list = marker(block.lines().next().unwrap_or_default());
         if block.is_empty() {
             out.offset += 2;
@@ -242,12 +255,6 @@ fn plan(text: &str, document: bool) -> Option<Vec<u32>> {
                 out.end(item);
             }
             out.end(parent);
-        } else if block.starts_with('#') {
-            let (tag, skip) = heading(block)?;
-            let head = out.begin(tag);
-            out.offset += skip as u32;
-            out.inline(&block[skip..])?;
-            out.end(head);
         } else {
             if !block.split('\n').all(plain_line) {
                 return None;
@@ -265,6 +272,34 @@ fn plan(text: &str, document: bool) -> Option<Vec<u32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adjacent_headings_end_at_the_line_break_in_utf16() {
+        let words = prose_plan("# 🚀\n## B\nOi").unwrap();
+        assert_eq!(
+            words,
+            [
+                H1 as u32,
+                0,
+                6,
+                Text as u32,
+                2,
+                4,
+                H2 as u32,
+                0,
+                12,
+                Text as u32,
+                8,
+                9,
+                Paragraph as u32,
+                0,
+                18,
+                Text as u32,
+                10,
+                12,
+            ]
+        );
+    }
 
     #[test]
     fn offsets_refer_to_utf16_and_resume_after_blank_lines() {

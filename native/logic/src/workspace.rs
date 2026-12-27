@@ -90,14 +90,74 @@ pub fn summarize_snapshot(state: &JsValue, host: &JsValue) -> Result<JsValue, Js
 }
 
 #[wasm_bindgen]
+pub enum RecentChange {
+    Same,
+    DraftLabel,
+    Rebuild,
+}
+
+// A draft's first 80 characters supply its provisional title. Changes to
+// that title alone cannot move, group or pin a row. User organization and
+// version links must still invalidate the entire projection.
+#[wasm_bindgen]
+pub fn recent_change(first: &JsValue, next: &JsValue) -> RecentChange {
+    if nullish(first) || nullish(next) {
+        return RecentChange::Rebuild;
+    }
+    for key in [
+        "id",
+        "updated",
+        "organizedAt",
+        "starred",
+        "draft",
+        "pending",
+        "branch",
+        "thread",
+        "automatic",
+        "parent",
+        "opening",
+    ] {
+        if get(first, key) != get(next, key) {
+            return RecentChange::Rebuild;
+        }
+    }
+    let old_link = get(first, "link");
+    let link = get(next, "link");
+    if old_link != link
+        && (old_link.is_truthy() != link.is_truthy()
+            || ["parent", "at", "index", "side", "created"]
+                .iter()
+                .any(|k| get(&old_link, k) != get(&link, k)))
+    {
+        return RecentChange::Rebuild;
+    }
+    if get(first, "label") == get(next, "label") {
+        return RecentChange::Same;
+    }
+    if flag(next, "draft")
+        && !flag(next, "branch")
+        && !flag(next, "thread")
+        && !flag(next, "organizedAt")
+        && !link.is_truthy()
+    {
+        return RecentChange::DraftLabel;
+    }
+    RecentChange::Rebuild
+}
+
+#[wasm_bindgen]
 pub fn start_id(recent: &Array, pointer: &JsValue, groups: &VersionGroups) -> JsValue {
     if nullish(pointer) {
         return groups.first_id();
     }
-    if let Some(row) = recent.iter().find(|r| get(r, "id") == *pointer) {
-        if flag(&row, "thread") && !flag(&row, "link") && !flag(&row, "draft") {
-            return get(&groups.head(pointer), "id");
-        }
+    let row = groups.unique_row(pointer).unwrap_or_else(|| {
+        recent
+            .iter()
+            .find(|r| get(r, "id") == *pointer)
+            .unwrap_or(JsValue::UNDEFINED)
+    });
+    if flag(&row, "thread") && !flag(&row, "link") && !flag(&row, "draft") {
+        return get(&groups.head(pointer), "id");
     }
     pointer.clone()
 }

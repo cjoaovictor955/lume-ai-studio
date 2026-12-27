@@ -72,6 +72,12 @@ export enum Prose {
     Cell = 22,
 }
 
+export enum RecentChange {
+    Same = 0,
+    DraftLabel = 1,
+    Rebuild = 2,
+}
+
 export class VersionGroups {
     private constructor();
     free(): void;
@@ -81,6 +87,7 @@ export class VersionGroups {
     head(id: any): any;
     metadata(id: any): any;
     multiple(id: any): boolean;
+    navigation_rows(active: any): Uint32Array;
     selection_changes_head(active: any): boolean;
     sidebar_indices(active: any): Uint32Array;
     visible_indices(): Uint32Array;
@@ -178,6 +185,8 @@ export function prose_plan(text: string): Uint32Array | undefined;
 export function ranked_hits(latin: Function, read: Function, ids: Uint32Array, scope: Set<any>, term: string, favorites: boolean, limit: number): Array<any>;
 
 export function read_revision(db: any, changes: Map<any, any>, legacy: Map<any, any>, revisions: Map<any, any>, id: any): Promise<any>;
+
+export function recent_change(first: any, next: any): RecentChange;
 
 export function release_endpoint(): string;
 
@@ -307,6 +316,7 @@ export interface InitOutput {
     readonly prose_plan: (a: number, b: number) => [number, number];
     readonly ranked_hits: (a: any, b: any, c: any, d: any, e: any, f: number, g: number) => [number, number, number];
     readonly read_revision: (a: any, b: any, c: any, d: any, e: any) => any;
+    readonly recent_change: (a: any, b: any) => number;
     readonly release_endpoint: () => [number, number];
     readonly release_for: (a: any, b: number, c: number, d: number) => [number, number, number];
     readonly remote_changed: (a: any, b: any) => any;
@@ -345,12 +355,13 @@ export interface InitOutput {
     readonly versiongroups_head: (a: number, b: any) => any;
     readonly versiongroups_metadata: (a: number, b: any) => any;
     readonly versiongroups_multiple: (a: number, b: any) => number;
+    readonly versiongroups_navigation_rows: (a: number, b: any) => [number, number];
     readonly versiongroups_selection_changes_head: (a: number, b: any) => number;
     readonly versiongroups_sidebar_indices: (a: number, b: any) => [number, number];
     readonly versiongroups_visible_indices: (a: number) => [number, number];
     readonly versionindex_at: (a: number, b: any, c: number, d: any) => any;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__96: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__98: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

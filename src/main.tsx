@@ -36,7 +36,7 @@ import { Outline } from './chat/Outline.tsx'
 import { Reference, Revision } from './chat/Revision.tsx'
 import { editAnswer, fork, organizedHistory, revisionBranch, versionGroups, type Folder, type Location } from './history/versions.ts'
 import { chatSwitcher } from './history/switcher.ts'
-import { prepareSidebar } from './history/sidebar.ts'
+import { prepareSidebar, recentState, updateRecent } from './history/sidebar.ts'
 import { versionSlot, versionIndex, versionLink, type VersionTarget } from './history/messageVersions.ts'
 import { Resize } from './ui/Resize.tsx'
 import { useSwipes } from './ui/useSwipes.ts'
@@ -128,15 +128,56 @@ function DraftStatus({writing,live}:{writing:boolean,live:boolean}) {
     : t('Rascunho salvo neste dispositivo','Draft saved on this device','Borrador guardado en este dispositivo')}</small>
 }
 
-const RecentButton=memo(function RecentButton({row,blocked,active,visit,manage,previews}:{
-  row:Recent,previews:boolean,blocked:boolean,active:boolean,manage:(row:Recent)=>void,visit:(row:Recent)=>void,language:string
+type RecentActions={
+  previews:boolean,blocked:boolean,manage:(row:Recent)=>void,visit:(row:Recent)=>void,language:string
+}
+const RecentButton=memo(function RecentButton({row,blocked,active,visit,manage,previews,observe}:RecentActions & {
+  row:Recent,active:boolean,observe:React.RefCallback<HTMLDivElement>
 }){
   const preview=row.opening && row.opening!==row.label?row.opening:''
-  return <div className="chat-link"><button disabled={blocked} aria-current={active} data-hint={preview?row.label+' · '+preview:row.label} onClick={()=>visit(row)}>
+  return <div className="chat-link" ref={observe} data-chat={row.id}><button disabled={blocked} aria-current={active} data-hint={preview?row.label+' · '+preview:row.label} onClick={()=>visit(row)}>
     {row.branch && <GitBranch size={14} aria-label={t('Ramo','Branch','Rama')}/>}
     {row.starred && <Star size={13} fill="currentColor"/>}<span>{row.label}{previews && preview && <small>{preview}</small>}</span>
   </button>
   <button disabled={blocked} aria-label={t('Opções de ','Options for ','Opciones de ')+row.label} aria-haspopup="dialog" onClick={()=>manage(row)}><Ellipsis size={17}/></button></div>
+})
+
+// Keep every loaded button in tab and find order. Skipping layout for whole
+// offscreen blocks also limits style recalculation during inert navigation.
+const RecentList=memo(function RecentList({rows,limit,active,...actions}:RecentActions & {
+  rows:Recent[],limit:number,active:string
+}){
+  // A refresh may move a focused row across a block boundary. Capture the
+  // action before React detaches it and only restore focus if it was lost.
+  const restore=useRef<{list:Element,selector:string}|null>(null)
+  const observe=useCallback((node:HTMLDivElement|null)=>{
+    if(!node)return
+    return ()=>{
+      const focused=document.activeElement
+      if(!focused || !node.contains(focused))return
+      const list=node.closest('.recents')
+      const action=focused===node.firstElementChild?'first':'last'
+      if(list)restore.current={list,selector:`[data-chat="${CSS.escape(node.dataset.chat!)}"] > button:${action}-child`}
+    }
+  },[])
+  useLayoutEffect(()=>{
+    const pending=restore.current
+    restore.current=null
+    if(pending && document.activeElement===document.body)
+      pending.list.querySelector<HTMLButtonElement>(pending.selector)?.focus()
+  },[rows,limit])
+  const blocks=[]
+  const end=Math.min(rows.length,limit)
+  for(let start=0;start<end;start+=20){
+    const batch=rows.slice(start,Math.min(start+20,end))
+    let expanded=0
+    if(actions.previews)for(const row of batch)if(row.opening && row.opening!==row.label)expanded++
+    const style:React.CSSProperties & Record<'--rows'|'--previews',number>={'--rows':batch.length,'--previews':expanded}
+    blocks.push(<div key={start} className="recent-block" style={style}>
+      {batch.map(row=><RecentButton key={row.id} row={row} active={row.id===active} observe={observe} {...actions}/>)}
+    </div>)
+  }
+  return blocks
 })
 
 function App({ initial }: { initial: Initial }) {
@@ -196,10 +237,13 @@ function App({ initial }: { initial: Initial }) {
   const watcher = useRef<ReturnType<typeof watchDrive>|undefined>(undefined)
   const checkingDrive = useRef(false)
   const [syncTick,tick] = useState(0)
-  const [allRecent, setRecent] = useState(initial.recent)
+  const [{rows:allRecent,structure},setRecentState]=useState(()=>recentState(initial.recent))
+  function setRecent(value:Recent[]|((previous:Recent[])=>Recent[])){
+    setRecentState(old=>recentState(typeof value==='function'?value(old.rows):value))
+  }
   const [recentLimit,setRecentLimit]=useState(40)
-  const sidebar=useMemo(()=>prepareSidebar(allRecent),[allRecent])
-  const {groups,recent}=useMemo(()=>sidebar(chat.id),[sidebar,chat.id])
+  const sidebar=useMemo(()=>prepareSidebar(structure),[structure])
+  const {groups,recent}=useMemo(()=>sidebar(chat.id,allRecent[0]),[sidebar,chat.id,allRecent])
   const [previews,showPreviews]=useState(()=>preference('openings.1'+suffix)==='true')
   const [onlyStars, setOnlyStars] = useState(false)
   const [moving, setMoving] = useState(false)
@@ -351,9 +395,8 @@ function App({ initial }: { initial: Initial }) {
   const versionAt = useMemo(()=>{
     if(!hasTurns)return
     if(chat.temporary)return versionIndex(temporary.map(c=>({id:c.id,link:versionLink(c)})))
-    if(!allRecent.some(row=>row.thread && row.link))return
-    return versionIndex(allRecent.map(row=>row.thread ? row : {id:row.id}))
-  },[hasTurns,chat.temporary,temporary,allRecent])
+    return groups.navigation(chat.id)
+  },[hasTurns,chat.temporary,temporary,groups,chat.id])
   const shown=variant && !live && history[variant.slot]===variant.origin &&
     (chat.temporary?temporary:allRecent).some(row=>row.id===variant.to.id)?variant:undefined
   const steps = useMemo(()=>!versionAt?[]:Array.from({length:visible.length},(_,i)=>{
@@ -432,13 +475,7 @@ function App({ initial }: { initial: Initial }) {
     const row = summarize(current)
     const id = ++revision.current
     const related = previous.chat.id === chat.id ? previous : undefined
-    setRecent(old => {
-      const first = old[0]
-      if (row && first?.id === row.id && first.draft === row.draft && first.pending === row.pending &&
-          first.organizedAt===row.organizedAt && first.starred===row.starred && first.label === row.label && first.updated === row.updated) return old
-      const others = old.filter(c => c.id !== chat.id)
-      return row ? [row, ...others] : others
-    })
+    setRecentState(old=>updateRecent(old,chat.id,row))
     setWriting(true)
     const finalAnswer=completedChat.current===chat
     if(finalAnswer)completedChat.current=undefined
@@ -1245,8 +1282,7 @@ function App({ initial }: { initial: Initial }) {
             }}><Star size={15}/></IconButton>
           </div>
           {!recent.length && <small>{t('Seus chats aparecerão aqui.','Your chats will appear here.','Tus chats aparecerán aquí.')}</small>}
-          {recent.slice(0,recentLimit).map(c =>
-            <RecentButton key={c.id} row={c} previews={previews} active={c.id===chat.id} blocked={rowsBlocked} language={language} visit={visitRecent} manage={manageRecent}/>)}
+          <RecentList rows={recent} limit={recentLimit} previews={previews} active={chat.id} blocked={rowsBlocked} language={language} visit={visitRecent} manage={manageRecent}/>
           {recent.length > recentLimit && <button onClick={() => setRecentLimit(n=>n+40)}>{t('Mostrar mais','Show more','Mostrar más')}</button>}
         </>}
       </div>

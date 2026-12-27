@@ -1,6 +1,59 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
+// Revision arrows depend only on the connected edit graph of the displayed
+// chat. Thread names alone cannot establish this: old edits can refer across
+// threads, skip a missing parent, or share a parent not present on this device.
+// Label the graph once per sidebar snapshot. Slot zero is never an ID.
+#[derive(Default)]
+pub(super) struct Components(Vec<u32>);
+
+impl Components {
+    fn root(&mut self, mut slot: usize) -> usize {
+        while self.0[slot] != slot as u32 {
+            let parent = self.0[slot] as usize;
+            self.0[slot] = self.0[parent];
+            slot = parent;
+        }
+        slot
+    }
+
+    pub(super) fn join(&mut self, slots: usize, child: usize, parent: usize) {
+        if self.0.is_empty() {
+            self.0.resize(slots + 1, 0);
+        }
+        if self.0[child] == 0 {
+            self.0[child] = child as u32;
+        }
+        if self.0[parent] == 0 {
+            self.0[parent] = parent as u32;
+        }
+        let from = self.root(child);
+        let to = self.root(parent);
+        self.0[from] = to as u32;
+    }
+
+    pub(super) fn finish(&mut self) {
+        for slot in 1..self.0.len() {
+            if self.0[slot] != 0 {
+                self.0[slot] = self.root(slot) as u32;
+            }
+        }
+    }
+
+    pub(super) fn rows(&self, active: usize, summaries: &[(u32, u16)]) -> Vec<u32> {
+        let Some(&label) = self.0.get(active).filter(|&&v| v != 0) else {
+            return Vec::new();
+        };
+        // Preserve snapshot order for duplicate legacy IDs and creation ties.
+        summaries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &(id, _))| (self.0[id as usize] == label).then_some(i as u32))
+            .collect()
+    }
+}
+
 // Index as a pair of adjacent coordinates. Regenerating an answer shares
 // the prompt at the same turn. JS safe integer indices need more than 32 bits.
 pub(super) fn slot(index: f64, answer: bool) -> Option<u64> {
@@ -351,6 +404,23 @@ pub fn version_slot(at: &Function, origin: &JsValue, shown: &JsValue) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn connected_edits_keep_ties_and_do_not_pull_in_unrelated_chats() {
+        let mut components = Components::default();
+        let rows = [(2, 0), (1, 0), (7, 0), (3, 0), (1, 0), (6, 0)];
+        assert!(components.rows(2, &rows).is_empty());
+        for (child, parent) in [(1, 4), (2, 3), (4, 3), (3, 2), (6, 6)] {
+            components.join(7, child, parent);
+        }
+        components.finish();
+        for active in 1..=4 {
+            assert_eq!(components.rows(active, &rows), [0, 1, 3, 4]);
+        }
+        assert_eq!(components.rows(6, &rows), [5]);
+        for active in [0, 7, 8] {
+            assert!(components.rows(active, &rows).is_empty());
+        }
+    }
 
     #[test]
     fn jumps_keep_the_first_cutoff_and_stop_at_missing_parents() {

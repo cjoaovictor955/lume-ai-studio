@@ -8,7 +8,7 @@ import {LanguagePicker} from './LanguagePicker.tsx'
 import {locale, t} from './i18n.ts'
 import {ask} from './interface.ts'
 import {profiles} from '../models/connections.ts'
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, FileDown, Image, Infinity as InfinityIcon, Minimize2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
 import { catalogModel, catalogWithFavorite, supportsPro, rememberModels, effortLabels, getModel, models, outputLimit, engines as providers, withModel, type Model } from '../../shared/models.ts'
 import type { Effort, Provider, Settings } from '../../shared/types.ts'
@@ -115,22 +115,62 @@ async function discover(provider: Provider, signal: AbortSignal): Promise<Model[
   return response.json()
 }
 
-export function ModelList({ current, defaultId, select, setDefault, access, studio, images, voice, rates, context, settings }: {
+type ModelListProps={
   context:ModelContext
   settings:Settings
   rates:Overrides
   voice?:(id?:string)=>void
   studio?:()=>void, images?:()=>void
   current: Model, defaultId: string, select: (v: Model) => void, setDefault: (v: Model) => void, access: Keys
-}) {
+}
+
+const cleanModel = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '')
+type Choice={model:Model,base:string,higher:string,search:string}
+type PriceProps={choice:Choice,input:ReturnType<typeof inputByModel>,compare:boolean,tierLabel:string}
+
+function PriceBadge({choice:{model,base,higher},input,compare,tierLabel}:PriceProps){
+  if(base===higher)return <b className="model-price">{base}</b>
+  const long=input(model)>longThreshold
+  return <b className={compare?"model-price tier-price":"model-price"} data-hint={tierLabel+' · '+base+' → '+higher}>
+    {(!long || compare) && <span className={long?'secondary-rate':''}>{base}</span>}
+    <span className={long?'active-rate':compare?'secondary-rate':''}>↗{(long || compare) && higher}</span>
+  </b>
+}
+
+const ModelEntry=memo(function ModelEntry({voice,select,setDefault,brand,active,favorite,...price}:
+  Pick<ModelListProps,'voice'|'select'|'setDefault'> & PriceProps & {brand?:Provider,active:boolean,favorite:boolean}){
+  const m=price.choice.model
+  const mode=m.provider==='openai' && m.apiId && (specialMode(m.apiId)??audioMode(m.apiId))
+  const route=voice && mode && m.unavailable
+  return <div className="row model-entry">
+    <button disabled={!!m.unavailable&&!route} data-hint={m.apiId ?? m.id} aria-pressed={active} onClick={() => route ? voice(m.apiId) : select(m)}>
+      {!brand && <Logo provider={m.provider}/>}<span>{brand ? m.label.replace(/^(Groq|OpenRouter|DeepSeek) · /,'') : modelTitle(m.id)}</span>
+      <PriceBadge {...price}/>
+      <small>{route ? mode==='embed'?'Embeddings':mode==='moderate'?t('Moderação','Moderation','Moderación'):mode==='realtime'?'Realtime':t('Áudio','Audio','Audio') : m.unavailable ? t('Fora do chat', 'Unavailable in chat', 'No disponible en el chat') : m.picture ? t('Imagem', 'Image', 'Imagen') : m.estimated ? '—' : number(m.context)}</small>{active && <Check size={15}/>}
+    </button>
+    {!m.unavailable && <IconButton label={favorite ? modelTitle(m.id) + t(' é o padrão', ' is the default', ' es el predeterminado') : t('Definir ', 'Set ', 'Establecer ') + modelTitle(m.id) + t(' como padrão', ' as default', ' como predeterminado')}
+      aria-pressed={favorite} onClick={() => setDefault(m)}>
+      <Star size={16} fill={favorite ? 'currentColor' : 'none'}/>
+    </IconButton>}
+  </div>
+})
+
+export function ModelList({ current, defaultId, select, setDefault, access, studio, images, voice, rates, context, settings }:ModelListProps) {
   const [query, setQuery] = useState('')
   const [brand, choose] = useState<Provider>()
-  const [remote, setRemote] = useState<Model[]>()
+  const [accountModels, setRemote] = useState<Model[]>()
   const [failed, fail] = useState(false)
   const [refresh, reload] = useState(0)
   const connected = !!brand && access[brand]
+  const remote = connected ? accountModels : undefined
   useEffect(() => {
-    if (!brand || !connected) return
+    // Access can expire while this picker is open. A reconnect must start
+    // with the local list until the new account catalog arrives.
+    if (!brand || !connected) {
+      setRemote(undefined)
+      fail(false)
+      return
+    }
     const abort = new AbortController()
     discover(brand,AbortSignal.any([abort.signal,AbortSignal.timeout(22000)])).then(list => {
       if (abort.signal.aborted) return
@@ -139,7 +179,6 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
     }).catch(() => { if (!abort.signal.aborted) fail(true) })
     return () => abort.abort()
   },[brand,connected,refresh])
-  const clean = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '')
   const favorite = getModel(defaultId)
   const [time,updateTime]=useState(Date.now)
   useEffect(()=>{
@@ -149,26 +188,28 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
     document.addEventListener('visibilitychange',tick)
     return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',tick)}
   },[time])
-  const price=priceFormatter(rates,time)
   const input=useMemo(()=>inputByModel(context,settings),[context,settings])
   const [compare,setCompare]=useState(false)
   const tierLabel=t('Acima de ','Above ','Por encima de ')+number(longThreshold)+t(' tokens de entrada',' input tokens',' tokens de entrada')
-  function badge(m:Model){
-    const base=price(m),higher=price(m,longThreshold+1)
-    if(base===higher)return <b className="model-price">{base}</b>
-    const long=input(m)>longThreshold
-    return <b className={compare?"model-price tier-price":"model-price"} data-hint={tierLabel+' · '+base+' → '+higher}>
-      {(!long || compare) && <span className={long?'secondary-rate':''}>{base}</span>}
-      <span className={long?'active-rate':compare?'secondary-rate':''}>↗{(long || compare) && higher}</span>
-    </b>
-  }
-  const audio=voice && (!brand || brand==='openai') ? [...Object.values(speechModels).flat(),...specialModels]
-    .filter(id=>id!=='gpt-6.3-astra').map(id=>catalogModel('openai',id)) : []
-  const list = catalogWithFavorite(remote ?? [...models,...audio], favorite, brand)
-  const term = clean(query)
-  const matches = term ? list.filter(m => clean(providers[m.provider] + m.label + (m.apiId ?? m.id)).includes(term)) : list
+  const term = cleanModel(query)
   const searching = !!query.trim()
-  const tiered=(brand || searching?matches:[favorite]).some(m=>price(m)!==price(m,longThreshold+1))
+  const showModels=!!brand || searching
+  const language=locale(),hasVoice=!!voice
+  // Search only changes which rows are visible. Keep localized prices and row
+  // identities stable between keystrokes, but refresh on a new catalog or tariff.
+  const choices=useMemo(()=>{
+    const price=priceFormatter(rates,time)
+    function describe(model:Model):Choice {
+      return {model,base:price(model),higher:price(model,longThreshold+1),
+        search:cleanModel(providers[model.provider]+model.label+(model.apiId??model.id))}
+    }
+    if(!showModels)return [describe(favorite)]
+    const audio=hasVoice && (!brand || brand==='openai') ? [...Object.values(speechModels).flat(),...specialModels]
+      .filter(id=>id!=='gpt-6.3-astra').map(id=>catalogModel('openai',id)) : []
+    return catalogWithFavorite(remote ?? [...models,...audio],favorite,brand).map(describe)
+  },[rates,time,language,showModels,hasVoice,brand,remote,favorite])
+  const matches=term ? choices.filter(choice=>choice.search.includes(term)) : choices
+  const tiered=matches.some(({base,higher})=>base!==higher)
   return <div className="model-list">
     <div className="catalog-head">
       {brand && <div className="row">
@@ -186,33 +227,23 @@ export function ModelList({ current, defaultId, select, setDefault, access, stud
     </div>
     {!brand && !searching && <button className="brand-option default-model" disabled={favorite.unavailable}
       onClick={() => select(favorite)} data-hint={modelTitle(favorite.id)}>
-      <Star size={16} fill="currentColor"/><span>{modelTitle(favorite.id)}<small>{t('Favorito · Padrão', 'Favorite · Default', 'Favorito · Predeterminado')}</small></span>{badge(favorite)}
+      <Star size={16} fill="currentColor"/><span>{modelTitle(favorite.id)}<small>{t('Favorito · Padrão', 'Favorite · Default', 'Favorito · Predeterminado')}</small></span>
+      <PriceBadge choice={choices[0]} input={input} compare={compare} tierLabel={tierLabel}/>
     </button>}
     {!brand && studio && <button className="brand-option" onClick={studio}><Server size={18}/>{t('Modelos locais e APIs', 'Local models and APIs', 'Modelos locales y API')}<ChevronRight size={15}/></button>}
     {voice && brand==='openai' && !searching && <button className="brand-option" onClick={()=>voice()}><AudioLines size={17}/>{t('Áudio e voz','Audio & voice','Audio y voz')}<ChevronRight size={15}/></button>}
     {!brand && images && <button className="brand-option" onClick={images}><Image size={18}/>{t('Criar ou editar imagem', 'Create or edit an image', 'Crear o editar una imagen')}<ChevronRight size={15}/></button>}
-    {!brand && (Object.keys(brands) as Provider[]).filter(p => !searching || clean(providers[p]).includes(term)).map(p =>
+    {!brand && (Object.keys(brands) as Provider[]).filter(p => !searching || cleanModel(providers[p]).includes(term)).map(p =>
       <button className="brand-option" key={p} onClick={() => { choose(p); setQuery('') }}>
         <Logo provider={p}/>{brands[p]}<small>{current.provider === p ? t('Atual', 'Current', 'Actual') : access[p] ? t('Conectado', 'Connected', 'Conectado') : ''}</small><ChevronRight size={15}/>
       </button>)}
     {brand && <small role="status" className="footnote">{!connected ? t('Lista local · Configure a chave para ver o catálogo completo.', 'Local list · Set up your key to see the full catalog.', 'Lista local · Configura tu clave para ver el catálogo completo.') :
       failed ? t('Falha na consulta. Mostrando a lista local.', 'Could not load the catalog. Showing the local list.', 'Error al consultar el catálogo. Se muestra la lista local.') : remote ? remote.length + (remote.length === 1 ? t(' modelo da conta', ' model in your account', ' modelo en tu cuenta') : t(' modelos da conta', ' models in your account', ' modelos en tu cuenta')) : t('Consultando a conta…', 'Checking your account…', 'Consultando tu cuenta…')}</small>}
-    {(brand || searching) && <>
+    {showModels && <>
       {!matches.length && <small className="footnote">{t('Nenhum modelo encontrado.', 'No models found.', 'No se encontraron modelos.')}</small>}
-      {matches.map(m => {
-        const mode=m.provider==='openai' && m.apiId && (specialMode(m.apiId)??audioMode(m.apiId))
-        const route=voice && mode && m.unavailable
-        return <div className="row model-entry" key={m.id}>
-        <button disabled={!!m.unavailable&&!route} data-hint={m.apiId ?? m.id} aria-pressed={m.id === current.id} onClick={() => route ? voice(m.apiId) : select(m)}>
-          {!brand && <Logo provider={m.provider}/>}<span>{brand ? m.label.replace(/^(Groq|OpenRouter|DeepSeek) · /,'') : modelTitle(m.id)}</span>
-          {badge(m)}
-          <small>{route ? mode==='embed'?'Embeddings':mode==='moderate'?t('Moderação','Moderation','Moderación'):mode==='realtime'?'Realtime':t('Áudio','Audio','Audio') : m.unavailable ? t('Fora do chat', 'Unavailable in chat', 'No disponible en el chat') : m.picture ? t('Imagem', 'Image', 'Imagen') : m.estimated ? '—' : number(m.context)}</small>{m.id === current.id && <Check size={15}/>}
-        </button>
-        {!m.unavailable && <IconButton label={m.id === defaultId ? modelTitle(m.id) + t(' é o padrão', ' is the default', ' es el predeterminado') : t('Definir ', 'Set ', 'Establecer ') + modelTitle(m.id) + t(' como padrão', ' as default', ' como predeterminado')}
-          aria-pressed={m.id === defaultId} onClick={() => setDefault(m)}>
-          <Star size={16} fill={m.id === defaultId ? 'currentColor' : 'none'}/>
-        </IconButton>}
-      </div>})}
+      {matches.map(choice=><ModelEntry key={choice.model.id} choice={choice} input={input} compare={compare}
+        tierLabel={tierLabel} brand={brand} active={choice.model.id===current.id} favorite={choice.model.id===defaultId}
+        voice={voice} select={select} setDefault={setDefault}/>)}
       <small className="footnote">{t('A estrela define o padrão das novas conversas.', 'Use the star to set the default model for new chats.', 'Usa la estrella para elegir el modelo predeterminado de las nuevas conversaciones.')}</small>
     </>}
   </div>

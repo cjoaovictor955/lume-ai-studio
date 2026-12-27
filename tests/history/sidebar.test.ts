@@ -1,12 +1,104 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {prepareSidebar} from '../../src/history/sidebar.ts'
+import {prepareSidebar,recentState,updateRecent} from '../../src/history/sidebar.ts'
+import {versionIndex} from '../../src/history/messageVersions.ts'
+import {logic} from '../../src/platform/logic.ts'
 import {sidebarRows,type Recent} from '../../src/history/workspace.ts'
 import {versionGroups} from '../../src/history/versions.ts'
 
 function row(id:string,updated:number,extra:Partial<Recent>={}):Recent {
   return {id,updated,label:id,draft:false,pending:false,branch:false,...extra}
 }
+
+test('Ao digitar, só o título provisório muda e o favorito mantém sua posição',()=>{
+  const draft=row('primeiro',3,{draft:true,label:'L'})
+  const favorite=row('fixado',1,{starred:true})
+  const original=recentState([draft,row('outro',2),favorite])
+  const view=prepareSidebar(original.structure)
+  let state=original
+  for(const label of ['Lu','Lum','Lume','Lu','L']){
+    const next={...draft,label}
+    state=updateRecent(state,next.id,next)
+    assert.equal(state.structure,original.structure)
+    assert.equal(state.rows[0].label,label)
+    assert.equal(updateRecent(state,next.id,{...next}),state)
+    const display=view(next.id,state.rows[0])
+    assert.deepEqual(display.recent,[favorite,next,original.rows[1]])
+    assert.deepEqual(display.recent,prepareSidebar(state.rows)(next.id).recent)
+  }
+  for(const mutation of [{starred:true},{pending:true},{organizedAt:1},{opening:'Texto'},{draft:false},{updated:4}]){
+    const next=updateRecent(state,draft.id,{...draft,...mutation})
+    assert.notEqual(next.structure,state.structure)
+    assert.equal(next.structure,next.rows)
+  }
+  assert.deepEqual(updateRecent(state,draft.id).rows,[original.rows[1],favorite])
+  assert.equal(view(draft.id).recent[1],draft)
+})
+
+test('Atualizar o rascunho elimina cópias do mesmo ID em listas antigas',()=>{
+  const a=row('a',4,{draft:true,label:'A'})
+  const other=row('b',2)
+  const state=recentState([a,other,{...a,updated:1,label:'Antigo'}])
+  for(const label of ['A','AB']){
+    const next={...a,label}
+    const updated=updateRecent(state,a.id,next)
+    assert.deepEqual(updated.rows,[next,other])
+    assert.deepEqual(prepareSidebar(updated.structure)(a.id,updated.rows[0]).recent,[next,other])
+  }
+})
+
+test('Uma etiqueta temporária não substitui o título organizado de uma versão da conversa',()=>{
+  const a=row('a',4,{draft:true})
+  const b=row('b',2,{thread:'a',branch:true,automatic:true,label:'Minha nota',organizedAt:3})
+  const state=updateRecent(recentState([a,b]),a.id,{...a,label:'Nova prévia'})
+  for(const active of ['a','b','outro']){
+    const actual=prepareSidebar(state.structure)(active,state.rows[0])
+    assert.deepEqual(actual.recent,prepareSidebar(state.rows)(active).recent)
+    assert.equal(actual.recent[0].label,'Minha nota')
+  }
+})
+
+test('As setas locais correspondem ao índice inteiro mesmo com pais ausentes e ciclos',()=>{
+  const edit=(id:string,parent:string,thread:string,at=0)=>row(id,1,{
+    branch:true,automatic:true,thread,link:{parent,at,index:at,side:'answer',created:1}
+  })
+  const rows=[row('original',0),edit('a','original','original'),edit('b','a','antigo',1),
+    edit('c','original','original'),edit('d','ausente','d'),edit('e','ausente','e'),
+    edit('f','g','f'),edit('g','f','g'),edit('repetida','a','a'),edit('repetida','c','c'),
+    edit('manual','original',''),row('outra',7)]
+  const groups=prepareSidebar(rows)('a').groups
+  const full=versionIndex(rows.map(r=>r.thread?r:{id:r.id}))
+  assert.equal(groups.navigation('manual'),undefined)
+  assert.equal(groups.navigation('outra'),undefined)
+  for(const {id} of rows){
+    const view=groups.navigation(id)
+    for(const k of [0,1,2]){
+      const expected=full(id,k)
+      assert.deepEqual(view?.(id,k),expected)
+      for(const step of [expected?.prompt,expected?.answer]){
+        for(const to of [step?.next,step?.previous]){
+          if(to)assert.deepEqual(view?.(to.id,to.index,id),full(to.id,to.index,id))
+        }
+      }
+    }
+  }
+  const ids=versionGroups(rows).native.navigation_rows('d')
+  assert.deepEqual([...ids].map(i=>rows[i].id),['d','e'])
+})
+
+test('Retomar pelo índice respeita o primeiro registro duplicado, rascunhos e ponteiros ausentes',()=>{
+  const a=row('a',1)
+  const edit=row('b',2,{thread:'a',branch:true,automatic:true})
+  const draft={...edit,draft:true}
+  const start=(rows:Recent[],id?:string)=>logic().start_id(rows,id,versionGroups(rows).native)
+  assert.equal(start([a,edit],edit.id),'a')
+  assert.equal(start([a,draft],draft.id),'b')
+  assert.equal(start([a,edit,draft],edit.id),'a')
+  assert.equal(start([a,draft,edit],draft.id),'b')
+  assert.equal(start([a,edit],'ausente'),'ausente')
+  assert.equal(start([a,edit]),'a')
+  assert.equal(start([]),undefined)
+})
 
 test('A lateral compartilha a lista comum e troca apenas a versão selecionada',()=>{
   const base=row('base',1,{draft:true,label:'Nome atual',organizedAt:99,starred:true})

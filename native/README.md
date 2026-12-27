@@ -105,6 +105,14 @@ outra conversa sem mudar a lista reaproveita a projeção anterior. A seleção
 de uma versão diferente recalcula a linha visível do grupo. A busca prepara
 os textos para o worker e materializa os resultados só quando forem pedidos.
 
+Na 1.24, o Rust agrupa os vínculos entre edições e devolve apenas os índices
+conectados à conversa ativa para montar as setas. A barra lateral mantém
+blocos de 20 conversas na ordem de tabulação. O navegador pode pular a
+renderização dos blocos fora da tela sem perder a altura das prévias.
+Ao mudar apenas o título provisório da primeira linha, `recent_change`
+preserva o agrupamento. Sincronização, reordenação e mudanças de versão
+reconstroem o índice. O salvamento usa as linhas atuais em ambos os casos.
+
 - `logic/src/outline.rs` mantém o índice enquanto o diálogo estiver aberto.
   Ao refinar a busca, testa os resultados anteriores e retoma a leitura dos
   turnos restantes. Apagar texto ou ampliar o filtro permite rever os demais.

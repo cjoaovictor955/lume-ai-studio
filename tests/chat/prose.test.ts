@@ -14,6 +14,9 @@ const common=[
   '- **Item** um\n- Teste com `cargo test`\n- Exemplo três',
   '1. Passo\n2. Item dois\n3. Mais uma linha\n\nMuito bem!',
   'Plano\n\n- Um\n- Dois\n\n## Feito\n\nOlá **mundo**.',
+  '# 🚀\n## Evolução\nPrimeiro dia\nSegundo dia\n\nFim.',
+  '- Primeiro\n\n### **Ação**\n- Outro\n- Último com `código`',
+  '## Plano\n1. Testar\n2. Conferir\n\n## Fim',
   'Ação e reação\nfrase seguinte',
   'A `<tag name="oi">` e `a*b` em texto normal',
   'Palavra \ud800 isolada e um astral 🐈 seguido de **destaque**.',
@@ -29,6 +32,7 @@ const documents=[
   '```rs\nfn main() {\n    println!("Olá");\n}\n```',
   '~~~\nação 🚀\n~~~',
   '## Exemplo\n\n> Nota\n\n- A\n- B\n\n~~~sql\nselect 1;\n~~~\n\nFim',
+  '## Trecho\n~~~rs\n# literal\n~~~\n\n## Valores\n| Nome |\n| --- |\n| 🚀 |',
 ]
 const uncertain=[
   '![](/x)','![a](https://example.org)','[texto](javascript:alert(1))',
@@ -54,7 +58,8 @@ test('Um construto duvidoso delega o bloco inteiro ao Markdown completo',()=>{
     '<div>texto</div>', 'a\0b','[x][r]\n\n[r]: /url','A\n===', '~~~rust\nfn main(){}\n~~~',
     '    código', '3. texto','- item\n  - filho','- uma\n\n- duas','A | B\n---|---\n1 | 2',
     'A **sem fim', 'a &gt; b','um\r\ndois','> citação','---','***','título\n---','\ufeffinício',
-    'a **b *c* d**','teste  \nfim','- [x] feito','_ênfase_','a \\* b','### fim ###'
+    'a **b *c* d**','teste  \nfim','- [x] feito','_ênfase_','a \\* b','### fim ###',
+    '# Início\n## Parcial **','## Item\n- item\n  - filho','# A\nB\n---','## Fim ##\nTexto'
   ])assert.equal(logic().prose_plan(text),undefined,text)
   assert.ok(logic().prose_plan('Após a falha')?.length)
 })
