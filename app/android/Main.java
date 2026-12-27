@@ -20,11 +20,39 @@ import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.common.api.Scope;
 import org.json.JSONObject;
 import java.io.*;
+import java.nio.ByteBuffer;
 import java.util.*;
 
 public final class Main extends Activity {
     static { System.loadLibrary("lume"); }
-    private static native byte[] asset(String path);
+    private static native ByteBuffer assetView(String path);
+
+    // Each request has an independent cursor over the shared native bytes.
+    static final class AssetStream extends InputStream {
+        private final ByteBuffer data;
+        AssetStream(ByteBuffer data) {
+            this.data=data;
+            data.mark();
+        }
+        @Override public synchronized int available() { return data.remaining(); }
+        @Override public synchronized int read() { return data.hasRemaining() ? data.get() & 255 : -1; }
+        @Override public synchronized int read(byte[] out,int offset,int length) {
+            if (offset<0 || length<0 || offset>out.length-length) throw new IndexOutOfBoundsException();
+            if (length==0) return 0;
+            if (!data.hasRemaining()) return -1;
+            int count=Math.min(length,data.remaining());
+            data.get(out,offset,count);
+            return count;
+        }
+        @Override public synchronized long skip(long length) {
+            int count=(int)Math.min(Math.max(0L,length),data.remaining());
+            data.position(data.position()+count);
+            return count;
+        }
+        @Override public boolean markSupported() { return true; }
+        @Override public synchronized void mark(int limit) { data.mark(); }
+        @Override public synchronized void reset() { data.reset(); }
+    }
     private static final String HOME = "https://lume.invalid/index.html";
     private WebView view;
     private Updater updater;
@@ -163,9 +191,10 @@ public final class Main extends Activity {
                 if (!"lume.invalid".equals(u.getHost())) return null;
                 String path=u.getEncodedPath();
                 String key=path==null || path.isEmpty()?"":path.substring(1);
-                byte[] data=asset(key);
+                ByteBuffer data=assetView(key);
                 return new WebResourceResponse(type(key), "UTF-8", data==null?404:200, data==null?"Not Found":"OK",
-                    Collections.singletonMap("Cache-Control","no-store"),new ByteArrayInputStream(data==null?new byte[0]:data));
+                    Collections.singletonMap("Cache-Control","no-store"),
+                    data==null ? new ByteArrayInputStream(new byte[0]) : new AssetStream(data));
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r) {
                 if (HOME.equals(r.getUrl().toString())) return false;

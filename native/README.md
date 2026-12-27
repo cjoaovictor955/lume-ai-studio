@@ -38,12 +38,19 @@ ultrapassam os limites sinalizam erro ao chamador.
 4. `search` retorna a quantidade de resultados ou −1 em caso de erro. Copie essa
    quantidade de IDs `Uint32` a partir de `results()` antes da próxima chamada.
 
-## Cálculos numéricos
+## Migração incremental do núcleo
 
-O navegador recebe os dois módulos numéricos dentro do JavaScript gerado pelo
-Vite. Cada módulo é compilado no primeiro uso e reutiliza a própria memória.
-Se a compilação estiver bloqueada ou a entrada exceder a capacidade,
-`src/platform/native.ts` calcula o resultado em TypeScript.
+O site e os dois aplicativos carregam seis módulos WebAssembly embutidos pelo
+Vite. Pelo padrão Strangler Fig, cada chamador continua usando a mesma API do
+Lume. `src/platform/wasm.ts` compila cada módulo uma vez, no primeiro uso.
+Se a execução estiver bloqueada, o adaptador usa TypeScript e evita novas
+tentativas. O código de referência também permite comparar as duas saídas.
+
+As chamadas são síncronas, sem importações do ambiente. As áreas `INPUT` e
+`OUTPUT` pertencem ao módulo e podem ser sobrescritas na próxima chamada.
+O chamador copia os resultados antes de devolver o controle à interface.
+`capacity()` informa o limite por chamada. `run` devolve 1 em caso de sucesso
+e 0 para argumentos inválidos.
 
 - `src/speed.cpp` usa `std::nth_element` para selecionar a mediana e procura o pico
   na metade superior. Recebe até 3.601 contagens de caracteres em `Float64`.
@@ -51,10 +58,45 @@ Se a compilação estiver bloqueada ou a entrada exceder a capacidade,
 - `src/rank.rs` ordena até 65.536 turnos por contagem de pontos (`Uint8`). Empates
   favorecem os índices mais recentes. O chamador copia os índices (`Uint32`)
   antes de reutilizar o módulo. A seleção dos termos continua em `src/chat/context.ts`.
+- `src/terms.rs` cria, dentro de `rank`, um filtro de 256 bytes por turno
+  para históricos com pelo menos 128 turnos, oito termos novos e trechos
+  de pelo menos 256 caracteres. Se os quatro bytes finais do termo estiverem
+  ausentes, a busca pode pular o texto. Cada possível acerto exige verificação
+  literal. A prévia reutiliza os resultados dos últimos 20 termos. O provedor
+  e a permissão de consultar pesquisas anteriores são reavaliados a cada uso.
+- `src/context.rs` seleciona os pares quando a janela transborda e a pessoa
+  escolheu compactação ou rolagem. O adaptador em `src/chat/selection.ts`
+  fornece trios Float64 (tokens, bytes, fixação), limites e a ordem de
+  relevância em Uint32. `run(n, compacto)` retorna uma máscara cronológica
+  e os totais de tokens, bytes e reserva para trechos. O histórico e o texto
+  ficam no aplicativo. Acima de 16.384 turnos o seletor TypeScript processa
+  a lista inteira. A prévia e o envio usam o mesmo planejador.
+- `src/usage.cpp` soma entrada, saída, cache e raciocínio para sessões de
+  pelo menos 32 turnos. `run(n, reiniciar)` recebe blocos de até 1.024
+  requisições. A continuação preserva o turno em andamento e os indicadores
+  de totais parciais. Uma medição ausente continua distinta de zero.
+- `src/passage.rs` reutiliza a memória de `rank.rs`. Para trechos de pelo menos
+  256 caracteres, `fold_latin(n)` converte acentos latinos compatíveis em ASCII
+  minúsculo e devolve o comprimento. Zero solicita a normalização Unicode
+  original. `passage(início, fim, termos)` recebe até 24 termos distintos,
+  seguidos de palavras ignoradas, e o trecho normalizado, em 65.536 bytes no
+  total. Devolve quantas palavras inteiras encontrou, mais 0,25 se encontrou a
+  frase na ordem certa. O valor −1 solicita a rotina original. A contagem de
+  correspondências parciais, a seleção e o texto exibido ficam no VCS.
+- `src/text.rs` mede até 16.384 unidades UTF-16 por bloco sem dividir pares
+  substitutos. `run(n)` escreve o peso em quartos de unidade e o orçamento em
+  bytes. Para o planejamento do contexto, `messageSize` usa a mesma leitura
+  do corpo para ambos. A estimativa de tokens mantém a regra anterior.
+  `src/chat/textSize.ts` evita a cópia para textos curtos ou quando a amostra
+  inicial indica que o caminho TypeScript é mais econômico.
+- `src/media.cpp` recebe até 12.288 amostras mono Float32 por chamada.
+  `run(n, prefixo)` converte em PCM16 e produz Base64. O primeiro bloco reserva
+  44 bytes em `HEADER` para o cabeçalho WAV. Os demais usam prefixo zero.
+  A divisão em blocos completos preserva o preenchimento apenas no fim.
 
-Os módulos numéricos recebem apenas números e não importam funções do ambiente. Os dois
-expõem os endereços `INPUT` e `OUTPUT`, o limite `capacity()` e `run(n)`, que devolve
-1 em caso de sucesso e 0 se rejeitar a entrada. As chamadas são síncronas.
+Esses limites valem para os buffers internos. A leitura dos documentos continua
+em trechos. A interface React, a persistência e o protocolo de sincronização
+permanecem compartilhados. A integração JNI está em [app](../app/README.md).
 
 ## Recompilar
 
@@ -64,7 +106,7 @@ Versões usadas com Node 24.18.0 no Windows x64
   para C++20. O alvo `wasm32-wasi` fornece os cabeçalhos e a ligação final
   dispensa a biblioteca de execução do WASI.
 - [Rust e Cargo 1.100.1](https://rustup.rs/) com os alvos `wasm32-wasip1` para
-  a busca e `wasm32-unknown-unknown` para a ordenação. Com rustup, use
+  a busca e `wasm32-unknown-unknown` para ordenação, trechos e texto. Com rustup, use
   `rustup target add wasm32-wasip1 wasm32-unknown-unknown --toolchain 1.100.1`
   e selecione essa versão ao executar os scripts.
 
@@ -80,12 +122,14 @@ node --test tests/history/search.test.ts
 git diff -- native/search.wasm native/Cargo.lock native/THIRD_PARTY.txt
 ```
 
-Para recompilar os cálculos numéricos, use `zig` e `rustc` no PATH ou indique os
+Para recompilar os módulos embutidos, use `zig` e `rustc` no PATH ou indique os
 caminhos dos executáveis nas variáveis `ZIG` e `RUSTC`.
 
 ```sh
 node native/build.mjs
 node --test tests/platform/native.test.ts tests/chat/context.test.ts tests/models/catalog.test.ts
+node --test tests/vcs/nativeRelevance.test.ts tests/chat/nativeText.test.ts tests/lab/media.test.ts
+node --test tests/chat/contextParity.test.ts tests/chat/nativeSelection.test.ts tests/chat/nativeUsage.test.ts
 npm run check
 git diff -- native/modules.ts
 ```
@@ -100,3 +144,43 @@ Separa a primeira chamada e alterna os dois caminhos por cinco rodadas de
 aquecimento e quarenta de medição. Os valores p50 e p95 representam as médias
 dos lotes em microssegundos por chamada. Os tempos excluem rede, pontuação dos
 textos e renderização da interface.
+
+Para os demais caminhos, execute na raiz do projeto
+
+```sh
+node native/passage-bench.mjs
+node native/text-bench.mjs
+node native/media-bench.mjs
+node native/context-bench.mjs
+node native/usage-bench.mjs
+```
+
+Os scripts usam dados sintéticos. Para comparar a prévia e validar a igualdade
+das saídas, passe a raiz de uma cópia anterior de confiança como argumento
+de `context-bench.mjs`. Sem argumento ele mede somente a versão atual.
+As comparações alternam a ordem de execução. Trechos e texto usam três rodadas
+de aquecimento e 21 de medição, em milissegundos. A prévia usa cinco e 21.
+Áudio e uso da sessão usam cinco e 40, em microssegundos. O tempo
+inclui as cópias. O teste de trechos inclui a normalização, sem leitura de disco
+ou extração de PDF. O de áudio começa depois da decodificação e da mixagem.
+
+Exemplo de uma execução local com Node 24.18.0, Windows x64 e Ryzen 5 5600.
+Valores em milissegundos, na ordem mediana / percentil 95.
+
+| Operação | TypeScript | Com WebAssembly |
+| --- | ---: | ---: |
+| VCS, 488 trechos em português, seis termos | 54,37 / 55,75 | 5,55 / 5,70 |
+| Mesmos trechos, consulta sem resultado | 11,44 / 11,69 | 2,93 / 3,01 |
+| Texto chinês e japonês, 1.048.576 unidades | 4,91 / 5,08 | 3,67 / 3,76 |
+| WAV mono de 5 s a 16 kHz com Base64 | 5,38 / 5,97 | 0,37 / 0,48 |
+
+Na prévia compacta de 5.000 turnos com 20 termos, alterar o último termo
+levou 29,45 / 31,24 ms antes e 1,70 / 2,68 ms depois da mudança. Trocando
+todos os termos, o resultado foi 29,06 / 30,47 ms e 3,42 / 6,38 ms. A
+comparação inclui o reaproveitamento de buscas, o filtro Rust, a seleção
+e a montagem de trechos. A versão anterior já usava Rust na ordenação.
+Para 1.024 turnos mistos, a mediana dos totais da sessão passou de 104 para
+60 µs. O primeiro uso pode ser mais lento devido à compilação WebAssembly.
+
+As medições comparam as duas rotas na mesma execução. Não estimam o tempo
+de uma resposta de IA nem o desempenho em outro dispositivo.

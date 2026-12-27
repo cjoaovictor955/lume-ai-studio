@@ -1,0 +1,148 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { getModel, withModel } from '../../shared/models.ts'
+import type { Message, Settings } from '../../shared/types.ts'
+import { newAnswer, type Turn } from '../../src/chat/chat.ts'
+import { inputBasis, maxBytes, prepare, previewContext } from '../../src/chat/context.ts'
+
+const settings = withModel(getModel('gpt-5.6-sol'))
+const draft: Message = { role: 'user', text: 'Continuar' }
+function turn(text: string, length = 70): Turn {
+  return {
+    prompt: { role: 'user', text },
+    answer: { ...newAnswer(settings.model), text: 'a'.repeat(length), summary: 'privado' },
+  }
+}
+
+function check(turns: Turn[], config: Settings, prompt: Message, ceiling?: number) {
+  const preview = previewContext(turns, config, prompt, ceiling)
+  const plan = prepare(turns, config, prompt, ceiling)
+  assert.deepEqual(preview, { ...plan, messages: [] })
+  assert.equal(plan.tokens, plan.systemTokens + plan.draftTokens + plan.historyTokens + plan.extraTokens)
+  return plan
+}
+
+test('Fixar e desafixar recalcula a janela mesmo se o chamador reaproveitar o histórico',()=>{
+  const config={...settings,rolling:true}
+  const turns=Array.from({length:5},(_,i)=>turn(String(i),1000))
+  const selected=()=>check(turns,config,draft,680).messages.filter(m=>m.role==='user').map(m=>m.text)
+  assert.deepEqual(selected(),['3','4'])
+  turns[0].pinned=true
+  assert.deepEqual(selected(),['0','4'])
+  turns[0].pinned=false
+  assert.deepEqual(selected(),['3','4'])
+})
+
+test('Rolagem para no primeiro par que não cabe e conta uma só vez os fixados dentro da cauda', () => {
+  const config = { ...settings, rolling: true, system: '  literal\n', vcs: { id: 'v', name: 'V', locked: true } }
+  const turns = [turn('0'), turn('1', 1), turn('2', 3500), turn('3'), turn('4'), turn('5')]
+  turns[0].pinned = turns[4].pinned = true
+  turns[0].prompt.files = [{ name: 'ação.txt', mime: 'text/plain', data: '東京' }]
+  turns[4].answer.files = [{ name: 'fig.png', mime: 'image/png', data: 'YQ==' }]
+  const original = structuredClone(turns)
+  const kept = [turns[0], ...turns.slice(3)]
+  const limit = prepare(kept, config, draft).tokens
+  const exact = check(turns, config, draft, limit)
+  assert.equal(exact.inputRoom, 0)
+  assert.equal(exact.omitted, 2)
+  assert.equal(exact.tooLarge, false)
+  assert.equal(exact.prompt, draft)
+  assert.equal(exact.system, config.system)
+  assert.deepEqual(exact.messages, kept.flatMap(({ prompt, answer }) => [
+    { role: 'user', text: prompt.text, files: prompt.files },
+    { role: 'assistant', text: answer.text, files: answer.files },
+  ]))
+  assert.equal(exact.messages[0].files, turns[0].prompt.files)
+  assert.equal(exact.messages[5].files, turns[4].answer.files)
+  for (const plan of [check(turns, config, draft, limit - 1), check(turns, { ...config, vcs: undefined }, draft, limit)]) {
+    assert.deepEqual(plan.messages.filter(m => m.role === 'user').map(m => m.text), ['0', '4', '5'])
+  }
+  assert.deepEqual(turns, original)
+})
+
+test('Compactação desempata por recência e só usa pesquisas do provedor selecionado', () => {
+  const turns = Array.from({ length: 12 }, (_, i) => turn(i >= 1 && i <= 4 ? 'farol ' + i : String(i), 3500))
+  turns[2].answer.queries.push('pedreira')
+  turns[3].answer.queries.push('pedreira estrangeira')
+  turns[3].answer.model = getModel('gemini-helium').id
+  const prompt: Message = { ...draft, text: 'farol pedreira', files: [{ name: 'x.txt', mime: 'text/plain', data: '📎' }] }
+  const config = { ...settings, compact: true }
+  const original = structuredClone({ turns, prompt, config })
+  // Cabem o início, os seis mais recentes e um único par por relevância.
+  const plan = check(turns, config, prompt, 9400)
+  assert.deepEqual(plan.messages.filter(m => m.role === 'user').map(m => m.text),
+    ['0', 'farol 2', '6', '7', '8', '9', '10', '11'])
+  assert.equal(plan.webNotes, 1)
+  assert.match(plan.messages[3].text, /Busca: pedreira/)
+  assert.equal(plan.prompt.files, prompt.files)
+  assert.match(plan.prompt.text, /"pergunta":"farol 4".*"pergunta":"farol 3".*"pergunta":"farol 1"/s)
+  assert.doesNotMatch(JSON.stringify(plan), /estrangeira|privado/)
+  const off = check(turns, { ...config, recallWeb: false }, prompt, 9400)
+  assert.equal(off.messages[2].text, 'farol 4')
+  assert.equal(off.webNotes, 0)
+  assert.deepEqual(check(turns, config, prompt, 9400), plan)
+  assert.deepEqual({ turns, prompt, config }, original)
+})
+
+test('Compactação com filtros reutiliza termos sem confundir colisões, pesquisas e alterações de rascunho',()=>{
+  const turns=Array.from({length:150},(_,i)=>turn(String(i),3500))
+  turns[3].prompt.text='Ação identificação cadastro'
+  turns[5].prompt.text='ação cadastro'
+  turns[5].answer.queries=['pedreira engenharia']
+  turns[6].prompt.text='reação cadastro 中文项目'
+  turns[7].prompt.text='ação cadastro prefidentificação'
+  const prompt={...draft,text:'ação cadastro identificação pedreira engenharia paralelepípedo esteira caminho final'}
+  const config={...settings,compact:true}
+  const best=(text:string,recallWeb=true)=>check(turns,{...config,recallWeb},{...prompt,text},9400).messages[2].text
+  assert.equal(best(prompt.text),turns[5].prompt.text)
+  assert.equal(best(prompt.text,false),turns[7].prompt.text)
+  assert.equal(best(prompt.text.replace('identificação','中文项目'),false),turns[6].prompt.text)
+  assert.equal(best(prompt.text),turns[5].prompt.text)
+})
+
+test('Calibração acima do custo local impede reinserir o último par opcional e sinaliza excesso se obrigatório', () => {
+  const first = turn('primeiro')
+  const last = turn('último')
+  last.answer.usage = { type: 'usage', input: 800, output: 30, reasoning: 10 }
+  last.answer.inputBasis = inputBasis(prepare([first], settings, last.prompt), settings, last.prompt, last.answer)
+  const turns = [first, last]
+  const full = check(turns, settings, draft)
+  assert.equal(full.tokens, 800 + 20 + 4 + full.draftTokens)
+  const limit = full.tokens - 1
+  assert.ok(full.rawInput < limit)
+  for (const mode of [{ compact: true }, { rolling: true }]) {
+    const config = { ...settings, ...mode }
+    const reduced = check(turns, config, draft, limit)
+    assert.equal(reduced.omitted, 1)
+    assert.equal(reduced.messages[0].text, 'último')
+    assert.equal(reduced.calibrated, false)
+    assert.equal(reduced.tooLarge, false)
+    const pinned = check(turns.map(t => ({ ...t, pinned: true })), config, draft, limit)
+    assert.equal(pinned.calibrated, true)
+    assert.equal(pinned.tooLarge, true)
+    assert.equal(pinned.inputRoom, 0)
+    assert.equal(pinned.tokens, full.tokens)
+    assert.deepEqual(pinned.messages, full.messages)
+  }
+})
+
+test('Um byte além do limite exige escolha ou bloqueia o envio quando o anexo está fixado', () => {
+  const item = turn('a', 1)
+  const prompt: Message = { role: 'user', text: 'b' }
+  // A estimativa reserva dois bytes por letra ASCII, inclusive no nome do arquivo.
+  const file = { name: 'x.png', mime: 'image/png' as const, data: 'A'.repeat(maxBytes - 16) }
+  item.prompt.files = [file]
+  const exact = check([item], settings, prompt)
+  assert.equal(exact.remainingBytes, 0)
+  assert.equal(exact.inputRoom, 0)
+  assert.equal(exact.tooLarge, false)
+  const larger = { ...prompt, text: '東' }
+  const choice = check([item], settings, larger)
+  assert.equal(choice.needsChoice, true)
+  assert.deepEqual(choice.messages, [])
+  const pinned = check([{ ...item, pinned: true }], { ...settings, rolling: true }, larger)
+  assert.equal(pinned.remainingBytes, -1)
+  assert.equal(pinned.tooLarge, true)
+  assert.equal(pinned.omitted, 0)
+  assert.equal(pinned.messages[0].files?.[0], file)
+})

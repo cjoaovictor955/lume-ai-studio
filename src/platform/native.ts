@@ -1,35 +1,27 @@
+import { lazyWasm } from './wasm.ts'
 import { rank, speed } from '../../native/modules.ts'
 
-function load(encoded: string) {
-  // Wasm memory is little-endian. Typed arrays use the host byte order.
-  if (typeof WebAssembly === 'undefined' || typeof atob === 'undefined' ||
-    new Uint8Array(new Uint16Array([1]).buffer)[0] !== 1) return null
-  const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0))
-  const { memory, INPUT, OUTPUT, capacity, run, RGBA, painted } = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports
+function bind(exports:WebAssembly.Exports) {
+  const { memory, INPUT, OUTPUT, capacity, run, RGBA, painted } = exports
   if (!(memory instanceof WebAssembly.Memory) || !(INPUT instanceof WebAssembly.Global) ||
     !(OUTPUT instanceof WebAssembly.Global) || typeof capacity !== 'function' || typeof run !== 'function') {
     throw new TypeError('Invalid Lume WebAssembly module')
   }
-  return { buffer: memory.buffer, input: Number(INPUT.value), output: Number(OUTPUT.value),
+  return { passage:exports.passage, foldLatin:exports.fold_latin,
+    termFilter:exports.term_filter,termSlot:exports.term_slot,
+    buffer: memory.buffer, input: Number(INPUT.value), output: Number(OUTPUT.value),
     pixels:RGBA instanceof WebAssembly.Global && typeof painted==='function'
       ? {input:Number(RGBA.value),check:(n:number)=>painted(n) as number}:null,
     limit: Number(capacity()), run: (count: number) => run(count) === 1 }
 }
 
-// Compile at first use. A browser policy may forbid Wasm even when the API exists.
-function lazyModule(encoded: string) {
-  let instance: ReturnType<typeof load> | undefined
-  return () => {
-    if (instance === undefined) {
-      try {
-        instance = load(encoded)
-      } catch (error) {
-        if (!(error instanceof WebAssembly.CompileError || error instanceof WebAssembly.LinkError ||
-          error instanceof RangeError)) throw error
-        instance = null
-      }
-    }
-    return instance
+function lazyModule(encoded:string){
+  const load=lazyWasm(encoded)
+  let bound:ReturnType<typeof bind>|undefined
+  return ()=>{
+    const exports=load()
+    if(!exports)return null
+    return bound??=bind(exports)
   }
 }
 
@@ -79,4 +71,50 @@ export function rankByScore(scores: Uint8Array) {
   const groups: number[][] = []
   for (let i = scores.length - 1; i >= 0; i--) (groups[scores[i]] ??= []).push(i)
   return Uint32Array.from(groups.reverse().flat())
+}
+
+const encoder=new TextEncoder()
+const decoder=new TextDecoder()
+
+// An exact match must include the last four UTF-8 bytes of the query.
+export function termSlot(term:string){
+  const wasm=rust()
+  if(!wasm || typeof wasm.termSlot!=='function')return
+  const bytes=encoder.encode(term)
+  if(bytes.length<4)return
+  return Number(wasm.termSlot(new DataView(bytes.buffer).getUint32(bytes.length-4,true)))
+}
+
+export function termFilter(text:string){
+  const wasm=rust()
+  if(!wasm || typeof wasm.termFilter!=='function' || !encoder.encodeInto || text.length>wasm.limit)return
+  const input=new Uint8Array(wasm.buffer,wasm.input,wasm.limit)
+  const {read,written}=encoder.encodeInto(text,input)
+  if(read!==text.length)return
+  const words=Number(wasm.termFilter(written))
+  if(words)return new Uint32Array(wasm.buffer,wasm.output,words).slice()
+}
+
+export function foldLatin(text:string) {
+  const wasm=rust()
+  if(!wasm || typeof wasm.foldLatin!=='function' || !encoder.encodeInto || text.length>wasm.limit)return
+  const input=new Uint8Array(wasm.buffer,wasm.input,wasm.limit)
+  const {read,written}=encoder.encodeInto(text,input)
+  if(read!==text.length)return
+  const size=wasm.foldLatin(written)
+  if(size>0)return decoder.decode(input.subarray(0,size))
+}
+
+// Uses the same scratch area as ranking. Never retain a view across calls.
+export function passageBonus(dictionary:Uint8Array, text:string, terms:number) {
+  const wasm=rust()
+  if(!wasm || typeof wasm.passage!=='function' || !encoder.encodeInto ||
+    dictionary.length+text.length>wasm.limit)return
+  const input=new Uint8Array(wasm.buffer,wasm.input,dictionary.length+text.length)
+  input.set(dictionary)
+  const {read,written}=encoder.encodeInto(text,input.subarray(dictionary.length))
+  // The UTF-8 length is equal to the UTF-16 length only for ASCII.
+  if(read!==text.length || written!==text.length)return
+  const result=wasm.passage(dictionary.length,input.length,terms)
+  if(result>=0)return result as number
 }

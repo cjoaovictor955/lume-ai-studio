@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as modules from '../../native/modules.ts'
-import { hasSelection, rankByScore, speedStats } from '../../src/platform/native.ts'
+import { hasSelection, rankByScore, speedStats, termFilter, termSlot } from '../../src/platform/native.ts'
 
 function checkSpeed(stats: typeof speedStats) {
   for (const count of [1, 2, 3, 4, 10, 101, 3600, 3601, 3602]) {
@@ -56,6 +56,22 @@ test('Módulos não dependem de imports e recusam acesso além da área reservad
   }
 })
 
+test('Filtro de quatro bytes não perde substrings Unicode nem muda após outra ordenação',()=>{
+  const terms=['abcz','ação','über','漢字','Ꙁ字','🚀','socorro','2026.12','abc_def','xy-z']
+  const source='c'.repeat(400)+' '+terms.join('x')+'final'
+  const bits=termFilter(source)
+  assert.ok(bits)
+  const snapshot=bits.slice()
+  rankByScore(Uint8Array.from({length:512},(_,i)=>i%80))
+  for(const term of terms){
+    const slot=termSlot(term)
+    assert.ok(slot!==undefined && (bits[slot>>>5] & (1<<(slot&31))))
+  }
+  assert.equal(termFilter('漢'.repeat(30000)),undefined)
+  assert.equal(termSlot('abc'),undefined)
+  assert.deepEqual(bits,snapshot)
+})
+
 test('Bloqueio de WebAssembly mantém a ordenação e a medição sem insistir na compilação', async t => {
   const blocked = t.mock.method(WebAssembly, 'Module', function () {
     throw new WebAssembly.CompileError('blocked')
@@ -65,5 +81,9 @@ test('Bloqueio de WebAssembly mantém a ordenação e a medição sem insistir n
   checkMask(fallback.hasSelection)
   checkSpeed(fallback.speedStats)
   checkRanking(fallback.rankByScore)
+  assert.equal(fallback.foldLatin('SEGURANÇA'), undefined)
+  assert.equal(fallback.termFilter('texto'),undefined)
+  assert.equal(fallback.termSlot('texto'),undefined)
+  assert.equal(fallback.passageBonus(new TextEncoder().encode('teste '),'teste',1), undefined)
   assert.equal(blocked.mock.callCount(), 2)
 })

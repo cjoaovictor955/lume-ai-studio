@@ -305,20 +305,8 @@ export function toggleVote(rows:Trial[],batch:number,alias:string,revealedThroug
   return rows.map(row=>row.batch===batch?{...row,vote:row===selected && !selected.vote}:row)
 }
 
-// Short, mono PCM excerpts only. Neither the source file nor its metadata leaves the lab.
-export function wav(samples:Float32Array,rate:number) {
-  const bytes=new Uint8Array(44+samples.length*2)
-  const data=new DataView(bytes.buffer)
-  const put=(at:number,value:number)=>data.setUint32(at,value,true)
-  const label=(at:number,s:string)=>bytes.set(new TextEncoder().encode(s),at)
-  label(0,'RIFF');put(4,bytes.length-8);label(8,'WAVEfmt ');put(16,16)
-  data.setUint16(20,1,true);data.setUint16(22,1,true);put(24,rate);put(28,rate*2)
-  data.setUint16(32,2,true);data.setUint16(34,16,true);label(36,'data');put(40,samples.length*2)
-  samples.forEach((v,i)=>data.setInt16(44+2*i,Math.round(Math.max(-1,Math.min(1,v))*32767),true))
-  let raw=''
-  for(let i=0;i<bytes.length;i+=16384)raw+=String.fromCharCode(...bytes.subarray(i,i+16384))
-  return btoa(raw)
-}
+export {wav} from '../platform/media.ts'
+
 export function envelope(samples:Float32Array,size:number) {
   const values:number[]=[]
   for(let start=0;start<samples.length;start+=size) {

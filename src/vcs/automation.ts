@@ -1,7 +1,7 @@
 import {t} from '../ui/i18n.ts'
 import type {Attachment,Capability,ChatEvent,ChatRequest,Settings} from '../../shared/types.ts'
-import {estimate,readFile,reply,textSize,validUsage} from '../chat/chat.ts'
-import {maxBytes,messageBytes,messageTokens,outputReserve} from '../chat/context.ts'
+import {estimate,readFile,reply,validUsage} from '../chat/chat.ts'
+import {maxBytes,messageBytes,messageSize,outputReserve} from '../chat/context.ts'
 import {fold} from '../history/versions.ts'
 import {passageRanker} from './relevance.ts'
 import {getModel} from '../../shared/models.ts'
@@ -260,8 +260,14 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
   const results:Attachment[]=[]
   const checks=new WeakMap<Attachment,Action['check']>()
   const extra={role:'user' as const,text:'',files:results}
-  const originalTokens=estimate(input.system)+(input.system?4:0)+input.messages.reduce((n,m)=>n+messageTokens(m)+4,0)
-  const originalBytes=textSize(input.system).bytes+input.messages.reduce((n,m)=>n+messageBytes(m),0)
+  const system=messageSize({text:input.system})
+  let originalTokens=system.cost+(input.system?4:0)
+  let originalBytes=system.bytes
+  for(const message of input.messages){
+    const size=messageSize(message)
+    originalTokens+=size.cost+4
+    originalBytes+=size.bytes
+  }
   const seen=new Set<string>()
   let used=0,prior=0,measured=0
   let partial=false
@@ -278,11 +284,14 @@ export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal
     if(available.length && input.provider==='gemini' && input.code)
       throw Error(t('Desative Código no Gemini para usar as ações do VCS.','Disable Code in Gemini to use VCS actions.','Desactiva Código en Gemini para usar las acciones del VCS.'))
     const last=input.messages.at(-1)!
-    const schema=available.length ? JSON.stringify(available) : ''
-    const room=getModel(input.model).context-outputReserve(input)-originalTokens-estimate(schema)
-    const bytes=maxBytes-originalBytes-textSize(schema).bytes
+    const schema=messageSize({text:available.length ? JSON.stringify(available) : ''})
+    const room=getModel(input.model).context-outputReserve(input)-originalTokens-schema.cost
+    const bytes=maxBytes-originalBytes-schema.bytes
     // Roll over tool results only. The original prompt and history are immutable.
-    const excess=()=>messageTokens(extra)>room || messageBytes(extra)>bytes
+    const excess=()=>{
+      const size=messageSize(extra)
+      return size.cost>room || size.bytes>bytes
+    }
     let dropped=0
     while(results.length>1 && excess()){results.shift();dropped++}
     if((available.length || results.length) && excess())throw Error(t('Limite de contexto das ferramentas. Reduza os anexos.','Tool context limit reached. Reduce attachments.','Se alcanzó el límite de contexto de las herramientas. Reduce los adjuntos.'))

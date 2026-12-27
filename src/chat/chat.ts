@@ -1,3 +1,5 @@
+import {textSize} from './textSize.ts'
+import {nativeSessionUsage} from './sessionUsage.ts'
 import {topic} from './topic.ts'
 import {locale,t} from '../ui/i18n.ts'
 import { runConnection } from '../models/connections.ts'
@@ -78,6 +80,10 @@ export function validUsage(item: Answer['usage']): item is NonNullable<Answer['u
 
 // Aggregate one snapshot per request. Old or synced histories can lack some rounds.
 export function sessionUsage(turns:Turn[]) {
+  return nativeSessionUsage(turns,generations) ?? sessionUsageTypeScript(turns)
+}
+
+export function sessionUsageTypeScript(turns:Turn[]) {
   let input=0,output=0,reasoning=0,partial=false,known=0,requests=0,lastInput:number|undefined
   let cached=0,reported=0,lastCached:number|undefined
   for(const turn of turns){
@@ -222,28 +228,6 @@ export function short(n: number) {
   return thousands >= 1000 ? number(Math.round(n / 10000) / 100) + 'M' : number(thousands) + 'k'
 }
 
-// Approximate text in Latin-equivalent units. Keep the original 3.5 ratio
-// for Latin text, but allow ~1 token per CJK character and ~2 per emoji.
-// The byte budget is separate and also covers JSON escapes and UTF-8.
-export function textSize(text:string) {
-  let chars=text.length,bytes=text.length*2
-  for(let i=text.search(/[\u0000-\u0007\u000b\u000e-\u001f\u0300-\uffff]/);i>=0 && i<text.length;i++){
-    const code=text.charCodeAt(i)
-    if(code<32 && ![8,9,10,12,13].includes(code))bytes+=4
-    if(code<0x300)continue
-    if(code>=0xd800 && code<=0xdfff){
-      const low=text.charCodeAt(i+1)
-      if(code<0xdc00 && low>=0xdc00 && low<=0xdfff){i++;chars+=5}
-      else {bytes+=4;chars+=2.5}
-      continue
-    }
-    if(code>=0x800)bytes++
-    if(code>=0x2000 && code<=0x206f)continue
-    chars+=code<0x800 ? .75 : 2.5
-  }
-  return {chars,bytes}
-}
-
 // Reuse the scan of a long attachment across draft edits and context previews.
 const measuredFiles=new WeakMap<Attachment,{data:string,chars:number,bytes:number}>()
 export function textFileSize(file:Attachment) {
@@ -254,8 +238,11 @@ export function textFileSize(file:Attachment) {
   return value
 }
 
-export function estimate(text: string, files: Attachment[] = []) {
-  let {chars}=textSize(text)
+export {textSize}
+export function estimate(text: string, files?: Attachment[]) {
+  return estimateMeasured(textSize(text).chars,files)
+}
+export function estimateMeasured(chars:number, files: Attachment[] = []) {
   let binary=0
   for(const file of files){
     if(file.mime==='text/plain')chars+=textFileSize(file).chars

@@ -24,7 +24,7 @@ try {
     const so=readFileSync(dir+'/'+name)
     assert.equal(so.readUInt32BE(0),0x7f454c46)
     assert.equal(so.readUInt16LE(18),machine)
-    assert.ok(so.includes('Java_studio_lume_app_Main_asset'))
+    assert.ok(so.includes('Java_studio_lume_app_Main_assetView\0'))
     const wide=so[4]===2
     const address=p=>wide?Number(so.readBigUInt64LE(p)):so.readUInt32LE(p)
     const start=address(wide?32:28)

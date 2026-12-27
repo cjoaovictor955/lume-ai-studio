@@ -1,5 +1,8 @@
 #![no_std]
 
+mod passage;
+mod terms;
+
 use core::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
 
 const LIMIT: usize = 65_536;

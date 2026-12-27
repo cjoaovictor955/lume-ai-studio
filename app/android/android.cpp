@@ -13,8 +13,8 @@ extern "C" __attribute__((visibility("hidden"))) int memcmp(const void* a,const 
     return 0;
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL
-Java_studio_lume_app_Main_asset(JNIEnv* env, jclass, jstring name) noexcept {
+extern "C" JNIEXPORT jobject JNICALL
+Java_studio_lume_app_Main_assetView(JNIEnv* env, jclass, jstring name) noexcept {
     if (!name) return nullptr;
     const auto count16 = env->GetStringLength(name);
     if (count16 <= 0 || count16 > 160) return nullptr;
@@ -30,8 +30,13 @@ Java_studio_lume_app_Main_asset(JNIEnv* env, jclass, jstring name) noexcept {
     size_t length = 0;
     const auto data = lume_asset(path, static_cast<size_t>(count16), &length);
     if (!data || length > 0x7fffffff) return nullptr;
-    const auto count = static_cast<jsize>(length);
-    auto result = env->NewByteArray(count);
-    if (result) env->SetByteArrayRegion(result, 0, count, reinterpret_cast<const jbyte*>(data));
-    return result;
+    // Rust owns these immutable bytes for the process lifetime. JNI has no
+    // const buffer constructor, so only the read-only view may escape.
+    auto buffer = env->NewDirectByteBuffer(const_cast<unsigned char*>(data), static_cast<jlong>(length));
+    if (!buffer) return nullptr;
+    auto type = env->GetObjectClass(buffer);
+    if (!type) return nullptr;
+    auto readOnly = env->GetMethodID(type, "asReadOnlyBuffer", "()Ljava/nio/ByteBuffer;");
+    if (!readOnly) return nullptr;
+    return env->CallObjectMethodA(buffer, readOnly, nullptr);
 }

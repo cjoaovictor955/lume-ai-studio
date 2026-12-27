@@ -1,3 +1,4 @@
+import {foldLatin,passageBonus} from '../platform/native.ts'
 import {fold} from '../history/versions.ts'
 
 const common=new Set(('de da do das dos os as um em na no nas nos para por que qual quais como com '+
@@ -11,13 +12,26 @@ export function termsFor(query:string){
 }
 
 // The integer part counts distinct terms. Whole words and phrases break ties.
-export function passageRanker(query:string,wholeOnly=false){
+export function passageRanker(query:string,wholeOnly=false,accelerate=true){
   const terms=termsFor(query)
   const phrase=' '+terms.join(' ')+' '
+  const canAccelerate=accelerate && terms.every(term=>/^[a-z0-9_-]+$/.test(term))
+  let dictionary:Uint8Array|undefined
   function rank(text:string){
-    const key=fold(text)
+    if(!terms.length)return 0
+    const latin=canAccelerate && text.length>=256 && /[\xc0-\xff]/.test(text) && !/[^\x00-\xff]/.test(text)
+    const key=(latin?foldLatin(text):undefined)??fold(text)
     const matches=terms.filter(term=>key.includes(term))
     if(!matches.length)return 0
+    if(canAccelerate && key.length>=256){
+      // Query terms take precedence if the entire query consists of common words.
+      dictionary??=new TextEncoder().encode([...new Set([...terms,...common])].join(' ')+' ')
+      const bonus=passageBonus(dictionary,key,terms.length)
+      if(bonus!==undefined){
+        const whole=Math.floor(bonus)
+        return (wholeOnly?whole:matches.length)+whole/(2*terms.length)+(bonus-whole)
+      }
+    }
     const tokens=words(key)
     const whole=matches.filter(term=>tokens.includes(term)).length
     if(wholeOnly && !whole)return 0

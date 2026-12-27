@@ -75,6 +75,13 @@ Os fontes de cada plataforma ficam em [windows](windows/) e [android](android/).
 
 A interface React é empacotada localmente. O código Rust em `app/assets.rs` gera uma tabela ordenada de recursos somente para leitura com busca binária dentro do executável ou da biblioteca compartilhada. A chamada C `lume_asset(nome, tamanho, saída)` recebe um nome ASCII de até 160 bytes, sem terminador obrigatório. O chamador fornece um ponteiro válido para o tamanho de saída. A função devolve dados estáticos imutáveis que não devem ser liberados. Para nomes ausentes devolve nulo e tamanho zero. A função é reentrante, sem alocação ou callbacks. O C++ serve os bytes ao WebView2 no Windows e usa JNI para devolvê-los à Activity no Android. O índice Tantivy e a classificação de contexto em Rust e a medição em C++ usam os módulos WebAssembly descritos em [native/README.md](../native/README.md).
 
+No Android, `assetView` cria via JNI uma visão direta de leitura dos dados
+estáticos do Rust. Cada requisição do WebView recebe um `AssetStream` com
+cursor próprio. Apenas os blocos solicitados são copiados para o consumidor.
+O código Java continua responsável pela Activity, pelas permissões e pelos
+serviços do sistema. O nome e a assinatura JNI devem ser atualizados junto
+com `Main.java`, `android.cpp` e a verificação em `app/check.mjs`.
+
 Ferramentas usadas no Windows x64
 
 - PowerShell 7, Node 24 e Rust 1.100.1 MSVC, com os alvos `x86_64-pc-windows-msvc`, `aarch64-linux-android`, `armv7-linux-androideabi` e `x86_64-linux-android`.
@@ -89,6 +96,7 @@ npm ci
 npm run check
 npm test
 node app/pack.mjs
+node app/android/test-assets.mjs
 New-Item -ItemType Directory -Force output
 $env:LUME_ASSET_INDEX = (Resolve-Path .cache/app/index.rs).Path
 ./app/windows.cmd
@@ -98,6 +106,12 @@ $test = Start-Process -FilePath (Resolve-Path output/Lume.exe) -ArgumentList '--
 $test.ExitCode
 ```
 
+O teste de recursos de Android compila a ponte JNI no Windows x64 e usa
+`-Xcheck:jni` no JDK 21. Ele compara cada arquivo empacotado byte a byte e
+verifica leituras concorrentes, limites, retorno à marca e caminhos inválidos.
+Para validar o comportamento do WebView e o uso de memória no Android,
+execute o aplicativo também em aparelho ou emulador.
+
 O teste integrado do Windows usa um perfil separado e verifica a conta, o rascunho e a busca local sem chamar modelos. O código zero indica sucesso. O APK é assinado em cada compilação usando uma identidade local criada na primeira execução, em `%LOCALAPPDATA%\LumeBuild`. A senha do arquivo PKCS12 fica protegida por DPAPI. Preserve a identidade fora do repositório e faça backup protegido para futuras versões. A proteção DPAPI depende do perfil do Windows. Para distribuir atualizações Android, mantenha a assinatura e aumente o versionCode e o versionName em `app/build.gradle`, atualize a versão em `src/platform/updates.ts` e publique a versão estável com a tag vX.Y.Z e os arquivos Lume.exe e Lume.apk.
 
-A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.16.1 · Licenças**.
+A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.17.0 · Licenças**.
