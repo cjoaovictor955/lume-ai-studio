@@ -1,3 +1,4 @@
+import {logic} from '../platform/logic.ts'
 import {context} from '../../native/modules.ts'
 import {lazyWasm} from '../platform/wasm.ts'
 
@@ -7,6 +8,54 @@ type Limits={
 type Selection={selected:Uint8Array,tokens:number,bytes:number,reserve:number}
 
 const load=lazyWasm(context)
+// Wasm pages remain allocated after a large call. Limit temporary numeric
+// copies to 8 MiB. Larger histories are processed in full by the JS path.
+const dynamicBytes=8*1024*1024
+
+// Term masks contain 0 (absent), 1 (literal) or 2 (web only). Resolve
+// permissions once per matching turn, never cache them across previews.
+export function scoreTerms(count:number,masks:Uint8Array[],allowWeb?:(i:number)=>boolean) {
+  if(masks.length>20 || masks.some(mask=>mask.length!==count))
+    throw new RangeError('Invalid context masks')
+  const scores=new Uint8Array(count)
+  if(!masks.length || !count)return scores
+  const wasm=load()
+  if(!wasm){
+    for(let i=0;i<count;i++){
+      let web=0
+      for(const mask of masks){
+        if(mask[i]===1)scores[i]++
+        else if(mask[i]===2)web++
+        else if(mask[i]!==0)throw new RangeError('Invalid context match')
+      }
+      if(web && allowWeb?.(i))scores[i]+=web
+    }
+    return scores
+  }
+  const {memory,MATCHES,OUTPUT,ORDER,score}=wasm
+  if(!(memory instanceof WebAssembly.Memory) || typeof score!=='function' ||
+    !(MATCHES instanceof WebAssembly.Global) || !(OUTPUT instanceof WebAssembly.Global) ||
+    !(ORDER instanceof WebAssembly.Global))throw new TypeError('Invalid Lume scoring module')
+  const block=4096
+  const input=new Uint8Array(memory.buffer,Number(MATCHES.value),block*masks.length)
+  const output=new Uint8Array(memory.buffer,Number(OUTPUT.value),block)
+  const hits=new Uint32Array(memory.buffer,Number(ORDER.value),block)
+  for(let start=0;start<count;start+=block){
+    const size=Math.min(block,count-start)
+    for(let j=0;j<masks.length;j++)input.set(masks[j].subarray(start,start+size),j*size)
+    const pending=Number(score(size,masks.length))
+    if(pending<0)throw new RangeError('Invalid context match')
+    scores.set(output.subarray(0,size),start)
+    if(pending && allowWeb){
+      // A callback can trigger another plan using the same scratch memory.
+      for(const hit of hits.slice(0,pending)){
+        const i=start+(hit>>>8)
+        if(allowWeb(i))scores[i]+=hit&255
+      }
+    }
+  }
+  return scores
+}
 
 // Costs contain (tokens, bytes, pinned) per exchange. An order is supplied
 // only in compact mode. Never return a view into the reusable Wasm memory.
@@ -21,7 +70,16 @@ export function selectWindow(costs:Float64Array,limits:Limits,order?:Uint32Array
     !(INPUT instanceof WebAssembly.Global) || !(OUTPUT instanceof WebAssembly.Global) ||
     !(ORDER instanceof WebAssembly.Global) || !(PARAMS instanceof WebAssembly.Global) ||
     !(TOTALS instanceof WebAssembly.Global)) throw new TypeError('Invalid Lume context module')
-  if(count>capacity())return selectTypeScript(costs,limits,order)
+  if(count>capacity()){
+    // A reverse scan typically stops after a few turns. Copying the whole
+    // history into the dynamic module pays off only for a ranked selection.
+    if(!order || costs.byteLength+order.byteLength+count>dynamicBytes)
+      return selectTypeScript(costs,limits,order)
+    const params=Float64Array.of(limits.tokens,limits.bytes,limits.budget,limits.available,limits.byteLimit,limits.full)
+    const selected=logic().large_window(costs,order,params)
+    if(!selected)throw new RangeError('Invalid context order')
+    return {selected,tokens:params[0],bytes:params[1],reserve:params[2]}
+  }
   const {buffer}=memory
   new Float64Array(buffer,Number(INPUT.value),costs.length).set(costs)
   if(order)new Uint32Array(buffer,Number(ORDER.value),count).set(order)

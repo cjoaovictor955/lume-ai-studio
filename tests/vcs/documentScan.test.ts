@@ -77,6 +77,26 @@ test('Uma falha ao criar o worker ativa a leitura local para arquivos grandes',a
   assert.equal(attempts,1)
 })
 
+test('Só a indisponibilidade do worker permite refazer a consulta local',async t=>{
+  const original=Object.getOwnPropertyDescriptor(globalThis,'Worker')
+  t.after(()=>{
+    if(original)Object.defineProperty(globalThis,'Worker',original)
+    else Reflect.deleteProperty(globalThis,'Worker')
+  })
+  let stops=0
+  const responses=[{unavailable:true},{error:'Documento inválido'}]
+  Object.defineProperty(globalThis,'Worker',{configurable:true,value:class{
+    onmessage!:(e:{data:unknown})=>void
+    postMessage(){queueMicrotask(()=>this.onmessage({data:responses.shift()}))}
+    terminate(){stops++}
+  }})
+  const text=new Blob(['x'.repeat(1100000),' termo final'])
+  const result=await passages(text,'termo final',signal)
+  assert.ok(result[0].endsWith(' termo final'))
+  await assert.rejects(passages(text,'outro',signal),/Documento inválido/)
+  assert.equal(stops,2)
+})
+
 test('Leitura de PDF em lotes preserva espaços, ordenação, trechos relevantes e a última página',async()=>{
   const items=['   ',...Array.from({length:500},(_,i)=>'Linha '+i+' · ajuste anual de contrato. '),
     '   ','montante de dezembro','  ']

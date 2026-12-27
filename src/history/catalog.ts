@@ -6,13 +6,30 @@ type Cached={version:string,entry:HistoryEntry,size:number}
 export type Catalog=Map<string,Cached>
 type Result={entries:HistoryEntry[],next:Catalog,versions:Map<string,string>}
 
-// Rust has already removed settings, attachments and private fields. Copy the
-// mutable parts of that view together instead of crossing Wasm for each field.
+// Used for both raw and cached turns. Read only listed fields, never file data,
+// provider metadata, tool output or summaries.
 function copyMessage({text,files}:ListedMessage){
-  return {text,files:files?.map(({name})=>({name}))}
+  return {text,files:Array.isArray(files)?files.map(({name})=>({name})):undefined}
 }
 function copyTurn({prompt,answer,favoritePrompt,favoriteAnswer}:HistoryEntry['turns'][number]){
   return {prompt:copyMessage(prompt),answer:copyMessage(answer),favoritePrompt,favoriteAnswer}
+}
+export function projectTurns(source:HistoryEntry['turns']){
+  let units=0,fileCount=0
+  function measure({text,files}:ListedMessage){
+    if(typeof text==='string')units+=text.length
+    if(files)for(const {name} of files){
+      fileCount++
+      if(typeof name==='string')units+=name.length
+    }
+  }
+  const turns=source.map(turn=>{
+    const item=copyTurn(turn)
+    measure(item.prompt)
+    measure(item.answer)
+    return item
+  })
+  return {turns,units,fileCount}
 }
 export function copyEntry(entry:HistoryEntry):HistoryEntry{
   return {...entry,branch:entry.branch && {...entry.branch},turns:entry.turns.map(copyTurn)}
@@ -60,26 +77,41 @@ export function readCatalog(tx:IDBTransaction,previous:Catalog):()=>Result{
   const index=tx.objectStore('recent').getAll()
   const keys=chats.getAllKeys()
   let finish:()=>Result
-  keys.onsuccess=()=>{
+  let discard:(()=>void)|undefined
+  let failed=false
+  // An exception escaping an IDB event becomes a generic transaction abort.
+  // Drain pending reads without scheduling more and reject with the original
+  // error on completion. An actual abort still owns its own cleanup.
+  function guarded(action:()=>void){
+    return ()=>{
+      if(failed)return
+      try{action()}catch(error){
+        failed=true
+        finish=()=>{discard?.();throw error}
+      }
+    }
+  }
+  keys.onsuccess=guarded(()=>{
     const cached=cachedList(index.result,keys.result,previous)
     if(cached){
       finish=()=>cached
       return
     }
-    const reader=new (logic().CatalogReader)(index.result,keys.result,previous,copyEntry)
-    tx.addEventListener('abort',()=>reader.free(),{once:true})
+    const reader=new (logic().CatalogReader)(index.result,keys.result,previous,copyEntry,projectTurns)
+    discard=()=>reader.free()
+    tx.addEventListener('abort',discard,{once:true})
     finish=()=>reader.finish()
     const width=reader.parallelism()
     function read(){
       const at=reader.request()
       if(at<0)return
       const request=chats.get(keys.result[at])
-      request.onsuccess=()=>{
+      request.onsuccess=guarded(()=>{
         reader.receive(at,request.result)
         read()
-      }
+      })
     }
     for(let i=0;i<width;i++)read()
-  }
+  })
   return ()=>finish()
 }

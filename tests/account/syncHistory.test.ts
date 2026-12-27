@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {getModel,withModel} from '../../shared/models.ts'
 import {newAnswer,type Conversation} from '../../src/chat/chat.ts'
-import {base64,compress,decompress,mergeHistory,unpack} from '../../src/account/syncHistory.ts'
+import {base64,compress,decompress,historyDelta,mergeHistory,prepareHistory,unpack} from '../../src/account/syncHistory.ts'
 
 function chat(i:number):Conversation {
   const settings=withModel(getModel())
@@ -14,6 +14,56 @@ function chat(i:number):Conversation {
 function digest({folder:_folder,...c}:Conversation) {
   return createHash('sha256').update(JSON.stringify(c)).digest('base64')
 }
+
+async function payload(json:string){
+  const stream=new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))
+  return {data:await new Response(stream).arrayBuffer(),suffix:'.test',file:{id:'test',version:'2'}}
+}
+
+test('Sincronização reaproveita o JSON validado, sem recodificar um histórico idêntico',async t=>{
+  const rows=[chat(1),chat(2),chat(3)]
+  for(const c of rows)c.turns[0].answer.text='🧩 e "código", }],{\n'.repeat(8100)+c.id
+  const local=rows.map(c=>({...c,folder:'PC'}))
+  const base=Object.fromEntries(rows.map(c=>[c.id,digest(c)]))
+  const db={cloudSnapshot:async()=>({chats:local,base,recent:[],file:'test'})}
+  const raw=JSON.stringify(rows)
+  const file=await payload(raw)
+  const calls=t.mock.method(JSON,'stringify')
+  const {plan,packed}=await prepareHistory(db,file)
+  const count=calls.mock.callCount()
+  calls.mock.restore()
+  assert.equal(count,rows.length)
+  assert.equal(plan.changes.size,0)
+  assert.equal(plan.upload,false)
+  assert.equal(packed,undefined)
+  assert.deepEqual(plan.next,base)
+  assert.equal(plan.chats[0].turns,local[0].turns)
+  assert.equal(local[0].folder,'PC')
+
+  // The same content need not have a canonical wire representation.
+  for(const json of [' '+raw,raw.replace('Ação','\\u0041ção'),JSON.stringify([...rows].reverse()),
+    JSON.stringify(rows.map(c=>({...c,folder:'outro'})))]){
+    const delta=await historyDelta(db,await payload(json))
+    assert.deepEqual(delta.plan.next,base)
+    assert.equal(delta.plan.changes.size,0)
+  }
+  const changed=structuredClone(rows)
+  changed[1].turns[0].answer.text=changed[1].turns[0].answer.text.slice(0,-1)+'B'
+  changed[2].turns[0].prompt.text+=' nova'
+  const revision=await payload(JSON.stringify(changed))
+  const delta=await historyDelta(db,revision)
+  assert.deepEqual([...delta.plan.changes.keys()],changed.slice(1).map(c=>c.id))
+  assert.equal(delta.plan.changes.get(changed[1].id)?.folder,'PC')
+  assert.deepEqual(delta.plan.next,Object.fromEntries(changed.map(c=>[c.id,digest(c)])))
+  local[1].turns[0].answer={...local[1].turns[0].answer,text:'Outro texto local'}
+  const conflict=await prepareHistory(db,revision)
+  assert.equal(conflict.plan.copies,1)
+  assert.equal(conflict.plan.chats.length,4)
+  assert.ok(conflict.plan.chats.some(c=>c.turns[0].answer.text===changed[1].turns[0].answer.text))
+  assert.ok(conflict.plan.chats.some(c=>c.turns[0].answer.text==='Outro texto local'))
+  const invalid=await payload(raw.replace('"role":"user"','"role":"invalid"'))
+  await assert.rejects(prepareHistory(db,invalid),/não é compatível/)
+})
 
 test('IDs ambíguos, modelos sem provedor e mensagens inválidas bloqueiam o plano',async()=>{
   const row=chat(1)

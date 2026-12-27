@@ -22,7 +22,7 @@ Em **Tokens → Custo e saldo**, a estimativa inclui áudio, transcrição, fala
 ## Organização e ferramentas
 
 - No histórico lateral, **⋯** permite renomear, favoritar ou excluir com confirmação. Os favoritos aparecem primeiro. Os títulos automáticos são locais e respeitam nomes manuais. O ícone **Mostrar início das conversas** ao lado de Conversas exibe a primeira mensagem abaixo do título, sem renomear nada. O histórico completo também mostra esse trecho. No histórico completo também é possível mover conversas entre pastas.
-- Em blocos de código, use **Ampliar código** para ler, quebrar linhas e baixar o texto. Até 160 mil caracteres há numeração, realce e busca com Enter. Blocos maiores usam texto simples para manter a interface responsiva.
+- Em **Ampliar código**, use **Ctrl + F** ou **⌘ + F** para buscar no bloco inteiro. **Enter** avança para a próxima linha encontrada e **Shift + Enter** volta. O leitor exibe até 128 linhas por página, inclusive em arquivos grandes. Use os botões de página ou, com o código em foco, **Page Up** e **Page Down**. Os botões de copiar e baixar usam o bloco completo.
 - No seletor OpenAI escolha **omni-moderation** para avaliar texto ou uma imagem, **text-embedding** para obter o vetor do primeiro texto e comparar com outro, ou **tts** para narrar. O painel de moderação e o de embeddings só enviam os campos que você preencher. A disponibilidade depende do modelo e da conta.
 
 Em **Criar ou editar imagem**, o GPT Image 2.6 oferece dimensões rápidas, orientação invertida, complexidade, qualidade e até quatro variantes por pedido. A compressão está disponível para JPEG e WebP. Cada imagem pode ser cobrada. O provedor pode limitar as combinações disponíveis.
@@ -117,6 +117,13 @@ Os prompts salvos e os iniciadores do VCS aceitam campos de texto e listas. Expe
 - Toque em uma imagem anexada ou gerada para ampliar e baixar. **Ajustar** volta à visão completa e **Esc** fecha a visualização. O clipe ao lado da mensagem continua disponível para anexar arquivos.
 
 ## Histórico, versões e comparação
+
+Se você recarregar enquanto o Lume ainda salva um rascunho, ele tenta guardar
+o texto pendente na sessão da aba. Ao abrir, confere a conta, a conversa e a
+versão local antes de repor o texto no editor. Uma edição mais recente em
+outra aba continua valendo. A cópia de recuperação exclui anexos, conversas
+temporárias e envios em andamento. Espere a confirmação de salvamento antes
+de fechar a aba, especialmente se o armazenamento de sessão estiver bloqueado.
 
 Depois de editar uma pergunta ou de regenerar ou editar uma resposta, use as **setas ao lado de 1 / 2** na própria mensagem. Cada lado tem sua contagem. As setas mostram uma prévia do turno no mesmo lugar. As mensagens seguintes, o contexto de envio e o rascunho continuam no ramo atual. **Voltar à atual** fecha a prévia. **Usar versão** carrega a continuação e o rascunho associados à mensagem. Uma regeneração só se torna a versão atual depois de concluída. Também é possível focar uma seta e usar ← e → no teclado.
 

@@ -5,8 +5,13 @@ use std::collections::HashSet;
 
 thread_local! {
     static MARKS:RegExp=RegExp::new(r"\p{M}","gu");
+    // These ranges have no combining marks or canonical decompositions.
+    // Stop at the first exception and use the complete Unicode path below.
+    static NEEDS_FOLD:RegExp=RegExp::new(r"[^\x00-\x7f\u3000-\u3029\u3400-\u9fff\uff01-\uff60]","");
     static LATIN:RegExp=RegExp::new(r"[\u00c0-\u00ff]","");
     static OTHER:RegExp=RegExp::new(r"[\u0100-\uffff]","");
+    static OTHER_SCRIPT:RegExp=RegExp::new(r"[^\x00-\xff\u0300-\u036f\u2000-\u206f]","");
+    static LATIN_MARKS:RegExp=RegExp::new(r"[\u0300-\u036f]","g");
     static NORMALIZED:WeakMap<JsValue,JsValue>=WeakMap::new_typed();
 }
 
@@ -35,11 +40,20 @@ pub fn indexable_query(term: &JsString) -> bool {
 
 #[wasm_bindgen]
 pub fn fold_chat(text: &JsString, latin: &Function) -> Result<JsString, JsValue> {
+    if NEEDS_FOLD.with(|p| text.match_(p).is_none()) {
+        return Ok(text.to_lower_case());
+    }
     if LATIN.with(|p| text.match_(p).is_some()) && OTHER.with(|p| text.match_(p).is_none()) {
         let result = latin.call1(&JsValue::UNDEFINED, text)?;
         if result.is_string() {
             return Ok(result.unchecked_into());
         }
+    }
+    // Latin-1 with decomposed accents and typographic punctuation still
+    // needs NFD, but all its combining marks belong to a single range.
+    if OTHER_SCRIPT.with(|p| text.match_(p).is_none()) {
+        let value = text.to_lower_case().normalize("NFD");
+        return Ok(LATIN_MARKS.with(|marks| value.replace_by_pattern(marks, "")));
     }
     Ok(unicode_fold(text))
 }

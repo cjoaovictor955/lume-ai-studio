@@ -1,15 +1,28 @@
 import type {Root} from 'mdast'
 import {markdown} from '../../native/modules.ts'
 import {lazyWasm} from '../platform/wasm.ts'
+import {logic} from '../platform/logic.ts'
 import {markdownNeedsContext,markdownPartsTypeScript,markdownSize} from './streamActivity.ts'
 
 const load=lazyWasm(markdown)
 
+type Cursor={read:number,marker:number,width:number}
+type Sample={text:string,blocks:string[],cursor?:Cursor|'unbroken'|'global'}
+
 // Copying UTF-16 only pays off for a large backlog with many short lines.
-function denseParts(text:string) {
-  if(text.length<8192 || text.length>131072)return
+function denseParts(text:string,blocks:string[],cursor?:Cursor):Cursor|undefined {
+  const read=cursor?.read??0
+  // A cut needs a newline plus two units of lookahead. Don't repeatedly
+  // send a growing unfinished line to Rust while waiting for either.
+  const end=cursor ? text.lastIndexOf('\n',text.length-3)+3 : text.length
+  if(cursor && end<=read+2){
+    blocks.push(text)
+    return cursor
+  }
+  const count=end-read
+  if(count>131072)return
   let next=0
-  for(let i=0;i<16;i++){
+  for(let i=0;!cursor && i<16;i++){
     next=text.indexOf('\n',next)+1
     if(!next || next>512)return
   }
@@ -19,35 +32,47 @@ function denseParts(text:string) {
   if(!(memory instanceof WebAssembly.Memory) || !(INPUT instanceof WebAssembly.Global) ||
     !(OUTPUT instanceof WebAssembly.Global) || typeof capacity!=='function' || typeof run!=='function')
     throw new TypeError('Invalid Lume markdown module')
-  if(text.length>capacity())return
-  const input=new Uint16Array(memory.buffer,Number(INPUT.value),text.length)
-  for(let i=0;i<text.length;i++)input[i]=text.charCodeAt(i)
-  if(run(text.length)!==1)return
-  const output=new Uint32Array(memory.buffer,Number(OUTPUT.value),1+Math.floor(text.length/markdownSize))
-  const parts:string[]=[]
+  if(count>capacity())return
+  const input=new Uint16Array(memory.buffer,Number(INPUT.value),count)
+  for(let i=0;i<count;i++)input[i]=text.charCodeAt(read+i)
+  if(run(count,read,cursor?.marker??0,cursor?.width??0)!==1)return
+  const output=new Uint32Array(memory.buffer,Number(OUTPUT.value),4+Math.ceil(count/markdownSize))
   let start=0
-  for(let i=1;i<=output[0];i++){
-    parts.push(text.slice(start,output[i]-2))
-    start=output[i]
+  for(let i=0;i<output[0];i++){
+    const cut=output[4+i]
+    blocks.push(text.slice(start,cut-2))
+    start=cut
   }
-  parts.push(text.slice(start))
-  return parts
+  blocks.push(text.slice(start))
+  // Keep only numbers. Other concurrent messages reuse the same Wasm buffers.
+  return {read:output[1],marker:output[2],width:output[3]}
 }
-
-type Sample={text:string,blocks:string[]}
 
 // Only a blank line outside a container seals a block. Confirm the entire
 // prefix before reuse (version changes and edits need not be appends).
 export function sampleMarkdown(text:string,previous?:Sample):Sample {
   if(text.length<markdownSize)return {text,blocks:[text]}
-  let start=0
-  if(previous && previous.blocks.length>1){
+  let start=0,search=0
+  let cursor:Cursor|undefined
+  if(previous?.cursor && text.length>=previous.text.length &&
+    text.slice(0,previous.text.length)===previous.text){
+    if(previous.cursor==='global')return {text,blocks:[text],cursor:'global'}
+    if(previous.cursor==='unbroken')search=previous.text.length-1
+    else {
+      start=previous.text.length-previous.blocks.at(-1)!.length
+      cursor=previous.cursor
+    }
+  }else if(previous && previous.blocks.length>1){
     const offset=previous.text.length-previous.blocks.at(-1)!.length
     if(text.length>offset && text.slice(0,offset)===previous.text.slice(0,offset))start=offset
   }
   const tail=text.slice(start)
+  // Until the first blank line no split is possible. When it arrives,
+  // check the entire text, including definitions in the original prefix.
+  const split=!!cursor || (tail.length>=markdownSize && tail.includes('\n\n',search))
+  if(!start && !split)return {text,blocks:[text],cursor:'unbroken'}
   // Even a tiny new suffix may define a link referenced by an earlier block.
-  if(markdownNeedsContext(tail))return {text,blocks:[text]}
+  if(markdownNeedsContext(cursor ? tail.slice(cursor.read) : tail))return {text,blocks:[text],cursor:'global'}
   const blocks:string[]=[]
   // Slice from this snapshot so old strings don't retain every past buffer.
   if(previous && start){
@@ -57,9 +82,32 @@ export function sampleMarkdown(text:string,previous?:Sample):Sample {
       offset=end+2
     }
   }
-  if(tail.length<markdownSize || !tail.includes('\n\n') || compactFence(tail))blocks.push(tail)
-  else for(const block of denseParts(tail) ?? markdownPartsTypeScript(tail))blocks.push(block)
+  const literal=split && !cursor && compactFence(tail)
+  if(split && tail.length>=8192 && (previous || !literal)){
+    const next=denseParts(tail,blocks,cursor)
+    if(next)return {text,blocks,cursor:next}
+  }
+  if(split && !literal)for(const block of markdownPartsTypeScript(tail))blocks.push(block)
+  else blocks.push(tail)
   return {text,blocks}
+}
+
+// Container-heavy replies may have no ordinary split points. A validated
+// prefix before the next top-level heading can stay mounted during streaming.
+export function streamBlocks(blocks:string[]){
+  if(blocks.length!==1)return blocks
+  const text=blocks[0]
+  if(text.length<markdownSize || text.length>131072 || !text.includes('\n\n#'))return blocks
+  const cuts=logic().document_boundaries(text,markdownSize)
+  if(!cuts.length)return blocks
+  const out:string[]=[]
+  let start=0
+  for(const end of cuts){
+    out.push(text.slice(start,end-2))
+    start=end
+  }
+  out.push(text.slice(start))
+  return out
 }
 
 // A top-level, unindented fence has literal contents. Let remark parse its

@@ -36,7 +36,100 @@ test('Sem WebAssembly o mesmo fluxo mantém os cortes sem repetir a compilação
   const fallback:typeof import('../../src/chat/streamMarkdown.ts')=await import(path)
   for(const text of [dense,dense+'~~~\n'+dense,dense.repeat(2)])
     assert.deepEqual(fallback.sampleMarkdown(text).blocks,markdownParts(text))
+  let sample=fallback.sampleMarkdown('linha\n'.repeat(1600))
+  for(const extra of ['\n~~~\n',dense,'~~~\n\nFim','\n> [id]: /ref']){
+    const text=sample.text+extra
+    sample=fallback.sampleMarkdown(text,sample)
+    assert.deepEqual(sample.blocks,markdownParts(text))
+  }
   assert.equal(blocked.mock.callCount(),1)
+})
+
+test('A continuação envia somente linhas novas ou incompletas ao mesmo módulo Rust',async t=>{
+  const calls:number[]=[]
+  const Instance=WebAssembly.Instance
+  t.mock.method(WebAssembly,'Instance',class {
+    exports:WebAssembly.Exports
+    constructor(module:WebAssembly.Module){
+      const wasm=new Instance(module).exports
+      const run=wasm.run
+      if(typeof run!=='function')assert.fail('Missing Markdown scanner')
+      this.exports={...wasm,run:(count:number,...args:number[])=>{
+        calls.push(count)
+        return run(count,...args)
+      }}
+    }
+  })
+  const path='../../src/chat/streamMarkdown.ts?stream'
+  const {sampleMarkdown}:typeof import('../../src/chat/streamMarkdown.ts')=await import(path)
+  const first='Exemplo\n\nCódigo\n\n~~~~md\n'+dense
+  let sample=sampleMarkdown(first)
+  for(const extra of ['~~~~','\n','\n','🚀','\n'+dense]){
+    sample=sampleMarkdown(sample.text+extra,sample)
+    assert.deepEqual(sample.blocks,markdownParts(sample.text))
+  }
+  assert.equal(calls[0],first.length)
+  assert.ok(calls.slice(1).reduce((sum,n)=>sum+n,0)<dense.length+128)
+  const long='| 🚀 | b |\n'.repeat(1000)
+  const head='Tabela\n\n'
+  sample=sampleMarkdown(head+long)
+  const start=calls.length
+  for(let i=0;i<15;i++){
+    sample=sampleMarkdown(sample.text+long,sample)
+    assert.deepEqual(sample.blocks,markdownParts(sample.text))
+  }
+  const end=sample.text+'\nFim'
+  assert.deepEqual(sampleMarkdown(end,sample).blocks,markdownParts(end))
+  assert.equal(calls.length-start,16)
+  assert.ok(calls.slice(start).every(n=>n<=long.length+32))
+  const before=calls.length
+  for(let i=0;i<5;i++)sample=sampleMarkdown(sample.text+'x'.repeat(4096),sample)
+  assert.ok(calls.slice(before).reduce((sum,n)=>sum+n,0)<128)
+  const final=sample.text+'\n\nFim'
+  assert.deepEqual(sampleMarkdown(final,sample).blocks,markdownParts(final))
+})
+
+test('O primeiro corte de uma continuação pode preceder um buffer cheio de blocos',()=>{
+  const row='| preço | 🌱 |\n'
+  const first=sampleMarkdown('Tabela\n\n'+row.repeat(800))
+  const body=('x'.repeat(1800)+'\n\n').repeat(74)
+  for(const size of [131071,131072,131073]){
+    // The last row was pending. Its blank line immediately seals the table.
+    const text=first.text+'\n'+body.slice(0,size-row.length-4)+'\n\nF'
+    const next=sampleMarkdown(text,first)
+    assert.deepEqual(next.blocks,markdownParts(text))
+    assert.equal(next.blocks.join('\n\n'),text)
+  }
+})
+
+test('A primeira linha em branco e referências globais invalidam o atalho de bloco único',()=>{
+  const line='⛵ Veja [manual][id] e o guia.\n'.repeat(320)
+  for(const head of ['', '[id]: /inicio\n']){
+    let sample=sampleMarkdown(head+line)
+    for(const extra of ['x','\n','\n','Fim',line,'\n','> - ','[','id]: /ref']){
+      const text=sample.text+extra
+      sample=sampleMarkdown(text,sample)
+      assert.deepEqual(sample.blocks,markdownParts(text))
+    }
+    const edit=line+'\nParágrafo novo.\n\n'+line
+    assert.deepEqual(sampleMarkdown(edit,sample).blocks,markdownParts(edit))
+  }
+})
+
+test('Cursores independentes mantêm cercas, tabelas, contêineres e links tardios',()=>{
+  const table='| nome | preço |\n'.repeat(540)
+  const lines=['~~~~ts\n'+dense,'````txt\n'+dense,table,'> '+dense,'<p>\n'+dense]
+  const prefix='Veja [aqui][doc].\n\n'+dense
+  const samples=lines.map(line=>sampleMarkdown(prefix+line))
+  for(const extra of ['\n','   ~~~','~~ \t','\n','\n','`````','\n\n','\ud83d','\ude80',dense,'\n1) ','[doc',']: /a']){
+    for(const [i,prev] of samples.entries()){
+      const text=prev.text+extra
+      samples[i]=sampleMarkdown(text,prev)
+      assert.deepEqual(samples[i].blocks,markdownParts(text))
+      const edited=text.replace(lines[i],'Um parágrafo\n\n'+dense)
+      assert.deepEqual(sampleMarkdown(edited,prev).blocks,markdownParts(edited))
+    }
+  }
 })
 
 test('Novos trechos, trocas de versão e referências tardias equivalem à leitura integral',()=>{
@@ -62,7 +155,7 @@ test('Novos trechos, trocas de versão e referências tardias equivalem à leitu
 })
 
 test('Código literal preserva texto, idioma, controles e escapes durante e após a resposta',async()=>{
-  const vite=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,watch:null},optimizeDeps:{noDiscovery:true}})
+  const vite=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,ws:false,watch:null},optimizeDeps:{noDiscovery:true}})
   try {
     const {default:Exchange,Text}=await vite.ssrLoadModule('/src/chat/Transcript.tsx')
     const body='\tconst label = "<script>ação 🚀</script>"\n\n'.repeat(110)

@@ -45,12 +45,16 @@ async fn inflate(reader: &JsValue) -> Output {
     Ok(chunks.join("").into())
 }
 
-#[wasm_bindgen]
-pub async fn decompress_history(data: JsValue, io: JsValue) -> Output {
+async fn read_json(data: JsValue, io: JsValue) -> Output {
     let reader = call(&io, "reader", &[&data])?;
     let json = inflate(&reader).await;
     wait(&reader, "cancel", &[]).await?;
-    parse(&json?)
+    json
+}
+
+#[wasm_bindgen]
+pub async fn decompress_history(data: JsValue, io: JsValue) -> Output {
+    parse(&read_json(data, io).await?)
 }
 
 struct Validator {
@@ -114,7 +118,54 @@ impl Validator {
 
 #[wasm_bindgen]
 pub async fn unpack_history(data: JsValue, io: JsValue) -> Result<Array, JsValue> {
-    let list = decompress_history(data, io.clone()).await?;
+    Ok(read_history(data, io).await?.rows)
+}
+
+#[derive(Default)]
+struct Remote {
+    rows: Array,
+    json: Option<JsString>,
+    index: u32,
+    offset: u32,
+}
+
+impl Remote {
+    // Match only the already validated prefix. An exact local serialization,
+    // the same parsed row and its delimiter establish the next offset. Release
+    // the text on the first mismatch or the last match, before encoding the row.
+    fn matches(&mut self, row: &JsValue, local: &JsValue) -> bool {
+        let Some(json) = self.json.take() else {
+            return false;
+        };
+        if !local.is_string() || self.rows.get(self.index) != *row {
+            return false;
+        }
+        let Some(end) = self
+            .offset
+            .checked_add(local.unchecked_ref::<JsString>().length())
+        else {
+            return false;
+        };
+        let more = self.index + 1 < self.rows.length();
+        let delimiter = if more { "," } else { "]" };
+        if end >= json.length()
+            || json.slice(end, end + 1) != delimiter
+            || JsValue::from(json.slice(self.offset, end)) != *local
+        {
+            return false;
+        }
+        if more {
+            self.index += 1;
+            self.offset = end + 1;
+            self.json = Some(json);
+        }
+        true
+    }
+}
+
+async fn read_history(data: JsValue, io: JsValue) -> Result<Remote, JsValue> {
+    let json = read_json(data, io.clone()).await?;
+    let list = parse(&json)?;
     let invalid = || err("O histórico não é compatível com esta versão.");
     if !Array::is_array(&list) {
         return Err(invalid());
@@ -139,7 +190,17 @@ pub async fn unpack_history(data: JsValue, io: JsValue) -> Result<Array, JsValue
         }
         seen.add(&id);
     }
-    Ok(rows)
+    // Keep at most 16 MiB of UTF-16 text across the local snapshot read.
+    let json = json.unchecked_into::<JsString>();
+    let keep = rows.length() > 0
+        && (BATCH_UNITS..=8 * 1024 * 1024).contains(&json.length())
+        && json.slice(0, 1) == "[";
+    Ok(Remote {
+        rows,
+        json: keep.then_some(json),
+        index: 0,
+        offset: 1,
+    })
 }
 
 #[wasm_bindgen]
@@ -226,16 +287,23 @@ impl Batch {
         ids: &mut impl Iterator<Item = JsValue>,
         here: &Map,
         there: &Map,
+        remote: &mut Remote,
         hash: &Function,
     ) -> Result<(), JsValue> {
         for id in ids {
             let local = serialize(&here.get(&id))?;
+            let row = there.get(&id);
+            let matches = !row.is_undefined() && remote.matches(&row, &local);
             let left = self.append(hash, &local)?;
-            let remote = serialize(&there.get(&id))?;
-            let right = if local == remote {
+            let right = if matches {
                 left
             } else {
-                self.append(hash, &remote)?
+                let serialized = serialize(&row)?;
+                if local == serialized {
+                    left
+                } else {
+                    self.append(hash, &serialized)?
+                }
             };
             self.pairs.push(Pair { id, left, right });
             // Reserve two slots for the next pair if the versions differ.
@@ -256,11 +324,21 @@ pub async fn merge_history(
     io: JsValue,
 ) -> Output {
     let here = call(&io, "index", &[&local])?.dyn_into::<Map>()?;
+    let remote = Remote {
+        rows: remote,
+        ..Remote::default()
+    };
     plan_merge(here, remote, base, drafts, io).await
 }
 
-async fn plan_merge(here: Map, remote: Array, base: JsValue, drafts: Set, io: JsValue) -> Output {
-    let there = call(&io, "index", &[&remote])?.dyn_into::<Map>()?;
+async fn plan_merge(
+    here: Map,
+    mut remote: Remote,
+    base: JsValue,
+    drafts: Set,
+    io: JsValue,
+) -> Output {
+    let there = call(&io, "index", &[&remote.rows])?.dyn_into::<Map>()?;
     let keys = Array::from(&here.keys()).concat(&Array::from(&there.keys()));
     let ids = Array::from(&Set::new(&keys));
     let changes = Map::new();
@@ -274,7 +352,7 @@ async fn plan_merge(here: Map, remote: Array, base: JsValue, drafts: Set, io: Js
     let mut ids = ids.iter().peekable();
     while ids.peek().is_some() {
         let mut batch = Batch::default();
-        let started = batch.start(&mut ids, &here, &there, &hash);
+        let started = batch.start(&mut ids, &here, &there, &mut remote, &hash);
         // Overlap local hashing with remote serialization. Observe all
         // pending rejections even if serializing a later row failed.
         let digests = JsFuture::from(Promise::all(&batch.promises)).await?;
@@ -361,7 +439,7 @@ async fn plan_merge(here: Map, remote: Array, base: JsValue, drafts: Set, io: Js
 #[wasm_bindgen]
 pub async fn prepare_history(db: JsValue, job: JsValue, io: JsValue, delta: bool) -> Output {
     let file = get(&job, "file");
-    let remote = unpack_history(get(&job, "data"), io.clone()).await?;
+    let remote = read_history(get(&job, "data"), io.clone()).await?;
     let local = wait(&db, "cloudSnapshot", &[]).await?;
     let chats = get(&local, "chats").dyn_into::<Array>()?;
     let recent = get(&local, "recent").dyn_into::<Array>()?;
@@ -369,7 +447,7 @@ pub async fn prepare_history(db: JsValue, job: JsValue, io: JsValue, delta: bool
     // Absence means deletion only within the same Drive file. Older clients
     // stored no ID, so recognize an empty first revision as a new file.
     let replaced = if old_file.is_undefined() {
-        get(&file, "version") == "1" && remote.length() == 0
+        get(&file, "version") == "1" && remote.rows.length() == 0
     } else {
         old_file != get(&file, "id")
     };

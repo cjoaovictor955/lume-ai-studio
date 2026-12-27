@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SearchRequest } from './tantivy.ts'
 import type { HistoryEntry } from '../chat/chat.ts'
 import { rankedHits, prepareSearch, searchMessages } from './versions.ts'
-import { logic } from '../platform/logic.ts'
+import { logic,postLogicJob } from '../platform/logic.ts'
 
 type Results = { list: HistoryEntry[], term: string, ids: Uint32Array }
 type Engine = 'loading' | 'ready' | 'fallback'
@@ -41,7 +41,7 @@ export function useSearch(list: HistoryEntry[], scope: HistoryEntry[], term: str
         if (data.indexed) { clearTimeout(timeout); status('ready'); return }
         if (data.serial === pending.current.serial) setResults({list,term:pending.current.term,ids:data.ids})
       }
-      task.postMessage({documents:docs.texts} satisfies SearchRequest)
+      postLogicJob(task,{documents:docs.texts} satisfies SearchRequest)
     } catch { failed() }
     return () => { clearTimeout(timeout); stop() }
   },[docs,list])

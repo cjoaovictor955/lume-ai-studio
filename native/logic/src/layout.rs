@@ -113,9 +113,54 @@ pub fn pane_frame(current: f64, target: f64, elapsed_ms: f64) -> f64 {
     }
 }
 
+// Pages normally contain 12 turns. While appending, retain the start of the
+// newest page so completion does not unmount the turn being read. Once a
+// second full page accumulates, roll a whole page into the older history.
+// Return [first, exclusive end, start of newest page] in absolute coordinates.
+#[wasm_bindgen]
+pub fn transcript_range(count: u32, page: u32, size: u32, anchor: Option<u32>) -> Vec<u32> {
+    let size = size.max(1);
+    let normal = count.saturating_sub(size);
+    let start = anchor.unwrap_or(normal).min(normal);
+    let overflow = (normal - start).saturating_sub(size);
+    // overflow <= normal - size, so the rounded increment still fits.
+    let latest = start + overflow.div_ceil(size) * size;
+    if page == 0 {
+        return vec![latest, count, latest];
+    }
+    let end = latest.saturating_sub((page - 1).saturating_mul(size));
+    vec![end.saturating_sub(size), end, latest]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn new_turns_extend_the_reading_window_without_omitting_history() {
+        assert_eq!(transcript_range(1200, 0, 12, None), [1188, 1200, 1188]);
+        assert_eq!(
+            transcript_range(1201, 0, 12, Some(1188)),
+            [1188, 1201, 1188]
+        );
+        assert_eq!(
+            transcript_range(1213, 1, 12, Some(1188)),
+            [1188, 1200, 1200]
+        );
+        for total in 0..100 {
+            for anchor in [None, Some(0), Some(3), Some(60), Some(u32::MAX)] {
+                let mut end = total;
+                for page in 0..10 {
+                    let range = transcript_range(total, page, 12, anchor);
+                    assert_eq!(range[1], end);
+                    assert!(end - range[0] <= if page == 0 { 24 } else { 12 });
+                    end = range[0];
+                }
+                assert_eq!(end, 0);
+            }
+        }
+        assert_eq!(transcript_range(25, u32::MAX, 12, None), [0, 0, 13]);
+        assert_eq!(transcript_range(u32::MAX, 0, 0, Some(0))[1], u32::MAX);
+    }
     #[test]
     fn motion_matches_across_refresh_rates() {
         let after =

@@ -66,6 +66,23 @@ test('Índice combina filtros e texto completo, incluindo anexos e resultados an
 })
 
 test('A chave de busca permanece idêntica à normalização Unicode, inclusive além da memória nativa', () => {
+  // Check every scalar admitted by the short path and its immediate neighbours.
+  for(const [first,last] of [[0,127],[0x3000,0x3029],[0x3400,0x9fff],[0xff01,0xff60]]){
+    const block=Array.from({length:last-first+1},(_,i)=>String.fromCharCode(first+i)).join('')
+    assert.equal(foldChat(block),fold(block))
+    for(const extra of [first-1,last+1,0x130,0x301,0x3099,0xac01,0xf900,0x1e000]){
+      if(extra<0)continue
+      const mixed='A漢'+String.fromCodePoint(extra)+'資料Ｖ。'
+      assert.equal(foldChat(mixed),fold(mixed))
+    }
+  }
+  for(const [a,b] of [[0,255],[0x300,0x36f],[0x2000,0x206f]]){
+    const block=Array.from({length:b-a+1},(_,i)=>String.fromCharCode(a+i)).join('')
+    for(const extra of ['', '— “Orçamento” – AÇÃO', 'ΣΙΓΜΑ', 'हिन्दी', '️', '👩‍💻']){
+      const text='A'+block+extra
+      assert.equal(foldChat(text),fold(text))
+    }
+  }
   for (let i = 0; i < 256; i++) {
     const text = 'ORÇAMENTO ' + String.fromCharCode(i) + ' e AÇÃO'
     assert.equal(foldChat(text), fold(text))

@@ -7,7 +7,8 @@ function bind(exports:WebAssembly.Exports) {
     !(OUTPUT instanceof WebAssembly.Global) || typeof capacity !== 'function' || typeof run !== 'function') {
     throw new TypeError('Invalid Lume WebAssembly module')
   }
-  return { passage:exports.passage, foldLatin:exports.fold_latin,documentKey:exports.document_key,
+  return { histogram:exports.histogram,positions:exports.positions,
+    passage:exports.passage, foldLatin:exports.fold_latin,documentKey:exports.document_key,
     termFilter:exports.term_filter,termSlot:exports.term_slot,
     buffer: memory.buffer, input: Number(INPUT.value), output: Number(OUTPUT.value),
     pixels:RGBA instanceof WebAssembly.Global && typeof painted==='function'
@@ -67,6 +68,23 @@ export function rankByScore(scores: Uint8Array) {
       // A later request can reuse the same scratch space.
       return new Uint32Array(wasm.buffer, wasm.output, scores.length).slice()
     }
+  }
+  if(wasm && scores.length>wasm.limit && scores.length<=0xffff_ffff){
+    const {limit,buffer,histogram,positions}=wasm
+    if(typeof histogram!=='function'||typeof positions!=='function')throw new TypeError('Invalid Lume ranking module')
+    const input=new Uint8Array(buffer,wasm.input,limit)
+    const output=new Uint32Array(buffer,wasm.output,limit)
+    const order=new Uint32Array(scores.length)
+    // Histogram pass first. The second pass maps local rows to their global slots.
+    for(const pass of [histogram,positions]){
+      for(let start=0;start<scores.length;start+=limit){
+        const block=scores.subarray(start,start+limit)
+        input.set(block)
+        if(pass(block.length,start===0?1:0)!==1)throw new RangeError('Invalid rank block')
+        if(pass===positions)for(let i=0;i<block.length;i++)order[output[i]]=start+i
+      }
+    }
+    return order
   }
   const groups: number[][] = []
   for (let i = scores.length - 1; i >= 0; i--) (groups[scores[i]] ??= []).push(i)

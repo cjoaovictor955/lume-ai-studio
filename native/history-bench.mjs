@@ -13,15 +13,17 @@ globalThis.indexedDB=new IDBFactory()
 const cold=process.argv.includes('--cold')
 const fail=()=>assert.fail('blocked')
 console.log(process.version,process.platform,cpus()[0].model,cold?'cold':'warm','fake-indexeddb, 3 warmups + 20 samples, p50/p95 ms')
-for(const [count,size] of [[1200,0],[240,65536]]){
-  const suffix='.bench'+size
+const cases=[[1200,0,4],[240,65536,4]]
+if(cold)cases.push([1200,0,16])
+for(const [count,size,turns] of cases){
+  const suffix='.bench'+size+'-'+turns
   const current=await openWorkspace(fail,suffix)
   const stores=prior?[await prior.openWorkspace(fail,suffix),current]:[current]
   const settings=withModel(getModel())
   const payload='a'.repeat(size)
   for(let i=0;i<count;i++){
     const chat=conversation(settings)
-    chat.turns=Array.from({length:4},(_,j)=>({
+    chat.turns=Array.from({length:turns},(_,j)=>({
       prompt:{role:'user',text:'Pergunta '+i+' '+j,...(j===0&&size?{files:[{name:'dados',mime:'text/plain',data:payload}]}:{})},
       answer:{...newAnswer(settings.model),text:'Texto com conteúdo e decisões. '.repeat(12)}
     }))
@@ -41,7 +43,7 @@ for(const [count,size] of [[1200,0],[240,65536]]){
     assert.equal(results[0].length,count)
     if(prior)assert.deepEqual(results[1],results[0])
   }
-  console.log(count,'chats,',size,'attachment bytes per chat',...measurements.map(a=>{
+  console.log(count,'chats,',turns,'turns,',size,'attachment bytes per chat',...measurements.map(a=>{
     a.sort((x,y)=>x-y)
     return a[9].toFixed(2)+'/'+a[18].toFixed(2)
   }))

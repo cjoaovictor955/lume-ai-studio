@@ -1,13 +1,15 @@
 import {withVoice} from './voice/voiceHistory.ts'
 import {applyAssistant} from './chat/vcsSession.ts'
 import type {Expense} from '../shared/media.ts'
-import {Costs,Spending} from './usage/Costs.tsx'
+import {Costs} from './usage/Costs.tsx'
+import {ContextMeter} from './chat/ContextMeter.tsx'
+import {streamFrame,type StreamFrame} from './chat/streamFrame.ts'
 import {overrides,type Rates} from './usage/pricing.ts'
 import {locale,t} from './ui/i18n.ts'
 import {preserveOutside} from './media/pixels.ts'
 import { lazy, memo, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { inputBasis, prepare, previewContext } from './chat/context.ts'
-import {logic} from './platform/logic.ts'
+import {prepareLogic} from './platform/logic.ts'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { checkpoints, replyTask } from './chat/replyTask.ts'
@@ -18,8 +20,8 @@ import {
 import { getModel, resolveModel, engines as providers, withModel } from '../shared/models.ts'
 import type { Message, Settings, Attachment } from '../shared/types.ts'
 import {
-  acceptFiles, applyEvent, conversation, estimate, visibleTurns, pageSize, storedSettings,
-  keys, pages, modelTitle, newAnswer, textMeter, number, contextWindow, usageTable, chatDefaults, readDefaults, readFile, reply, short, title, opening, stableTopic,
+  acceptFiles, applyEvent, conversation, pageSize, storedSettings,
+  keys, pages, modelTitle, newAnswer, textMeter, chatDefaults, readDefaults, readFile, reply, title, opening, stableTopic,
   type Conversation, type HistoryEntry, type Keys, type Turn,
 } from './chat/chat.ts'
 import { Dialog, Files, IconButton, PanelBoundary } from './ui/common.tsx'
@@ -29,6 +31,7 @@ import { Picture, SelectionQuote } from './chat/Details.tsx'
 import { joinDraft, quoteText, splitCitation } from './chat/drafts.ts'
 import {usePromptFields} from './chat/PromptFields.tsx'
 import {templateLabel} from './chat/fields.ts'
+import { useTranscriptWindow } from './chat/useTranscriptWindow.ts'
 import { Outline } from './chat/Outline.tsx'
 import { Reference, Revision } from './chat/Revision.tsx'
 import { editAnswer, fork, organizedHistory, revisionBranch, versionGroups, type Folder, type Location } from './history/versions.ts'
@@ -75,29 +78,43 @@ const Exchange = lazy(() => import('./chat/Transcript.tsx'))
 const nativeApp = location.origin === 'https://lume.invalid'
 type Panel = 'manage' | 'voice' | 'voiceKeys' | 'recovery' | 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'projects' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
-type Live = { revision?:Conversation, original:string, citation:string, turn: Turn, start: number, tokens: number, omitted: number, average:ReturnType<typeof textMeter>['average'] }
+type Live = { revision?:Conversation, original:string, citation:string, initial: Turn, start: number, frame:StreamFrame, average:ReturnType<typeof textMeter>['average'] }
 
 function preference(key: string) {
   try { return localStorage.getItem('lume.' + key) }
   catch { return null }
 }
 const touchInput=touchComposer(navigator.userAgent,matchMedia('(pointer: coarse)').matches)
+const sizeByContent=CSS.supports('field-sizing','content')
 function resizeEditor(box: HTMLTextAreaElement) {
+  // The touch layout always uses the whole row. Native sizing also follows
+  // the virtual keyboard without zeroing the height on every input event.
+  const multiple = touchInput || box.value.includes('\n')
+  if(sizeByContent && (touchInput || !box.closest('[data-sized-editor]'))){
+    if(multiple || !box.value || !box.hasAttribute('data-expanded')){
+      if(box.style.height)box.style.removeProperty('height')
+      box.toggleAttribute('data-expanded',multiple)
+      return
+    }
+  }
   const top = box.scrollTop
-  const bottom = top + box.clientHeight >= box.scrollHeight - 2
+  const height=box.clientHeight, content=box.scrollHeight
+  if(!multiple && !box.hasAttribute('data-expanded') && box.style.height &&
+    content<=height+1 && !box.closest('[data-sized-editor]'))return
+  const bottom = top + height >= content - 2
   // Measure at the single-line width first so wrapping cannot oscillate between layouts.
   box.setAttribute('data-measuring','')
   box.style.height = '0px'
-  const multiple = touchInput || box.value.includes('\n')
   box.toggleAttribute('data-expanded', multiple)
   if (!multiple && box.value && box.scrollHeight > box.clientHeight + 1)
     box.setAttribute('data-expanded','')
-  box.style.height = box.scrollHeight + 'px'
+  if(sizeByContent)box.style.removeProperty('height')
+  else box.style.height = box.scrollHeight + 'px'
   box.removeAttribute('data-measuring')
   box.scrollTop = bottom && box.selectionEnd===box.value.length ? box.scrollHeight : top
 }
 const narrow = matchMedia('(max-width: 539px)')
-type Initial = { account?:Account, state: Snapshot, db?: Workspace, recent: Recent[], defaults: Settings }
+type Initial = { account?:Account, state: Snapshot, db?: Workspace, recent: Recent[], defaults: Settings, restoredDraft?:string }
 
 // Keep the last confirmed status visible during short, successive IndexedDB writes.
 function DraftStatus({writing,live}:{writing:boolean,live:boolean}) {
@@ -217,7 +234,9 @@ function App({ initial }: { initial: Initial }) {
   const keyCheck=useRef(0)
   const [partial, setPartial] = useState(initial.state.partial)
   const [revisionText,setRevisionText]=useState('')
-  const [draft, setDraft] = useState(initial.state.text)
+  // Keep last.current on the actual database snapshot. A recovered draft goes
+  // through the normal revision guard before it can become durable.
+  const [draft, setDraft] = useState(initial.restoredDraft ?? initial.state.text)
   const [citation,setCitation]=useState(initial.state.citation??'')
   const prefix=useMemo(()=>citation?quoteText(citation):'',[citation])
   const composed=prefix+draft
@@ -263,7 +282,6 @@ function App({ initial }: { initial: Initial }) {
   const [live, setLive] = useState<Live>()
   const [completedTurn,completed]=useState<Turn>()
   const [responseStatus, announce] = useState('')
-  const [page, setPage] = useState(0)
   const [error, setError] = useState('')
   const [rejected, setRejected] = useState<{ chat: string, model: string, ceiling: number }>()
   const [reason, setReason] = useState('')
@@ -271,6 +289,9 @@ function App({ initial }: { initial: Initial }) {
   const textarea = useRef<HTMLTextAreaElement>(null)
   const upload = useRef<HTMLInputElement>(null)
   const log = useRef<HTMLDivElement>(null)
+  const history = live?.revision?.turns??chat.turns
+  const {first:firstIndex,end:endIndex,page,viewKey,setPage,resetPage,beforeAppend}=
+    useTranscriptWindow(log,live?.revision?.id??chat.id,history.length)
   function focusEnd() {
     requestAnimationFrame(()=>{
       const box = textarea.current
@@ -320,10 +341,7 @@ function App({ initial }: { initial: Initial }) {
     } catch { return [] }
   },[blank,s.vcs?.id,suffix,panel,syncState])
   const prompts=usePromptFields(draft,text=>{setDraft(text);close();focusEnd()})
-  const history = live?.revision?.turns??chat.turns
-  const totals=useMemo(()=>popup==='context'?usageTable(history):null,[popup,history,language])
-  const visible = visibleTurns(history, page)
-  const firstIndex = Math.max(0,history.length-(page+1)*pageSize)
+  const visible = history.slice(firstIndex,endIndex)
   const hasTurns=visible.length>0
   const versionAt = useMemo(()=>{
     if(!hasTurns)return
@@ -337,7 +355,7 @@ function App({ initial }: { initial: Initial }) {
     const index=firstIndex+i
     return versionSlot(versionAt,{id:chat.id,index},shown?.slot===index?shown.to:undefined)
   }),[chat.id,firstIndex,visible.length,versionAt,shown])
-  if (live) visible.push(live.turn)
+  if (live) visible.push(live.initial)
   const ceiling = rejected?.chat === chat.id && rejected.model === s.model ? rejected.ceiling : undefined
   const previewText = useDeferredValue(live ? '' : composed)
   const modelContext=useMemo(()=>({turns:history,prompt:{role:'user' as const,text:composed,files},
@@ -345,11 +363,7 @@ function App({ initial }: { initial: Initial }) {
   const preview = useMemo(() => previewContext(history, outbound, { role: 'user', text: previewText, files }, ceiling),
     [history, outbound, files, ceiling, previewText, model.context, model.maxOutput])
   const needsChoice = preview.needsChoice
-  const tokens = live ? live.tokens + estimate('',live.turn.answer.files) : preview.tokens
-  const {remaining,percent}=contextWindow(tokens,model.context)
-  const omitted = live?.omitted ?? preview.omitted
-  const fraction = model.estimated ? 0 : Math.min(tokens / model.context, 1)
-  const windowLabel=model.picture?t('Imagem','Image','Imagen'):model.estimated?t('Não informada','Unknown','Desconocida'):number(model.context)
+  const omitted = preview.omitted
 
   useEffect(()=>{
     const changed=()=>{if(account) tick(n=>n+1)}
@@ -382,12 +396,20 @@ function App({ initial }: { initial: Initial }) {
   // A live prompt remains recoverable until its answer commits in the same transaction.
   // A retry already has a durable original. Publish the replacement only
   // when complete, never a truncated chat with no navigable answer.
-  const pendingEdit=live?.revision?.branch?.change==='prompt' && live.turn.prompt.text!==chat.turns[live.revision.branch.at]?.prompt.text
-    ?live.turn.prompt.text:undefined
+  const pendingEdit=live?.revision?.branch?.change==='prompt' && live.initial.prompt.text!==chat.turns[live.revision.branch.at]?.prompt.text
+    ?live.initial.prompt.text:undefined
   const pendingPrompt=live?.revision?undefined:live
-  const sending = pendingPrompt?.turn.prompt
+  const sending = pendingPrompt?.initial.prompt
   const originalText=pendingPrompt?.original
   const retainedCitation=pendingPrompt?.citation??citation
+  useLayoutEffect(()=>{
+    if(!db)return
+    const leaving=(event:PageTransitionEvent)=>{
+      if(!event.persisted && pendingWrite.current)db.keepDraft(last.current)
+    }
+    window.addEventListener('pagehide',leaving)
+    return ()=>window.removeEventListener('pagehide',leaving)
+  },[db])
   useLayoutEffect(() => {
     if (db) try { pointTo(chat,db.suffix) } catch { setNotice(t('Não foi possível lembrar a conversa ativa.','Could not remember the active chat.','No se pudo recordar el chat activo.')) }
   },[chat.id])
@@ -530,7 +552,7 @@ function App({ initial }: { initial: Initial }) {
     setPopup(undefined); setError(''); setDrawer(false); close()
     if(location && !value.turns[location.index])location=undefined
     setJump(location ? {...location} : undefined)
-    setPage(location ? Math.floor((value.turns.length - 1 - location.index) / pageSize) : 0)
+    resetPage(location ? Math.floor((value.turns.length - 1 - location.index) / pageSize) : 0)
     pendingEnd.current = !location
     if (!location) requestAnimationFrame(() => textarea.current?.focus())
     return true
@@ -598,7 +620,7 @@ function App({ initial }: { initial: Initial }) {
   }
   async function activate(version: Conversation) {
     if (!await canBranch()) return
-    setJump(undefined); setPage(0); close(); pendingEnd.current = true
+    setJump(undefined); resetPage(); close(); pendingEnd.current = true
     setError(''); setDrawer(false); setPopup(undefined)
     compare(undefined)
     setPartial(undefined)
@@ -622,7 +644,7 @@ function App({ initial }: { initial: Initial }) {
         return message
       }
     }
-    close(); compare(undefined); setJump(undefined); setPage(0); showVariant(undefined)
+    close(); compare(undefined); setJump(undefined); resetPage(); showVariant(undefined)
     const size=prior.quoteSize && prompt.text.startsWith(prior.prompt.text.slice(0,prior.quoteSize))?prior.quoteSize:undefined
     void send({ version, prompt, size })
   }
@@ -751,8 +773,12 @@ function App({ initial }: { initial: Initial }) {
     const quoteSize=change?change.size:prefix.length
     const parts=splitCitation(prompt.text,quoteSize)
     const makeTurn=():Turn=>({prompt,answer,...(parts.citation?{quoteSize}:{})})
-    const show = () => setLive({ start, average:meter.average, revision:change?.version, original:parts.text, citation:parts.citation, turn: makeTurn(), tokens: plan.tokens + meter.tokens(), omitted: plan.omitted })
-    setError(''); setPopup(undefined); announce(t('Gerando resposta','Generating response','Generando respuesta')); show()
+    const snapshot=()=>({turn:makeTurn(),tokens:plan.tokens+meter.tokens(),omitted:plan.omitted})
+    const frames=streamFrame(snapshot())
+    const show=()=>frames.publish(snapshot())
+    setLive({start,average:meter.average,revision:change?.version,original:parts.text,
+      citation:parts.citation,initial:frames.read().turn,frame:frames})
+    setError(''); setPopup(undefined); announce(t('Gerando resposta','Generating response','Generando respuesta'))
     if(!change){setCitation(''); setDraft(''); setFiles([])}
     finishUpload.current?.()
     const finish=replyTask(nativeApp)
@@ -818,6 +844,7 @@ function App({ initial }: { initial: Initial }) {
       // final transaction now and keep the native task until it settles.
       flushSync(()=>{
         if(complete){
+          beforeAppend(base)
           // A completed retry can already contain the whole saved fragment.
           setPartial(change ? partial : !partial?.trim() || answer.text.startsWith(partial) ? undefined : partial)
           const turn=makeTurn()
@@ -855,7 +882,10 @@ function App({ initial }: { initial: Initial }) {
         }
         if(ok && account)watcher.current?.completed()
       }
-      requestAnimationFrame(() => { if (document.activeElement === document.body && !document.querySelector('dialog[open]')) textarea.current?.focus() })
+      requestAnimationFrame(() => {
+        if(document.activeElement===document.body && !document.querySelector('dialog[open]') &&
+          window.getSelection()?.isCollapsed!==false)textarea.current?.focus()
+      })
     }
   }
   async function checkKeys() {
@@ -930,13 +960,27 @@ function App({ initial }: { initial: Initial }) {
     if (!box) return
     const composer = box.parentElement!
     let width = composer.clientWidth
-    const observer = new ResizeObserver(()=>{
-      if (width === composer.clientWidth) return
-      width = composer.clientWidth
-      resizeEditor(box)
+    let pending=0
+    const observer = new ResizeObserver(entries=>{
+      if (width !== composer.clientWidth) {
+        width = composer.clientWidth
+        resizeEditor(box)
+      }
+      // Only ask for a new row when a native-sized single line actually
+      // wraps. A later shrink is measured at the narrow width by resizeEditor.
+      if(box.hasAttribute('data-expanded') || !box.value || box.closest('[data-sized-editor]'))return
+      const resized=entries.find(e=>e.target===box)
+      if(resized && resized.contentRect.height>parseFloat(getComputedStyle(box).lineHeight)+1 && !pending){
+        pending=requestAnimationFrame(()=>{
+          pending=0
+          if(box.value && !box.closest('[data-sized-editor]') && box.clientHeight>parseFloat(getComputedStyle(box).minHeight)+1)
+            box.setAttribute('data-expanded','')
+        })
+      }
     })
     observer.observe(composer)
-    return ()=>observer.disconnect()
+    if(sizeByContent && !touchInput)observer.observe(box)
+    return ()=>{observer.disconnect();cancelAnimationFrame(pending)}
   }, [])
   useLayoutEffect(()=>{
     if (textarea.current) resizeEditor(textarea.current)
@@ -1019,7 +1063,7 @@ function App({ initial }: { initial: Initial }) {
               if (state && atStart === revision.current) {
                 last.current = {...state,pending:false}
                 setChat(state.chat); setCitation(state.citation??''); setDraft(state.text); setFiles(state.files); setPartial(state.partial)
-                setJump(undefined); setPage(0)
+                setJump(undefined); resetPage()
               }
               setMoving(false)
             }
@@ -1078,6 +1122,9 @@ function App({ initial }: { initial: Initial }) {
   useEffect(()=>{if(syncTick)watcher.current?.schedule()},[syncTick])
 
   const blocked = !!live || reading || moving
+  // Navigation already makes the entire app inert. Keep memoized rows intact
+  // until the next chat arrives. Older WebViews still need disabled buttons.
+  const rowsBlocked=!!live || reading || (moving && !('inert' in HTMLElement.prototype))
   useLayoutEffect(()=>{
     navigation.current++
     showVariant(undefined)
@@ -1194,7 +1241,7 @@ function App({ initial }: { initial: Initial }) {
           </div>
           {!recent.length && <small>{t('Seus chats aparecerão aqui.','Your chats will appear here.','Tus chats aparecerán aquí.')}</small>}
           {recent.slice(0,recentLimit).map(c =>
-            <RecentButton key={c.id} row={c} previews={previews} active={c.id===chat.id} blocked={blocked} language={language} visit={visitRecent} manage={manageRecent}/>)}
+            <RecentButton key={c.id} row={c} previews={previews} active={c.id===chat.id} blocked={rowsBlocked} language={language} visit={visitRecent} manage={manageRecent}/>)}
           {recent.length > recentLimit && <button onClick={() => setRecentLimit(n=>n+40)}>{t('Mostrar mais','Show more','Mostrar más')}</button>}
         </>}
       </div>
@@ -1226,57 +1273,9 @@ function App({ initial }: { initial: Initial }) {
             select={m => selectEngine(withModel(m,s))} setDefault={m => saveDefaults(withModel(m, defaults))}/></div>}
         </div>
         <div className="space"/>
-        <div data-popup className="anchor meter">
-          <button aria-label={`${t('Janela de contexto','Context window','Ventana de contexto')} · ${tokens>0?t('aproximadamente ','about ','aproximadamente '):''}${number(tokens)} ${t('de','of','de')} ${windowLabel}`} aria-expanded={popup === 'context'} data-hint={t('Janela de contexto','Context window','Ventana de contexto')} onClick={() => toggle('context')} className={fraction > .9 ? 'warning' : ''}>
-            <svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true">
-              <circle cx="10" cy="10" r="7.6" fill="none" stroke="currentColor" opacity=".35" strokeWidth="2.4"/>
-              <circle cx="10" cy="10" r="7.6" fill="none" stroke="var(--accent)" strokeWidth="2.4" pathLength="100" strokeDasharray={fraction * 100 + ' 100'} transform="rotate(-90 10 10)"/>
-            </svg>
-            <span>{tokens > 0 ? '≈' : ''}{short(tokens)} <span>/ {model.picture?t('Imagem','Image','Imagen'):model.estimated?'—':short(model.context)}</span></span>
-            <span className="token-word">tokens</span>
-          </button>
-          {totals && <div className="popup context">
-            <h3>{t('Janela de contexto','Context window','Ventana de contexto')}{!model.estimated && <span>{number(percent)}%</span>}</h3>
-            {!model.estimated && <progress aria-label={t('Contexto usado','Context used','Contexto usado')} max={model.context} value={tokens}/>}
-            {model.estimated && <small>{model.picture?t('Envio de imagem sem histórico.','Image request without history.','Imagen sin historial.'):t('Limite desconhecido. Orçamento local','Unknown limit. Local budget','Límite desconocido. Presupuesto local')+' · '+number(model.context)}</small>}
-            <dl>
-              <dt>{live?t('Gerando','Generating','Generando'):t('Próximo envio','Next input','Próximo envío')}</dt>
-              <dd>{tokens>0?'≈ ':''}{number(tokens)} / {windowLabel}</dd>
-              {!model.estimated && <><dt>{t('Janela livre','Free window','Ventana libre')}</dt><dd>≈ {number(remaining)}</dd></>}
-              {!model.picture && <><dt>{t('Saída máxima','Max output','Salida máxima')}</dt><dd>{model.estimatedOutput || model.estimated?'—':number(model.maxOutput)}</dd></>}
-              {!model.picture && !live && !!preview.reserved && <><dt>{t('Reserva de saída','Reserved output','Reserva de salida')}</dt><dd>{number(preview.reserved)}</dd></>}
-              {!model.picture && !live && <><dt>{t('Margem de entrada','Input headroom','Margen de entrada')}</dt><dd>≈ {number(preview.inputRoom)}</dd></>}
-              {omitted>0 && <><dt>{t('Turnos no contexto','Turns in context','Turnos en contexto')}</dt><dd>{history.length-omitted} / {history.length}</dd></>}
-              {!live && !!preview.webNotes && <><dt>{t('Turnos com buscas','Turns with searches','Turnos con búsquedas')}</dt><dd>{preview.webNotes}</dd></>}
-            </dl>
-            {!live && !model.picture && tokens>0 && <details className="input-parts">
-              <summary>{t('Composição da entrada','Input breakdown','Desglose de entrada')}{preview.calibrated?' · '+t('ajustada','adjusted','ajustada'):''}</summary>
-              <dl>
-                {preview.calibrated ? <><dt>{t('Sistema e histórico','System and history','Sistema e historial')}</dt><dd>≈ {number(preview.systemTokens+preview.historyTokens)}</dd></> :
-                  <><dt>{t('Sistema','System','Sistema')}</dt><dd>≈ {number(preview.systemTokens)}</dd>
-                    <dt>{t('Histórico','History','Historial')}</dt><dd>≈ {number(preview.historyTokens)}</dd></>}
-                <dt>{t('Rascunho e anexos','Draft and files','Borrador y archivos')}</dt><dd>≈ {number(preview.draftTokens)}</dd>
-                {!!preview.extraTokens && <><dt>{t('Referências extras','Extra references','Referencias extra')}</dt><dd>≈ {number(preview.extraTokens)}</dd></>}
-              </dl>
-              {preview.calibrated && <small>{t('Ajuste pela última entrada informada pelo provedor.','Adjusted using the last reported input.','Ajuste según la última entrada informada.')}</small>}
-            </details>}
-            {!!history.length && <>
-              <table>
-                <thead><tr><th scope="col">Tokens</th><th scope="col">{t('Último turno','Last turn','Último turno')}</th>
-                  <th scope="col">{t('Sessão','Session','Sesión')} ({history.length})</th></tr></thead>
-                <tbody>
-                  <tr><th scope="row">{t('Entrada','Input','Entrada')}</th><td>{totals.last.input}</td><td>{totals.total.input}</td></tr>
-                  <tr className="subset"><th scope="row">{t('Em cache','Cached','En caché')}</th><td>{totals.last.cached}</td><td>{totals.total.cached}</td></tr>
-                  <tr><th scope="row">{t('Saída','Output','Salida')}</th><td>{totals.last.output}</td><td>{totals.total.output}</td></tr>
-                  <tr className="subset"><th scope="row">{t('Raciocínio','Reasoning','Razonamiento')}</th><td>{totals.last.reasoning}</td><td>{totals.total.reasoning}</td></tr>
-                </tbody>
-              </table>
-              {totals.partial && <small>{t('* Dados parciais do provedor','* Partial provider data','* Datos parciales del proveedor')}</small>}
-            </>}
-            <Spending expenses={chat.expenses} turns={history} custom={rates} open={()=>open('costs')}/>
-            <button className="context-link" disabled={!!live} onClick={() => manageContext()}>{t('Gerenciar contexto','Manage context','Gestionar contexto')}<ArrowUpRight size={15}/></button>
-          </div>}
-        </div>
+        <ContextMeter model={model} history={history} preview={preview} frame={live?.frame}
+          expenses={chat.expenses} rates={rates} open={popup==='context'} toggle={()=>toggle('context')}
+          costs={()=>open('costs')} manageContext={()=>manageContext()}/>
         <button className={'system-btn' + (s.system ? ' on' : '')} disabled={!!live} aria-haspopup="dialog"
           data-hint={s.system ? t('Prompt do sistema ativo','System prompt active','Prompt del sistema activo') : t('Prompt do sistema','System prompt','Prompt del sistema')}
           aria-label={t('Prompt do sistema','System prompt','Prompt del sistema')} onClick={() => open('system')}>
@@ -1308,20 +1307,20 @@ function App({ initial }: { initial: Initial }) {
             <button disabled={blocked} onClick={()=>open('studio')}><Server size={16}/>{t('Modelos locais','Local models','Modelos locales')}</button>
           </div>}
         </div> :
-          <div className="log" role="region" aria-label={t('Mensagens','Messages','Mensajes')} tabIndex={0} key={page} ref={log}>
+          <div className="log" role="region" aria-label={t('Mensagens','Messages','Mensajes')} tabIndex={0} key={viewKey} ref={log}>
             <div className="limit">
               <Suspense fallback={<p>{t('Carregando conversa…','Loading chat…','Cargando chat…')}</p>}>
-                {history.length > pageSize && !live && <div className="paging">
-                  <button disabled={(page+1)*pageSize >= history.length} onClick={() => { pendingEnd.current = true; setJump(undefined); setPage(page+1) }}>{t('Anteriores','Older','Anteriores')}</button>
-                  <small>{Math.max(1, history.length - (page+1)*pageSize + 1)}–{history.length-page*pageSize}{t(' de ',' of ',' de ')}{history.length}</small>
-                  <button disabled={!page} onClick={() => { pendingEnd.current = false; setJump(undefined); setPage(page-1) }}>{t('Recentes','Recent','Recientes')}</button>
+                {(firstIndex>0 || page>0) && <div className="paging">
+                  <button disabled={blocked || !firstIndex} onClick={() => { pendingEnd.current = true; setJump(undefined); setPage(page+1) }}>{t('Anteriores','Older','Anteriores')}</button>
+                  <small>{firstIndex+1}–{endIndex}{t(' de ',' of ',' de ')}{history.length}</small>
+                  <button disabled={blocked || !page} onClick={() => { pendingEnd.current = false; setJump(undefined); setPage(page-1) }}>{t('Recentes','Recent','Recientes')}</button>
                 </div>}
                 {visible.map((turn, i) =>
-                  <Exchange locale={language} average={live?.turn===turn?live.average:undefined} justCompleted={turn===completedTurn && shown?.slot!==firstIndex+i} turn={shown?.slot===firstIndex+i?shown.turn:turn}
-                    openVariant={shown?.slot===firstIndex+i?openVariant:undefined} quote={live?undefined:quote} preview={previewImage} start={live?.turn === turn ? live.start : undefined} reuse={blocked?undefined:reuse} key={(shown?.slot===firstIndex+i?shown.to.id:live?.revision?.id??chat.id) + '-' + (firstIndex+i)}
-                    turnIndex={firstIndex+i} choices={steps[i]} selectVersion={blocked?undefined:selectVersion}
+                  <Exchange locale={language} frame={live?.initial===turn?live.frame:undefined} average={live?.initial===turn?live.average:undefined} justCompleted={turn===completedTurn && shown?.slot!==firstIndex+i} turn={shown?.slot===firstIndex+i?shown.turn:turn}
+                    openVariant={shown?.slot===firstIndex+i?openVariant:undefined} busy={rowsBlocked} quote={quote} preview={previewImage} start={live?.initial === turn ? live.start : undefined} reuse={reuse} key={(shown?.slot===firstIndex+i?shown.to.id:live?.revision?.id??chat.id) + '-' + (firstIndex+i)}
+                    turnIndex={firstIndex+i} choices={steps[i]} selectVersion={selectVersion}
                     jump={jump && history[jump.index] === turn ? jump : undefined}
-                    pin={blocked || shown?.slot===firstIndex+i ? undefined : pin} act={blocked || shown?.slot===firstIndex+i ? undefined : act}/>)}
+                    pin={shown?.slot===firstIndex+i ? undefined : pin} act={live?.initial===turn || shown?.slot===firstIndex+i ? undefined : act}/>)}
               </Suspense>
             </div>
           </div>}
@@ -1540,12 +1539,12 @@ const root = createRoot(document.getElementById('root')!)
 let defaults = readDefaults()
 async function start() {
   // Never present an empty replacement workspace if the history engine is blocked.
-  try { logic() } catch {
+  try { await prepareLogic() } catch {
     root.render(<div className="restore-warning" role="alert">{t(
-      'O histórico precisa de WebAssembly. Habilite-o e recarregue o Lume. Seus dados não foram alterados.',
-      'History requires WebAssembly. Enable it and reload Lume. Your data has not changed.',
-      'El historial necesita WebAssembly. Actívalo y vuelve a cargar Lume. Tus datos no se han modificado.'
-    )}</div>)
+      'Não foi possível carregar o histórico. Verifique a conexão e se o WebAssembly está habilitado. Seus dados não foram alterados.',
+      'History could not load. Check your connection and make sure WebAssembly is enabled. Your data has not changed.',
+      'No se pudo cargar el historial. Comprueba la conexión y si WebAssembly está habilitado. Tus datos no se han modificado.'
+    )}<button type="button" onClick={()=>location.reload()}>{t('Tentar de novo','Try again','Volver a intentar')}</button></div>)
     return
   }
   try {await loadConnections();defaults=readDefaults()}

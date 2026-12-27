@@ -1,8 +1,17 @@
 # WebAssembly no Lume
 
-O build usual do Vite usa `modules.ts` e `search.wasm` versionados. Só exige as
-ferramentas JavaScript do projeto. A política de conteúdo do site permite
+O build usual do Vite usa `modules.ts`, `generated/logic.wasm` e `search.wasm`
+versionados. Só exige as ferramentas JavaScript do projeto. A política de conteúdo do site permite
 `'wasm-unsafe-eval'` em `script-src`.
+
+O HTML antecipa o download de `logic.wasm`. O navegador compila o núcleo
+uma vez e envia o módulo compilado aos workers da busca, dos documentos e
+do histórico. Cada worker cria sua própria instância com memória independente.
+Se o navegador recusar a clonagem, o worker tenta carregar o arquivo pelo
+mesmo endereço com hash. Quando a entrega ou a carga no worker falha,
+a página pode executar a consulta e preparar o histórico localmente.
+Erros de validação continuam interrompendo a operação. Se o núcleo não iniciar
+na tela principal, o Lume oferece uma nova tentativa antes de abrir o IndexedDB.
 
 ## Máscaras
 
@@ -76,10 +85,25 @@ os textos para o worker e materializa os resultados só quando forem pedidos.
   O seletor GPUI de Windows aplica a mesma regra em `app/windows/src/history.rs`.
 - `logic/src/layout.rs` calcula limites, ajustes por teclado e deslocamento
   em função do tempo entre quadros. A interface aplica as medidas ao DOM.
+  A janela de leitura cresce de 12 até 24 turnos antes de mover 12 para a
+  página anterior. A virada preserva o diálogo aberto, o foco ou a seleção.
+- `logic/src/code_reader.rs` indexa páginas e linhas com correspondências
+  em todo o bloco. O React monta apenas a página escolhida. O realce de
+  sintaxe limita o trabalho em linhas minificadas sem cortar o texto.
+- `logic/src/prose.rs` e `prose/document.rs` geram um plano de elementos
+  e offsets UTF-16 para construções Markdown sem ambiguidade. O React
+  renderiza os elementos permitidos e mantém os controles de código,
+  links e tabelas. Sintaxe complexa usa o mesmo interpretador GFM anterior.
 - `logic/src/updates.rs` valida versão, plataforma, URL, tamanho e formato
   do hash. A verificação dos bytes baixados continua nos aplicativos.
 - Na sincronização, o núcleo reaproveita cálculos de registros idênticos
   apenas dentro de uma operação. O navegador executa SHA-256 e gzip.
+  Para um histórico entre 131.072 e 8.388.608 unidades UTF-16,
+  o Rust pode manter até 16 MiB do JSON validado durante a leitura
+  local. Compara o prefixo na ordem recebida, incluindo o delimitador de cada
+  conversa. Libera a referência no primeiro desvio ou na última comparação.
+  Para os demais registros usa a serialização normal. A decisão de conflito
+  e o formato do Drive continuam os mesmos.
 
 ## Módulos de cálculo
 
@@ -96,22 +120,35 @@ e 0 para argumentos inválidos.
 - `src/speed.rs` usa `select_nth_unstable_by` para selecionar a mediana e procura o pico
   na metade superior. Recebe até 3.601 contagens de caracteres em `Float64`.
   Retorna mediana e pico em tokens estimados por segundo.
-- `src/rank.rs` ordena até 65.536 turnos por contagem de pontos (`Uint8`). Empates
-  favorecem os índices mais recentes. O chamador copia os índices (`Uint32`)
-  antes de reutilizar o módulo. A seleção dos termos continua em `src/chat/context.ts`.
+- `src/rank.rs` ordena os turnos por contagem de pontos (`Uint8`) em blocos de
+  até 65.536. Para vários blocos, conta as frequências e calcula as posições
+  globais numa segunda passagem. Empates favorecem os índices mais recentes.
+  O chamador copia os índices (`Uint32`) antes de reutilizar o módulo.
 - `src/terms.rs` cria, dentro de `rank`, um filtro de 256 bytes por turno
   para históricos com pelo menos 128 turnos, oito termos novos e trechos
-  de pelo menos 256 caracteres. Se os quatro bytes finais do termo estiverem
-  ausentes, a busca pode pular o texto. Cada possível acerto exige verificação
-  literal. A prévia reutiliza os resultados dos últimos 20 termos. O provedor
-  e a permissão de consultar pesquisas anteriores são reavaliados a cada uso.
+  de pelo menos 256 caracteres. A busca testa os quatro bytes finais do termo
+  e, em termos longos, os quatro bytes finais dos primeiros quatro caracteres.
+  Cada possível acerto exige verificação literal. A prévia guarda as máscaras
+  de até 20 termos da consulta atual. Ao estender uma palavra, só precisa
+  rever os turnos que continham o prefixo no texto ou nas pesquisas.
+- Para compactar, `src/context.rs` soma os pontos de relevância em blocos
+  de até 4.096 turnos. `score(n, termos)` recebe uma linha de bytes por termo
+  em `MATCHES` (0 ausente, 1 literal, 2 só na pesquisa). Devolve em `OUTPUT`
+  a pontuação literal e em `ORDER` os pares de índice e pontos de pesquisa,
+  com os pontos nos oito bits inferiores. O adaptador verifica novamente
+  o provedor e a permissão de reuso antes de somar esses pontos. Copia o
+  resultado antes que a seleção reutilize os buffers.
 - `src/context.rs` seleciona os pares quando a janela transborda e a pessoa
   escolheu compactação ou rolagem. O adaptador em `src/chat/selection.ts`
   fornece trios Float64 (tokens, bytes, fixação), limites e a ordem de
   relevância em Uint32. `run(n, compacto)` retorna uma máscara cronológica
   e os totais de tokens, bytes e reserva para trechos. O histórico e o texto
-  ficam no aplicativo. Acima de 16.384 turnos o seletor TypeScript processa
-  a lista inteira. A prévia e o envio usam o mesmo planejador.
+  ficam no aplicativo. Acima de 16.384 turnos, a compactação usa a mesma
+  rotina de `src/window.rs` via `logic/src/selection.rs`, com até 8 MiB
+  para métricas, ordem e máscara. Acima desse orçamento e para rolagem
+  extensa o seletor TypeScript evita a cópia. A prévia e o envio usam o mesmo planejador. O histórico
+  guarda apenas o peso de cada trecho JSON medido, por índice, para pular
+  os que excedem o espaço restante na próxima prévia.
 - `src/usage.rs` soma entrada, saída, cache e raciocínio para sessões de
   pelo menos 32 turnos. `run(n, reiniciar)` recebe blocos de até 1.024
   requisições. A continuação preserva o turno em andamento e os indicadores
@@ -123,6 +160,8 @@ e 0 para argumentos inválidos.
 - `src/markdown.rs` identifica limites de blocos durante a resposta. O
   adaptador seleciona trechos densos de 8.192 a 131.072 unidades UTF-16 e
   reaproveita os blocos fechados enquanto o prefixo permanecer igual.
+  Em trechos densos, um cursor retém a linha incompleta e a cerca de código
+  aberta. Definições tardias de links voltam a considerar o documento inteiro.
   SSE e NDJSON continuam em TypeScript com decodificação incremental.
 - `src/document.rs` cria uma chave de busca com `document_key(n)` para
   comparar termos latinos em texto UTF-8, preservando as fronteiras de
@@ -199,13 +238,15 @@ node native/build-logic.mjs --check
 node native/notices.mjs --check
 node --test "tests/history/*.test.ts" "tests/account/*.test.ts"
 node native/build.mjs
+node native/build.mjs --check
 node --test tests/platform/native.test.ts tests/chat/context.test.ts tests/models/catalog.test.ts
 node --test tests/vcs/nativeRelevance.test.ts tests/chat/nativeText.test.ts tests/lab/media.test.ts
 node --test tests/chat/contextParity.test.ts tests/chat/nativeSelection.test.ts tests/chat/nativeUsage.test.ts
 node --test tests/vcs/documentScan.test.ts tests/usage/nativeCost.test.ts tests/chat/streamWire.test.ts tests/chat/streamMarkdown.test.ts
 node --test tests/history/*.test.ts tests/account/*.test.ts tests/chat/outlineRows.test.ts
+node --test tests/chat/prose.test.ts tests/chat/giant.test.ts tests/chat/codeReader.test.ts tests/platform/logic.test.ts
 npm run check
-git diff -- native/modules.ts
+git diff -- native/modules.ts native/generated
 ```
 
 Após editar cada fonte, inclua também o artefato regenerado no repositório.
@@ -300,6 +341,26 @@ comparação inclui o reaproveitamento de buscas, o filtro Rust, a seleção
 e a montagem de trechos. A versão anterior já usava Rust na ordenação.
 Para 1.024 turnos mistos, a mediana dos totais da sessão passou de 104 para
 60 µs. O primeiro uso pode ser mais lento devido à compilação WebAssembly.
+
+### Comparação da versão 1.22.0 com a 1.21.0
+
+Resultados locais em milissegundos, com Node 24.18.0 em Windows x64
+e Ryzen 5 5600. Cada célula mostra mediana e percentil 95. São 21 pares
+por caso de contexto e Markdown. Para repetir, passe a pasta da versão
+1.21.0 aos scripts `context-bench.mjs`, `markdown-bench.mjs` e `sync-bench.mjs`.
+
+| Operação local | 1.21.0 | 1.22.0 |
+| --- | ---: | ---: |
+| Prévia durante a digitação, 5.000 turnos | 3,025 / 4,424 | 0,370 / 0,603 |
+| Seleção compacta, 200.000 turnos | 12,817 / 15,000 | 4,870 / 5,391 |
+| Seleção por rolagem, 200.000 turnos | 2,566 / 2,806 | 2,536 / 2,794 |
+| Separação de tabela, 512 blocos de 256 unidades UTF-16 | 113,129 / 121,199 | 22,313 / 24,091 |
+| Separação de código, mesmos blocos | 126,324 / 129,466 | 22,261 / 24,168 |
+| Histórico idêntico de 5.000 turnos, comparação com gzip | 64,459 / 68,867 | 54,791 / 61,625 |
+
+O teste de separação inclui a concatenação da resposta. O custo do DOM e o
+tempo de rede do Drive ficam fora da medição. O ganho varia com o tipo de
+texto e com a operação. A rolagem nesse volume continua no seletor TypeScript.
 
 As medições comparam as duas rotas na mesma execução. Não estimam o tempo
 de uma resposta de IA nem o desempenho em outro dispositivo.

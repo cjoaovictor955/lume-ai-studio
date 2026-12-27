@@ -1,7 +1,11 @@
 import {scanDocument,type DocumentJob,type DocumentResult} from './scan.ts'
+import {prepareLogic,type LogicJob} from '../platform/logic.ts'
 
 // A job owns its worker. Termination immediately stops reads and scoring.
-self.onmessage=async({data}:MessageEvent<DocumentJob>)=>{
+const unavailable=()=>self.postMessage({unavailable:true} satisfies DocumentResult)
+self.onmessageerror=unavailable
+self.onmessage=async({data}:MessageEvent<LogicJob<DocumentJob>>)=>{
+  try{await prepareLogic(data.logicModule)}catch{return unavailable()}
   try{
     const hits=await scanDocument(data,new AbortController().signal)
     self.postMessage({hits} satisfies DocumentResult)

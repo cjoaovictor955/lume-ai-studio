@@ -43,6 +43,62 @@ pub extern "C" fn run(count: usize) -> bool {
     true
 }
 
+// An oversized ranking needs only 256 global bucket boundaries. Count in
+// the first pass and return the global destination of each row in the second.
+static BUCKETS: [AtomicU32; 256] = [const { AtomicU32::new(0) }; 256];
+
+#[unsafe(no_mangle)]
+pub extern "C" fn histogram(count: usize, reset: u32) -> bool {
+    let Some(scores) = INPUT.get(..count) else {
+        return false;
+    };
+    if reset > 1 {
+        return false;
+    }
+    if reset == 1 {
+        for bucket in &BUCKETS {
+            bucket.store(0, Relaxed);
+        }
+    }
+    for score in scores {
+        let bucket = &BUCKETS[score.load(Relaxed) as usize];
+        let Some(next) = bucket.load(Relaxed).checked_add(1) else {
+            return false;
+        };
+        bucket.store(next, Relaxed);
+    }
+    true
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn positions(count: usize, first: u32) -> bool {
+    let Some(scores) = INPUT.get(..count) else {
+        return false;
+    };
+    if first > 1 {
+        return false;
+    }
+    if first == 1 {
+        let mut total = 0u32;
+        for bucket in BUCKETS.iter().rev() {
+            let Some(next) = total.checked_add(bucket.load(Relaxed)) else {
+                return false;
+            };
+            total = next;
+            bucket.store(total, Relaxed);
+        }
+    }
+    for (score, slot) in scores.iter().zip(&OUTPUT) {
+        let bucket = &BUCKETS[score.load(Relaxed) as usize];
+        let Some(index) = bucket.load(Relaxed).checked_sub(1) else {
+            return false;
+        };
+        slot.store(index, Relaxed);
+        bucket.store(index, Relaxed);
+    }
+    true
+}
+
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     core::arch::wasm32::unreachable()

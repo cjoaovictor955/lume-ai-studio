@@ -90,9 +90,9 @@ export type HistoryResult={
 
 // Planning is read-only. The worker requests a compact delta so unchanged
 // bodies and attachments stay in its realm.
-export function prepareHistory(db:Workspace,job:HistoryJob):Promise<Prepared> {
+export function prepareHistory(db:Pick<Workspace,'cloudSnapshot'>,job:HistoryJob):Promise<Prepared> {
   return logic().prepare_history(db,job,io,false)
 }
-export function historyDelta(db:Workspace,job:HistoryJob):Promise<HistoryResult> {
+export function historyDelta(db:Pick<Workspace,'cloudSnapshot'>,job:HistoryJob):Promise<HistoryResult> {
   return logic().prepare_history(db,job,io,true)
 }

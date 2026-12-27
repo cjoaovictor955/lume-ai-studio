@@ -6,7 +6,7 @@ const MAX_SIZE: u64 = 4 * 1024 * 1024;
 const MAX_ENTRIES: u32 = 4096;
 
 // Direct property access avoids transferring a string key through Reflect
-// for every field of every turn. Keep text and attachments on the JS side.
+// for every field of every cache record.
 macro_rules! fields {
     ($($key:ident: $get:ident, $set:ident;)*) => {
         #[wasm_bindgen]
@@ -19,13 +19,11 @@ macro_rules! fields {
                 fn $set(this:&Record, value:&JsValue);
             )*
             #[wasm_bindgen(method, getter)]
-            fn version(this:&Record)->JsValue;
-            #[wasm_bindgen(method, getter)]
             fn label(this:&Record)->JsValue;
             #[wasm_bindgen(method, getter)]
-            fn entry(this:&Record)->JsValue;
-            #[wasm_bindgen(method, getter)]
-            fn size(this:&Record)->JsValue;
+            fn units(this:&Record)->f64;
+            #[wasm_bindgen(method, getter = fileCount)]
+            fn file_count(this:&Record)->f64;
         }
     };
 }
@@ -40,41 +38,16 @@ fields! {
     organizedAt: organized_at, set_organized_at;
     autoTitle: auto_title, set_auto_title;
     turns: turns, set_turns;
-    prompt: prompt, set_prompt;
-    answer: answer, set_answer;
-    favoritePrompt: favorite_prompt, set_favorite_prompt;
-    favoriteAnswer: favorite_answer, set_favorite_answer;
-    text: text, set_text;
-    files: files, set_files;
+    version: version, set_version;
+    size: size, set_size;
+    entry: entry, set_entry;
 }
 
 fn blank() -> Record {
     Object::new().unchecked_into()
 }
 
-fn message(source: &Record, size: &mut u64) -> Record {
-    let out = blank();
-    let text = source.text();
-    out.set_text(&text);
-    *size += text_len(&text) as u64;
-    let files = source.files();
-    if Array::is_array(&files) {
-        let names = Array::new();
-        for file in files.unchecked_into::<Array>().iter() {
-            let name = file.unchecked_ref::<Record>().name();
-            *size += 40 + text_len(&name) as u64;
-            let listed = blank();
-            listed.set_name(&name);
-            names.push(&listed);
-        }
-        out.set_files(&names);
-    } else {
-        out.set_files(&JsValue::UNDEFINED);
-    }
-    out
-}
-
-fn project(chat: &Record) -> (Record, u64) {
+fn project(chat: &Record, project_turns: &Function) -> Result<(Record, u64), JsValue> {
     let out = blank();
     let name = chat.name();
     let title = chat.auto_title();
@@ -101,20 +74,16 @@ fn project(chat: &Record) -> (Record, u64) {
         + text_len(&name) as u64
         + text_len(&title) as u64
         + text_len(&get(&branch, "kind")) as u64;
-    let source = chat.turns().unchecked_into::<Array>();
-    let turns = Array::new_with_length(source.length());
-    for (index, turn) in source.iter().enumerate() {
-        let turn = turn.unchecked_ref::<Record>();
-        size += 160;
-        let item = blank();
-        item.set_prompt(&message(turn.prompt().unchecked_ref(), &mut size));
-        item.set_answer(&message(turn.answer().unchecked_ref(), &mut size));
-        item.set_favorite_prompt(&turn.favorite_prompt());
-        item.set_favorite_answer(&turn.favorite_answer());
-        turns.set(index as u32, item.into());
-    }
+    // Project all turns in one host call. The host reports UTF-16 units and
+    // attachment counts, keeping the budget independent of the JS transport.
+    let projection = project_turns.call1(&JsValue::UNDEFINED, &chat.turns())?;
+    let projection = projection.unchecked_ref::<Record>();
+    let turns = projection.turns();
+    size += 160 * turns.unchecked_ref::<Array>().length() as u64
+        + projection.units() as u64
+        + 40 * projection.file_count() as u64;
     out.set_turns(&turns);
-    (out, size)
+    Ok((out, size))
 }
 
 #[wasm_bindgen]
@@ -159,6 +128,7 @@ pub struct CatalogReader {
     rows: Array,
     by_id: Option<Map>,
     copy: Function,
+    project_turns: Function,
     previous: Map,
     keys: Array,
     cursor: u32,
@@ -166,17 +136,25 @@ pub struct CatalogReader {
     versions: Map,
     entries: Array,
     remaining: u64,
+    failure: Option<JsValue>,
 }
 
 #[wasm_bindgen]
 impl CatalogReader {
     #[wasm_bindgen(constructor)]
-    pub fn new(rows: Array, keys: Array, previous: Map, copy: Function) -> Self {
+    pub fn new(
+        rows: Array,
+        keys: Array,
+        previous: Map,
+        copy: Function,
+        project_turns: Function,
+    ) -> Self {
         let entries = Array::new_with_length(keys.length());
         Self {
             rows,
             by_id: None,
             copy,
+            project_turns,
             previous,
             keys,
             cursor: 0,
@@ -184,56 +162,69 @@ impl CatalogReader {
             versions: Map::new(),
             entries,
             remaining: MAX_SIZE,
+            failure: None,
         }
     }
     pub fn parallelism(&self) -> u32 {
         4
     }
     /// Consume all hits until a database read is needed. -1 ends this lane.
-    pub fn request(&mut self) -> i32 {
+    pub fn request(&mut self) -> Result<i32, JsValue> {
+        if let Some(error) = &self.failure {
+            return Err(error.clone());
+        }
         while self.cursor < self.keys.length() {
             let at = self.cursor;
             self.cursor += 1;
             if self.previous.size() == 0 {
-                return at as i32;
+                return Ok(at as i32);
             }
             let id = self.keys.get(at);
             let row = self.row(at, &id);
             if nullish(&row) {
-                return at as i32;
+                return Ok(at as i32);
             }
             let row = row.unchecked_ref::<Record>();
             let version = row.version();
             let hit = self.previous.get(&id);
             if !version.is_truthy() || nullish(&hit) {
-                return at as i32;
+                return Ok(at as i32);
             }
             let cached = hit.unchecked_ref::<Record>();
             if cached.version() != version {
-                return at as i32;
+                return Ok(at as i32);
             }
             let entry = cached.entry().unchecked_into::<Record>();
             let size = cached.size().as_f64().unwrap_or(f64::INFINITY) as u64;
-            self.accept(at, row, version, entry, size, Some(hit))
+            self.accept(at, row, version, entry, size, Some(hit))?;
         }
-        -1
+        Ok(-1)
     }
-    pub fn receive(&mut self, at: u32, chat: JsValue) {
-        let (entry, size) = project(chat.unchecked_ref());
+    pub fn receive(&mut self, at: u32, chat: JsValue) -> Result<(), JsValue> {
+        if let Some(error) = &self.failure {
+            return Err(error.clone());
+        }
+        let (entry, size) = project(chat.unchecked_ref(), &self.project_turns)
+            .inspect_err(|error| self.failure = Some(error.clone()))?;
         let row = self.row(at, &entry.id());
         if nullish(&row) {
             self.entries.set(at, entry.into());
-            return;
+            return Ok(());
         }
         let row = row.unchecked_ref::<Record>();
         self.accept(at, row, row.version(), entry, size, None)
     }
-    pub fn finish(self) -> JsValue {
-        obj(&[
+    pub fn finish(self) -> Result<JsValue, JsValue> {
+        // A failed callback may have interrupted one lane after others
+        // completed. Never expose a partial cache, even to a direct caller.
+        if let Some(error) = self.failure {
+            return Err(error);
+        }
+        Ok(obj(&[
             ("entries", self.entries.into()),
             ("next", self.next.into()),
             ("versions", self.versions.into()),
-        ])
+        ]))
     }
 }
 impl CatalogReader {
@@ -264,7 +255,7 @@ impl CatalogReader {
         mut entry: Record,
         size: u64,
         cached: Option<JsValue>,
-    ) {
+    ) -> Result<(), JsValue> {
         let id = row.id();
         self.versions.set(
             &id,
@@ -278,11 +269,11 @@ impl CatalogReader {
         let isolate = keep || cached.is_some();
         if keep {
             let record = cached.unwrap_or_else(|| {
-                obj(&[
-                    ("version", version),
-                    ("entry", JsValue::from(&entry)),
-                    ("size", (size as f64).into()),
-                ])
+                let record = blank();
+                record.set_version(&version);
+                record.set_entry(&entry);
+                record.set_size(&(size as f64).into());
+                record.into()
             });
             self.next.set(&id, &record);
             self.remaining -= size;
@@ -292,7 +283,7 @@ impl CatalogReader {
             entry = self
                 .copy
                 .call1(&JsValue::UNDEFINED, &entry)
-                .unwrap_throw()
+                .inspect_err(|error| self.failure = Some(error.clone()))?
                 .unchecked_into()
         }
         let label = row.label();
@@ -307,6 +298,7 @@ impl CatalogReader {
         }
         entry.set_updated(&row.updated());
         self.entries.set(at, entry.into());
+        Ok(())
     }
 }
 

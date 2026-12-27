@@ -1,7 +1,7 @@
 import {CodeReader} from './CodeReader.tsx'
 import {splitCitation} from './drafts.ts'
 import { locale, t } from '../ui/i18n.ts'
-import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, Fragment, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
 import gfm from 'remark-gfm'
 import { Maximize2, Ellipsis, Brain, Check, ChevronLeft, ChevronRight, Code2, Copy, Download, TextQuote, TextWrap, GitBranch, Globe, Image, Pencil, Pin, RotateCcw, Star } from 'lucide-react'
@@ -12,26 +12,48 @@ import { Files, data, IconButton } from '../ui/common.tsx'
 import { modelTitle, type Answer, type Source, type Turn } from './chat.ts'
 import { duration } from './timing.ts'
 import { markdownInterval, publicLink, reasoningStart, researchLinks } from './streamActivity.ts'
-import { compactFence, sampleMarkdown } from './streamMarkdown.ts'
+import { compactFence, sampleMarkdown, streamBlocks } from './streamMarkdown.ts'
+import {prose,type DocumentViews} from './prose.ts'
+import {useFrame,type StreamFrame} from './streamFrame.ts'
 import './activity.css'
 
+type Reading={at:number,text:string,name:string}
+// A late link definition can turn many fragments into one GFM document.
+// Anchor the open reader to the fence's absolute UTF-16 offset, not the
+// temporary React subtree. Only a running response needs this indirection.
+const StreamCode=createContext<{start:number,active?:number,open:(next:Reading)=>void}|null>(null)
+
 function CodeBlock({ children, node }: ExtraProps & { children?: ReactNode }) {
+  const code=node?.children[0]
+  const classes=code?.type==='element' && code.properties.className
+  const lang=Array.isArray(classes) && classes[0]
+  const raw=code?.type==='element'?code.children.map(c=>c.type==='text'?c.value:'').join(''):typeof children==='string'?children:''
+  return <CodeView offset={node?.position?.start.offset} raw={raw} language={typeof lang==='string' && lang.startsWith('language-')?lang.slice(9,49):''}>{children}</CodeView>
+}
+
+function CodeView({language,raw,children,offset}:{language:string,raw:string,children:ReactNode,offset?:number}){
+  const session=useContext(StreamCode)
+  const at=session && offset!==undefined?session.start+offset:undefined
   const ref = useRef<HTMLPreElement>(null)
   const [expanded,expand]=useState(false)
   const [folded,fold]=useState(false)
   const [wrap,setWrap]=useState(false)
-  const code=node?.children[0]
-  const classes=code?.type==='element' && code.properties.className
-  const lang=Array.isArray(classes) && classes[0]
-  const name=(typeof lang==='string' && lang.startsWith('language-') && lang.slice(9,49)) || t('Código','Code','Código')
+  const name=language || t('Código','Code','Código')
+  const open=at!==undefined && session?.active===at ? session.open : undefined
+  useLayoutEffect(()=>{
+    if(open && at!==undefined)open({at,text:raw,name})
+  },[open,at,raw,name])
+  function readCode(){
+    if(session && at!==undefined)session.open({at,text:raw,name})
+    else expand(true)
+  }
   const toggle=folded?t('Expandir código','Expand code','Expandir código'):t('Recolher código','Collapse code','Contraer código')
-  const raw=code?.type==='element'?code.children.map(c=>c.type==='text'?c.value:'').join(''):typeof children==='string'?children:''
   return <div className="code-block">
     {expanded && <CodeReader text={raw} name={name} close={()=>expand(false)}/>}
     <div className="code-controls">
       <button className="code-fold" type="button" aria-expanded={!folded} aria-label={toggle+' · '+name}
         data-hint={toggle} onClick={()=>fold(!folded)}><ChevronRight size={14} aria-hidden/><bdi>{name}</bdi></button>
-      <IconButton label={t('Ampliar código','Expand code viewer','Ampliar código')} onClick={()=>expand(true)}><Maximize2 size={15}/></IconButton>
+      <IconButton label={t('Ampliar código','Expand code viewer','Ampliar código')} onClick={readCode}><Maximize2 size={15}/></IconButton>
       {!folded && <IconButton label={t('Quebrar linhas','Wrap lines','Ajustar líneas')} aria-pressed={wrap}
         onClick={()=>setWrap(!wrap)}><TextWrap size={16}/></IconButton>}
       <CopyText label={t("Copiar código", "Copy code", "Copiar código")} value={() => ref.current?.textContent ?? ''}/>
@@ -41,15 +63,27 @@ function CodeBlock({ children, node }: ExtraProps & { children?: ReactNode }) {
 }
 
 const plugins = [gfm]
+function Table({children}:{children?:ReactNode}){
+  return <div className="table-scroll" role="region" aria-label={t('Tabela','Table','Tabla')} tabIndex={0}>
+    <table>{children}</table>
+  </div>
+}
+function Link({href,children}:{href?:string,children?:ReactNode}){
+  return publicLink(href)?<a href={href} target="_blank" rel="noreferrer">{children}</a>:<>{children}</>
+}
+const views:DocumentViews={
+  table:(key,rows)=><Table key={key}>{rows}</Table>,
+  link:(key,label,url)=><Link key={key} href={url}>{label}</Link>,
+  code:(key,language,raw)=><CodeView key={key} raw={raw} language={language}>
+    <code className={language?'language-'+language:undefined}>{raw}</code>
+  </CodeView>
+}
 // Stable component identities preserve links, focus and copy buttons between chunks.
 const components: Components = {
   pre: CodeBlock,
-  table: ({children}) => <div className="table-scroll" role="region" aria-label={t('Tabela','Table','Tabla')} tabIndex={0}>
-    <table>{children}</table>
-  </div>,
+  table: Table,
   img: ({ alt }) => <em>{alt || t("Imagem externa", "External image", "Imagen externa")}</em>,
-  a: ({ href, children }) => publicLink(href) ?
-    <a href={href} target="_blank" rel="noreferrer">{children}</a> : <>{children}</>,
+  a: Link,
 }
 export function Text({ text }: { text: string, locale?: string }) {
   return <Markdown remarkPlugins={plugins} skipHtml components={components}>{text}</Markdown>
@@ -230,16 +264,33 @@ function CopyText({ value, label = t("Copiar", "Copy", "Copiar") }: { value: str
 }
 
 export type Action = 'editPrompt' | 'editAnswer' | 'favoritePrompt' | 'favoriteAnswer' | 'fork' | 'retry'
-const Formatted = memo(function Formatted({text}:{text:string,locale:string}) {
+export const Formatted = memo(function Formatted({text,stream}:{text:string,locale:string,stream?:boolean}) {
   const fence=compactFence(text)
+  if(!fence){
+    const nodes=prose(text,stream?undefined:views)
+    if(nodes)return nodes
+  }
   return <Markdown remarkPlugins={fence ? [gfm,fence.restore] : plugins} skipHtml components={components}>
     {fence?.source ?? text}
   </Markdown>
 })
 
+// Keep the reader context stable for every finished block. Otherwise each
+// token in the tail wakes up all previously rendered code controls.
+const StreamPart=memo(function StreamPart({start,active,open,text,language}:{
+  start:number,active?:number,open:(next:Reading)=>void,text:string,language:string
+}){
+  return <StreamCode.Provider value={{start,active,open}}>
+    <Formatted locale={language} text={text} stream/>
+  </StreamCode.Provider>
+})
+
 // Sample the latest complete buffer, never individual deltas. A continuous stream
 // must not postpone the next render, and completion must bypass the timer.
 function LiveMarkdown({text,language,live}:{text:string,language:string,live:boolean}) {
+  // Keep the same code viewer while a reply changes and on its last frame.
+  const [stream]=useState(live)
+  const [reader,open]=useState<Reading>()
   const [shown,show]=useState(()=>live && text ? sampleMarkdown(text) : undefined)
   const latest=useRef(text)
   useLayoutEffect(()=>{latest.current=text},[text])
@@ -247,7 +298,8 @@ function LiveMarkdown({text,language,live}:{text:string,language:string,live:boo
   // Keep the same boundaries after completion to preserve code scroll, folding
   // and line wrapping when the last chunk arrives.
   const current=live ? shown : undefined
-  const {blocks}=useMemo(()=>current ?? sampleMarkdown(text),[current,text])
+  const {blocks:parts}=useMemo(()=>current ?? sampleMarkdown(text),[current,text])
+  const blocks=useMemo(()=>stream?streamBlocks(parts):parts,[parts,stream])
   const tail=blocks.at(-1)?.length??0
   useEffect(()=>{
     if(!live && shown) { show(undefined); return }
@@ -261,7 +313,17 @@ function LiveMarkdown({text,language,live}:{text:string,language:string,live:boo
     const timer=window.setTimeout(publish,delay)
     return ()=>window.clearTimeout(timer)
   },[pending,shown,live,tail])
-  return useMemo(()=>blocks.map((block,i)=><Fragment key={i}>{i>0 && '\n'}<Formatted locale={language} text={block}/></Fragment>),[blocks,language])
+  const active=reader?.at
+  const content=useMemo(()=>{
+    let start=0
+    return blocks.map((block,i)=>{
+      const node=stream?<StreamPart language={language} text={block} start={start} active={active} open={open}/>:
+        <Formatted locale={language} text={block}/>
+      start+=block.length+2
+      return <Fragment key={i}>{i>0 && '\n'}{node}</Fragment>
+    })
+  },[blocks,language,stream,active])
+  return <>{content}{reader && <CodeReader text={reader.text} name={reader.name} close={()=>open(undefined)}/>}</>
 }
 function VersionArrows({step,select,question=false}:{step:Step,select?:(to:VersionTarget)=>void,question?:boolean}) {
   const {previous,next,position,count}=step
@@ -280,7 +342,9 @@ function VersionArrows({step,select,question=false}:{step:Step,select?:(to:Versi
   </span>
 }
 
-export default memo(function Exchange({ turn, start, average, justCompleted, act, pin, jump, reuse, preview, quote, choices, selectVersion, turnIndex, openVariant }: {
+export default memo(function Exchange({ turn:initial, frame, start, busy, average, justCompleted, act, pin, jump, reuse, preview, quote, choices, selectVersion, turnIndex, openVariant }: {
+  busy?:boolean
+  frame?:StreamFrame
   average?:Average
   justCompleted?:boolean
   turnIndex?:number
@@ -294,7 +358,8 @@ export default memo(function Exchange({ turn, start, average, justCompleted, act
   turn: Turn, start?: number, act?: (turn: Turn, action: Action) => void, pin?: (turn: Turn) => void
   jump?: { side: 'answer' | 'prompt', version?:boolean }
 }) {
-  const select=selectVersion && turnIndex!==undefined?(to?:VersionTarget)=>selectVersion(turnIndex,to):undefined
+  const turn=useFrame(frame)?.turn??initial
+  const select=!busy && selectVersion && turnIndex!==undefined?(to?:VersionTarget)=>selectVersion(turnIndex,to):undefined
   const { prompt, answer: a } = turn
   const parts=useMemo(()=>splitCitation(prompt.text,turn.quoteSize),[prompt.text,turn.quoteSize])
   const [fresh]=useState(start!==undefined || justCompleted)
@@ -310,7 +375,7 @@ export default memo(function Exchange({ turn, start, average, justCompleted, act
   }, [jump])
   function favorite(user: boolean) {
     const field = user ? 'favoritePrompt' : 'favoriteAnswer'
-    return <IconButton aria-pressed={!!turn[field]} onClick={() => act?.(turn,field)}
+    return <IconButton disabled={busy} aria-pressed={!!turn[field]} onClick={() => act?.(turn,field)}
       label={turn[field]
         ? user ? t('Desfavoritar pergunta','Unfavorite question','Quitar pregunta de favoritos') : t('Desfavoritar resposta','Unfavorite response','Quitar respuesta de favoritos')
         : user ? t('Favoritar pergunta','Favorite question','Añadir pregunta a favoritos') : t('Favoritar resposta','Favorite response','Añadir respuesta a favoritos')}>
@@ -329,7 +394,7 @@ export default memo(function Exchange({ turn, start, average, justCompleted, act
       {act && <>
       {prompt.text && <CopyText label={t("Copiar pergunta", "Copy question", "Copiar pregunta")} value={prompt.text}/>}
       {favorite(true)}
-      <IconButton label={t("Editar mensagem", "Edit message", "Editar mensaje")} onClick={() => act(turn,'editPrompt')}><Pencil size={15}/></IconButton>
+      <IconButton disabled={busy} label={t("Editar mensagem", "Edit message", "Editar mensaje")} onClick={() => act(turn,'editPrompt')}><Pencil size={15}/></IconButton>
     </>}</div>
     <div className="answer" tabIndex={-1}>
       <Activity a={a} start={start} average={average} justCompleted={justCompleted}/>
@@ -344,7 +409,7 @@ export default memo(function Exchange({ turn, start, average, justCompleted, act
           }} alt={t("Imagem gerada ", "Generated image ", "Imagen generada ") + (i + 1)}/>
           </button>
           <a download={f.name} href={data(f)}><Download size={16}/> {t("Baixar imagem", "Download image", "Descargar imagen")}</a>
-          {reuse && <button className="reuse" data-hint={t("Usar como referência em uma edição", "Use as a reference for editing", "Usar como referencia para editar")} onClick={()=>reuse(f)}><Pencil size={14}/> {t("Editar imagem", "Edit image", "Editar imagen")}</button>}
+          {reuse && start===undefined && <button disabled={busy} className="reuse" data-hint={t("Usar como referência em uma edição", "Use as a reference for editing", "Usar como referencia para editar")} onClick={()=>reuse(f)}><Pencil size={14}/> {t("Editar imagem", "Edit image", "Editar imagen")}</button>}
         </div>)}
       </div>
       {a.warnings.map((s, i) => <p className="warning" key={i}>{s}</p>)}
@@ -354,16 +419,16 @@ export default memo(function Exchange({ turn, start, average, justCompleted, act
         }}>
         {a.text && <CopyText value={a.text}/>}
         {choices?.answer && <VersionArrows step={choices.answer} select={select}/>}
-        {act && <IconButton label={t("Gerar novamente em nova versão", "Regenerate in a new version", "Regenerar en una nueva versión")} onClick={() => act(turn,'retry')}><RotateCcw size={15}/></IconButton>}
+        {act && <IconButton disabled={busy} label={t("Gerar novamente em nova versão", "Regenerate in a new version", "Regenerar en una nueva versión")} onClick={() => act(turn,'retry')}><RotateCcw size={15}/></IconButton>}
         <IconButton className="action-toggle" label={more?t("Recolher ações", "Collapse actions", "Contraer acciones"):t("Mais ações da resposta", "More response actions", "Más acciones de la respuesta")} aria-expanded={more} onClick={()=>expand(!more)}><Ellipsis size={18}/></IconButton>
         <span className="extra-actions">
-        {a.text && quote && <IconButton label={t("Citar resposta", "Quote response", "Citar respuesta")} onClick={()=>{expand(false);quote(a.text)}}><TextQuote size={16}/></IconButton>}
-        {pin && <IconButton label={turn.pinned ? t("Desafixar do contexto", "Unpin from context", "Desfijar del contexto") : t("Fixar no contexto", "Pin to context", "Fijar en el contexto")} aria-pressed={!!turn.pinned}
+        {a.text && quote && <IconButton disabled={busy} label={t("Citar resposta", "Quote response", "Citar respuesta")} onClick={()=>{expand(false);quote(a.text)}}><TextQuote size={16}/></IconButton>}
+        {pin && <IconButton disabled={busy} label={turn.pinned ? t("Desafixar do contexto", "Unpin from context", "Desfijar del contexto") : t("Fixar no contexto", "Pin to context", "Fijar en el contexto")} aria-pressed={!!turn.pinned}
           onClick={() => pin(turn)}><Pin size={16} fill={turn.pinned ? 'currentColor' : 'none'}/></IconButton>}
         {act && <>
           {favorite(false)}
-          <IconButton label={t("Editar resposta ou regenerar trecho", "Edit response or regenerate a passage", "Editar respuesta o regenerar un fragmento")} onClick={() => act(turn,'editAnswer')}><Pencil size={15}/></IconButton>
-          <IconButton label={t("Ramificar daqui", "Branch from here", "Crear rama desde aquí")} onClick={() => act(turn,'fork')}><GitBranch size={16}/></IconButton>
+          <IconButton disabled={busy} label={t("Editar resposta ou regenerar trecho", "Edit response or regenerate a passage", "Editar respuesta o regenerar un fragmento")} onClick={() => act(turn,'editAnswer')}><Pencil size={15}/></IconButton>
+          <IconButton disabled={busy} label={t("Ramificar daqui", "Branch from here", "Crear rama desde aquí")} onClick={() => act(turn,'fork')}><GitBranch size={16}/></IconButton>
         </>}
         </span>
         </div>

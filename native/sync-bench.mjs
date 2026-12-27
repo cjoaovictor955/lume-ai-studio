@@ -78,3 +78,10 @@ await measure('Prepare 1000 (100 local + 100 remote edits), including gzip',
 const large=[chat(1,5000)]
 const replica=JSON.parse(JSON.stringify(large))
 await measure('Merge 1 equal, 5000 turns',v=>v.mergeHistory(large,replica,{},drafts))
+for(const rows of [large,Array.from({length:50},(_,i)=>chat(i,100))]){
+  const data=await current.compress(rows)
+  const recent=rows.map(c=>({id:c.id,version:'1'}))
+  const db={cloudSnapshot:async()=>({chats:rows,base:{},recent,file:file.id})}
+  await measure('Delta '+rows.length+' × '+rows[0].turns.length+' equal, including gzip',
+    v=>v.historyDelta(db,{suffix:'.test',file,data}))
+}

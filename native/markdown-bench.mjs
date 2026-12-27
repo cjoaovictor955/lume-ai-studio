@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import {cpus} from 'node:os'
+import {resolve} from 'node:path'
+import {pathToFileURL} from 'node:url'
 import {createElement} from 'react'
 import {renderToStaticMarkup} from 'react-dom/server'
 import Markdown from 'react-markdown'
@@ -46,3 +48,34 @@ compare('GFM, one open fence of 6000 lines',()=>render(code,[gfm]),()=>{
   const fence=compactFence(code)
   return fence ? render(fence.source,[gfm,fence.restore]) : render(code,[gfm])
 })
+
+// Optional trusted checkout. Grow strings like applyEvent, keeping only the
+// current sample alive. Check every snapshot once outside the timed runs.
+if(process.argv[2]){
+  const previous=await import(pathToFileURL(resolve(process.argv[2],'src/chat/streamMarkdown.ts')).href)
+  console.log('Streamed split, previous / current, p50/p95 ms per reply including concatenation')
+  for(const [name,head,line,count=512,step=256] of [
+    ['Short','','Resposta curta. 🌱 ',50,32],
+    ['Paragraphs','','Veja **aqui** [o guia](https://example.org/).\n\n'],
+    ['Table','Tabela\n\n','| a | b | 🚲 c |\n'],
+    ['Quote','> item\n\n','> Uma linha de texto 🌔.\n\n'],
+    ['Fence','Exemplo\n\nCódigo\n\n~~~ts\n','let x = 42; // 🚲\n\n'],
+    ['No blank lines','','Veja [nome](https://example.org) e [aqui]. 🚲 '],
+  ]){
+    const body=head+line.repeat(Math.ceil(count*step/line.length))
+    const chunks=Array.from({length:count},(_,i)=>body.slice(i*step,(i+1)*step))
+    let old,now
+    for(const chunk of chunks){
+      const text=(now?.text??'')+chunk
+      old=previous.sampleMarkdown(text,old)
+      now=sampleMarkdown(text,now)
+      assert.deepEqual(now.blocks,old.blocks)
+    }
+    function run(sample){
+      let last
+      for(const chunk of chunks)last=sample((last?.text??'')+chunk,last)
+      return last.blocks
+    }
+    compare(name+' '+count+'x'+step,()=>run(previous.sampleMarkdown),()=>run(sampleMarkdown))
+  }
+}

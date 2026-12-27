@@ -23,6 +23,7 @@ Abra [127.0.0.1:4317](http://127.0.0.1:4317). Mantenha o processo ativo enquanto
 
 - `npm run dev` inicia o site e a API em [127.0.0.1:5173](http://127.0.0.1:5173).
 - `npm run check` verifica TypeScript. `npm test` executa os testes em Node com respostas simuladas e servidor HTTP local, sem chaves reais.
+- Depois de `npm run build`, execute `npm run test:browser` com o Chrome instalado. O Playwright abre perfis temporários, bloqueia solicitações externas e usa conversas de teste. O comando verifica a recuperação do histórico, a busca, a seleção, o foco, a leitura de código e o Enter no celular. Para testar outra compilação local, defina `LUME_TEST_DIST` com o diretório correspondente.
 - [Mapa do projeto](../README.md#mapa-do-projeto) indica onde fica cada recurso. A interface começa em [src/main.tsx](../src/main.tsx). Os estilos específicos ficam junto do recurso e os gerais em [src/styles](../src/styles/).
 - [shared/models.ts](../shared/models.ts) reúne modelos, limites e recursos. O servidor valida as solicitações em [server/api.ts](../server/api.ts) e usa os [adaptadores de provedor](../server/providers/) para produzir o fluxo NDJSON.
 - Para testar apenas uma área, execute por exemplo `node --test "tests/history/*.test.ts"`. O comando `npm test` também inclui arquivos em subpastas.

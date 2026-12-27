@@ -1,7 +1,7 @@
 import {bestPassages} from './relevance.ts'
 
 export type DocumentJob={file:Blob,query:string,wholeOnly:boolean}
-export type DocumentResult={hits:string[]}|{error:string}
+export type DocumentResult={hits:string[]}|{error:string}|{unavailable:true}
 
 // Keep the 250-code-unit overlap, including a character split across reads.
 // The decoder validates the entire stream even after a perfect top four.

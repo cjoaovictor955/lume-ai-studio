@@ -242,6 +242,43 @@ fn revision(row: &JsValue) -> JsValue {
         field_or(row, "version", "legacy".into())
     }
 }
+
+// A reload can interrupt a queue of guarded IndexedDB writes. Only accept the
+// exact revision the editor saw or one of that same tab's unfinished writes.
+#[wasm_bindgen]
+pub fn resume_draft(record: &JsValue, id: &JsValue, state: &JsValue, version: &JsValue) -> JsValue {
+    let text = get(record, "text");
+    let expected = get(record, "versions");
+    if !id.is_string()
+        || !id.is_truthy()
+        || get(record, "id") != *id
+        || !text.is_string()
+        || !Array::is_array(&expected)
+        || !expected.unchecked_into::<Array>().includes(version, 0)
+    {
+        return JsValue::UNDEFINED;
+    }
+    if nullish(state) {
+        // The very first keystroke may not have created a record yet. Never
+        // recreate a deleted chat, or transfer its draft to an unrelated chat.
+        if version.is_null()
+            && get(record, "fresh").as_bool() == Some(true)
+            && get(record, "turns") == 0
+            && text.is_truthy()
+        {
+            return text;
+        }
+    } else if valid_chat(id, &get(state, "chat"))
+        && get(record, "turns") == arr(&get(state, "chat"), "turns").length()
+        && !flag(state, "pending")
+        && !flag(state, "edit")
+        && get(state, "text") != text
+    {
+        return text;
+    }
+    JsValue::UNDEFINED
+}
+
 #[wasm_bindgen]
 pub fn may_write(
     id: &JsValue,

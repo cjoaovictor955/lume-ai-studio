@@ -107,7 +107,7 @@ test('Compactação com filtros reutiliza termos sem confundir colisões, pesqui
   turns[3].prompt.text='Ação identificação cadastro'
   turns[5].prompt.text='ação cadastro'
   turns[5].answer.queries=['pedreira engenharia']
-  turns[6].prompt.text='reação cadastro 中文项目'
+  turns[6].prompt.text='reação cadastro 中文项目 abc𐐨final'
   turns[7].prompt.text='ação cadastro prefidentificação'
   const prompt={...draft,text:'ação cadastro identificação pedreira engenharia paralelepípedo esteira caminho final'}
   const config={...settings,compact:true}
@@ -115,7 +115,76 @@ test('Compactação com filtros reutiliza termos sem confundir colisões, pesqui
   assert.equal(best(prompt.text),turns[5].prompt.text)
   assert.equal(best(prompt.text,false),turns[7].prompt.text)
   assert.equal(best(prompt.text.replace('identificação','中文项目'),false),turns[6].prompt.text)
+  assert.equal(best(prompt.text.replace('identificação','abc𐐨final'),false),turns[6].prompt.text)
   assert.equal(best(prompt.text),turns[5].prompt.text)
+})
+
+test('Estender um termo pode trocar um acerto literal por pesquisa e apagar restaura os outros pares',()=>{
+  const turns=Array.from({length:12},(_,i)=>turn(String(i),3500))
+  turns[2].prompt.text='linha'
+  turns[2].answer.queries=['linhagem']
+  turns[3].prompt.text='alinhado'
+  turns[4].answer.queries=['linhagem']
+  turns[4].answer.model='gemini-helium'
+  const config={...settings,compact:true}
+  const best=(text:string,recallWeb=true)=>check(turns,{...config,recallWeb},{...draft,text},9400).messages[2].text
+  assert.equal(best('linha'),'alinhado')
+  assert.equal(best('linhagem',false),'5')
+  assert.equal(best('linhagem'),'linha')
+  assert.equal(best('linhagens'),'5')
+  assert.equal(best('linha'),'alinhado')
+})
+
+test('Trechos densos recusados reaproveitam o peso JSON e voltam a caber com outra reserva',()=>{
+  const turns=Array.from({length:150},(_,i)=>turn('pergunta '+i))
+  for(const t of turns)t.answer.text='東京"\\\n\ud800'.repeat(250)
+  const plain=structuredClone(turns)
+  const config={...settings,compact:true}
+  const prompt={...draft,text:'?'}
+  let reads=0
+  const text=turns[1].answer.text
+  Object.defineProperty(turns[1].answer,'text',{get(){reads++;return text}})
+  const small=previewContext(turns,config,prompt,2500)
+  assert.doesNotMatch(small.prompt.text,/Trechos parciais/)
+  assert.ok(reads>0)
+  reads=0
+  assert.deepEqual(previewContext(turns,config,prompt,2500),small)
+  assert.equal(reads,0)
+  const large=check(turns,config,prompt,31000)
+  assert.match(large.prompt.text,/Trechos parciais/)
+  assert.deepEqual(large,prepare(plain,config,prompt,31000))
+})
+
+test('Links já usados ou grandes demais dispensam o título sem excluir uma fonte menor',()=>{
+  let reads=0
+  const first=turn('antigo'),last=turn('recente')
+  const url='https://example.org/repetido'
+  first.answer.sources=[
+    {type:'source',url,get title(){reads++;return 'mesmo link'}},
+    {type:'source',url:url+'x'.repeat(500),get title(){reads++;return 'longo'}},
+    {type:'source',url:'https://example.org/curto',title:'curto'},
+  ]
+  last.answer.sources=[{type:'source',url,title:'mais recente'}]
+  const turns=[first,last]
+  const base=prepare(turns,{...settings,recallWeb:false},draft).tokens
+  const small=check(turns,settings,draft,base+100)
+  assert.match(small.messages[3].text,/mais recente/)
+  assert.match(small.messages[1].text,/curto/)
+  assert.doesNotMatch(small.messages[1].text,/mesmo link|longo/)
+  assert.equal(reads,0)
+  assert.match(check(turns,settings,draft).messages[1].text,/longo/)
+})
+
+test('Sem espaço para um par vazio, compactação dispensa a busca e preserva os fixados',()=>{
+  let reads=0
+  const turns=[turn('fixado'),turn('opcional')]
+  turns[0].pinned=true
+  turns[1].answer.sources=[{type:'source',url:'https://example.org',get title(){reads++;return 'continuar'}}]
+  const plan=check(turns,{...settings,compact:true},draft,4)
+  assert.equal(plan.tooLarge,true)
+  assert.equal(plan.omitted,1)
+  assert.equal(plan.messages[0].text,'fixado')
+  assert.equal(reads,0)
 })
 
 test('Calibração acima do custo local impede reinserir o último par opcional e sinaliza excesso se obrigatório', () => {

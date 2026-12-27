@@ -1,21 +1,23 @@
 import { startSearch, type SearchRequest } from './tantivy.ts'
 import { fold } from './fold.ts'
 import { foldChat } from './foldChat.ts'
+import { prepareLogic,type LogicJob } from '../platform/logic.ts'
 
-const ready = (async () => {
+async function loadSearch(){
   const url = new URL('../../native/search.wasm',import.meta.url)
   const response = await fetch(url,{ credentials:'omit',redirect:'error' })
   if (!response.ok) throw new Error('Índice indisponível.')
   return startSearch(await WebAssembly.compile(await response.arrayBuffer()))
-})()
+}
 
+let ready:ReturnType<typeof loadSearch>|undefined
 let size = 0
 let next: Extract<SearchRequest,{term:string}> | undefined
 let readyForQueries = false
 
 function run() {
   const request = next
-  if (!request || !readyForQueries) return
+  if (!request || !readyForQueries || !ready) return
   next = undefined
   void ready.then(engine => {
     const ids = engine.search(fold(request.term),size)
@@ -23,9 +25,11 @@ function run() {
   }).catch(() => self.postMessage({error:true}))
 }
 
-self.onmessage = ({data}: MessageEvent<SearchRequest>) => {
+self.onmessageerror = () => self.postMessage({error:true})
+self.onmessage = ({data}: MessageEvent<LogicJob<SearchRequest>>) => {
   if ('documents' in data) {
     const docs = data.documents
+    ready??=Promise.all([loadSearch(),prepareLogic(data.logicModule)]).then(([engine])=>engine)
     void ready.then(engine => {
       size = docs.length
       for (let i=0;i<size;i++) docs[i] = foldChat(docs[i])

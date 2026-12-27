@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import {logic} from '../../src/platform/logic.ts'
-import {copyEntry} from '../../src/history/catalog.ts'
+import {copyEntry,projectTurns} from '../../src/history/catalog.ts'
 import assert from 'node:assert/strict'
 import {IDBFactory,IDBObjectStore} from 'fake-indexeddb'
 import {getModel,withModel} from '../../shared/models.ts'
@@ -12,7 +12,7 @@ import {compress,historyDelta,mergeHistory} from '../../src/account/syncHistory.
 test('Catálogo Rust limita o cache sem excluir entradas e não lê corpos privados',()=>{
   const rows=Array.from({length:4097},(_,i)=>({id:String(i),version:'v1',updated:i}))
   const engine=logic()
-  const reader=new engine.CatalogReader(rows,rows.map(r=>r.id),new Map(),copyEntry)
+  const reader=new engine.CatalogReader(rows,rows.map(r=>r.id),new Map(),copyEntry,projectTurns)
   for(let n=reader.request();n!==-1;n=reader.request()){
     reader.receive(n,{...rows[n],turns:[],get settings(){throw Error('leitura de credenciais')}})
   }
@@ -20,7 +20,7 @@ test('Catálogo Rust limita o cache sem excluir entradas e não lê corpos priva
   assert.equal(next.size,4096)
   assert.equal(entries.length,4097)
   assert.equal(versions.size,4097)
-  const huge=new engine.CatalogReader([rows[0]],['0'],new Map(),copyEntry)
+  const huge=new engine.CatalogReader([rows[0]],['0'],new Map(),copyEntry,projectTurns)
   const text='🧩'.repeat(2*1024*1024)
   huge.receive(huge.request(),{...rows[0],turns:[{
     prompt:{text,files:[{name:'a',get data(){throw Error('leitura de anexo')}}]},
@@ -32,17 +32,64 @@ test('Catálogo Rust limita o cache sem excluir entradas e não lê corpos priva
   assert.deepEqual(result.entries[0].turns[0].prompt.files,[{name:'a'}])
 })
 
+test('Projeção em lote conta arquivos e UTF-16 de ambos os lados sem compartilhar objetos',()=>{
+  const row={id:'a',version:'1',updated:1}
+  const reader=new (logic().CatalogReader)([row],['a'],new Map(),copyEntry,projectTurns)
+  const first={
+    prompt:{text:'🧩',files:[{name:'gráfico'},{name:'b'}]},
+    answer:{text:'fim',files:[{name:'🧩',get data(){throw Error('corpo do arquivo')}}]},
+    favoritePrompt:true,favoriteAnswer:false
+  }
+  const second={prompt:{text:'c'},answer:{text:'d'}}
+  reader.receive(reader.request(),{...row,turns:[first,second]})
+  const {entries,next}=reader.finish()
+  const cached=next.get('a')
+  assert.equal(cached.size,256+2*160+3*40+'🧩gráficobfim🧩cd'.length)
+  assert.deepEqual(entries[0].turns[0],{
+    prompt:{text:'🧩',files:[{name:'gráfico'},{name:'b'}]},
+    answer:{text:'fim',files:[{name:'🧩'}]},
+    favoritePrompt:true,favoriteAnswer:false
+  })
+  first.prompt.files[0].name='alterado na origem'
+  entries[0].turns[0].answer.files[0].name='alterado na lista'
+  assert.equal(cached.entry.turns[0].prompt.files[0].name,'gráfico')
+  assert.equal(cached.entry.turns[0].answer.files[0].name,'🧩')
+})
+
+test('Falhas de projeção e cópia preservam a exceção e liberam o leitor sem publicar resultados parciais',()=>{
+  const {CatalogReader}=logic()
+  const row={id:'a',version:'1',updated:1}
+  const chat={...row,turns:[]}
+  const error=new Error('falha no callback')
+  const fail=()=>{throw error}
+  const original=(reason:unknown)=>reason===error
+  const projection=new CatalogReader([row],['a'],new Map(),copyEntry,fail)
+  assert.throws(()=>projection.receive(projection.request(),chat),original)
+  assert.throws(()=>projection.request(),original)
+  assert.doesNotThrow(()=>projection.free())
+  const ok=new CatalogReader([row],['a'],new Map(),copyEntry,projectTurns)
+  ok.receive(ok.request(),chat)
+  const {entries,next}=ok.finish()
+  const copy=new CatalogReader([row],['a'],next,fail,projectTurns)
+  assert.throws(()=>copy.request(),original)
+  assert.throws(()=>copy.receive(0,chat),original)
+  assert.throws(()=>copy.finish(),original)
+  const retry=new CatalogReader([row],['a'],next,copyEntry,projectTurns)
+  assert.equal(retry.request(),-1)
+  assert.deepEqual(retry.finish().entries,entries)
+})
+
 test('Revisões e rótulos seguem cada chave mesmo quando o índice está fora de ordem',()=>{
   const rows=[{id:'b',version:'2',updated:1,label:'B'},{id:'a',version:'1',updated:2,label:'A'}]
   const keys=['a','b']
-  const reader=new (logic().CatalogReader)(rows,keys,new Map(),copyEntry)
+  const reader=new (logic().CatalogReader)(rows,keys,new Map(),copyEntry,projectTurns)
   const first=reader.request(),second=reader.request()
   for(const i of [second,first])reader.receive(i,{id:keys[i],turns:[]})
   const {entries,versions,next}=reader.finish()
   assert.equal(entries[0].draftTitle,'A')
   assert.equal(entries[1].draftTitle,'B')
   assert.deepEqual(versions,new Map([['a','1'],['b','2']]))
-  const again=new (logic().CatalogReader)(rows,keys,next,copyEntry)
+  const again=new (logic().CatalogReader)(rows,keys,next,copyEntry,projectTurns)
   assert.equal(again.request(),-1)
   assert.deepEqual(again.finish().entries,entries)
 })
@@ -96,6 +143,25 @@ function openTestDatabase(){
     request.onerror=()=>reject(request.error)
   })
 }
+
+test('Uma conversa malformada rejeita a lista e a próxima leitura recupera todas as conversas',async()=>{
+  const {a,chat}=await setup()
+  const other=conversation(chat.settings)
+  await a.save({...empty(other),text:'rascunho'})
+  const db=await openTestDatabase()
+  try {
+    for(const broken of [true,false]){
+      const tx=db.transaction('chats','readwrite')
+      tx.objectStore('chats').put(broken?{...chat,turns:[{prompt:{text:'oi'},answer:null}]}:chat)
+      await new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error)})
+      if(broken)await assert.rejects(a.list(),TypeError)
+    }
+    const list=await a.list()
+    assert.deepEqual(list.map(item=>item.id).sort(),[chat.id,other.id].sort())
+    assert.equal(list.find(item=>item.id===chat.id)!.turns[0].answer.text,'Resposta inicial')
+    assert.equal((await a.read(other.id))!.text,'rascunho')
+  }finally{db.close()}
+})
 
 test('Acertos completos reaplicam metadados atuais sem reter rótulos no cache',async t=>{
   const {a,chat}=await setup()

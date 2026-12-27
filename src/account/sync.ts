@@ -1,4 +1,4 @@
-import {logic} from '../platform/logic.ts'
+import {logic,postLogicJob} from '../platform/logic.ts'
 import {documentFile,documentMark} from '../vcs/extensions.ts'
 import {profilePlan,validateProfile,importPreferences,profilePlacements} from './profile.ts'
 import { exportParts, type Conversation } from '../chat/chat.ts'
@@ -33,7 +33,7 @@ async function historyPlan(db:Workspace,job:HistoryJob) {
         if(data.error)reject(Error(data.error))
         else resolve(data.result)
       }
-      worker.postMessage(job)
+      postLogicJob(worker,job)
     })
     if(result)return result
   } finally {

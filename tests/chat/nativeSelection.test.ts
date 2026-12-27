@@ -3,6 +3,32 @@ import {test} from 'node:test'
 import {selectWindow,selectTypeScript} from '../../src/chat/selection.ts'
 import {context} from '../../native/modules.ts'
 
+test('Pontuação em blocos preserva acertos literais e consulta o provedor só para acertos web',async()=>{
+  const path='../../src/chat/selection.ts?scoring'
+  const {scoreTerms}:typeof import('../../src/chat/selection.ts')=await import(path)
+  const {score}=new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(context,'base64'))).exports
+  assert.ok(typeof score==='function')
+  assert.equal(score(4097,1),-1)
+  assert.equal(score(1,21),-1)
+  assert.throws(()=>scoreTerms(2,[Uint8Array.of(1)]),RangeError)
+  assert.throws(()=>scoreTerms(1,[Uint8Array.of(3)]),RangeError)
+  for(const count of [0,1,4095,4096,4097,16385,65537]){
+    for(const terms of [20,1,0]){
+      const masks=Array.from({length:terms},(_,j)=>Uint8Array.from({length:count},(_,i)=>
+        i%3===0?1:(i+j)%5===0?2:0))
+      const expected=Uint8Array.from({length:count},(_,i)=>masks.reduce((n,m)=>
+        n+Number(m[i]===1 || (m[i]===2 && i%2===0)),0))
+      const checked:number[]=[]
+      const scores=scoreTerms(count,masks,i=>{checked.push(i);return i%2===0})
+      assert.deepEqual(scores,expected)
+      assert.deepEqual(checked,Array.from({length:count},(_,i)=>i).filter(i=>masks.some(m=>m[i]===2)))
+      const literal=scoreTerms(count,masks)
+      assert.deepEqual(literal,Uint8Array.from({length:count},(_,i)=>masks.reduce((n,m)=>n+Number(m[i]===1),0)))
+      assert.deepEqual(scores,expected)
+    }
+  }
+})
+
 test('A seleção Rust coincide com a referência nos dois modos e nas bordas das reservas',t=>{
   let seed=57621
   const next=(max:number)=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)%max)
@@ -52,6 +78,8 @@ test('Com compilação bloqueada, a janela mantém a ordem e tenta ativar Rust a
   const blocked=t.mock.method(WebAssembly,'Module',function(){throw new WebAssembly.CompileError('bloqueado')})
   const path='../../src/chat/selection.ts?blocked'
   const fallback:typeof import('../../src/chat/selection.ts')=await import(path)
+  assert.deepEqual([...fallback.scoreTerms(4,[Uint8Array.of(0,1,2,2),Uint8Array.of(1,1,0,1)],i=>i===2)],[1,2,1,1])
+  assert.throws(()=>fallback.scoreTerms(1,[Uint8Array.of(3)]),RangeError)
   const sizes=Float64Array.from({length:900},(_,i)=>[10,50,0][i%3])
   const limits={tokens:2,bytes:12,budget:32,available:32,byteLimit:162,full:3002}
   for(let i=0;i<2;i++){

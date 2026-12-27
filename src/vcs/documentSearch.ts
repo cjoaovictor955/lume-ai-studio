@@ -1,4 +1,5 @@
 import {scanDocument,type DocumentJob,type DocumentResult} from './scan.ts'
+import {postLogicJob} from '../platform/logic.ts'
 
 function offload(job:DocumentJob,signal:AbortSignal){
   return new Promise<string[]|undefined>((resolve,reject)=>{
@@ -23,13 +24,14 @@ function offload(job:DocumentJob,signal:AbortSignal){
     }
     signal.addEventListener('abort',cancel,{once:true})
     task.onmessage=({data}:MessageEvent<DocumentResult>)=>{
+      if('unavailable' in data)return unavailable()
       close()
       if('error' in data)reject(Error(data.error))
       else resolve(data.hits)
     }
     task.onerror=e=>{e.preventDefault();unavailable()}
     task.onmessageerror=unavailable
-    try{task.postMessage(job)}catch{unavailable()}
+    try{postLogicJob(task,job)}catch{unavailable()}
   })
 }
 

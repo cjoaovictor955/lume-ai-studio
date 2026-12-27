@@ -7,7 +7,7 @@ import {applyEvent,newAnswer,type Answer} from '../../src/chat/chat.ts'
 import {markdownInterval,markdownParts,researchLinks} from '../../src/chat/streamActivity.ts'
 
 test('A pesquisa fica num único painel, com a consulta atual, contagens e fontes seguras',async context=>{
-  const vite=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,watch:null},optimizeDeps:{noDiscovery:true}})
+  const vite=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,ws:false,watch:null},optimizeDeps:{noDiscovery:true}})
   try {
     const {default:Exchange,Text}=await vite.ssrLoadModule('/src/chat/Transcript.tsx')
     const render=(answer:Answer,start?:number,justCompleted=false)=>renderToStaticMarkup(createElement(Exchange,{

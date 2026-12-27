@@ -123,11 +123,18 @@
 }
 
 .app dialog.code-reader {width:min(1100px,96vw);max-width:96vw}
+.app .code-reader .dialog-body {display:flex;flex-direction:column;max-height:calc(93dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
+.app .code-reader .icon {position:static;width:38px;height:38px;min-height:38px}
+.code-reader .code-tools {gap:3px}
+.code-reader .code-nav {flex-wrap:wrap;justify-content:space-between;font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}
+.code-reader .code-pages {margin-inline-start:auto}
+.code-reader .code-pages [aria-disabled=true] {opacity:.5;cursor:default}
 .code-reader input {min-width:0}
-.app .code-reader pre {height:66dvh;overflow:auto;white-space:pre;tab-size:4;padding:8px;font:13px/1.65 Consolas,monospace;background:var(--field);color:var(--ink);text-align:left}
-.code-reader .code-row {display:block;width:max-content;min-width:100%;min-height:1.65em;padding-inline-start:5ch}
-.code-reader .code-row:before {content:attr(data-line);display:inline-block;width:4ch;text-align:right;margin-inline:-5ch 1ch;user-select:none;color:var(--soft);opacity:.66}
+.app dialog.code-reader pre {height:66dvh;min-height:4em;margin:8px 0 0;overflow:auto;white-space:pre;tab-size:4;padding:8px;font:13px/1.65 Consolas,monospace;background:var(--field);color:var(--ink);text-align:left;letter-spacing:normal}
+.code-reader .code-row {display:block;width:max-content;min-width:100%;min-height:1.65em;padding-inline-start:7ch}
+.code-reader .code-row:before {content:attr(data-line);display:inline-block;width:6ch;text-align:right;margin-inline:-7ch 1ch;user-select:none;color:var(--muted)}
 .code-reader .code-row.found {background:var(--tint)}
-.app .code-reader pre[data-wrap=true],.code-reader pre[data-wrap=true] .code-row {white-space:pre-wrap;overflow-wrap:anywhere;width:auto}
+.code-reader .found mark {background:var(--button);color:var(--base);scroll-margin:2ch}
+.app dialog.code-reader pre[data-wrap=true],.code-reader pre[data-wrap=true] .code-row {white-space:pre-wrap;overflow-wrap:anywhere;width:auto}
 .syntax-keyword {color:#c3a3ff}.syntax-string {color:#8fd6b1}.syntax-number {color:#efbd80}.syntax-comment {color:var(--soft)}
 .light .syntax-keyword {color:#713cc1}.light .syntax-string {color:#08724c}.light .syntax-number {color:#984700}

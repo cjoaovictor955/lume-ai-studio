@@ -108,10 +108,13 @@ fn recent_first(rows: &Array) -> Array {
 }
 
 mod catalog;
+mod code_reader;
 mod drive;
 mod layout;
 mod merge;
 mod outline;
+mod prose;
+mod selection;
 mod updates;
 mod versions;
 mod workspace;

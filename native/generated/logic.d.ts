@@ -16,7 +16,7 @@ export class CatalogReader {
     free(): void;
     [Symbol.dispose](): void;
     finish(): any;
-    constructor(rows: Array<any>, keys: Array<any>, previous: Map<any, any>, copy: Function);
+    constructor(rows: Array<any>, keys: Array<any>, previous: Map<any, any>, copy: Function, project_turns: Function);
     parallelism(): number;
     receive(at: number, chat: any): void;
     /**
@@ -44,6 +44,32 @@ export class OutlineIndex {
     [Symbol.dispose](): void;
     find(query: string, filter: number, limit: number): Uint32Array;
     constructor(source: any, count: number);
+}
+
+export enum Prose {
+    Text = 0,
+    Bold = 1,
+    Em = 2,
+    Code = 3,
+    Paragraph = 4,
+    H1 = 5,
+    H2 = 6,
+    H3 = 7,
+    H4 = 8,
+    H5 = 9,
+    H6 = 10,
+    List = 11,
+    Ordered = 12,
+    Item = 13,
+    Quote = 14,
+    Link = 15,
+    Fence = 16,
+    Table = 17,
+    Head = 18,
+    Body = 19,
+    Row = 20,
+    HeadingCell = 21,
+    Cell = 22,
 }
 
 export class VersionGroups {
@@ -87,6 +113,10 @@ export function cloud_action(before: any, current: any, chat: any): string;
 
 export function cloud_row(chat: any, before: any, version: any, host: any): any;
 
+export function code_matches(text: string, size: number, pages: Uint32Array | number[], query: string): Uint32Array;
+
+export function code_pages(text: string, size: number): Uint32Array;
+
 export function compress_history(data: any, io: any): Promise<any>;
 
 export function connect_drive(host: any, account: any): Promise<any>;
@@ -94,6 +124,10 @@ export function connect_drive(host: any, account: any): Promise<any>;
 export function copy_local(host: any, account: any, local: any, connected: any, store: any): Promise<void>;
 
 export function decompress_history(data: any, io: any): Promise<any>;
+
+export function document_boundaries(text: string, minimum: number): Uint32Array;
+
+export function document_plan(text: string): Uint32Array | undefined;
 
 export function edit_answer(host: any, chat: any, at: number, text: string, partial: boolean, revisions: Array<any>): any;
 
@@ -106,6 +140,8 @@ export function fork_chat(host: any, chat: any, at: number, kind: string, keep: 
 export function import_preferences(store: any, suffix: string, io: any): Promise<void>;
 
 export function indexable_query(term: string): boolean;
+
+export function large_window(costs: Float64Array | number[], order: Uint32Array | number[], params: Float64Array): Uint8Array | undefined;
 
 export function library_card(id: any, row: any, chat: any, listed: Map<any, any>): any;
 
@@ -135,6 +171,8 @@ export function profile_placements(local: Array<any>, plan: any, rows: any, read
 
 export function profile_plan(store: any, suffix: string, chats: Array<any>, remote: any, ids: Set<any>, io: any): Promise<any>;
 
+export function prose_plan(text: string): Uint32Array | undefined;
+
 export function ranked_hits(latin: Function, read: Function, ids: Uint32Array, scope: Set<any>, term: string, favorites: boolean, limit: number): Array<any>;
 
 export function read_revision(db: any, changes: Map<any, any>, legacy: Map<any, any>, revisions: Map<any, any>, id: any): Promise<any>;
@@ -146,6 +184,8 @@ export function release_for(data: any, windows: boolean, current: string): any;
 export function remote_changed(host: any, account: any): Promise<boolean>;
 
 export function restore_snapshot(id: any, record: any, versions: Map<any, any>, host: any): any;
+
+export function resume_draft(record: any, id: any, state: any, version: any): any;
 
 export function revision_branch(host: any, chat: any, at: number, kind: string, side: string, keep: number): any;
 
@@ -176,6 +216,8 @@ export function summarize_snapshot(state: any, host: any): any;
 export function sync_documents(host: any, account: any, store: any, rows: any): Promise<number>;
 
 export function sync_drive(host: any, db: any, account: any, store: any, receive: any): Promise<any>;
+
+export function transcript_range(count: number, page: number, size: number, anchor?: number | null): Uint32Array;
 
 export function unicode_fold(text: string): string;
 
@@ -214,17 +256,21 @@ export interface InitOutput {
     readonly branch_tree: (a: any, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly can_export: (a: any, b: any, c: any, d: any) => number;
     readonly catalog_hits: (a: number, b: number) => [number, number];
-    readonly catalogreader_finish: (a: number) => any;
-    readonly catalogreader_new: (a: any, b: any, c: any, d: any) => number;
+    readonly catalogreader_finish: (a: number) => [number, number, number];
+    readonly catalogreader_new: (a: any, b: any, c: any, d: any, e: any) => number;
     readonly catalogreader_parallelism: (a: number) => number;
-    readonly catalogreader_receive: (a: number, b: number, c: any) => void;
-    readonly catalogreader_request: (a: number) => number;
+    readonly catalogreader_receive: (a: number, b: number, c: any) => [number, number];
+    readonly catalogreader_request: (a: number) => [number, number, number];
     readonly cloud_action: (a: any, b: any, c: any) => [number, number];
     readonly cloud_row: (a: any, b: any, c: any, d: any) => [number, number, number];
+    readonly code_matches: (a: any, b: number, c: number, d: number, e: any) => [number, number];
+    readonly code_pages: (a: any, b: number) => [number, number];
     readonly compress_history: (a: any, b: any) => any;
     readonly connect_drive: (a: any, b: any) => any;
     readonly copy_local: (a: any, b: any, c: any, d: any, e: any) => any;
     readonly decompress_history: (a: any, b: any) => any;
+    readonly document_boundaries: (a: number, b: number, c: number) => [number, number];
+    readonly document_plan: (a: number, b: number) => [number, number];
     readonly driveclock_flush: (a: number, b: number) => [number, number];
     readonly driveclock_hide: (a: number) => [number, number];
     readonly driveclock_new: () => number;
@@ -236,6 +282,7 @@ export interface InitOutput {
     readonly fork_chat: (a: any, b: any, c: number, d: any, e: number, f: number) => [number, number, number];
     readonly import_preferences: (a: any, b: number, c: number, d: any) => any;
     readonly indexable_query: (a: any) => number;
+    readonly large_window: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number];
     readonly library_card: (a: any, b: any, c: any, d: any) => any;
     readonly may_write: (a: any, b: number, c: any, d: any, e: any) => number;
     readonly merge_history: (a: any, b: any, c: any, d: any, e: any) => any;
@@ -252,12 +299,14 @@ export interface InitOutput {
     readonly preview_turn: (a: any, b: any, c: any) => any;
     readonly profile_placements: (a: any, b: any, c: any, d: any) => any;
     readonly profile_plan: (a: any, b: number, c: number, d: any, e: any, f: any, g: any) => any;
+    readonly prose_plan: (a: number, b: number) => [number, number];
     readonly ranked_hits: (a: any, b: any, c: any, d: any, e: any, f: number, g: number) => [number, number, number];
     readonly read_revision: (a: any, b: any, c: any, d: any, e: any) => any;
     readonly release_endpoint: () => [number, number];
     readonly release_for: (a: any, b: number, c: number, d: number) => [number, number, number];
     readonly remote_changed: (a: any, b: any) => any;
     readonly restore_snapshot: (a: any, b: any, c: any, d: any) => [number, number, number];
+    readonly resume_draft: (a: any, b: any, c: any, d: any) => any;
     readonly revision_branch: (a: any, b: any, c: number, d: any, e: number, f: number, g: number) => [number, number, number];
     readonly rewrite_prompt: (a: any, b: any, c: number, d: number, e: any) => [number, number, number];
     readonly save_id: (a: any) => [number, number, number];
@@ -273,6 +322,7 @@ export interface InitOutput {
     readonly summarize_snapshot: (a: any, b: any) => [number, number, number];
     readonly sync_documents: (a: any, b: any, c: any, d: any) => any;
     readonly sync_drive: (a: any, b: any, c: any, d: any, e: any) => any;
+    readonly transcript_range: (a: number, b: number, c: number, d: number) => [number, number];
     readonly unicode_fold: (a: any) => any;
     readonly unpack_history: (a: any, b: any) => any;
     readonly update_due: (a: number, b: number, c: number, d: number) => number;
@@ -294,7 +344,7 @@ export interface InitOutput {
     readonly versiongroups_visible_indices: (a: number) => [number, number];
     readonly versionindex_at: (a: number, b: any, c: number, d: any) => any;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__86: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__94: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

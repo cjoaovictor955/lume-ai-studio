@@ -109,6 +109,7 @@
 .app .composer[data-touch=true] .composer-actions .send { border-radius:50% }
 .app .composer[data-touch=true] .composer-actions .expand-draft { margin-left:auto }
 .app .composer[data-touch=true] .expand-draft + .send { margin-left:4px }
+.app:not([data-sized-editor]) .composer textarea { field-sizing:content }
 .app .composer[data-touch=true] textarea { line-height:24px;font-size:16px;caret-color:var(--accent) }
 .app:not([data-sized-editor]) .composer[data-touch=true] textarea[data-expanded] {
   min-height:24px;max-height:144px;padding-block:0;margin-block:7px;overflow-wrap:anywhere

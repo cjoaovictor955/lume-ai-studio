@@ -26,6 +26,27 @@ test('Contexto usa só o prefixo reaproveitado e inclui cache uma vez',()=>{
   assert.equal(prepare([...turns,{prompt:next,answer:{...more,inputBasis:basis}}],settings,next).tokens,830+20+4+6)
 })
 
+test('Prévia calibrada reutiliza a medição da resposta imutável, inclusive ao mudar o rascunho',()=>{
+  const original=measured()
+  const body='Ação, 漢字 e 🧭. '.repeat(16000)
+  let reads=0
+  const turn={...original,answer:{...original.answer,get text(){reads++;return body}}}
+  const history=[turn]
+  const first=previewContext(history,settings,next)
+  assert.equal(first.calibrated,true)
+  assert.equal(first.tokens,830)
+  assert.equal(reads,1)
+  for(let i=1;i<=40;i++){
+    const view=previewContext(history,settings,{...next,text:'a'.repeat(i)})
+    assert.equal(view.tokens,824+4+Math.ceil(i/3.5))
+  }
+  assert.equal(reads,1)
+  const edited={...turn,edited:true,answer:{...original.answer,text:'Nova resposta'}}
+  const fresh=previewContext([edited],settings,next)
+  assert.equal(fresh.calibrated,false)
+  assert.ok(fresh.tokens<first.tokens)
+})
+
 test('Calibração respeita margem, rolagem, mudanças de sistema e rodadas de ferramentas',()=>{
   const turn=measured()
   assert.ok(prepare([turn],settings,next,700).needsChoice)

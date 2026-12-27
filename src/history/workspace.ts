@@ -32,6 +32,7 @@ export function sidebarRows(groups:ReturnType<typeof versionGroups<Recent>>,acti
 }
 
 const pointer = 'lume.active.1'
+const reloadDraft = 'lume.draft.reload.1'
 export function activeId(suffix = '') {
   try { return sessionStorage.getItem(pointer+suffix) ?? localStorage.getItem(pointer+suffix) }
   catch { return null }
@@ -92,6 +93,7 @@ export class WorkspaceConflict extends Error {}
 
 export class Workspace {
   private versions = new Map<string,string>()
+  private saving = new Map<string,Set<string>>()
   // Inspecting the library must not authorize an older editor to overwrite a newer draft.
   private listedVersions = new Map<string,string>()
   private db: IDBDatabase
@@ -225,7 +227,34 @@ export class Workspace {
     const recent = await this.recent()
     const id:string|undefined=logic().start_id(recent,activeId(this.suffix),versionGroups(recent).native)
     const state = id ? await this.read(id) : undefined
-    return { state:state ?? empty(conversation(defaults)), recent, db:this }
+    const restoredDraft=this.takeDraft(id,state)
+    return { state:state ?? empty(conversation(defaults)), recent, db:this, restoredDraft }
+  }
+  // Only on page exit, never on each keypress. Do not copy attachments,
+  // settings, the transcript or interrupted requests into session storage.
+  keepDraft(state:Snapshot) {
+    const {chat,text}=state
+    const pending=this.saving.get(chat.id)
+    if(!pending || chat.temporary || state.pending || state.edit) return
+    const base=this.versions.get(chat.id)??null
+    const fresh=base===null && !chat.turns.length && !chat.branch
+    if(base===null && !fresh) return
+    try {
+      sessionStorage.setItem(reloadDraft+this.suffix,JSON.stringify({
+        id:chat.id,text,versions:[base,...pending],turns:chat.turns.length,fresh
+      }))
+    } catch { /* Storage blocked or full. The guarded IndexedDB writes still run. */ }
+  }
+  private takeDraft(id:string|undefined,state:Snapshot|undefined):string|undefined {
+    const key=reloadDraft+this.suffix
+    let record:unknown
+    try {
+      const raw=sessionStorage.getItem(key)
+      if(!raw) return
+      sessionStorage.removeItem(key)
+      record=JSON.parse(raw)
+    } catch { return } // A broken or unavailable tab cache must not block history.
+    if(id) return logic().resume_draft(record,id,state,this.versions.get(id)??null)
   }
   private write(id: string, source: 'editor' | 'library',
     run: (tx: IDBTransaction, row: IDBRequest<Recent | undefined>) => () => void) {
@@ -248,6 +277,9 @@ export class Workspace {
   save(state: Snapshot, previous?: Snapshot) {
     const id:string=logic().save_id(state.chat)
     const version=crypto.randomUUID()
+    const pending=this.saving.get(id)??new Set<string>()
+    this.saving.set(id,pending)
+    pending.add(version)
     return this.write(id,'editor',tx=>{
       const drafts=tx.objectStore('drafts')
       const chats=tx.objectStore('chats')
@@ -274,6 +306,9 @@ export class Workspace {
         if (row) this.versions.set(id,version)
         else this.versions.delete(id)
       }
+    }).finally(()=>{
+      pending.delete(version)
+      if(!pending.size) this.saving.delete(id)
     })
   }
   card(id:string) {
