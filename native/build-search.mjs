@@ -30,5 +30,8 @@ for (const entry of WebAssembly.Module.imports(module)) {
     throw Error('Unexpected Wasm import ' + entry.module + '.' + entry.name)
   }
 }
-writeFileSync(join(root, 'search.wasm'), bytes)
+const destination = join(root, 'search.wasm')
+if (process.argv.includes('--check')) {
+  if (!bytes.equals(readFileSync(destination))) throw Error('Regenerate native/search.wasm')
+} else writeFileSync(destination, bytes)
 console.log('search.wasm', bytes.length, 'bytes')
