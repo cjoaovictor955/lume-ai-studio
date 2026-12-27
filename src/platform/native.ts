@@ -7,7 +7,7 @@ function bind(exports:WebAssembly.Exports) {
     !(OUTPUT instanceof WebAssembly.Global) || typeof capacity !== 'function' || typeof run !== 'function') {
     throw new TypeError('Invalid Lume WebAssembly module')
   }
-  return { passage:exports.passage, foldLatin:exports.fold_latin,
+  return { passage:exports.passage, foldLatin:exports.fold_latin,documentKey:exports.document_key,
     termFilter:exports.term_filter,termSlot:exports.term_slot,
     buffer: memory.buffer, input: Number(INPUT.value), output: Number(OUTPUT.value),
     pixels:RGBA instanceof WebAssembly.Global && typeof painted==='function'
@@ -95,18 +95,19 @@ export function termFilter(text:string){
   if(words)return new Uint32Array(wasm.buffer,wasm.output,words).slice()
 }
 
-export function foldLatin(text:string) {
+export function foldLatin(text:string,forDocument=false) {
   const wasm=rust()
-  if(!wasm || typeof wasm.foldLatin!=='function' || !encoder.encodeInto || text.length>wasm.limit)return
+  const convert=forDocument?wasm?.documentKey:wasm?.foldLatin
+  if(!wasm || typeof convert!=='function' || !encoder.encodeInto || text.length>wasm.limit)return
   const input=new Uint8Array(wasm.buffer,wasm.input,wasm.limit)
   const {read,written}=encoder.encodeInto(text,input)
   if(read!==text.length)return
-  const size=wasm.foldLatin(written)
-  if(size>0)return decoder.decode(input.subarray(0,size))
+  const size=convert(written)
+  if(size>0 || (forDocument && size===0))return decoder.decode(input.subarray(0,size))
 }
 
 // Uses the same scratch area as ranking. Never retain a view across calls.
-export function passageBonus(dictionary:Uint8Array, text:string, terms:number) {
+export function passageBonus(dictionary:Uint8Array, text:string, terms:number, projected=false) {
   const wasm=rust()
   if(!wasm || typeof wasm.passage!=='function' || !encoder.encodeInto ||
     dictionary.length+text.length>wasm.limit)return
@@ -115,6 +116,6 @@ export function passageBonus(dictionary:Uint8Array, text:string, terms:number) {
   const {read,written}=encoder.encodeInto(text,input.subarray(dictionary.length))
   // The UTF-8 length is equal to the UTF-16 length only for ASCII.
   if(read!==text.length || written!==text.length)return
-  const result=wasm.passage(dictionary.length,input.length,terms)
+  const result=wasm.passage(dictionary.length,input.length,terms,Number(projected))
   if(result>=0)return result as number
 }

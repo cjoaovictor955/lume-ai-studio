@@ -40,7 +40,7 @@ ultrapassam os limites sinalizam erro ao chamador.
 
 ## Migração incremental do núcleo
 
-O site e os dois aplicativos carregam seis módulos WebAssembly embutidos pelo
+O site e os dois aplicativos carregam oito módulos WebAssembly embutidos pelo
 Vite. Pelo padrão Strangler Fig, cada chamador continua usando a mesma API do
 Lume. `src/platform/wasm.ts` compila cada módulo uma vez, no primeiro uso.
 Se a execução estiver bloqueada, o adaptador usa TypeScript e evita novas
@@ -75,10 +75,20 @@ e 0 para argumentos inválidos.
   pelo menos 32 turnos. `run(n, reiniciar)` recebe blocos de até 1.024
   requisições. A continuação preserva o turno em andamento e os indicadores
   de totais parciais. Uma medição ausente continua distinta de zero.
-- `src/passage.rs` reutiliza a memória de `rank.rs`. Para trechos de pelo menos
-  256 caracteres, `fold_latin(n)` converte acentos latinos compatíveis em ASCII
-  minúsculo e devolve o comprimento. Zero solicita a normalização Unicode
-  original. `passage(início, fim, termos)` recebe até 24 termos distintos,
+- `src/cost.cpp` acumula custos por modelo, último turno e sessão a partir de
+  32 turnos e despesas somados. O adaptador resolve as tarifas e transfere
+  até 1.024 registros de dez valores Float64 por chamada. Para mais de 128
+  modelos, o cálculo completo segue pelo caminho TypeScript.
+- `src/markdown.rs` identifica limites de blocos durante a resposta. O
+  adaptador seleciona trechos densos de 8.192 a 131.072 unidades UTF-16 e
+  reaproveita os blocos fechados enquanto o prefixo permanecer igual.
+  SSE e NDJSON continuam em TypeScript com decodificação incremental.
+- `src/document.rs` cria uma chave de busca com `document_key(n)` para
+  comparar termos latinos em texto UTF-8, preservando as fronteiras de
+  palavras. Quando a projeção pode perder informação, o adaptador usa a
+  normalização Unicode original. A chave nunca substitui o texto exibido.
+- `src/passage.rs` reutiliza a memória de `rank.rs`.
+  `passage(início, fim, termos, projetado)` recebe até 24 termos distintos,
   seguidos de palavras ignoradas, e o trecho normalizado, em 65.536 bytes no
   total. Devolve quantas palavras inteiras encontrou, mais 0,25 se encontrou a
   frase na ordem certa. O valor −1 solicita a rotina original. A contagem de
@@ -94,8 +104,11 @@ e 0 para argumentos inválidos.
   44 bytes em `HEADER` para o cabeçalho WAV. Os demais usam prefixo zero.
   A divisão em blocos completos preserva o preenchimento apenas no fim.
 
-Esses limites valem para os buffers internos. A leitura dos documentos continua
-em trechos. A interface React, a persistência e o protocolo de sincronização
+Esses limites valem para os buffers internos. Nos VCS, a busca em textos a
+partir de 1 MiB roda em um worker descartável quando disponível. O leitor
+decodifica UTF-8 em partes sobrepostas e guarda a última consulta por objeto
+Blob em memória. PDFs usam o fluxo de texto de cada página. A interface
+React, a persistência e o protocolo de sincronização
 permanecem compartilhados. A integração JNI está em [app](../app/README.md).
 
 ## Recompilar
@@ -130,6 +143,7 @@ node native/build.mjs
 node --test tests/platform/native.test.ts tests/chat/context.test.ts tests/models/catalog.test.ts
 node --test tests/vcs/nativeRelevance.test.ts tests/chat/nativeText.test.ts tests/lab/media.test.ts
 node --test tests/chat/contextParity.test.ts tests/chat/nativeSelection.test.ts tests/chat/nativeUsage.test.ts
+node --test tests/vcs/documentScan.test.ts tests/usage/nativeCost.test.ts tests/chat/streamWire.test.ts tests/chat/streamMarkdown.test.ts
 npm run check
 git diff -- native/modules.ts
 ```
@@ -153,7 +167,17 @@ node native/text-bench.mjs
 node native/media-bench.mjs
 node native/context-bench.mjs
 node native/usage-bench.mjs
+node native/document-bench.mjs
+node native/cost-bench.mjs
+node native/stream-bench.mjs
+node native/markdown-bench.mjs
 ```
+
+`document-bench.mjs` e `cost-bench.mjs` aceitam como argumento a raiz de
+uma versão anterior de confiança para comparar os resultados. O primeiro
+lê um Blob novo de 16 MiB a cada execução em Node, sem o custo de iniciar
+um worker no navegador. O teste de transporte usa respostas locais simuladas.
+O teste de Markdown mede a separação dos blocos e a geração de HTML.
 
 Os scripts usam dados sintéticos. Para comparar a prévia e validar a igualdade
 das saídas, passe a raiz de uma cópia anterior de confiança como argumento

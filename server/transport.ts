@@ -55,35 +55,49 @@ export async function* streamJSON(
   }
 
   // SSE events may span chunks and contain more than one data line.
+  const limit = 40 * 1024 * 1024
+  const separator = /[\r\n]/g
+  const decoder = new TextDecoder()
   let pending = ''
-  let data = ''
+  let data: string | undefined
   let skipLF = false
   onHeaders?.(response.headers)
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  const reader = response.body.getReader()
   try {
     for (;;) {
+      signal.throwIfAborted()
       const { done, value } = await reader.read()
+      signal.throwIfAborted()
+      const chunk = done ? decoder.decode() + '\n\n' : decoder.decode(value, {stream:true})
+      if (!chunk) continue
       // A CR terminates the line immediately, even when its optional LF arrives later.
-      let chunk = done ? '\n\n' : value
-      if (skipLF && chunk.startsWith('\n')) chunk = chunk.slice(1)
+      let start = skipLF && chunk.startsWith('\n') ? 1 : 0
       skipLF = chunk.endsWith('\r')
-      const lines = chunk.split(/\r\n?|\n/)
-      lines[0] = pending + lines[0]
-      pending = lines.pop() ?? ''
-      for (const line of lines) {
-        if (line.startsWith('data:')) data += line.slice(5).trimStart() + '\n'
-        else if (!line && data) {
-          if (data.length > 40 * 1024 * 1024) throw new PublicError('Um evento do provedor excedeu o limite de transporte.')
+      separator.lastIndex = start
+      while (separator.test(chunk)) {
+        const end = separator.lastIndex - 1
+        const line = pending + chunk.slice(start, end)
+        pending = ''
+        if (chunk[end] === '\r' && chunk[end+1] === '\n') separator.lastIndex++
+        start = separator.lastIndex
+        if (line.startsWith('data:')) {
+          const part = line.slice(5).trimStart()
+          data = data === undefined ? part : data + '\n' + part
+          // Count the final newline as before, without allocating it for single-line events.
+          if (data.length + 1 > limit) throw new PublicError('Um evento do provedor excedeu o limite de transporte.')
+        } else if (!line && data !== undefined) {
           if (data.trim() === '[DONE]') return
           let event: unknown
           try { event = JSON.parse(data) }
           catch { throw new PublicError('O provedor enviou uma resposta inválida ou incompleta.') }
-          data = ''
+          data = undefined
           yield event
+          signal.throwIfAborted()
         }
       }
       if (done) return
-      if (pending.length + data.length > 40 * 1024 * 1024) {
+      pending += chunk.slice(start)
+      if (pending.length + (data === undefined ? 0 : data.length + 1) > limit) {
         throw new PublicError('Um evento do provedor excedeu o limite de transporte.')
       }
     }

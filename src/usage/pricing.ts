@@ -3,6 +3,9 @@ import type {Expense} from '../../shared/media.ts'
 import {resolveModel} from '../../shared/models.ts'
 import {generations,validUsage,type Generation,type Turn} from '../chat/chat.ts'
 import {locale} from '../ui/i18n.ts'
+import {cost} from '../../native/modules.ts'
+import {lazyWasm} from '../platform/wasm.ts'
+import {nativeCost} from './nativeCost.ts'
 
 // USD per million tokens, standard service, 2026-12-23. Sources in guides/recursos.md.
 // Keep providers separate, even if the API identifiers match.
@@ -71,19 +74,27 @@ export function overrides(raw:string|null):Overrides {
 }
 
 export const longThreshold=272_000
-export function rateFor(id:string,input:number,custom:Overrides,time?:number) {
-  if(Object.hasOwn(custom,id) && validRates(custom[id])) return custom[id]
+function tariff(id:string,custom:Overrides):Listed|{fixed:Rates}|undefined {
+  if(Object.hasOwn(custom,id) && validRates(custom[id]))return {fixed:custom[id]}
   const base=rateId(id)
-  if(base!==id && Object.hasOwn(custom,base) && validRates(custom[base]))return custom[base]
-  const rate=standard.get(base)
-  if(!rate)return
-  // Long-context prices apply to all tokens in the individual request.
-  const long=rate.long && input>longThreshold
+  if(base!==id && Object.hasOwn(custom,base) && validRates(custom[base]))return {fixed:custom[base]}
+  return standard.get(base)
+}
+function peakHours(time?:number) {
   const date=new Date(time??0),hour=date.getUTCHours()
-  const peak=rate.peak && date.getUTCDay()>0 && date.getUTCDay()<6 &&
+  return date.getUTCDay()>0 && date.getUTCDay()<6 &&
     ((hour>=1 && hour<4) || (hour>=6 && hour<10))
+}
+function adjusted(rate:Listed,long:boolean,peak:boolean) {
   const factor=peak || long ? 2 : 1
   return {input:rate.input*factor,cached:rate.cached*factor,output:rate.output*(long?1.5:factor),web:rate.web}
+}
+export function rateFor(id:string,input:number,custom:Overrides,time?:number) {
+  const rate=tariff(id,custom)
+  if(!rate)return
+  if('fixed' in rate)return rate.fixed
+  // Long-context prices apply to all tokens in the individual request.
+  return adjusted(rate,!!rate.long && input>longThreshold,!!rate.peak && peakHours(time))
 }
 
 function emptyCost(){
@@ -95,7 +106,27 @@ export function incomplete(row:Cost) {
   return row.missing>0 || row.unknownRate || row.unpricedTools || row.byok
 }
 
+const loadCost=lazyWasm(cost)
+export function nativeConversationCost(turns:Turn[],custom:Overrides={},expenses:Expense[]=[]) {
+  if(turns.length+(Array.isArray(expenses)?expenses.length:0)<32)return null
+  const wasm=loadCost()
+  if(!wasm)return null
+  return nativeCost(wasm,turns,expenses,id=>{
+    // Only the input length and peak hours vary within a model in this snapshot.
+    const rate=tariff(id,custom)
+    if(!rate)return ()=>undefined
+    if('fixed' in rate)return ()=>rate.fixed
+    const long=rate.long && adjusted(rate,true,false)
+    const peak=rate.peak && adjusted(rate,false,true)
+    return (input:number,time?:number)=>long && input>longThreshold?long:peak && peakHours(time)?peak:rate
+  })
+}
+
 export function conversationCost(turns:Turn[],custom:Overrides={},expenses:Expense[]=[]) {
+  return nativeConversationCost(turns,custom,expenses)??conversationCostTypeScript(turns,custom,expenses)
+}
+
+export function conversationCostTypeScript(turns:Turn[],custom:Overrides={},expenses:Expense[]=[]) {
   const models=new Map<string,Cost>()
   const total=emptyCost(),last=emptyCost()
   function add(a:Generation,recent:boolean){
@@ -161,10 +192,18 @@ export function conversationCost(turns:Turn[],custom:Overrides={},expenses:Expen
   return {total,last,models}
 }
 
+const currencies=new Map<string,Intl.NumberFormat>()
 export function dollars(amount:number):string {
   if(amount>0 && amount<.000001)return '< '+dollars(.000001)
-  return new Intl.NumberFormat(locale(),{style:'currency',currency:'USD',currencyDisplay:'narrowSymbol',
-    minimumFractionDigits:2,maximumFractionDigits:amount<.01?6:4}).format(amount)
+  const language=locale(),maximumFractionDigits=amount<.01?6:4
+  const key=language+maximumFractionDigits
+  let currency=currencies.get(key)
+  if(!currency){
+    currency=new Intl.NumberFormat(language,{style:'currency',currency:'USD',currencyDisplay:'narrowSymbol',
+      minimumFractionDigits:2,maximumFractionDigits})
+    currencies.set(key,currency)
+  }
+  return currency.format(amount)
 }
 export function costLabel(row:Cost) {
   if(!row.priced)return '—'

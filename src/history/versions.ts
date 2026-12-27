@@ -1,3 +1,4 @@
+import {fold} from './fold.ts'
 import {versionLink} from './messageVersions.ts'
 import type { Message } from '../../shared/types.ts'
 import { conversation, generations, newAnswer, title, type Generation, type Conversation, type HistoryEntry, type ListedMessage, type Turn } from '../chat/chat.ts'
@@ -184,7 +185,7 @@ export function folderPath(folders: Folder[], id?: string) {
   return parts
 }
 
-export const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+export {fold}
 const texts = new WeakMap<ListedMessage, string>()
 function normalized(message: ListedMessage) {
   let text = texts.get(message)

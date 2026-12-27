@@ -11,7 +11,8 @@ import type { Attachment } from '../../shared/types.ts'
 import { Files, data, IconButton } from '../ui/common.tsx'
 import { modelTitle, type Answer, type Source, type Turn } from './chat.ts'
 import { duration } from './timing.ts'
-import { markdownInterval, markdownParts, publicLink, reasoningStart, researchLinks } from './streamActivity.ts'
+import { markdownInterval, publicLink, reasoningStart, researchLinks } from './streamActivity.ts'
+import { compactFence, sampleMarkdown } from './streamMarkdown.ts'
 import './activity.css'
 
 function CodeBlock({ children, node }: ExtraProps & { children?: ReactNode }) {
@@ -229,29 +230,38 @@ function CopyText({ value, label = t("Copiar", "Copy", "Copiar") }: { value: str
 }
 
 export type Action = 'editPrompt' | 'editAnswer' | 'favoritePrompt' | 'favoriteAnswer' | 'fork' | 'retry'
-const Formatted = memo(Text)
+const Formatted = memo(function Formatted({text}:{text:string,locale:string}) {
+  const fence=compactFence(text)
+  return <Markdown remarkPlugins={fence ? [gfm,fence.restore] : plugins} skipHtml components={components}>
+    {fence?.source ?? text}
+  </Markdown>
+})
 
 // Sample the latest complete buffer, never individual deltas. A continuous stream
 // must not postpone the next render, and completion must bypass the timer.
 function LiveMarkdown({text,language,live}:{text:string,language:string,live:boolean}) {
-  const [shown,show]=useState(live ? text : '')
+  const [shown,show]=useState(()=>live && text ? sampleMarkdown(text) : undefined)
   const latest=useRef(text)
   useLayoutEffect(()=>{latest.current=text},[text])
-  const pending=live && shown!==text
+  const pending=live && (shown?.text ?? '')!==text
   // Keep the same boundaries after completion to preserve code scroll, folding
   // and line wrapping when the last chunk arrives.
-  const current=live && shown ? shown : text
-  const blocks=useMemo(()=>markdownParts(current),[current])
+  const current=live ? shown : undefined
+  const {blocks}=useMemo(()=>current ?? sampleMarkdown(text),[current,text])
   const tail=blocks.at(-1)?.length??0
   useEffect(()=>{
-    if(!live && shown) { show(''); return }
+    if(!live && shown) { show(undefined); return }
     if(!pending)return
-    if(!shown) { show(latest.current); return }
+    function publish() {
+      const value=latest.current
+      show(value ? sampleMarkdown(value,shown) : undefined)
+    }
+    if(!shown) { publish(); return }
     const delay=markdownInterval(tail)
-    const timer=window.setTimeout(()=>show(latest.current),delay)
+    const timer=window.setTimeout(publish,delay)
     return ()=>window.clearTimeout(timer)
   },[pending,shown,live,tail])
-  return blocks.map((block,i)=><Fragment key={i}>{i>0 && '\n'}<Formatted locale={language} text={block}/></Fragment>)
+  return useMemo(()=>blocks.map((block,i)=><Fragment key={i}>{i>0 && '\n'}<Formatted locale={language} text={block}/></Fragment>),[blocks,language])
 }
 function VersionArrows({step,select,question=false}:{step:Step,select?:(to:VersionTarget)=>void,question?:boolean}) {
   const {previous,next,position,count}=step

@@ -1,5 +1,6 @@
 #![no_std]
 
+mod document;
 mod passage;
 mod terms;
 

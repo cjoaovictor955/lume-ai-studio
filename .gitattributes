@@ -2,4 +2,5 @@
 *.png binary
 *.woff2 binary
 docs/** linguist-generated=true
+native/modules.ts linguist-generated=true
 native/*.wasm binary

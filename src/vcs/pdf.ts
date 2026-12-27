@@ -2,7 +2,8 @@ import {getDocument,GlobalWorkerOptions,PDFDataRangeTransport} from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?worker&url'
 import type {Attachment} from '../../shared/types.ts'
 import {fold} from '../history/versions.ts'
-import {passageRanker} from './relevance.ts'
+import {bestPassages} from './relevance.ts'
+import {scanPage} from './pdfText.ts'
 
 GlobalWorkerOptions.workerSrc=worker
 
@@ -23,8 +24,7 @@ export async function pdfPassages(file:File,query:string,signal:AbortSignal,visi
   signal.addEventListener('abort',stop,{once:true})
   try {
     const pdf=await task.promise
-    const {terms,rank}=passageRanker(query,wholeOnly)
-    const ranked:{score:number,text:string}[]=[]
+    const top=bestPassages(query,wholeOnly)
     const pages:number[]=[]
     const specific=Number(fold(query).match(/\b(?:pagina|pag|page)\.?\s*(\d+)/)?.[1])
     if(specific>pdf.numPages)throw Error('PDF com '+pdf.numPages+' páginas. Escolha outra página.')
@@ -32,21 +32,15 @@ export async function pdfPassages(file:File,query:string,signal:AbortSignal,visi
     for(let n=exact?specific:1;n<=(exact?specific:pdf.numPages);n++) {
       signal.throwIfAborted()
       const page=await pdf.getPage(n)
-      const content=await page.getTextContent()
-      const raw=content.items.map(t=>'str' in t?t.str:'').join(' ').trim()
-      if(!raw && pages.length<3)pages.push(n)
-      for(let offset=0;offset<raw.length;offset+=2100) {
-        const text=raw.slice(offset,offset+2350)
-        const score=rank(text)
-        if(wholeOnly && !score)continue
-        ranked.push({score,text:'Página '+n+'\n'+text})
-        ranked.sort((a,b)=>b.score-a.score)
-        if(ranked.length>4) ranked.pop()
-      }
-      page.cleanup()
-      if(!exact && !ranked.length && pages.length===3 && !terms.length)break
+      try{
+        const text=await scanPage(page.streamTextContent(),n,top,signal)
+        if(!text && pages.length<3)pages.push(n)
+      }finally{page.cleanup()}
+      if(top.complete || (!exact && pages.length===3 && !top.terms.length && !top.results().length))break
     }
-    if(ranked.length)return ranked.map(t=>t.text)
+    signal.throwIfAborted()
+    const ranked=top.results()
+    if(ranked.length)return ranked
     if(wholeOnly)return []
     if(!vision)throw Error('PDF sem texto selecionável. Selecione um modelo com visão.')
     const images:Attachment[]=[]
@@ -57,10 +51,14 @@ export async function pdfPassages(file:File,query:string,signal:AbortSignal,visi
       const viewport=page.getViewport({scale:Math.min(2,1600/Math.max(base.width,base.height))})
       const canvas=document.createElement('canvas')
       canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height)
-      await page.render({canvas,viewport}).promise
-      images.push({mime:'image/jpeg',name:file.name+' · página '+n+'.jpg',data:canvas.toDataURL('image/jpeg',.85).split(',')[1]})
-      canvas.width=0
-      page.cleanup()
+      try{
+        await page.render({canvas,viewport}).promise
+        signal.throwIfAborted()
+        images.push({mime:'image/jpeg',name:file.name+' · página '+n+'.jpg',data:canvas.toDataURL('image/jpeg',.85).split(',')[1]})
+      }finally{
+        canvas.width=0
+        page.cleanup()
+      }
     }
     return images
   } finally {

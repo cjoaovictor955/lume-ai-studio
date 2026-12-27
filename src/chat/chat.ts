@@ -386,18 +386,21 @@ export async function* reply(request: ChatRequest, signal: AbortSignal): AsyncGe
       t('Falha no servidor local (HTTP ','Local server error (HTTP ','Error del servidor local (HTTP ') + response.status + ').')
   }
   if (!response.body) throw new Error(t('O navegador não recebeu a resposta.','The browser did not receive the response.','El navegador no recibió la respuesta.'))
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
   let pending = ''
   try {
     for (;;) {
-      const part = await reader.read()
       signal.throwIfAborted()
-      const lines = part.done ? [pending] : part.value.split('\n')
-      if (!part.done) {
-        lines[0] = pending + lines[0]
-        pending = lines.pop() ?? ''
-      }
-      for (const line of lines) {
+      const {done, value} = await reader.read()
+      signal.throwIfAborted()
+      const chunk = done ? decoder.decode() + '\n' : decoder.decode(value, {stream:true})
+      // Search only the new text, even when a large JSON line spans many reads.
+      let start = 0
+      for (let end = chunk.indexOf('\n'); end !== -1; end = chunk.indexOf('\n', start)) {
+        const line = pending + chunk.slice(start, end)
+        pending = ''
+        start = end + 1
         signal.throwIfAborted()
         if (!line.trim()) continue
         let event:ChatEvent
@@ -407,7 +410,8 @@ export async function* reply(request: ChatRequest, signal: AbortSignal): AsyncGe
         yield event
         if (event.type === 'done') return
       }
-      if (part.done) throw new Error(t('A resposta foi interrompida. Tente novamente.','Response interrupted. Try again.','Respuesta interrumpida. Inténtalo de nuevo.'))
+      if (done) throw new Error(t('A resposta foi interrompida. Tente novamente.','Response interrupted. Try again.','Respuesta interrumpida. Inténtalo de nuevo.'))
+      pending += chunk.slice(start)
     }
   } finally {
     await reader.cancel()

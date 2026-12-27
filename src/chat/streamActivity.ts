@@ -39,13 +39,21 @@ export function markdownInterval(length:number) {
   return Math.min(360,45+Math.floor(length/105))
 }
 
-// Split only at blank lines outside a top-level fence. Keep nested containers,
-// HTML and their successors together. Definitions can change earlier links.
-export function markdownParts(text:string) {
-  const size=1800
-  if(text.length<size || text.includes('[^') || text.includes('\r'))return [text]
+export function markdownNeedsContext(text:string) {
   // A definition nested inside a quote or list also resolves earlier links.
-  if(/^[ \t]*(?:(?:>|[-+*][ \t]|\d+[.)][ \t])[^\r\n]*)?\[/m.test(text))return [text]
+  return text.includes('\r') || (text.includes('[') &&
+    (text.includes('[^') || /^[ \t]*(?:(?:>|[-+*][ \t]|\d+[.)][ \t])[^\r\n]*)?\[/m.test(text)))
+}
+
+export const markdownSize=1800
+export function markdownParts(text:string) {
+  if(text.length<markdownSize || markdownNeedsContext(text))return [text]
+  return markdownPartsTypeScript(text)
+}
+
+// Split only at blank lines outside a top-level fence. Keep nested containers,
+// HTML and their successors together. Check global links before calling.
+export function markdownPartsTypeScript(text:string) {
   const blocks:string[]=[]
   let start=0,fence=''
   for(let cursor=0;cursor<text.length;){
@@ -63,7 +71,7 @@ export function markdownParts(text:string) {
       }else if(/^(?:[ \t>]|[-+*](?:[ \t]|$)|\d+[.)](?:[ \t]|$))|</.test(line))break
     }
     cursor=end+1
-    if(!fence && end-start>=size && text[cursor]==='\n' && cursor+1<text.length){
+    if(!fence && end-start>=markdownSize && text[cursor]==='\n' && cursor+1<text.length){
       blocks.push(text.slice(start,end))
       cursor++
       start=cursor

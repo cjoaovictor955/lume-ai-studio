@@ -1,7 +1,7 @@
 import {address} from '../models/connections.ts'
 import {version} from '../platform/updates.ts'
 import {joinDraft,useTemplate} from '../chat/drafts.ts'
-import {passageRanker} from './relevance.ts'
+export {passages} from './documentSearch.ts'
 
 export type Extension={id:string,name:string,text:string}
 export type Doc={id:string,name:string,size?:number}
@@ -63,35 +63,6 @@ export async function documentFile(suffix:string,id:string,write?:File|null):Pro
       tx.onabort=()=>fail(tx.error)
     })
   } finally {db.close()}
-}
-export async function passages(file:Blob,query:string,signal:AbortSignal,wholeOnly=false) {
-  const {terms,rank}=passageRanker(query,wholeOnly)
-  if(wholeOnly && !terms.length)return []
-  const top:{text:string,score:number}[]=[]
-  const reader=file.stream().getReader()
-  const decoder=new TextDecoder('utf-8',{fatal:true})
-  let rest=''
-  try {
-    while(true) {
-      signal.throwIfAborted()
-      const {value,done}=await reader.read()
-      rest+=decoder.decode(value,{stream:!done})
-      if(rest.includes('\0')) throw Error('Use um arquivo de texto UTF-8.')
-      // Wait for one extra character before discarding the overlap at a stream boundary.
-      while(rest.length>2400 || (done && rest.length)) {
-        const text=rest.slice(0,/[\uD800-\uDBFF]/.test(rest[2399])?2399:2400)
-        const score=rank(text)
-        if(!terms.length || score) {
-          top.push({score,text})
-          top.sort((a,b)=>b.score-a.score)
-          top.length=Math.min(4,top.length)
-        }
-        rest=rest.length<=2400?'':rest.slice(/[\uDC00-\uDFFF]/.test(rest[2150])?2149:2150)
-      }
-      if(done || (!terms.length && top.length===4)) break
-    }
-  } finally {await reader.cancel()}
-  return top.map(t=>t.text)
 }
 
 export type McpTool={name:string,description?:string,inputSchema:object,annotations?:{readOnlyHint?:boolean,destructiveHint?:boolean}}
