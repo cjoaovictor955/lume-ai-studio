@@ -1,13 +1,12 @@
 use super::*;
 
 const LIMIT: f64 = 48.0 * 1024.0 * 1024.0;
-const BATCH_ROWS: usize = 16;
 const BATCH_UNITS: u32 = 128 * 1024;
 
 #[wasm_bindgen]
 pub async fn compress_history(data: JsValue, io: JsValue) -> Output {
-    let input = call(&io, "blob", &[&JSON::stringify(&data)?.into()])?;
-    if get(&input, "size").as_f64().is_none_or(|n| n > LIMIT) {
+    let input = call(&io, "encode", &[&JSON::stringify(&data)?.into()])?;
+    if get(&input, "byteLength").as_f64().is_none_or(|n| n > LIMIT) {
         return Err(err(
             "Histórico acima de 48 MiB. Seus dados locais foram preservados.",
         ));
@@ -54,36 +53,63 @@ pub async fn decompress_history(data: JsValue, io: JsValue) -> Output {
     parse(&json?)
 }
 
-fn valid_chat(chat: &JsValue, resolve: &Function) -> Result<bool, JsValue> {
-    let valid_id = get(chat, "id")
-        .as_string()
-        .is_some_and(|id| id.len() == 36 && id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'));
-    let settings = get(chat, "settings");
-    let provider = get(&settings, "provider");
-    let turns = get(chat, "turns");
-    if !valid_id
-        || get(chat, "temporary").is_truthy()
-        || !Number::is_safe_integer(&get(chat, "updated"))
-        || !get(&settings, "system").is_string()
-        || !provider.is_string()
-        || get(
-            &resolve.call1(&JsValue::UNDEFINED, &get(&settings, "model"))?,
-            "provider",
-        ) != provider
-        || !Array::is_array(&turns)
-    {
-        return Ok(false);
+struct Validator {
+    resolve: Function,
+    providers: Map,
+    identifier: js_sys::RegExp,
+    user: JsValue,
+    assistant: JsValue,
+}
+
+impl Validator {
+    fn valid_chat(&self, chat: &Record, id: &JsValue) -> Result<bool, JsValue> {
+        let valid_id = id.is_string()
+            && id
+                .unchecked_ref::<JsString>()
+                .match_(&self.identifier)
+                .is_some();
+        let settings = chat.settings();
+        if !settings.is_object() {
+            return Ok(false);
+        }
+        let settings = settings.unchecked_ref::<Record>();
+        let provider = settings.provider();
+        let turns = chat.turns();
+        if !valid_id
+            || chat.temporary().is_truthy()
+            || !Number::is_safe_integer(&chat.updated())
+            || !settings.system().is_string()
+            || !provider.is_string()
+            || !Array::is_array(&turns)
+        {
+            return Ok(false);
+        }
+        let model = settings.model();
+        let mut expected = self.providers.get(&model);
+        if expected.is_undefined() {
+            expected = get(
+                &self.resolve.call1(&JsValue::UNDEFINED, &model)?,
+                "provider",
+            );
+            self.providers.set(&model, &expected);
+        }
+        if expected != provider {
+            return Ok(false);
+        }
+        let turns = turns.unchecked_into::<Array>();
+        Ok(turns.length() > 0
+            && turns.iter().all(|turn| {
+                if !turn.is_object() {
+                    return false;
+                }
+                let turn = turn.unchecked_ref::<Record>();
+                let message = |value: JsValue, role: &JsValue| {
+                    let msg = value.unchecked_ref::<Record>();
+                    value.is_object() && msg.role() == *role && msg.text().is_string()
+                };
+                message(turn.prompt(), &self.user) && message(turn.answer(), &self.assistant)
+            }))
     }
-    let turns = turns.unchecked_into::<Array>();
-    Ok(turns.length() > 0
-        && turns.iter().all(|turn| {
-            let prompt = get(&turn, "prompt");
-            let answer = get(&turn, "answer");
-            get(&prompt, "role") == "user"
-                && get(&prompt, "text").is_string()
-                && get(&answer, "role") == "assistant"
-                && get(&answer, "text").is_string()
-        }))
 }
 
 #[wasm_bindgen]
@@ -95,10 +121,20 @@ pub async fn unpack_history(data: JsValue, io: JsValue) -> Result<Array, JsValue
     }
     let rows = list.unchecked_into::<Array>();
     let seen = Set::new(&JsValue::UNDEFINED);
-    let resolve = get(&io, "resolveModel").dyn_into::<Function>()?;
+    let validator = Validator {
+        resolve: get(&io, "resolveModel").dyn_into::<Function>()?,
+        providers: Map::new(),
+        identifier: js_sys::RegExp::new("^[a-fA-F0-9-]{36}$", ""),
+        user: "user".into(),
+        assistant: "assistant".into(),
+    };
     for row in rows.iter() {
-        let id = get(&row, "id");
-        if !valid_chat(&row, &resolve)? || seen.has(&id) {
+        if !row.is_object() {
+            return Err(invalid());
+        }
+        let row = row.unchecked_ref::<Record>();
+        let id = row.id();
+        if !validator.valid_chat(row, &id)? || seen.has(&id) {
             return Err(invalid());
         }
         seen.add(&id);
@@ -118,7 +154,7 @@ fn serialize(chat: &JsValue) -> Output {
         return Ok(JsValue::UNDEFINED);
     }
     // Skip copying chats without a device-local folder in the hot hash path.
-    if get(chat, "folder").is_undefined() {
+    if chat.unchecked_ref::<Record>().folder().is_undefined() {
         Ok(JSON::stringify(chat)?.into())
     } else {
         Ok(JSON::stringify(&shared_chat(chat)?)?.into())
@@ -158,7 +194,7 @@ fn conflict_copy(chat: &JsValue, io: &JsValue) -> Output {
     Ok(copy)
 }
 
-// Indices refer to serialized values for this batch. Identical JSON uses
+// Indices refer to pending digests for this batch. Identical JSON uses
 // one digest even when the local and remote object identities differ.
 struct Pair {
     id: JsValue,
@@ -169,32 +205,45 @@ struct Pair {
 #[derive(Default)]
 struct Batch {
     pairs: Vec<Pair>,
-    values: Vec<JsValue>,
+    promises: Array,
     units: u32,
 }
 
 impl Batch {
-    fn append(&mut self, json: JsValue) -> Option<u32> {
+    fn append(&mut self, hash: &Function, json: &JsValue) -> Result<Option<u32>, JsValue> {
         if json.is_undefined() {
-            return None;
+            return Ok(None);
         }
-        let offset = self.values.len() as u32;
         self.units = self
             .units
             .saturating_add(json.unchecked_ref::<JsString>().length());
-        self.values.push(json);
-        Some(offset)
+        let promise = hash.call1(&JsValue::UNDEFINED, json)?;
+        Ok(Some(self.promises.push(&promise) - 1))
     }
 
-    fn add(&mut self, id: JsValue, local: JsValue, remote: JsValue) {
-        let same = local == remote;
-        let left = self.append(local);
-        let right = if same { left } else { self.append(remote) };
-        self.pairs.push(Pair { id, left, right });
-    }
-
-    fn full(&self) -> bool {
-        self.pairs.len() >= BATCH_ROWS || self.units >= BATCH_UNITS
+    fn start(
+        &mut self,
+        ids: &mut impl Iterator<Item = JsValue>,
+        here: &Map,
+        there: &Map,
+        hash: &Function,
+    ) -> Result<(), JsValue> {
+        for id in ids {
+            let local = serialize(&here.get(&id))?;
+            let left = self.append(hash, &local)?;
+            let remote = serialize(&there.get(&id))?;
+            let right = if local == remote {
+                left
+            } else {
+                self.append(hash, &remote)?
+            };
+            self.pairs.push(Pair { id, left, right });
+            // Reserve two slots for the next pair if the versions differ.
+            if self.promises.length() + 2 > BATCH_ROWS as u32 || self.units >= BATCH_UNITS {
+                break;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -206,59 +255,58 @@ pub async fn merge_history(
     drafts: Set,
     io: JsValue,
 ) -> Output {
-    plan_merge(index(&local), remote, base, drafts, io).await
+    let here = call(&io, "index", &[&local])?.dyn_into::<Map>()?;
+    plan_merge(here, remote, base, drafts, io).await
 }
 
 async fn plan_merge(here: Map, remote: Array, base: JsValue, drafts: Set, io: JsValue) -> Output {
-    let there = index(&remote);
+    let there = call(&io, "index", &[&remote])?.dyn_into::<Map>()?;
     let keys = Array::from(&here.keys()).concat(&Array::from(&there.keys()));
     let ids = Array::from(&Set::new(&keys));
     let changes = Map::new();
     let next: JsValue = Object::new().into();
-    let retained = Map::new();
+    // Legacy order is equal rows, remaining local rows, then insertions.
+    let mut retained = Vec::new();
+    let mut additions = Vec::new();
     let hash = get(&io, "hash").dyn_into::<Function>()?;
     let mut copies = 0;
     let mut upload = false;
-    let mut batch = Batch::default();
-    for (i, id) in ids.iter().enumerate() {
-        let local = serialize(&here.get(&id))?;
-        let remote = serialize(&there.get(&id))?;
-        batch.add(id, local, remote);
-        if !batch.full() && i + 1 < ids.length() as usize {
-            continue;
-        }
-        // Bound concurrent WebCrypto buffers. Apply results in original key
-        // order regardless of the order in which the promises resolved.
-        let count = batch.values.len().min(BATCH_ROWS);
-        let (first, rest) = batch.values.split_at(count);
-        let mut digests = hashes(&hash, first).await?;
-        if !rest.is_empty() {
-            digests = digests.concat(&hashes(&hash, rest).await?);
-        }
-        batch.values.clear();
-        batch.units = 0;
-        for pair in batch.pairs.drain(..) {
+    let mut ids = ids.iter().peekable();
+    while ids.peek().is_some() {
+        let mut batch = Batch::default();
+        let started = batch.start(&mut ids, &here, &there, &hash);
+        // Overlap local hashing with remote serialization. Observe all
+        // pending rejections even if serializing a later row failed.
+        let digests = JsFuture::from(Promise::all(&batch.promises)).await?;
+        started?;
+        let digests = digests.unchecked_into::<Array>();
+        for pair in batch.pairs {
             let id = pair.id;
             let digest = |index: Option<u32>| index.map_or(JsValue::UNDEFINED, |i| digests.get(i));
             let left = digest(pair.left);
+            if pair.left == pair.right && pair.left.is_some() {
+                insert(&next, &id, &left)?;
+                continue;
+            }
             let right = digest(pair.right);
             if !left.is_undefined() && left == right {
                 insert(&next, &id, &left)?;
                 continue;
             }
-            if !left.is_undefined() {
-                retained.set(&id, &left);
-            }
-            let a = here.get(&id);
-            let b = there.get(&id);
             let previous = lookup(&base, &id)?;
+            let b = there.get(&id);
             if unchanged(&b, &right, &previous, &io).await? {
                 upload = true;
+                if !left.is_undefined() {
+                    retained.push((id, left));
+                }
                 continue;
             }
+            let a = here.get(&id);
             let same = unchanged(&a, &left, &previous, &io).await?;
             if b.is_undefined() && (drafts.has(&id) || !same) {
                 upload = true;
+                retained.push((id, left));
             } else if same || a.is_undefined() {
                 if b.is_undefined() {
                     here.delete(&id);
@@ -269,34 +317,37 @@ async fn plan_merge(here: Map, remote: Array, base: JsValue, drafts: Set, io: Js
                     if !folder.is_undefined() {
                         put(&incoming, "folder", folder);
                     }
-                    retained.set(&id, &right);
                     here.set(&id, &incoming);
                     changes.set(&id, &incoming);
+                    if a.is_undefined() {
+                        additions.push((id, Some(right)));
+                    } else {
+                        retained.push((id, right));
+                    }
                 }
             } else {
+                retained.push((id, left));
                 let copy = conflict_copy(&b, &io)?;
                 let id = get(&copy, "id");
                 here.set(&id, &copy);
                 changes.set(&id, &copy);
+                additions.push((id, None));
                 copies += 1;
                 upload = true;
             }
         }
     }
-    let chats = Array::new();
-    // Keep the legacy key order. Only conflict copies need a fresh digest.
-    for row in Array::from(&here.values()).iter() {
-        let chat = shared_chat(&row)?;
-        let id = get(&chat, "id");
-        if lookup(&next, &id)?.is_undefined() {
-            let digest = if retained.has(&id) {
-                retained.get(&id)
-            } else {
-                wait(&io, "hash", &[&JSON::stringify(&chat)?.into()]).await?
-            };
-            insert(&next, &id, &digest)?;
-        }
-        chats.push(&chat);
+    let chats = call(&io, "project", &[&here, &"folder".into()])?.dyn_into::<Array>()?;
+    for (id, digest) in retained {
+        insert(&next, &id, &digest)?;
+    }
+    // Only conflict copies have new bytes to hash.
+    for (id, digest) in additions {
+        let digest = match digest {
+            Some(value) => value,
+            None => wait(&io, "hash", &[&JSON::stringify(&here.get(&id))?.into()]).await?,
+        };
+        insert(&next, &id, &digest)?;
     }
     Ok(obj(&[
         ("chats", chats.into()),
@@ -327,7 +378,7 @@ pub async fn prepare_history(db: JsValue, job: JsValue, io: JsValue, delta: bool
     } else {
         get(&local, "base")
     };
-    let present = index(&chats);
+    let present = call(&io, "index", &[&chats])?.dyn_into::<Map>()?;
     let drafts = Set::new(&JsValue::UNDEFINED);
     let versioned = Set::new(&JsValue::UNDEFINED);
     for row in recent.iter() {

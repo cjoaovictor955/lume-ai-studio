@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 
 // Index as a pair of adjacent coordinates. Regenerating an answer shares
 // the prompt at the same turn. JS safe integer indices need more than 32 bits.
-fn slot(index: f64, answer: bool) -> Option<u64> {
+pub(super) fn slot(index: f64, answer: bool) -> Option<u64> {
     if !(0.0..=9_007_199_254_740_991.).contains(&index) || index.fract() != 0. {
         return None;
     }
@@ -78,8 +78,7 @@ fn layers(links: &[Option<Link>]) -> Vec<Vec<Jump>> {
     levels
 }
 
-// Used for a chain of edits at one coordinate, and for malformed cycles
-// where binary lifting alone cannot select the first visited coordinate.
+// Binary lifting cannot select the first visited coordinate of a malformed cycle.
 fn resolve(
     start: Point,
     known: &mut HashMap<Point, Point>,
@@ -114,8 +113,9 @@ struct Step {
 
 #[wasm_bindgen]
 pub struct VersionIndex {
-    ids: Ids,
-    present: Vec<bool>,
+    ids: Map,
+    values: Array,
+    present: Vec<u8>,
     links: Vec<Option<Link>>,
     layers: Vec<Vec<Jump>>,
     cycle_owners: HashMap<Point, Point>,
@@ -124,6 +124,9 @@ pub struct VersionIndex {
 
 impl VersionIndex {
     fn owner(&mut self, point: Point) -> Point {
+        if self.links[point.id].is_none_or(|link| point.slot >= link.cutoff) {
+            return point;
+        }
         let mut id = point.id;
         for level in self.layers.iter().rev() {
             let jump = level[id];
@@ -145,24 +148,48 @@ impl VersionIndex {
     }
 
     fn build_steps(&mut self, order: &[usize]) {
-        let mut parents = HashMap::new();
-        let mut points = Vec::with_capacity(order.len());
+        // There is at most one outgoing edit per ID. Only its own cutoff
+        // can extend a chain, so cache roots by ID and reuse a single path.
+        let mut parents = vec![None; self.links.len()];
         for &id in order {
             if let Some(link) = self.links[id] {
-                let point = Point {
-                    id,
-                    slot: link.cutoff,
-                };
-                parents.insert(point, self.owner(link.parent));
-                points.push(point);
+                parents[id] = Some(self.owner(link.parent));
             }
         }
         let mut groups: HashMap<Point, Vec<Point>> = HashMap::new();
-        let mut roots = HashMap::new();
-        for point in points {
-            let root = resolve(point, &mut roots, |p| parents.get(&p).copied());
+        let mut roots = vec![None; parents.len()];
+        let mut visiting = vec![false; parents.len()];
+        let mut path = Vec::new();
+        for &id in order {
+            let Some(link) = self.links[id] else {
+                continue;
+            };
+            let point = Point {
+                id,
+                slot: link.cutoff,
+            };
+            let mut root = point;
+            while self.links[root.id].is_some_and(|link| link.cutoff == root.slot) {
+                if let Some(known) = roots[root.id] {
+                    root = known;
+                    break;
+                }
+                if visiting[root.id] {
+                    break;
+                }
+                visiting[root.id] = true;
+                path.push(root.id);
+                let Some(parent) = parents[root.id] else {
+                    break;
+                };
+                root = parent;
+            }
+            for visited in path.drain(..) {
+                visiting[visited] = false;
+                roots[visited] = Some(root);
+            }
             let group = groups.entry(root).or_insert_with(|| {
-                if self.present[root.id] {
+                if self.present[root.id] != 0 {
                     vec![root]
                 } else {
                     vec![]
@@ -188,8 +215,8 @@ impl VersionIndex {
                     .partial_cmp(&time(b))
                     .unwrap_or(std::cmp::Ordering::Equal)
                     .then_with(|| {
-                        record(&self.ids.values[a.id])
-                            .compare_id(&self.ids.values[b.id])
+                        record(&self.values.get(a.id as u32))
+                            .compare_id(&self.values.get(b.id as u32))
                             .cmp(&0)
                     })
             });
@@ -217,8 +244,8 @@ impl VersionIndex {
             .into_iter()
             .flatten()
         {
-            if self.present[id]
-                && self.ids.values[id].is_truthy()
+            if self.present[id] != 0
+                && self.values.get(id as u32).is_truthy()
                 && self.owner(Point { id, ..to }) == to
             {
                 to.id = id;
@@ -226,7 +253,7 @@ impl VersionIndex {
             }
         }
         obj(&[
-            ("id", self.ids.values[to.id].clone()),
+            ("id", self.values.get(to.id as u32)),
             ("index", ((to.slot / 2) as f64).into()),
             ("side", to.side().into()),
         ])
@@ -252,10 +279,13 @@ impl VersionIndex {
         if self.steps.is_empty() {
             return JsValue::UNDEFINED;
         }
-        let (Some(id), Some(slot)) = (self.ids.find(id), slot(index, false)) else {
+        let (Some(id), Some(slot)) = (
+            self.ids.get(id).as_f64().map(|id| id as usize),
+            slot(index, false),
+        ) else {
             return JsValue::UNDEFINED;
         };
-        let via = self.ids.find(via);
+        let via = self.ids.get(via).as_f64().map(|id| id as usize);
         let prompt = self.step(Point { id, slot }, via);
         let answer = self.step(Point { id, slot: slot + 1 }, via);
         if prompt.is_undefined() && answer.is_undefined() {
@@ -266,57 +296,35 @@ impl VersionIndex {
 }
 
 #[wasm_bindgen]
-pub fn version_index(rows: &JsValue) -> VersionIndex {
-    let mut ids = Ids::default();
-    let rows = rows.unchecked_ref::<Array>();
-    let mut links = Vec::new();
-    let mut order = Vec::new();
-    // Unrelated chats never participate in a jump. Keep the layers
-    // proportional to the number of edits, even in a large library.
-    for row in rows.iter() {
-        let link = record(&row).link();
-        if !link.is_truthy() {
-            continue;
-        }
-        let id = ids.intern(record(&row).id());
-        let answer = is_answer(&record(&link).side());
-        let Some(cutoff) = record(&link).index().as_f64().and_then(|i| slot(i, answer)) else {
+pub fn version_index(ids: Map, values: Array, present: Vec<u8>, data: &[f64]) -> VersionIndex {
+    let mut links = vec![None; present.len()];
+    let mut order = Vec::with_capacity(data.len() / 6);
+    for &[id, parent, at, index, side, created] in data.as_chunks::<6>().0 {
+        let id = id as usize;
+        let answer = side != 0.;
+        let (Some(at), Some(cutoff)) = (slot(at, answer), slot(index, answer)) else {
             continue;
         };
-        let Some(at) = record(&link).at().as_f64().and_then(|i| slot(i, answer)) else {
-            continue;
-        };
-        let parent = Point {
-            id: ids.intern(record(&link).parent()),
-            slot: at,
-        };
-        let created = record(&link).created().as_f64().unwrap_or(0.);
-        links.resize(ids.values.len(), None);
         if links[id].is_none() {
-            order.push(id)
+            order.push(id);
         }
         links[id] = Some(Link {
-            parent,
+            parent: Point {
+                id: parent as usize,
+                slot: at,
+            },
             cutoff,
             created,
         });
     }
-    let mut present = vec![false; ids.values.len()];
-    if !order.is_empty() {
-        for row in rows.iter() {
-            if let Some(id) = ids.find(&record(&row).id()) {
-                present[id] = true;
-            }
-        }
-    }
-    links.resize(ids.values.len(), None);
     let mut index = VersionIndex {
         ids,
+        values,
         present,
         layers: layers(&links),
         links,
         cycle_owners: HashMap::new(),
-        steps: HashMap::new(),
+        steps: HashMap::with_capacity(order.len()),
     };
     index.build_steps(&order);
     index

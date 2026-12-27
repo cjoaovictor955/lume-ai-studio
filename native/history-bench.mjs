@@ -7,10 +7,12 @@ import {conversation,newAnswer} from '../src/chat/chat.ts'
 import {getModel,withModel} from '../shared/models.ts'
 import {empty,openWorkspace} from '../src/history/workspace.ts'
 
-const prior=process.argv[2] && await import(pathToFileURL(resolve(process.argv[2],'src/history/workspace.ts')).href)
+const reference=process.argv.slice(2).find(arg=>arg!=='--cold')
+const prior=reference && await import(pathToFileURL(resolve(reference,'src/history/workspace.ts')).href)
 globalThis.indexedDB=new IDBFactory()
+const cold=process.argv.includes('--cold')
 const fail=()=>assert.fail('blocked')
-console.log(process.version,process.platform,cpus()[0].model,'fake-indexeddb, 3 warmups + 20 samples, p50/p95 ms')
+console.log(process.version,process.platform,cpus()[0].model,cold?'cold':'warm','fake-indexeddb, 3 warmups + 20 samples, p50/p95 ms')
 for(const [count,size] of [[1200,0],[240,65536]]){
   const suffix='.bench'+size
   const current=await openWorkspace(fail,suffix)
@@ -29,8 +31,10 @@ for(const [count,size] of [[1200,0],[240,65536]]){
   for(let i=0;i<23;i++){
     const results=[]
     for(const index of i%2?[...stores.keys()].reverse():stores.keys()){
+      const open=prior && index===0?prior.openWorkspace:openWorkspace
+      const store=cold?await open(fail,suffix):stores[index]
       const start=performance.now()
-      results[index]=await stores[index].list()
+      results[index]=await store.list()
       const elapsed=performance.now()-start
       if(i>=3)measurements[index].push(elapsed)
     }

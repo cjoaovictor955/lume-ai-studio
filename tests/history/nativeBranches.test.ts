@@ -3,7 +3,7 @@ import test from 'node:test'
 import {getModel,withModel} from '../../shared/models.ts'
 import {conversation,type HistoryEntry} from '../../src/chat/chat.ts'
 import {versionIndex,type Link} from '../../src/history/messageVersions.ts'
-import {branchTree,lineage} from '../../src/history/versions.ts'
+import {branchTree,lineage,organizedHistory,versionGroups} from '../../src/history/versions.ts'
 
 function chain(count:number){
   const root={...conversation(withModel(getModel())),id:'0'}
@@ -75,6 +75,46 @@ test('Importações antigas preservam a ordem de IDs vazios e duplicados em cicl
   const first=row('b','b'),last=row('b','b')
   assert.equal(branchTree(root,[root,first,last],true)[1].chat,first)
   assert.equal(lineage(root,[root,first,last])[1].chat,last)
+})
+
+test('Reutilizar uma lista não congela os ramos nem muda os grupos de uma consulta anterior',()=>{
+  const {root,list}=chain(3)
+  const first=list[1],second=list[2]
+  const before=versionGroups(list)
+  assert.equal(before.head('1'),first)
+  assert.equal(branchTree(root,list,true)[2].level,2)
+  second.branch!.parent=root.id
+  assert.equal(branchTree(root,list,true).find(r=>r.chat===second)?.level,1)
+  list[1]={...first,id:'novo',organizedAt:5,name:'Atual'}
+  second.branch={...second.branch!,manual:false,thread:'novo',change:'answer',parent:'novo'}
+  const interrupted=versionGroups(list)
+  assert.equal(before.head('novo'),undefined)
+  assert.equal(before.base('1'),first)
+  assert.equal(interrupted.head('1'),undefined)
+  assert.equal(interrupted.head('2'),list[1])
+  assert.equal(organizedHistory(list)[2].name,'Atual')
+  second.updated=list[1].updated+1
+  second.turns=[{prompt:{text:'Q'},answer:{text:'A'}}]
+  assert.equal(versionGroups(list).head('novo'),second)
+  assert.equal(interrupted.head('2'),list[1])
+  list[1].organizedAt=0
+  assert.equal(organizedHistory(list)[2],second)
+})
+
+test('IDs UTF-16 distintos e referências repetidas mantêm a identidade após o transporte em lote',()=>{
+  const {root}=chain(1)
+  const a={...root,id:'\ud800'},b={...root,id:'\ud801'}
+  const groups=versionGroups([a,b,a])
+  assert.deepEqual(groups.visible,[a,b,a])
+  assert.equal(groups.head(a.id),a)
+  assert.equal(groups.base(b.id),b)
+  assert.equal(groups.head('\ufffd'),undefined)
+  const link:Link={parent:a.id,index:0,at:0,created:1,side:'answer'}
+  const rows=[{id:a.id},{id:b.id,link}]
+  const first=versionIndex(rows)
+  link.parent='ausente'
+  assert.equal(first(a.id,0)?.answer?.next?.id,b.id)
+  assert.equal(versionIndex(rows)(a.id,0),undefined)
 })
 
 test('Edições em turnos decrescentes continuam ligadas ao original, sem reter a matriz de ancestrais',()=>{

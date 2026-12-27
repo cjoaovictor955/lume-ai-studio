@@ -37,6 +37,7 @@ pub struct History {
     pub visible: Vec<usize>,
     pub selected: usize,
     pub query: String,
+    previous_query: String,
     pub filter: Filter,
     pub lang: usize,
 }
@@ -70,27 +71,34 @@ impl History {
             keys,
             selected,
             query: String::new(),
+            previous_query: String::new(),
             filter: Filter::All,
             lang,
         })
     }
 
     pub fn refresh(&mut self, filter: Filter) {
-        self.filter = filter;
         self.selected = 0;
-        self.visible.clear();
         let query = fold(&self.query);
+        // Narrowing a folded query cannot introduce matches. Backspace, a
+        // broader filter or changing the search term must restore all rows.
+        let refine = (self.filter == Filter::All || self.filter == filter)
+            && query.starts_with(&self.previous_query);
         let words: Vec<_> = query.split_whitespace().collect();
-        for (i, row) in self.rows.iter().enumerate() {
-            if (filter == Filter::Stars && !row.starred)
-                || (filter == Filter::Branches && !row.branch)
-            {
-                continue;
-            }
-            if words.iter().all(|word| self.keys[i].contains(word)) {
-                self.visible.push(i);
-            }
+        let matches = |&i: &usize| {
+            let row = &self.rows[i];
+            (filter != Filter::Stars || row.starred)
+                && (filter != Filter::Branches || row.branch)
+                && words.iter().all(|word| self.keys[i].contains(word))
+        };
+        if refine {
+            self.visible.retain(matches);
+        } else {
+            self.visible.clear();
+            self.visible.extend((0..self.rows.len()).filter(matches));
         }
+        self.filter = filter;
+        self.previous_query = query;
     }
 
     pub fn step(&mut self, delta: isize) {
@@ -137,6 +145,45 @@ mod tests {
         list.refresh(Filter::All);
         list.step(-100);
         assert_eq!(list.selected, 0);
+    }
+    #[test]
+    fn typing_backspacing_and_changing_filters_match_a_fresh_search() {
+        let new_list = || {
+            let rows = ["Ação geral", "Reunião", "Ação de março", "Ação", "東京"]
+                .iter()
+                .enumerate()
+                .map(|(i, title)| Row {
+                    title: title.to_string(),
+                    starred: i == 2,
+                    branch: i == 0,
+                    draft: false,
+                    active: false,
+                })
+                .collect();
+            History::new(Request {
+                language: "pt".into(),
+                rows,
+            })
+            .unwrap()
+        };
+        let mut list = new_list();
+        for (term, filter) in [
+            ("ac", Filter::All),
+            ("ação", Filter::Stars),
+            ("acao g", Filter::Branches),
+            ("ação", Filter::All),
+            ("ação z", Filter::All),
+            ("ação", Filter::Stars),
+            ("東", Filter::All),
+            ("", Filter::All),
+        ] {
+            let mut reference = new_list();
+            reference.query = term.into();
+            reference.refresh(filter);
+            list.query = term.into();
+            list.refresh(filter);
+            assert_eq!(list.visible, reference.visible);
+        }
     }
     #[test]
     fn rejects_content_outside_the_switcher_contract() {

@@ -1,5 +1,5 @@
 import {useId,useLayoutEffect,useRef} from 'react'
-import {bounds,keySize,savedSize,sizeKey,within,type Part} from './dimensions.ts'
+import {bounds,frameSize,keySize,savedSize,sizeKey,within,type Part} from './dimensions.ts'
 import {t} from './i18n.ts'
 import './resize.css'
 
@@ -83,12 +83,12 @@ export function Resize({part,suffix,preset,onReset}:Props){
       restore()
       save()
     }
-    let frame=0,shown=0
-    function animate(){
+    let frame=0,shown=0,lastFrame=0
+    function animate(now:number){
       frame=0
       if(!drag || custom===undefined)return
-      shown+=.58*(custom-shown)
-      if(Math.abs(custom-shown)<.75)shown=custom
+      shown=frameSize(shown,custom,lastFrame?now-lastFrame:1000/60)
+      lastFrame=shown===custom?0:now
       paint(shown)
       if(shown!==custom)frame=requestAnimationFrame(animate)
     }
@@ -130,6 +130,7 @@ export function Resize({part,suffix,preset,onReset}:Props){
       node.setPointerCapture(e.pointerId)
       drag={id:e.pointerId,start:position(e),value:Number(node.getAttribute('aria-valuenow')),prior:custom,moved:false}
       shown=drag.value
+      lastFrame=0
       document.addEventListener('keydown',escape,true)
     },options)
     function move(e:PointerEvent){

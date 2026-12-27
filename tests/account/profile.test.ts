@@ -47,6 +47,28 @@ test('Perfil descarta vínculos órfãos, preserva o escopo e verifica a base an
   assert.equal(store.getItem(key),'{}')
 })
 
+test('Perfil calcula uma vez por conteúdo idêntico, só dentro da mesma sincronização',async t=>{
+  const store=setup()
+  const folder={id:'f',name:'Ação 🚀'}
+  store.setItem('lume.folders.1.pc',JSON.stringify([folder]))
+  const chats=Array.from({length:40},(_,i)=>({id:String(i),folder:'f'}))
+  const ids=new Set(chats.map(c=>c.id))
+  const rows={'folders.1/f':JSON.stringify(folder),...Object.fromEntries(chats.map(c=>['place/'+c.id,c.folder]))}
+  const digest=t.mock.method(crypto.subtle,'digest')
+  const plan=await profilePlan(store,'.pc',chats,rows,ids)
+  assert.equal(digest.mock.callCount(),2)
+  assert.deepEqual(plan.rows,rows)
+  assert.equal(plan.upload,false)
+  plan.commit()
+  const base=Object.fromEntries(Object.entries(rows).map(([key,value])=>[key,createHash('sha256').update(value).digest('base64')]))
+  assert.equal(store.getItem('lume.syncBase.1.pc'),JSON.stringify(base))
+  const edited={...rows,'folders.1/f':JSON.stringify({...folder,name:'Outra pasta'})}
+  const next=await profilePlan(store,'.pc',chats,edited,ids)
+  assert.equal(digest.mock.callCount(),5)
+  assert.deepEqual(next.rows,edited)
+  assert.equal(next.changed,true)
+})
+
 test('Mudanças de pasta leem só os corpos afetados e propagam revisão obsoleta',async()=>{
   const settings=withModel(getModel())
   const unchanged={...conversation(settings),folder:'a'}

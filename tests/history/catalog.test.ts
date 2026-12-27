@@ -1,5 +1,6 @@
 import {test} from 'node:test'
 import {logic} from '../../src/platform/logic.ts'
+import {copyEntry} from '../../src/history/catalog.ts'
 import assert from 'node:assert/strict'
 import {IDBFactory,IDBObjectStore} from 'fake-indexeddb'
 import {getModel,withModel} from '../../shared/models.ts'
@@ -11,7 +12,7 @@ import {compress,historyDelta,mergeHistory} from '../../src/account/syncHistory.
 test('Catálogo Rust limita o cache sem excluir entradas e não lê corpos privados',()=>{
   const rows=Array.from({length:4097},(_,i)=>({id:String(i),version:'v1',updated:i}))
   const engine=logic()
-  const reader=new engine.CatalogReader(rows,rows.map(r=>r.id),new Map())
+  const reader=new engine.CatalogReader(rows,rows.map(r=>r.id),new Map(),copyEntry)
   for(let n=reader.request();n!==-1;n=reader.request()){
     reader.receive(n,{...rows[n],turns:[],get settings(){throw Error('leitura de credenciais')}})
   }
@@ -19,7 +20,7 @@ test('Catálogo Rust limita o cache sem excluir entradas e não lê corpos priva
   assert.equal(next.size,4096)
   assert.equal(entries.length,4097)
   assert.equal(versions.size,4097)
-  const huge=new engine.CatalogReader([rows[0]],['0'],new Map())
+  const huge=new engine.CatalogReader([rows[0]],['0'],new Map(),copyEntry)
   const text='🧩'.repeat(2*1024*1024)
   huge.receive(huge.request(),{...rows[0],turns:[{
     prompt:{text,files:[{name:'a',get data(){throw Error('leitura de anexo')}}]},
@@ -29,6 +30,21 @@ test('Catálogo Rust limita o cache sem excluir entradas e não lê corpos priva
   assert.equal(result.next.size,0)
   assert.equal(result.entries[0].turns[0].prompt.text,text)
   assert.deepEqual(result.entries[0].turns[0].prompt.files,[{name:'a'}])
+})
+
+test('Revisões e rótulos seguem cada chave mesmo quando o índice está fora de ordem',()=>{
+  const rows=[{id:'b',version:'2',updated:1,label:'B'},{id:'a',version:'1',updated:2,label:'A'}]
+  const keys=['a','b']
+  const reader=new (logic().CatalogReader)(rows,keys,new Map(),copyEntry)
+  const first=reader.request(),second=reader.request()
+  for(const i of [second,first])reader.receive(i,{id:keys[i],turns:[]})
+  const {entries,versions,next}=reader.finish()
+  assert.equal(entries[0].draftTitle,'A')
+  assert.equal(entries[1].draftTitle,'B')
+  assert.deepEqual(versions,new Map([['a','1'],['b','2']]))
+  const again=new (logic().CatalogReader)(rows,keys,next,copyEntry)
+  assert.equal(again.request(),-1)
+  assert.deepEqual(again.finish().entries,entries)
 })
 
 async function setup(){
@@ -73,14 +89,47 @@ test('Biblioteca relê somente revisões alteradas e isola rótulos, arquivos e 
   assert.deepEqual((await a.list()).map(c=>c.id),[chat.id])
 })
 
-test('Uma consulta ao catálogo nunca omite chats sem linha recente ou sem revisão',async()=>{
-  const {a,chat}=await setup()
-  await a.list()
-  const db=await new Promise<IDBDatabase>((resolve,reject)=>{
+function openTestDatabase(){
+  return new Promise<IDBDatabase>((resolve,reject)=>{
     const request=indexedDB.open('lume-local.test')
     request.onsuccess=()=>resolve(request.result)
     request.onerror=()=>reject(request.error)
   })
+}
+
+test('Acertos completos reaplicam metadados atuais sem reter rótulos no cache',async t=>{
+  const {a,chat}=await setup()
+  const draft=conversation(chat.settings)
+  const named=conversation(chat.settings)
+  named.name='Título manual'
+  named.turns=chat.turns
+  await a.save({...empty(draft),text:'Rascunho local'})
+  await a.save(empty(named))
+  await a.list()
+  const {recent}=await a.cloudSnapshot()
+  const db=await openTestDatabase()
+  const read=t.mock.method(IDBObjectStore.prototype,'get')
+  for(const label of ['Rótulo atualizado','']){
+    const tx=db.transaction('recent','readwrite')
+    for(const row of recent)tx.objectStore('recent').put({...row,label,updated:42})
+    await new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error)})
+    const list=await a.list()
+    assert.equal(list.find(c=>c.id===draft.id)!.draftTitle,label)
+    assert.equal(list.find(c=>c.id===chat.id)!.autoTitle,label||chat.autoTitle)
+    const manual=list.find(c=>c.id===named.id)!
+    assert.equal(manual.name,named.name)
+    assert.equal(manual.autoTitle,undefined)
+    assert.ok(list.every(c=>c.updated===42))
+    manual.name='Alterado na tela'
+  }
+  assert.equal(read.mock.calls.length,0)
+  db.close()
+})
+
+test('Uma consulta ao catálogo nunca omite chats sem linha recente ou sem revisão',async()=>{
+  const {a,chat}=await setup()
+  await a.list()
+  const db=await openTestDatabase()
   for(const legacy of [true,false]){
     const tx=db.transaction(['recent','chats'],'readwrite')
     const rows=tx.objectStore('recent')
@@ -97,6 +146,20 @@ test('Uma consulta ao catálogo nunca omite chats sem linha recente ou sem revis
     assert.equal(delta.legacy.get(chat.id)?.turns[0].answer.text,'Resposta inicial')
   }
   db.close()
+})
+
+test('Chaves e índice com o mesmo tamanho podem divergir mesmo com cache cheio',async()=>{
+  const {a,chat}=await setup()
+  await a.list()
+  const db=await openTestDatabase()
+  const tx=db.transaction(['recent','chats'],'readwrite')
+  const chats=tx.objectStore('chats')
+  chats.delete(chat.id)
+  chats.put({...chat,id:'sem-índice',name:'Outra conversa'})
+  await new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error)})
+  db.close()
+  const list=await a.list()
+  assert.deepEqual(list.map(c=>[c.id,c.name]),[['sem-índice','Outra conversa']])
 })
 
 test('O worker não devolve corpos inalterados. Outra aba invalida a leitura para exportação',async()=>{

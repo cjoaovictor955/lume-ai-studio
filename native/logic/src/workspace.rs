@@ -1,7 +1,7 @@
 //! History policy. These functions run synchronously inside the caller's
 //! IndexedDB transaction. No await is allowed between revision check and write.
 use super::*;
-use crate::versions::{automatic_version, organized_history, version_groups, version_link};
+use crate::versions::{automatic_version, version_link, VersionGroups};
 use js_sys::{JsString, Map};
 
 fn flag(x: &JsValue, k: &str) -> bool {
@@ -90,41 +90,9 @@ pub fn summarize_snapshot(state: &JsValue, host: &JsValue) -> Result<JsValue, Js
 }
 
 #[wasm_bindgen]
-pub fn sidebar(groups: &JsValue) -> Result<Array, JsValue> {
-    let pinned = Array::new();
-    let rest = Array::new();
-    for row in arr(groups, "visible").iter() {
-        let id = get(&row, "id");
-        let meta = call(groups, "metadata", &[&id])?;
-        let label = field_or(&meta, "label", get(&row, "label"));
-        let starred = get(if meta.is_truthy() { &meta } else { &row }, "starred");
-        let branch = JsValue::from_bool(flag(&call(groups, "base", &[&id])?, "branch"));
-        let item = if label == get(&row, "label")
-            && starred == get(&row, "starred")
-            && branch == get(&row, "branch")
-        {
-            row
-        } else {
-            let out = assign(&row);
-            put(&out, "label", label);
-            put(&out, "branch", branch);
-            put(&out, "starred", &starred);
-            out
-        };
-        if starred.is_truthy() {
-            pinned.push(&item);
-        } else {
-            rest.push(&item);
-        }
-    }
-    Ok(pinned.concat(&rest))
-}
-
-#[wasm_bindgen]
-pub fn start_id(recent: &Array, pointer: &JsValue) -> JsValue {
-    let groups = version_groups(recent, &JsValue::UNDEFINED);
+pub fn start_id(recent: &Array, pointer: &JsValue, groups: &VersionGroups) -> JsValue {
     if nullish(pointer) {
-        return get(&groups.visible().get(0), "id");
+        return groups.first_id();
     }
     if let Some(row) = recent.iter().find(|r| get(r, "id") == *pointer) {
         if flag(&row, "thread") && !flag(&row, "link") && !flag(&row, "draft") {
@@ -132,11 +100,6 @@ pub fn start_id(recent: &Array, pointer: &JsValue) -> JsValue {
         }
     }
     pointer.clone()
-}
-
-#[wasm_bindgen]
-pub fn library_rows(entries: &Array) -> Array {
-    recent_first(&organized_history(entries))
 }
 
 #[wasm_bindgen]

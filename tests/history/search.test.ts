@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { conversation, newAnswer } from '../../src/chat/chat.ts'
-import { fold, rankedHits, searchDocuments } from '../../src/history/versions.ts'
+import { fold, rankedHits, searchDocuments, prepareSearch } from '../../src/history/versions.ts'
 import { logic } from '../../src/platform/logic.ts'
 import { startSearch, type SearchRequest } from '../../src/history/tantivy.ts'
 import { getModel, withModel } from '../../shared/models.ts'
@@ -59,11 +59,35 @@ test('Resultados do índice respeitam pasta e favorito, abrem o lado correto e n
   const ids = engine.search('relat',docs.length)
   const scope = new Set([first.id])
   const hits = rankedHits(docs,ids,scope,'relat',false,40)
+  const packed=prepareSearch([draft,first])
+  assert.deepEqual(packed.texts,docs.map(d=>d.text))
+  assert.deepEqual(rankedHits(packed,ids,scope,'relat',false,40),hits)
   assert.equal(hits.length,2)
   assert.ok(hits.every(hit => hit.chat === first && hit.index === 0))
   assert.deepEqual(rankedHits(docs,ids,scope,'relat',true,40).map(h => h.side),['answer'])
   assert.equal(rankedHits(docs,ids,new Set([draft.id]),'relat',false,40)[0].index,-1)
   assert.equal(engine.search('anexosecreto',5).length,0)
+})
+
+test('Índice compacto mantém título, posição e favoritos quando há mensagens sem texto',()=>{
+  const chat=conversation(withModel(getModel()))
+  chat.name='Nome'
+  for(let i=0;i<16;i++){
+    chat.turns.push({
+      prompt:{role:'user',text:i&1?'p'+i:''},
+      answer:{...newAnswer(chat.settings.model),text:i&2?'r'+i:''},
+      favoritePrompt:!!(i&4),favoriteAnswer:!!(i&8)
+    })
+  }
+  const batch=prepareSearch([chat])
+  const expected=[{chat,index:0,side:'prompt',text:'Nome',favorite:false}]
+  for(let i=15;i>=0;i--){
+    if(i&1)expected.push({chat,index:i,side:'prompt',text:'p'+i,favorite:!!(i&4)})
+    if(i&2)expected.push({chat,index:i,side:'answer',text:'r'+i,favorite:!!(i&8)})
+  }
+  assert.deepEqual(batch.texts.map((_,i)=>batch.read(i)),expected)
+  assert.equal(batch.read(0xffffffff),undefined)
+  assert.throws(()=>logic().search_positions(Uint32Array.of(2),Uint8Array.of(1)),/inválido/)
 })
 
 test('O worker usa o contrato da tela e atende a consulta mais recente feita durante a indexação', {timeout:5000}, async t => {

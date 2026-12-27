@@ -27,6 +27,15 @@ test('Rejeita URL externa, tamanho acima do limite e digest inválido',()=>{
     assert.throws(()=>newerRelease(value,false))
   }
 })
+test('Escolhe a plataforma entre pacotes mistos e recusa arquivos ambíguos',()=>{
+  const value=release()
+  value.assets.push(release(undefined,'Lume.exe').assets[0])
+  assert.ok(newerRelease(value,true)?.url.endsWith('/Lume.exe'))
+  assert.ok(newerRelease(value,false)?.url.endsWith('/Lume.apk'))
+  value.assets.push({...value.assets[0],size:700})
+  assert.throws(()=>newerRelease(value,false),/inválido/)
+  assert.ok(newerRelease(value,true))
+})
 test('Verificação periódica, retorno ao app, relógio alterado e primeiro uso',()=>{
   const start=10*minute
   assert.equal(checkDue(0,start,false),true)

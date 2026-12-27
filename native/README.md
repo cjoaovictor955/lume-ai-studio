@@ -62,6 +62,25 @@ passados por referência. A abertura do histórico exige WebAssembly. Se ele
 estiver bloqueado, o Lume avisa antes de abrir o banco. Habilite a execução
 no navegador e recarregue a página sem limpar os dados do site.
 
+## Interface e integração com os aplicativos
+
+A partir da 1.21, o adaptador reúne IDs, posições e indicadores em vetores
+numéricos. O Rust devolve índices para a árvore e a barra lateral. Abrir
+outra conversa sem mudar a lista reaproveita a projeção anterior. A seleção
+de uma versão diferente recalcula a linha visível do grupo. A busca prepara
+os textos para o worker e materializa os resultados só quando forem pedidos.
+
+- `logic/src/outline.rs` mantém o índice enquanto o diálogo estiver aberto.
+  Ao refinar a busca, testa os resultados anteriores e retoma a leitura dos
+  turnos restantes. Apagar texto ou ampliar o filtro permite rever os demais.
+  O seletor GPUI de Windows aplica a mesma regra em `app/windows/src/history.rs`.
+- `logic/src/layout.rs` calcula limites, ajustes por teclado e deslocamento
+  em função do tempo entre quadros. A interface aplica as medidas ao DOM.
+- `logic/src/updates.rs` valida versão, plataforma, URL, tamanho e formato
+  do hash. A verificação dos bytes baixados continua nos aplicativos.
+- Na sincronização, o núcleo reaproveita cálculos de registros idênticos
+  apenas dentro de uma operação. O navegador executa SHA-256 e gzip.
+
 ## Módulos de cálculo
 
 Além do núcleo e da busca, o site e os aplicativos carregam nove módulos Rust
@@ -213,6 +232,7 @@ node native/cost-bench.mjs
 node native/stream-bench.mjs
 node native/markdown-bench.mjs
 node native/history-bench.mjs
+node native/ui-bench.mjs
 node native/branches-bench.mjs
 node native/sync-bench.mjs
 node --expose-gc native/chat-bench.mjs
@@ -222,6 +242,31 @@ Para comparar histórico, árvore, sincronização e prévia, passe o caminho de
 uma cópia de confiança da versão 1.18.0 como último argumento. O catálogo
 usa fake-indexeddb. A sincronização mede o processamento local sem a rede.
 O teste do chat usa as coletas explícitas apenas nas medições de memória.
+
+### Medições da 1.21
+
+Para reproduzir, passe a `node native/ui-bench.mjs` os diretórios locais de
+confiança da 1.19 e da 1.20, nessa ordem. O teste inclui a cópia dos vetores
+e confere a igualdade das saídas a cada rodada. Medianas em ms de 21 amostras
+alternadas após três de aquecimento, Node 24.18.0, Windows x64, Ryzen 5 5600.
+As versões anteriores já usavam Rust em algumas operações.
+
+| Cálculo com dados sintéticos | 1.19 | 1.20 | 1.21 |
+| --- | ---: | ---: | ---: |
+| Construir a lateral de 5.000 conversas | 1,558 | 13,408 | 0,723 |
+| Selecionar outra versão na mesma lista | 2,169 | 16,870 | 0,126 |
+| Preparar textos de 10.000 turnos para o worker | 0,658 | 47,164 | 0,563 |
+| Exibir a primeira página do índice sem filtro | 0,011 | 0,011 | 0,021 |
+| Primeira pesquisa no índice | 3,546 | 7,137 | 3,360 |
+| Digitar e refinar uma pesquisa | 2,776 | 2,768 | 0,335 |
+| Alternar filtros | 0,466 | 0,464 | 0,165 |
+
+Os tempos excluem renderização, rede e carregamento inicial do WebAssembly.
+Para medir a primeira leitura do catálogo use `node native/history-bench.mjs
+<diretório-da-versão-anterior> --cold`. Com 1.200 conversas sem anexos,
+o banco simulado levou 31,43 ms na 1.19 e 40,25 ms na 1.21. No IndexedDB do
+Chrome, em uma medição separada com 15 amostras, a primeira leitura ficou
+perto de 102 ms nas três versões. Não há ganho demonstrado nessa abertura.
 
 `document-bench.mjs` e `cost-bench.mjs` aceitam como argumento a raiz de
 uma versão anterior de confiança para comparar os resultados. O primeiro

@@ -76,17 +76,42 @@ fn text_len(x: &JsValue) -> u32 {
         0
     }
 }
+#[wasm_bindgen]
+extern "C" {
+    type DatedRow;
+    #[wasm_bindgen(method, getter)]
+    fn updated(this: &DatedRow) -> f64;
+}
+
+// One timestamp read per record, with stable ordering for ties. The common
+// already-ordered case can copy the JS array without rebuilding it elementwise.
 fn recent_first(rows: &Array) -> Array {
-    let mut items: Vec<_> = rows
-        .iter()
-        .map(|item| (get(&item, "updated").as_f64().unwrap_or_default(), item))
-        .collect();
-    items.sort_by(|a, b| b.0.total_cmp(&a.0));
-    items.into_iter().map(|(_, item)| item).collect()
+    let mut order = Vec::with_capacity(rows.length() as usize);
+    let mut sorted = true;
+    let mut previous = f64::INFINITY;
+    for (index, row) in rows.iter().enumerate() {
+        let time = row.unchecked_ref::<DatedRow>().updated();
+        let time = if time.is_nan() { 0. } else { time };
+        sorted &= previous >= time;
+        previous = time;
+        order.push((time, index as u32));
+    }
+    if sorted {
+        return rows.slice_from(0);
+    }
+    order.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let output = Array::new_with_length(rows.length());
+    for (at, (_, index)) in order.into_iter().enumerate() {
+        output.set(at as u32, rows.get(index))
+    }
+    output
 }
 
 mod catalog;
 mod drive;
+mod layout;
 mod merge;
+mod outline;
+mod updates;
 mod versions;
 mod workspace;

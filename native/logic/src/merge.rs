@@ -6,9 +6,29 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
 type Output = Result<JsValue, JsValue>;
+const BATCH_ROWS: usize = 16;
 
 mod history;
 mod profile;
+
+// Structural getters avoid Reflect and repeated key conversion. Check parsed
+// objects before following a nested field, since remote JSON can contain null.
+macro_rules! fields {
+    ($($name:ident),+) => {
+        #[wasm_bindgen]
+        extern "C" {
+            type Record;
+            $(
+                #[wasm_bindgen(method, getter)]
+                fn $name(this: &Record) -> JsValue;
+            )+
+        }
+    };
+}
+fields!(
+    id, folder, updated, settings, system, provider, model, temporary, turns, prompt, answer, role,
+    text
+);
 
 fn lookup(rows: &JsValue, key: &JsValue) -> Output {
     Reflect::get(rows, key)

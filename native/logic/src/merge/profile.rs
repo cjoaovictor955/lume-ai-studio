@@ -165,18 +165,24 @@ fn snapshot(store: &JsValue, suffix: &str, chats: &Array, io: &JsValue) -> Outpu
     validate_profile(rows, io)
 }
 
-async fn digests(rows: &JsValue, hash: &Function) -> Output {
-    let result: JsValue = Object::new().into();
-    let names = keys(rows);
-    let values = names
-        .iter()
-        .map(|k| lookup(rows, &k))
-        .collect::<Result<Vec<_>, _>>()?;
-    let digests = hashes(hash, &values).await?;
-    for (key, digest) in names.iter().zip(digests.iter()) {
-        insert(&result, &key, &digest)?;
+// A folder ID may be shared by thousands of placement rows. The key is the
+// exact input string, and this map lives only until the end of this plan.
+async fn cache_digests(rows: &JsValue, hash: &Function, cache: &Map) -> Result<(), JsValue> {
+    let mut pending = Vec::new();
+    for key in keys(rows).iter() {
+        let value = lookup(rows, &key)?;
+        if !cache.has(&value) {
+            cache.set(&value, &JsValue::UNDEFINED);
+            pending.push(value);
+        }
     }
-    Ok(result)
+    for batch in pending.chunks(BATCH_ROWS) {
+        let digests = hashes(hash, batch).await?;
+        for (value, digest) in batch.iter().zip(digests.iter()) {
+            cache.set(value, &digest);
+        }
+    }
+    Ok(())
 }
 
 fn changed(a: &JsValue, b: &JsValue) -> Result<bool, JsValue> {
@@ -238,8 +244,9 @@ pub async fn profile_plan(
     };
     let here = snapshot(&store, &suffix, &chats, &io)?;
     let hash = get(&io, "hash").dyn_into::<Function>()?;
-    let left = digests(&here, &hash).await?;
-    let right = digests(&remote, &hash).await?;
+    let digests = Map::new();
+    cache_digests(&here, &hash, &digests).await?;
+    cache_digests(&remote, &hash, &digests).await?;
     let rows: JsValue = Object::new().into();
     let mut copies = 0;
     for key in keys(&combined(&here, &remote)).iter() {
@@ -251,11 +258,11 @@ pub async fn profile_plan(
         let a = lookup(&here, &key)?;
         let b = lookup(&remote, &key)?;
         let original = lookup(&base, &key)?;
-        if a == b || lookup(&right, &key)? == original {
+        if a == b || digests.get(&b) == original {
             if !a.is_undefined() {
                 insert(&rows, &key, &a)?;
             }
-        } else if lookup(&left, &key)? == original
+        } else if digests.get(&a) == original
             || !a.is_truthy()
             || (!original.is_truthy() && SINGLE.contains(&group))
         {
@@ -280,15 +287,17 @@ pub async fn profile_plan(
             remove(&rows, &key)?;
             continue;
         }
-        if value == lookup(&here, &key)? {
-            insert(&digested, &key, &lookup(&left, &key)?)?;
-        } else if value == lookup(&remote, &key)? {
-            insert(&digested, &key, &lookup(&right, &key)?)?;
+        if digests.has(&value) {
+            insert(&digested, &key, &digests.get(&value))?;
         } else {
             insert(&fresh, &key, &value)?;
         }
     }
-    let next = JSON::stringify(&combined(&digested, &digests(&fresh, &hash).await?))?;
+    cache_digests(&fresh, &hash, &digests).await?;
+    for key in keys(&fresh).iter() {
+        insert(&digested, &key, &digests.get(&lookup(&fresh, &key)?))?;
+    }
+    let next = JSON::stringify(&digested)?;
     Ok(obj(&[
         ("upload", changed(&remote, &rows)?.into()),
         ("changed", changed(&here, &rows)?.into()),

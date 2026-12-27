@@ -33,6 +33,7 @@ import { Outline } from './chat/Outline.tsx'
 import { Reference, Revision } from './chat/Revision.tsx'
 import { editAnswer, fork, organizedHistory, revisionBranch, versionGroups, type Folder, type Location } from './history/versions.ts'
 import { chatSwitcher } from './history/switcher.ts'
+import { prepareSidebar } from './history/sidebar.ts'
 import { versionSlot, versionIndex, versionLink, type VersionTarget } from './history/messageVersions.ts'
 import { Resize } from './ui/Resize.tsx'
 import { useSwipes } from './ui/useSwipes.ts'
@@ -45,7 +46,7 @@ import { remoteChanged, sync, watchDrive, type Account } from './account/sync.ts
 import { unlock } from './account/vault.ts'
 import { Wave } from './ui/Wave.tsx'
 import '@fontsource-variable/inter'
-import { WorkspaceConflict, empty, openWorkspace, pointTo, sidebarRows, summarize, type Recent, type Snapshot, type Workspace } from './history/workspace.ts'
+import { WorkspaceConflict, empty, openWorkspace, pointTo, summarize, type Recent, type Snapshot, type Workspace } from './history/workspace.ts'
 import {loadConnections,profiles} from './models/connections.ts'
 import './styles/style.css'
 import './styles/resume.css'
@@ -180,8 +181,8 @@ function App({ initial }: { initial: Initial }) {
   const [syncTick,tick] = useState(0)
   const [allRecent, setRecent] = useState(initial.recent)
   const [recentLimit,setRecentLimit]=useState(40)
-  const groups=useMemo(()=>versionGroups(allRecent,chat.id),[allRecent,chat.id])
-  const recent=useMemo(()=>sidebarRows(groups),[groups])
+  const sidebar=useMemo(()=>prepareSidebar(allRecent),[allRecent])
+  const {groups,recent}=useMemo(()=>sidebar(chat.id),[sidebar,chat.id])
   const [previews,showPreviews]=useState(()=>preference('openings.1'+suffix)==='true')
   const [onlyStars, setOnlyStars] = useState(false)
   const [moving, setMoving] = useState(false)
@@ -324,9 +325,12 @@ function App({ initial }: { initial: Initial }) {
   const visible = visibleTurns(history, page)
   const firstIndex = Math.max(0,history.length-(page+1)*pageSize)
   const hasTurns=visible.length>0
-  const versionAt = useMemo(()=>hasTurns && versionIndex(chat.temporary
-    ? temporary.map(c=>({id:c.id,link:versionLink(c)}))
-    : allRecent.map(row=>row.thread ? row : {id:row.id})),[hasTurns,chat.temporary,temporary,allRecent])
+  const versionAt = useMemo(()=>{
+    if(!hasTurns)return
+    if(chat.temporary)return versionIndex(temporary.map(c=>({id:c.id,link:versionLink(c)})))
+    if(!allRecent.some(row=>row.thread && row.link))return
+    return versionIndex(allRecent.map(row=>row.thread ? row : {id:row.id}))
+  },[hasTurns,chat.temporary,temporary,allRecent])
   const shown=variant && !live && history[variant.slot]===variant.origin &&
     (chat.temporary?temporary:allRecent).some(row=>row.id===variant.to.id)?variant:undefined
   const steps = useMemo(()=>!versionAt?[]:Array.from({length:visible.length},(_,i)=>{

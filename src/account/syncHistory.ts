@@ -7,17 +7,41 @@ export {base64}
 
 export const maxFile = 16 * 1024 * 1024
 const utf8 = new TextEncoder()
+const scratch = new Uint8Array(8192)
+function digest(json:string) {
+  // WebCrypto copies its input before returning a promise. Reuse only for
+  // short rows and clear the temporary bytes even on a synchronous failure.
+  if(utf8.encodeInto && json.length*3<=scratch.length) {
+    const {written}=utf8.encodeInto(json,scratch)
+    try { return crypto.subtle.digest('SHA-256',scratch.subarray(0,written)) }
+    finally { scratch.fill(0,0,written) }
+  }
+  return crypto.subtle.digest('SHA-256',utf8.encode(json))
+}
 export async function hash(json:string) {
-  return base64(new Uint8Array(await crypto.subtle.digest('SHA-256',utf8.encode(json))))
+  return base64(new Uint8Array(await digest(json)))
 }
 
 // Browser primitives only. Rust drives validation, byte limits, batching and
 // conflict resolution. Keep one decoder per stream for split UTF-8 sequences.
 const io={
   hash,resolveModel,maxFile,
+  index:(rows:Conversation[])=>new Map(rows.map(row=>[row.id,row])),
+  // Copy enumerable own properties in one pass, including JSON "__proto__".
+  project:(rows:Map<string,Conversation>,omit:'folder')=>
+    Array.from(rows.values(),({[omit]:_omit,...row})=>row),
   uuid:()=>crypto.randomUUID(),
-  blob:(json:string)=>new Blob([json]),
-  gzip:(input:Blob)=>new Response(input.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer(),
+  encode:(json:string)=>utf8.encode(json),
+  gzip(bytes:Uint8Array<ArrayBuffer>) {
+    // Compression owns these validated bytes. Avoid another copy into a Blob.
+    const stream=new ReadableStream<Uint8Array<ArrayBuffer>>({
+      start(controller) {
+        controller.enqueue(bytes)
+        controller.close()
+      }
+    })
+    return new Response(stream.pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
+  },
   reader(data:ArrayBuffer) {
     const reader=new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip')).getReader()
     const decoder=new TextDecoder()

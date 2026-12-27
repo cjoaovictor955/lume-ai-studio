@@ -18,7 +18,10 @@ function digest({folder:_folder,...c}:Conversation) {
 test('IDs ambíguos, modelos sem provedor e mensagens inválidas bloqueiam o plano',async()=>{
   const row=chat(1)
   for(const malformed of [
-    row, {...row,id:[row.id]}, {...chat(2),settings:{system:''}}, {...chat(2),turns:[null]}
+    row, null, {...row,id:[row.id]}, {...row,id:chat(2).id+'\n'},
+    {...chat(2),settings:null}, {...chat(2),settings:{system:''}},
+    {...chat(2),settings:{...row.settings,provider:'incorreto'}},
+    {...chat(2),turns:[null]}, {...chat(2),turns:[{...row.turns[0],prompt:null}]}
   ]){
     const body=new Blob([JSON.stringify([row,malformed])])
     const data=await new Response(body.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
@@ -103,6 +106,24 @@ test('UTF-8 em vários blocos de gzip preserva caracteres e recusa arquivos trun
   const oversized=new Blob([...Array<string>(48).fill(chunk),'x'])
   const zipped=await new Response(oversized.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
   await assert.rejects(decompress(zipped),/grande demais/)
+})
+
+test('SHA-256 reaproveita só JSON idêntico e mantém os bytes de cada chamada concorrente',async t=>{
+  const local=Array.from({length:40},(_,i)=>chat(i))
+  local[1].turns[0].answer.text='漢🚀'.repeat(45000)
+  const remote=structuredClone(local)
+  remote[0].folder='outra'
+  remote[2].turns[0].answer.text='Edição sem alterar o horário'
+  const base=Object.fromEntries(local.map(c=>[c.id,digest(c)]))
+  const sha=t.mock.method(crypto.subtle,'digest')
+  const [plan,other]=await Promise.all([
+    mergeHistory(local,remote,base,new Set()),
+    mergeHistory(local,[],{},new Set())
+  ])
+  assert.equal(sha.mock.callCount(),2*local.length+1)
+  assert.deepEqual([...plan.changes.keys()],[remote[2].id])
+  assert.deepEqual(plan.next,Object.fromEntries(remote.map(c=>[c.id,digest(c)])))
+  assert.deepEqual(other.next,base)
 })
 
 test('Falha no SHA-256 interrompe a mesclagem sem editar os originais',async t=>{

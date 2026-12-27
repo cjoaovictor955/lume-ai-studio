@@ -2,6 +2,12 @@
 /* tslint:disable */
 /* eslint-disable */
 
+export enum CatalogLabel {
+    Keep = 0,
+    Draft = 1,
+    Auto = 2,
+}
+
 /**
  * One reader per readonly transaction. A JS handle owns the requests, while
  * Rust owns ordering, projections, the cache budget and revision guards.
@@ -10,7 +16,7 @@ export class CatalogReader {
     free(): void;
     [Symbol.dispose](): void;
     finish(): any;
-    constructor(rows: Array<any>, keys: Array<any>, previous: Map<any, any>);
+    constructor(rows: Array<any>, keys: Array<any>, previous: Map<any, any>, copy: Function);
     parallelism(): number;
     receive(at: number, chat: any): void;
     /**
@@ -33,6 +39,13 @@ export class DriveClock {
     schedule(delay: number, hidden: boolean, now: number): string;
 }
 
+export class OutlineIndex {
+    free(): void;
+    [Symbol.dispose](): void;
+    find(query: string, filter: number, limit: number): Uint32Array;
+    constructor(source: any, count: number);
+}
+
 export class VersionGroups {
     private constructor();
     free(): void;
@@ -42,7 +55,9 @@ export class VersionGroups {
     head(id: any): any;
     metadata(id: any): any;
     multiple(id: any): boolean;
-    visible(): Array<any>;
+    selection_changes_head(active: any): boolean;
+    sidebar_indices(active: any): Uint32Array;
+    visible_indices(): Uint32Array;
 }
 
 export class VersionIndex {
@@ -58,9 +73,15 @@ export function backfill(row: any, current: any, chat: any, host: any): boolean;
 
 export function backfill_batches(rows: Array<any>): Array<any>;
 
-export function branch_tree(active: any, list: Array<any>, include_versions: boolean): Array<any>;
+export function branch_tree(list: Array<any>, slots: number, data: Float64Array | number[], empty: number, lineage: boolean, expanded: boolean): Uint32Array;
 
 export function can_export(id: any, version: any, row: any, chat: any): boolean;
+
+/**
+ * A complete hit keeps the same cache, so no new data can consume its budget.
+ * Batch the JS identity comparisons instead of reading each field over Wasm.
+ */
+export function catalog_hits(facts: Uint8Array | number[]): Uint8Array | undefined;
 
 export function cloud_action(before: any, current: any, chat: any): string;
 
@@ -88,10 +109,6 @@ export function indexable_query(term: string): boolean;
 
 export function library_card(id: any, row: any, chat: any, listed: Map<any, any>): any;
 
-export function library_rows(entries: Array<any>): Array<any>;
-
-export function lineage(active: any, list: Array<any>): Array<any>;
-
 export function may_write(id: any, library: boolean, current: any, editor: Map<any, any>, listed: Map<any, any>): boolean;
 
 export function merge_history(local: Array<any>, remote: Array<any>, base: any, drafts: Set<any>, io: any): Promise<any>;
@@ -100,7 +117,15 @@ export function need_backfill(row: any, current: any): boolean;
 
 export function organize_chat(request: any, row: any, chat: any, version: any, host: any): boolean;
 
-export function organized_history(list: Array<any>): Array<any>;
+export function organized_history(list: Array<any>, slots: number, data: Float64Array | number[]): Uint32Array;
+
+export function pane_bounds(part: string, width: number, height: number, stage_width: number, stage_height: number, rail: number, flags: number): any;
+
+export function pane_frame(current: number, target: number, elapsed_ms: number): number;
+
+export function pane_key(key: string, value: number, min: number, max: number, vertical: boolean, direction: number, step: number): number | undefined;
+
+export function pane_size(value: number, min: number, max: number): number;
 
 export function prepare_history(db: any, job: any, io: any, delta: boolean): Promise<any>;
 
@@ -110,9 +135,13 @@ export function profile_placements(local: Array<any>, plan: any, rows: any, read
 
 export function profile_plan(store: any, suffix: string, chats: Array<any>, remote: any, ids: Set<any>, io: any): Promise<any>;
 
-export function ranked_hits(latin: Function, docs: Array<any>, ids: Uint32Array, scope: Set<any>, term: string, favorites: boolean, limit: number): Array<any>;
+export function ranked_hits(latin: Function, read: Function, ids: Uint32Array, scope: Set<any>, term: string, favorites: boolean, limit: number): Array<any>;
 
 export function read_revision(db: any, changes: Map<any, any>, legacy: Map<any, any>, revisions: Map<any, any>, id: any): Promise<any>;
+
+export function release_endpoint(): string;
+
+export function release_for(data: any, windows: boolean, current: string): any;
 
 export function remote_changed(host: any, account: any): Promise<boolean>;
 
@@ -126,21 +155,21 @@ export function save_id(chat: any): any;
 
 export function save_snapshot(state: any, previous: any, version: any, host: any, ops: any): boolean;
 
-export function search_documents(list: Array<any>, title: Function): Array<any>;
-
 export function search_messages(host: any, list: Array<any>, query: string, favorites: boolean, limit: number): Array<any>;
+
+export function search_positions(lengths: Uint32Array | number[], facts: Uint8Array | number[]): Uint32Array;
 
 export function shared_chat(chat: any): any;
 
 export function shared_history(chats: Array<any>): Array<any>;
 
-export function sidebar(groups: any): Array<any>;
+export function site_newer(latest: any, current: string): boolean;
 
 export function sorted_history(rows: Array<any>): Array<any>;
 
 export function splice_text(text: string, start: number, end: number, replacement: string): string;
 
-export function start_id(recent: Array<any>, pointer: any): any;
+export function start_id(recent: Array<any>, pointer: any, groups: VersionGroups): any;
 
 export function summarize_snapshot(state: any, host: any): any;
 
@@ -152,6 +181,8 @@ export function unicode_fold(text: string): string;
 
 export function unpack_history(data: any, io: any): Promise<Array<any>>;
 
+export function update_due(last: number, now: number, foreground: boolean, failures: number): boolean;
+
 export function valid_base(current: any, expected: any): boolean;
 
 export function validate_profile(data: any, io: any): any;
@@ -160,9 +191,9 @@ export function verify_drive(host: any, account: any): Promise<void>;
 
 export function verify_profile(store: any, suffix: string, chats: Array<any>, plan: any, io: any, commit: boolean): void;
 
-export function version_groups(list: any, active: any): VersionGroups;
+export function version_groups(list: Array<any>, slots: Map<any, any>, data: Float64Array | number[], active: any): VersionGroups;
 
-export function version_index(rows: any): VersionIndex;
+export function version_index(ids: Map<any, any>, values: Array<any>, present: Uint8Array | number[], data: Float64Array | number[]): VersionIndex;
 
 export function version_link(chat: any): any;
 
@@ -174,15 +205,17 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_catalogreader_free: (a: number, b: number) => void;
     readonly __wbg_driveclock_free: (a: number, b: number) => void;
+    readonly __wbg_outlineindex_free: (a: number, b: number) => void;
     readonly __wbg_versiongroups_free: (a: number, b: number) => void;
     readonly __wbg_versionindex_free: (a: number, b: number) => void;
     readonly automatic_version: (a: any) => number;
     readonly backfill: (a: any, b: any, c: any, d: any) => [number, number, number];
     readonly backfill_batches: (a: any) => any;
-    readonly branch_tree: (a: any, b: any, c: number) => any;
+    readonly branch_tree: (a: any, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly can_export: (a: any, b: any, c: any, d: any) => number;
+    readonly catalog_hits: (a: number, b: number) => [number, number];
     readonly catalogreader_finish: (a: number) => any;
-    readonly catalogreader_new: (a: any, b: any, c: any) => number;
+    readonly catalogreader_new: (a: any, b: any, c: any, d: any) => number;
     readonly catalogreader_parallelism: (a: number) => number;
     readonly catalogreader_receive: (a: number, b: number, c: any) => void;
     readonly catalogreader_request: (a: number) => number;
@@ -204,44 +237,51 @@ export interface InitOutput {
     readonly import_preferences: (a: any, b: number, c: number, d: any) => any;
     readonly indexable_query: (a: any) => number;
     readonly library_card: (a: any, b: any, c: any, d: any) => any;
-    readonly library_rows: (a: any) => any;
-    readonly lineage: (a: any, b: any) => any;
     readonly may_write: (a: any, b: number, c: any, d: any, e: any) => number;
     readonly merge_history: (a: any, b: any, c: any, d: any, e: any) => any;
     readonly need_backfill: (a: any, b: any) => number;
     readonly organize_chat: (a: any, b: any, c: any, d: any, e: any) => [number, number, number];
-    readonly organized_history: (a: any) => any;
+    readonly organized_history: (a: any, b: number, c: number, d: number) => [number, number];
+    readonly outlineindex_find: (a: number, b: any, c: number, d: number) => [number, number];
+    readonly outlineindex_new: (a: any, b: number) => number;
+    readonly pane_bounds: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
+    readonly pane_frame: (a: number, b: number, c: number) => number;
+    readonly pane_key: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
+    readonly pane_size: (a: number, b: number, c: number) => number;
     readonly prepare_history: (a: any, b: any, c: any, d: number) => any;
     readonly preview_turn: (a: any, b: any, c: any) => any;
     readonly profile_placements: (a: any, b: any, c: any, d: any) => any;
     readonly profile_plan: (a: any, b: number, c: number, d: any, e: any, f: any, g: any) => any;
     readonly ranked_hits: (a: any, b: any, c: any, d: any, e: any, f: number, g: number) => [number, number, number];
     readonly read_revision: (a: any, b: any, c: any, d: any, e: any) => any;
+    readonly release_endpoint: () => [number, number];
+    readonly release_for: (a: any, b: number, c: number, d: number) => [number, number, number];
     readonly remote_changed: (a: any, b: any) => any;
     readonly restore_snapshot: (a: any, b: any, c: any, d: any) => [number, number, number];
     readonly revision_branch: (a: any, b: any, c: number, d: any, e: number, f: number, g: number) => [number, number, number];
     readonly rewrite_prompt: (a: any, b: any, c: number, d: number, e: any) => [number, number, number];
     readonly save_id: (a: any) => [number, number, number];
     readonly save_snapshot: (a: any, b: any, c: any, d: any, e: any) => [number, number, number];
-    readonly search_documents: (a: any, b: any) => [number, number, number];
     readonly search_messages: (a: any, b: any, c: any, d: number, e: number) => [number, number, number];
+    readonly search_positions: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly shared_chat: (a: any) => [number, number, number];
     readonly shared_history: (a: any) => any;
-    readonly sidebar: (a: any) => [number, number, number];
+    readonly site_newer: (a: any, b: number, c: number) => [number, number, number];
     readonly sorted_history: (a: any) => any;
     readonly splice_text: (a: any, b: number, c: number, d: any) => [number, number, number];
-    readonly start_id: (a: any, b: any) => any;
+    readonly start_id: (a: any, b: any, c: number) => any;
     readonly summarize_snapshot: (a: any, b: any) => [number, number, number];
     readonly sync_documents: (a: any, b: any, c: any, d: any) => any;
     readonly sync_drive: (a: any, b: any, c: any, d: any, e: any) => any;
     readonly unicode_fold: (a: any) => any;
     readonly unpack_history: (a: any, b: any) => any;
+    readonly update_due: (a: number, b: number, c: number, d: number) => number;
     readonly valid_base: (a: any, b: any) => [number, number, number];
     readonly validate_profile: (a: any, b: any) => [number, number, number];
     readonly verify_drive: (a: any, b: any) => any;
     readonly verify_profile: (a: any, b: number, c: number, d: any, e: any, f: any, g: number) => [number, number];
-    readonly version_groups: (a: any, b: any) => number;
-    readonly version_index: (a: any) => number;
+    readonly version_groups: (a: any, b: any, c: number, d: number, e: any) => number;
+    readonly version_index: (a: any, b: any, c: number, d: number, e: number, f: number) => number;
     readonly version_link: (a: any) => any;
     readonly version_slot: (a: any, b: any, c: any) => [number, number, number];
     readonly versiongroups_base: (a: number, b: any) => any;
@@ -249,10 +289,12 @@ export interface InitOutput {
     readonly versiongroups_head: (a: number, b: any) => any;
     readonly versiongroups_metadata: (a: number, b: any) => any;
     readonly versiongroups_multiple: (a: number, b: any) => number;
-    readonly versiongroups_visible: (a: number) => any;
+    readonly versiongroups_selection_changes_head: (a: number, b: any) => number;
+    readonly versiongroups_sidebar_indices: (a: number, b: any) => [number, number];
+    readonly versiongroups_visible_indices: (a: number) => [number, number];
     readonly versionindex_at: (a: number, b: any, c: number, d: any) => any;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__76: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__86: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

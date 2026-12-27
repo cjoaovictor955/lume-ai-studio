@@ -6,7 +6,7 @@ const load=lazyWasm(syncCodec)
 export function base64(bytes:Uint8Array & {toBase64?():string}) {
   if(typeof bytes.toBase64==='function')return bytes.toBase64()
   // SHA-256 digests don't need a Wasm instance or a block buffer.
-  if(bytes.length<4096)return btoa(String.fromCharCode(...bytes))
+  if(bytes.length<4096)return btoa(Reflect.apply(String.fromCharCode,null,bytes))
   const wasm=load()
   let result=''
   if(!wasm){

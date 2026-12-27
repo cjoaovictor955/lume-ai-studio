@@ -6,7 +6,7 @@ use wasm_bindgen::prelude::*;
 
 mod edits;
 mod navigation;
-mod search;
+pub(crate) mod search;
 mod tree;
 
 fn or(value: JsValue, fallback: impl FnOnce() -> JsValue) -> JsValue {
@@ -28,39 +28,12 @@ macro_rules! fields {
                 #[wasm_bindgen(method, structural, getter)]
                 fn $name(this: &Record) -> JsValue;
             )+
-            #[wasm_bindgen(method, structural, getter, js_name = organizedAt)]
-            fn organized_at(this: &Record) -> JsValue;
-            #[wasm_bindgen(method, structural, getter, js_name = autoTitle)]
-            fn auto_title(this: &Record) -> JsValue;
-            #[wasm_bindgen(method, structural, setter = autoTitle)]
-            fn set_auto_title(this: &Record, value: &JsValue);
-            #[wasm_bindgen(method, structural, setter = organizedAt)]
-            fn set_organized_at(this: &Record, value: &JsValue);
-            #[wasm_bindgen(method, structural, setter)]
-            fn set_name(this: &Record, value: &JsValue);
-            #[wasm_bindgen(method, structural, setter)]
-            fn set_starred(this: &Record, value: &JsValue);
-            #[wasm_bindgen(method, structural, setter)]
-            fn set_folder(this: &Record, value: &JsValue);
-            #[wasm_bindgen(method, structural, setter)]
-            fn set_parent(this: &Record, value: &JsValue);
-            #[wasm_bindgen(method, structural, setter)]
-            fn set_chat(this: &Record, value: &JsValue);
-            #[wasm_bindgen(method, structural, setter)]
-            fn set_branch(this: &Record, value: &JsValue);
-            #[wasm_bindgen(method, structural, setter)]
-            fn set_level(this: &Record, level: usize);
-            #[wasm_bindgen(method, structural, setter)]
-            fn set_rails(this: &Record, value: &Array);
             #[wasm_bindgen(method, structural, js_name = localeCompare)]
             fn compare_id(this:&Record, other:&JsValue) -> i32;
         }
     };
 }
-fields!(
-    id, branch, thread, automatic, updated, draft, manual, turns, parent, at, change, fresh, link,
-    root, index, side, created, name, starred, folder
-);
+fields!(id, branch, manual, turns, parent, at, change, fresh, created);
 
 fn record(value: &JsValue) -> &Record {
     value.unchecked_ref()
@@ -206,198 +179,336 @@ impl Ids {
     }
 }
 
-#[derive(Default)]
+// history/versions.ts sends either eight cells per group row or just the
+// first four for organization. Full trees use [id, parent, root, organized].
+// Slot zero means absent. Timestamps and turns keep JavaScript precision.
+const ID: usize = 0;
+const THREAD: usize = 1;
+const FLAGS: usize = 2;
+const ORGANIZED: usize = 3;
+const UPDATED: usize = 4;
+const PARENT: usize = 5;
+const ROOT: usize = 6;
+const AT: usize = 7;
+const LEGACY: usize = 1;
+const MANUAL: usize = 2;
+const AUTOMATIC: usize = 4;
+const PROMPT_CHANGE: usize = 8;
+const ANSWER_CHANGE: usize = 16;
+const FRESH: usize = 32;
+const FIRST_TURN: usize = 64;
+const CURRENT_TURN: usize = 128;
+const SUMMARY: usize = 256;
+const AUTO_SUMMARY: usize = 512;
+const LINK: usize = 1024;
+const DRAFT: usize = 2048;
+const BRANCH: usize = 4096;
+const STARRED: usize = 8192;
+const NONE: usize = usize::MAX;
+
+struct Rows<'a> {
+    list: &'a Array,
+    data: &'a [f64],
+    slots: usize,
+    width: usize,
+}
+impl Rows<'_> {
+    fn cell(&self, i: usize, column: usize) -> f64 {
+        self.data[self.width * i + column]
+    }
+    fn slot(&self, i: usize, column: usize) -> usize {
+        self.cell(i, column) as usize
+    }
+    fn automatic(&self, i: usize) -> bool {
+        let flags = self.slot(i, FLAGS);
+        flags & (AUTOMATIC | AUTO_SUMMARY) != 0
+            || (flags & LEGACY != 0 && automatic_version(&self.list.get(i as u32)))
+    }
+    fn incomplete(&self, i: usize) -> bool {
+        let flags = self.slot(i, FLAGS);
+        if flags & SUMMARY != 0 {
+            return flags & AUTO_SUMMARY != 0 && flags & LINK == 0;
+        }
+        if flags == 0 || flags & MANUAL != 0 {
+            return false;
+        }
+        // Legacy records may have a localized label instead of a side.
+        if flags & LEGACY != 0 || flags & (PROMPT_CHANGE | ANSWER_CHANGE) == 0 {
+            let row = self.list.get(i as u32);
+            let branch = record(&row).branch();
+            return automatic(&branch) && coordinates(&row, &branch).is_none();
+        }
+        let parent = self.slot(i, PARENT);
+        let turn = if flags & FRESH != 0 {
+            FIRST_TURN
+        } else {
+            CURRENT_TURN
+        };
+        parent == 0
+            || parent == self.slot(i, ID)
+            || flags & turn == 0
+            || navigation::slot(self.cell(i, AT), false).is_none()
+    }
+}
+
 struct Group {
-    head: Option<usize>,
-    head_missing: Option<bool>,
-    metadata: Option<usize>,
+    head: usize,
+    metadata: usize,
     multiple: bool,
     draft: bool,
 }
 
-struct Row {
-    value: JsValue,
-    id: usize,
-    organized: f64,
-}
-#[wasm_bindgen]
-pub struct VersionGroups {
-    ids: Ids,
-    rows: Vec<Row>,
+struct Groups {
     owners: Vec<usize>,
-    by_id: Vec<Option<usize>>,
+    by_id: Vec<usize>,
     groups: Vec<Group>,
+    visible: Vec<u32>,
+    duplicates: bool,
 }
-
-fn incomplete(row: &JsValue) -> bool {
-    let branch = record(row).branch();
-    if branch.as_bool().is_some() {
-        record(row).automatic().is_truthy() && !record(row).link().is_truthy()
-    } else {
-        automatic(&branch) && coordinates(row, &branch).is_none()
+impl Groups {
+    fn group(&self, id: usize) -> &Group {
+        &self.groups[self.owners[id]]
     }
-}
-
-fn organized(row: &JsValue) -> f64 {
-    record(row).organized_at().as_f64().unwrap_or(0.)
-}
-
-impl VersionGroups {
-    fn build(list: &Array, active: &JsValue, metadata_only: bool) -> Self {
-        let mut ids = Ids::default();
-        let mut rows = Vec::with_capacity(list.length() as usize);
-        let mut owners = Vec::new();
-        // A branch parent determines the tree, never version membership.
-        // Only explicit thread IDs collapse otherwise independent snapshots.
-        for value in list.iter() {
-            let id = ids.intern(record(&value).id());
-            let branch = record(&value).branch();
-            let thread = if branch.as_bool().is_some() {
-                if record(&value).automatic().is_truthy() {
-                    record(&value).thread()
-                } else {
-                    JsValue::UNDEFINED
-                }
-            } else {
-                let thread = if branch.is_truthy() {
-                    record(&branch).thread()
-                } else {
-                    JsValue::UNDEFINED
-                };
-                if thread.is_truthy() && automatic(&branch) {
-                    thread
-                } else {
-                    JsValue::UNDEFINED
-                }
-            };
-            let owner = if thread.is_string() && thread.is_truthy() {
-                ids.intern(thread)
+    fn build(
+        rows: &Rows,
+        order: impl Iterator<Item = usize> + Clone,
+        active: usize,
+        metadata_only: bool,
+    ) -> Self {
+        // Ownership is neither ancestry nor transitive. The last row
+        // determines the owner even for a duplicated legacy ID.
+        let n = rows.slots + 1;
+        let mut owners: Vec<_> = (0..n).collect();
+        let mut by_id = vec![NONE; n];
+        let mut duplicates = false;
+        for i in order.clone() {
+            let id = rows.slot(i, ID);
+            let thread = rows.slot(i, THREAD);
+            owners[id] = if thread != 0 && rows.automatic(i) {
+                thread
             } else {
                 id
             };
-            owners.extend(owners.len()..ids.values.len());
-            owners[id] = owner;
-            rows.push(Row {
-                id,
-                organized: organized(&value),
-                value,
-            });
+            duplicates |= by_id[id] != NONE;
+            by_id[id] = i;
         }
-        let mut groups: Vec<Group> = (0..owners.len()).map(|_| Group::default()).collect();
-        let mut by_id = vec![None; owners.len()];
-        let active = ids.find(active);
-        for (i, row) in rows.iter().enumerate() {
-            let group = &mut groups[owners[row.id]];
-            if row.organized > group.metadata.map_or(0., |m| rows[m].organized) {
-                group.metadata = Some(i);
+        let mut groups: Vec<_> = (0..n)
+            .map(|_| Group {
+                head: NONE,
+                metadata: NONE,
+                multiple: false,
+                draft: false,
+            })
+            .collect();
+        for i in order.clone() {
+            let id = rows.slot(i, ID);
+            let group = &mut groups[owners[id]];
+            let organized = rows.cell(i, ORGANIZED);
+            if organized > 0.
+                && (group.metadata == NONE || organized > rows.cell(group.metadata, ORGANIZED))
+            {
+                group.metadata = i;
             }
             if metadata_only {
                 continue;
             }
-            by_id[row.id] = Some(i);
-            group.draft |= record(&row.value).draft().is_truthy();
-            if let Some(previous) = group.head {
+            group.draft |= rows.slot(i, FLAGS) & DRAFT != 0;
+            let old = group.head;
+            if old != NONE {
                 group.multiple = true;
-                let old = &rows[previous];
-                if Some(row.id) != active {
-                    if Some(old.id) == active {
+                if id != active {
+                    if rows.slot(old, ID) == active {
                         continue;
                     }
-                    let missing = *group
-                        .head_missing
-                        .get_or_insert_with(|| incomplete(&old.value));
-                    let candidate_missing = incomplete(&row.value);
-                    let replace = if missing != candidate_missing {
+                    let missing = rows.incomplete(old);
+                    let candidate = rows.incomplete(i);
+                    let replace = if missing != candidate {
                         missing
                     } else {
-                        record(&row.value).updated().as_f64()
-                            > record(&old.value).updated().as_f64()
+                        rows.cell(i, UPDATED) > rows.cell(old, UPDATED)
                     };
                     if !replace {
                         continue;
                     }
-                    group.head_missing = Some(candidate_missing);
                 }
             }
-            group.head = Some(i);
+            group.head = i;
+        }
+        let mut visible = Vec::new();
+        if !metadata_only {
+            for i in order {
+                let id = rows.slot(i, ID);
+                let head = groups[owners[id]].head;
+                if i == head
+                    || (duplicates
+                        && id == rows.slot(head, ID)
+                        && rows.list.get(i as u32) == rows.list.get(head as u32))
+                {
+                    visible.push(i as u32);
+                }
+            }
         }
         Self {
-            ids,
-            rows,
             owners,
             by_id,
             groups,
+            visible,
+            duplicates,
         }
     }
-    fn group(&self, id: &JsValue) -> Option<&Group> {
-        self.ids.find(id).map(|i| &self.groups[self.owners[i]])
+}
+
+#[wasm_bindgen]
+pub struct VersionGroups {
+    slots: Map,
+    rows: Array,
+    graph: Groups,
+    summaries: Vec<(u32, u16)>,
+}
+
+impl VersionGroups {
+    pub(crate) fn first_id(&self) -> JsValue {
+        self.graph
+            .visible
+            .first()
+            .map_or(JsValue::UNDEFINED, |&i| record(&self.rows.get(i)).id())
     }
-    fn row(&self, index: Option<usize>) -> JsValue {
-        index.map_or(JsValue::UNDEFINED, |i| self.rows[i].value.clone())
+    fn find(&self, id: &JsValue) -> usize {
+        // The shared dictionary can acquire new labels after this snapshot.
+        let slot = self.slots.get(id).as_f64().unwrap_or_default() as usize;
+        if slot < self.graph.owners.len() {
+            slot
+        } else {
+            0
+        }
+    }
+    fn group(&self, id: &JsValue) -> &Group {
+        self.graph.group(self.find(id))
+    }
+    fn row(&self, i: usize) -> JsValue {
+        if i == NONE {
+            JsValue::UNDEFINED
+        } else {
+            self.rows.get(i as u32)
+        }
     }
 }
 
 #[wasm_bindgen]
 impl VersionGroups {
-    pub fn visible(&self) -> Array {
-        let out = Array::new();
-        for row in &self.rows {
-            if self.groups[self.owners[row.id]]
-                .head
-                .is_some_and(|i| self.rows[i].value == row.value)
+    // With duplicated legacy IDs the last occurrence wins on selection,
+    // even when the previously displayed row had the same ID.
+    pub fn selection_changes_head(&self, active: &JsValue) -> bool {
+        let id = self.find(active);
+        let index = self.graph.by_id[id];
+        index != NONE && self.graph.group(id).head != index
+    }
+
+    // The order depends on the selected snapshot and the favorite flag
+    // belongs to the most recently organized snapshot, not necessarily the
+    // selected one. Return triples of indices, never message text.
+    pub fn sidebar_indices(&self, active: &JsValue) -> Vec<u32> {
+        let selected = self.find(active);
+        let override_row = self.graph.by_id[selected];
+        let mut pinned = Vec::new();
+        let mut rest = Vec::with_capacity(3 * self.graph.visible.len());
+        for (i, &(id, _)) in self.summaries.iter().enumerate() {
+            let owner = self.graph.owners[id as usize];
+            let group = &self.graph.groups[owner];
+            let head = if override_row != NONE && self.graph.owners[selected] == owner {
+                override_row
+            } else {
+                group.head
+            };
+            if i != head
+                && !(self.graph.duplicates
+                    && id == self.summaries[head].0
+                    && self.rows.get(i as u32) == self.rows.get(head as u32))
             {
-                out.push(&row.value);
+                continue;
             }
+            let meta = if group.metadata == NONE {
+                i
+            } else {
+                group.metadata
+            };
+            let base = self.graph.by_id[owner];
+            let branch = base != NONE && self.summaries[base].1 as usize & BRANCH != 0;
+            let out = if self.summaries[meta].1 as usize & STARRED != 0 {
+                &mut pinned
+            } else {
+                &mut rest
+            };
+            out.extend([i as u32, meta as u32, u32::from(branch)]);
         }
-        out
+        if pinned.is_empty() {
+            return rest;
+        }
+        pinned.append(&mut rest);
+        pinned
+    }
+    pub fn visible_indices(&self) -> Vec<u32> {
+        self.graph.visible.clone()
     }
     pub fn head(&self, id: &JsValue) -> JsValue {
-        self.row(self.group(id).and_then(|g| g.head))
+        self.row(self.group(id).head)
     }
     pub fn metadata(&self, id: &JsValue) -> JsValue {
-        self.row(self.group(id).and_then(|g| g.metadata))
+        self.row(self.group(id).metadata)
     }
     pub fn base(&self, id: &JsValue) -> JsValue {
-        self.row(self.ids.find(id).and_then(|i| self.by_id[self.owners[i]]))
+        self.row(self.graph.by_id[self.graph.owners[self.find(id)]])
     }
     pub fn multiple(&self, id: &JsValue) -> bool {
-        self.group(id).is_some_and(|g| g.multiple)
+        self.group(id).multiple
     }
     pub fn has_draft(&self, id: &JsValue) -> bool {
-        self.group(id).is_some_and(|g| g.draft)
+        self.group(id).draft
     }
 }
 
 #[wasm_bindgen]
-pub fn version_groups(list: &JsValue, active: &JsValue) -> VersionGroups {
-    VersionGroups::build(list.unchecked_ref(), active, false)
+pub fn version_groups(list: Array, slots: Map, data: &[f64], active: &JsValue) -> VersionGroups {
+    let rows = Rows {
+        list: &list,
+        data,
+        width: 8,
+        slots: slots.size() as usize,
+    };
+    let selected = slots.get(active).as_f64().unwrap_or_default() as usize;
+    let graph = Groups::build(&rows, 0..list.length() as usize, selected, false);
+    let summaries = (0..list.length() as usize)
+        .map(|i| (rows.slot(i, ID) as u32, rows.slot(i, FLAGS) as u16))
+        .collect();
+    VersionGroups {
+        rows: list,
+        slots,
+        graph,
+        summaries,
+    }
 }
 
 #[wasm_bindgen]
-pub fn organized_history(list: &Array) -> Array {
-    if !list.iter().any(|row| organized(&row) > 0.) {
-        return list.slice_from(0);
+pub fn organized_history(list: &Array, slots: usize, data: &[f64]) -> Vec<u32> {
+    let rows = Rows {
+        list,
+        data,
+        slots,
+        width: 4,
+    };
+    let range = 0..list.length() as usize;
+    if !range.clone().any(|i| rows.cell(i, ORGANIZED) > 0.) {
+        return Vec::new();
     }
-    let groups = VersionGroups::build(list, &JsValue::UNDEFINED, true);
-    let out = Array::new();
-    for row in &groups.rows {
-        let source = groups.groups[groups.owners[row.id]].metadata;
-        let value = &row.value;
-        if let Some(i) = source.filter(|&i| groups.rows[i].value != *value) {
-            let meta = record(&groups.rows[i].value);
-            let updated = assign(value);
-            let target = record(&updated);
-            target.set_name(&meta.name());
-            target.set_starred(&meta.starred());
-            target.set_folder(&meta.folder());
-            target.set_organized_at(&meta.organized_at());
-            target.set_auto_title(&or(meta.auto_title(), || record(value).auto_title()));
-            out.push(&updated);
-        } else {
-            out.push(value);
+    let graph = Groups::build(&rows, range.clone(), 0, true);
+    let mut sources = Vec::new();
+    for i in range {
+        let meta = graph.group(rows.slot(i, ID)).metadata;
+        if meta != NONE && meta != i {
+            sources.extend([i as u32, meta as u32]);
         }
     }
-    out
+    sources
 }
 
 #[wasm_bindgen]

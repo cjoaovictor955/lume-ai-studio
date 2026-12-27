@@ -1,22 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SearchRequest } from './tantivy.ts'
 import type { HistoryEntry } from '../chat/chat.ts'
-import { rankedHits, searchDocuments, searchMessages } from './versions.ts'
+import { rankedHits, prepareSearch, searchMessages } from './versions.ts'
 import { logic } from '../platform/logic.ts'
 
 type Results = { list: HistoryEntry[], term: string, ids: Uint32Array }
 type Engine = 'loading' | 'ready' | 'fallback'
 
 export function useSearch(list: HistoryEntry[], scope: HistoryEntry[], term: string, favorites: boolean, limit: number) {
-  const indexable = useMemo(() => logic().indexable_query(term),[term])
-  const docs = useMemo(() => searchDocuments(list),[list])
+  const indexable = useMemo(() => !!term && logic().indexable_query(term),[term])
+  const docs = useMemo(() => prepareSearch(list),[list])
   const allowed = useMemo(() => new Set(scope.map(c => c.id)),[scope])
   const worker = useRef<Worker | null>(null)
   const pending = useRef({serial:0,term:''})
   const [engine, status] = useState<Engine>('loading')
   const [results, setResults] = useState<Results>()
   useEffect(() => {
-    if (!docs.length) return
+    if (!docs.texts.length) return
     status('loading')
     let active = true
     const stop = () => {
@@ -41,7 +41,7 @@ export function useSearch(list: HistoryEntry[], scope: HistoryEntry[], term: str
         if (data.indexed) { clearTimeout(timeout); status('ready'); return }
         if (data.serial === pending.current.serial) setResults({list,term:pending.current.term,ids:data.ids})
       }
-      task.postMessage({documents:docs.map(d => d.text)} satisfies SearchRequest)
+      task.postMessage({documents:docs.texts} satisfies SearchRequest)
     } catch { failed() }
     return () => { clearTimeout(timeout); stop() }
   },[docs,list])

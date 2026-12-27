@@ -9,6 +9,21 @@ function turn(text: string): Turn {
   return { prompt: { role: 'user', text }, answer: newAnswer('local') }
 }
 
+test('Refinar, paginar e apagar mantém a busca Unicode igual à varredura completa',()=>{
+  const names=Array.from({length:256},(_,i)=>'início '+String.fromCharCode(i)+' fim')
+  names.push('açÃO','ação','東京','\udfff fim','🦊','史'.repeat(2100)+' café')
+  const find=outlineRows(names.map(turn),'Anexo')
+  const keys=names.map(fold)
+  const queries=['','i','in','ini','inicio ',...names.map(fold),'','a','ac','aca','acao','a','東京','cafe','fim','']
+  for(const [step,q] of queries.entries()){
+    const limit=[2,1,50,300,0][step%5]
+    const expected=keys.flatMap((key,i)=>key.includes(q)?[i]:[]).reverse()
+    const page=find(q,'Tudo',limit)
+    assert.deepEqual(page.rows.map(r=>r.index),expected.slice(0,limit))
+    assert.equal(page.hasMore,expected.length>limit)
+  }
+})
+
 test('Índice lê só até o resultado extra e preserva as posições a cada página', () => {
   const turns = Array.from({ length: 120 }, (_, i) => turn('Pergunta ' + i))
   const oldest = turns[0]

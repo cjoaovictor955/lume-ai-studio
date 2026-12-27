@@ -52,21 +52,17 @@ fn blank() -> Record {
     Object::new().unchecked_into()
 }
 
-fn message<const MEASURE: bool>(source: &Record, size: &mut u64) -> Record {
+fn message(source: &Record, size: &mut u64) -> Record {
     let out = blank();
     let text = source.text();
     out.set_text(&text);
-    if MEASURE {
-        *size += text_len(&text) as u64;
-    }
+    *size += text_len(&text) as u64;
     let files = source.files();
     if Array::is_array(&files) {
         let names = Array::new();
         for file in files.unchecked_into::<Array>().iter() {
             let name = file.unchecked_ref::<Record>().name();
-            if MEASURE {
-                *size += 40 + text_len(&name) as u64;
-            }
+            *size += 40 + text_len(&name) as u64;
             let listed = blank();
             listed.set_name(&name);
             names.push(&listed);
@@ -78,7 +74,7 @@ fn message<const MEASURE: bool>(source: &Record, size: &mut u64) -> Record {
     out
 }
 
-fn project<const MEASURE: bool>(chat: &Record) -> (Record, u64) {
+fn project(chat: &Record) -> (Record, u64) {
     let out = blank();
     let name = chat.name();
     let title = chat.auto_title();
@@ -101,29 +97,18 @@ fn project<const MEASURE: bool>(chat: &Record) -> (Record, u64) {
         out.set_branch(&branch)
     }
     out.set_starred(&chat.starred());
-    let mut size = 0;
-    if MEASURE {
-        size = 256
-            + text_len(&name) as u64
-            + text_len(&title) as u64
-            + text_len(&get(&branch, "kind")) as u64;
-    }
+    let mut size = 256
+        + text_len(&name) as u64
+        + text_len(&title) as u64
+        + text_len(&get(&branch, "kind")) as u64;
     let source = chat.turns().unchecked_into::<Array>();
     let turns = Array::new_with_length(source.length());
     for (index, turn) in source.iter().enumerate() {
         let turn = turn.unchecked_ref::<Record>();
-        if MEASURE {
-            size += 160;
-        }
+        size += 160;
         let item = blank();
-        item.set_prompt(&message::<MEASURE>(
-            turn.prompt().unchecked_ref(),
-            &mut size,
-        ));
-        item.set_answer(&message::<MEASURE>(
-            turn.answer().unchecked_ref(),
-            &mut size,
-        ));
+        item.set_prompt(&message(turn.prompt().unchecked_ref(), &mut size));
+        item.set_answer(&message(turn.answer().unchecked_ref(), &mut size));
         item.set_favorite_prompt(&turn.favorite_prompt());
         item.set_favorite_answer(&turn.favorite_answer());
         turns.set(index as u32, item.into());
@@ -132,11 +117,48 @@ fn project<const MEASURE: bool>(chat: &Record) -> (Record, u64) {
     (out, size)
 }
 
+#[wasm_bindgen]
+pub enum CatalogLabel {
+    Keep,
+    Draft,
+    Auto,
+}
+
+fn label_for(has_turns: bool, named: bool, labeled: bool) -> CatalogLabel {
+    if !has_turns {
+        CatalogLabel::Draft
+    } else if !named && labeled {
+        CatalogLabel::Auto
+    } else {
+        CatalogLabel::Keep
+    }
+}
+
+/// A complete hit keeps the same cache, so no new data can consume its budget.
+/// Batch the JS identity comparisons instead of reading each field over Wasm.
+#[wasm_bindgen]
+pub fn catalog_hits(facts: &[u8]) -> Option<Vec<u8>> {
+    let (rows, rest) = facts.as_chunks::<6>();
+    if !rest.is_empty() || rows.len() > MAX_ENTRIES as usize {
+        return None;
+    }
+    let mut labels = Vec::with_capacity(rows.len());
+    for &[same_key, versioned, same_version, turns, name, label] in rows {
+        if same_key == 0 || versioned == 0 || same_version == 0 {
+            return None;
+        }
+        labels.push(label_for(turns != 0, name != 0, label != 0) as u8);
+    }
+    Some(labels)
+}
+
 /// One reader per readonly transaction. A JS handle owns the requests, while
 /// Rust owns ordering, projections, the cache budget and revision guards.
 #[wasm_bindgen]
 pub struct CatalogReader {
-    rows: Map,
+    rows: Array,
+    by_id: Option<Map>,
+    copy: Function,
     previous: Map,
     keys: Array,
     cursor: u32,
@@ -149,19 +171,18 @@ pub struct CatalogReader {
 #[wasm_bindgen]
 impl CatalogReader {
     #[wasm_bindgen(constructor)]
-    pub fn new(rows: Array, keys: Array, previous: Map) -> Self {
-        let index = Map::new();
-        for row in rows.iter() {
-            index.set(&row.unchecked_ref::<Record>().id(), &row);
-        }
+    pub fn new(rows: Array, keys: Array, previous: Map, copy: Function) -> Self {
+        let entries = Array::new_with_length(keys.length());
         Self {
-            rows: index,
+            rows,
+            by_id: None,
+            copy,
             previous,
             keys,
             cursor: 0,
             next: Map::new(),
             versions: Map::new(),
-            entries: Array::new(),
+            entries,
             remaining: MAX_SIZE,
         }
     }
@@ -173,8 +194,11 @@ impl CatalogReader {
         while self.cursor < self.keys.length() {
             let at = self.cursor;
             self.cursor += 1;
+            if self.previous.size() == 0 {
+                return at as i32;
+            }
             let id = self.keys.get(at);
-            let row = self.rows.get(&id);
+            let row = self.row(at, &id);
             if nullish(&row) {
                 return at as i32;
             }
@@ -195,8 +219,8 @@ impl CatalogReader {
         -1
     }
     pub fn receive(&mut self, at: u32, chat: JsValue) {
-        let (entry, size) = project::<true>(chat.unchecked_ref());
-        let row = self.rows.get(&entry.id());
+        let (entry, size) = project(chat.unchecked_ref());
+        let row = self.row(at, &entry.id());
         if nullish(&row) {
             self.entries.set(at, entry.into());
             return;
@@ -213,6 +237,25 @@ impl CatalogReader {
     }
 }
 impl CatalogReader {
+    // Both stores have primary key "id" and both requests use key order.
+    // Missing rows and orphaned index entries can offset even equal-size lists.
+    fn row(&mut self, at: u32, id: &JsValue) -> JsValue {
+        if let Some(index) = &self.by_id {
+            return index.get(id);
+        }
+        let row = self.rows.get(at);
+        if !nullish(&row) && row.unchecked_ref::<Record>().id() == *id {
+            return row;
+        }
+        let index = Map::new();
+        for row in self.rows.iter() {
+            index.set(&row.unchecked_ref::<Record>().id(), &row);
+        }
+        let found = index.get(id);
+        self.by_id = Some(index);
+        found
+    }
+
     fn accept(
         &mut self,
         at: u32,
@@ -245,13 +288,22 @@ impl CatalogReader {
             self.remaining -= size;
         }
         if isolate {
-            entry = project::<false>(&entry).0
+            // Only the sanitized projection reaches this copy primitive.
+            entry = self
+                .copy
+                .call1(&JsValue::UNDEFINED, &entry)
+                .unwrap_throw()
+                .unchecked_into()
         }
         let label = row.label();
-        if entry.turns().unchecked_ref::<Array>().length() == 0 {
-            put(&entry, "draftTitle", label)
-        } else if !entry.name().is_truthy() && label.is_truthy() {
-            entry.set_auto_title(&label)
+        match label_for(
+            entry.turns().unchecked_ref::<Array>().length() != 0,
+            entry.name().is_truthy(),
+            label.is_truthy(),
+        ) {
+            CatalogLabel::Keep => {}
+            CatalogLabel::Draft => put(&entry, "draftTitle", label),
+            CatalogLabel::Auto => entry.set_auto_title(&label),
         }
         entry.set_updated(&row.updated());
         self.entries.set(at, entry.into());

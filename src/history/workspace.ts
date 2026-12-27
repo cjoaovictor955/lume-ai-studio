@@ -1,7 +1,7 @@
 import {readCatalog,type Catalog} from './catalog.ts'
 import type { Attachment, Settings } from '../../shared/types.ts'
 import {joinDraft} from '../chat/drafts.ts'
-import type {versionGroups} from './versions.ts'
+import {organizedHistory,versionGroups} from './versions.ts'
 import {logic} from '../platform/logic.ts'
 import type {Link} from './messageVersions.ts'
 import {t} from '../ui/i18n.ts'
@@ -19,8 +19,16 @@ const host={
 export function summarize(state:Snapshot):Recent|undefined{
   return logic().summarize_snapshot(state,host)
 }
-export function sidebarRows(groups:ReturnType<typeof versionGroups<Recent>>):Recent[]{
-  return logic().sidebar(groups)
+export function sidebarRows(groups:ReturnType<typeof versionGroups<Recent>>,active?:string):Recent[]{
+  const order=groups.native.sidebar_indices(active)
+  const rows=new Array<Recent>(order.length/3)
+  for(let i=0,j=0;i<order.length;i+=3,j++){
+    const row=groups.snapshot[order[i]],meta=groups.snapshot[order[i+1]]
+    const label=meta.label??row.label,branch=!!order[i+2]
+    rows[j]=branch===row.branch && meta.starred===row.starred && label===row.label
+      ? row : {...row,label,starred:meta.starred,branch}
+  }
+  return rows
 }
 
 const pointer = 'lume.active.1'
@@ -173,7 +181,7 @@ export class Workspace {
       const finish=readCatalog(tx,this.catalog)
       return () => {
         const {entries,next,versions}=finish()
-        const list=logic().library_rows(entries) as HistoryEntry[]
+        const list=logic().sorted_history(organizedHistory(entries)) as HistoryEntry[]
         this.listedVersions=versions
         this.catalog=next
         return list
@@ -215,7 +223,7 @@ export class Workspace {
   }
   async start(defaults: Settings) {
     const recent = await this.recent()
-    const id:string|undefined=logic().start_id(recent,activeId(this.suffix))
+    const id:string|undefined=logic().start_id(recent,activeId(this.suffix),versionGroups(recent).native)
     const state = id ? await this.read(id) : undefined
     return { state:state ?? empty(conversation(defaults)), recent, db:this }
   }

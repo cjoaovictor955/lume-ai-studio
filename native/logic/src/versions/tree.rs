@@ -1,109 +1,123 @@
 use super::*;
 
-fn root(chat: &JsValue) -> JsValue {
-    let branch = record(chat).branch();
-    if branch.is_truthy() {
-        or(record(&branch).root(), || record(chat).id())
-    } else {
-        record(chat).id()
+#[wasm_bindgen]
+pub fn branch_tree(
+    list: &Array,
+    slots: usize,
+    data: &[f64],
+    empty: usize,
+    lineage: bool,
+    expanded: bool,
+) -> Vec<u32> {
+    let rows = Rows {
+        list,
+        data,
+        slots,
+        width: if expanded { 4 } else { 8 },
+    };
+    let selected = list.length() as usize - 1;
+    let active = rows.slot(selected, ID);
+    let root = |i| match rows.slot(i, if expanded { 2 } else { ROOT }) {
+        0 => rows.slot(i, ID),
+        root => root,
+    };
+    let family_root = root(selected);
+    let mut family = Vec::with_capacity(selected + 1);
+    let mut metadata = NONE;
+    let mut matched = false;
+    if !lineage {
+        family.push(selected as u32)
     }
-}
-
-struct Node {
-    chat: JsValue,
-    branch: JsValue,
-}
-
-fn tree(list: &Array, groups: Option<&VersionGroups>, show_branch: bool) -> Array {
-    let mut ids = Ids::default();
-    let mut nodes = Vec::<Node>::with_capacity(list.length() as usize);
-    for chat in list.iter() {
-        let id = record(&chat).id();
-        let branch = if let Some(groups) = groups {
-            // Promote the visible version of the parent, while keeping
-            // the original branch's label and cutoff.
-            let base = groups.base(&id);
-            let branch = if base.is_truthy() {
-                record(&base).branch()
-            } else {
-                JsValue::UNDEFINED
-            };
-            if branch.is_truthy() {
-                let parent = record(&branch).parent();
-                let head = groups.head(&parent);
-                let projected = assign(&branch);
-                record(&projected).set_parent(&if head.is_truthy() {
-                    record(&head).id()
-                } else {
-                    parent
-                });
-                projected
-            } else {
-                branch
+    for i in 0..selected {
+        if !lineage && rows.slot(i, ID) == active {
+            if !matched && rows.cell(i, ORGANIZED) >= rows.cell(selected, ORGANIZED) {
+                metadata = i;
             }
-        } else {
-            record(&chat).branch()
-        };
-        let index = ids.intern(id);
-        let node = Node { chat, branch };
-        if index == nodes.len() {
-            nodes.push(node)
-        } else {
-            nodes[index] = node
+            matched = true;
+        } else if root(i) == family_root {
+            family.push(i as u32);
         }
     }
-    let count = nodes.len();
+    if lineage {
+        family.push(selected as u32)
+    }
+    let graph = (!expanded)
+        .then(|| Groups::build(&rows, family.iter().map(|&i| i as usize), active, false));
+    let entries = graph.as_ref().map_or(&family, |g| &g.visible);
+    let mut positions = vec![NONE; slots + 1];
+    let mut nodes = Vec::with_capacity(entries.len());
+    for &i in entries {
+        let slot = &mut positions[rows.slot(i as usize, ID)];
+        if *slot == NONE {
+            *slot = nodes.len();
+            nodes.push(i);
+        } else {
+            nodes[*slot] = i;
+        }
+    }
+    // Project the base's branch and the visible head of its parent while
+    // retaining all other fields on their original JS objects.
+    let projection = |i: usize| {
+        let Some(groups) = &graph else {
+            return (i, NONE, rows.slot(i, 1));
+        };
+        let base = groups.by_id[groups.owners[rows.slot(i, ID)]];
+        if base == NONE {
+            return (NONE, NONE, 0);
+        }
+        let parent = rows.slot(base, PARENT);
+        let head = groups.group(parent).head;
+        (
+            base,
+            head,
+            if head == NONE {
+                parent
+            } else {
+                rows.slot(head, ID)
+            },
+        )
+    };
+    let n = nodes.len();
     let parents: Vec<_> = nodes
         .iter()
-        .map(|node| {
-            if !node.branch.is_truthy() {
-                return count;
-            }
-            let parent = record(&node.branch).parent();
-            if parent.is_truthy() {
-                ids.find(&parent).unwrap_or(count)
+        .map(|&i| {
+            let parent = projection(i as usize).2;
+            if parent == empty {
+                n
             } else {
-                count
+                positions[parent].min(n)
             }
         })
         .collect();
-    // A full legacy tree used a Map (last duplicate wins) for linked
-    // children, but seeded disconnected components from the original list.
-    let seeds = if show_branch && count != list.length() as usize {
-        list.iter()
-            .filter_map(|chat| ids.find(&record(&chat).id()))
+    let seeds = if !lineage && n != entries.len() {
+        entries
+            .iter()
+            .map(|&i| positions[rows.slot(i as usize, ID)])
             .collect::<Vec<_>>()
     } else {
         Vec::new()
     };
-    let rows = Array::new();
+    let stride = if expanded { 3 } else { 5 };
+    let mut out = Vec::with_capacity(1 + stride * n);
+    out.push(metadata as u32);
     visit(
         &parents,
-        ids.find(&"".into()),
+        (positions[empty] != NONE).then_some(positions[empty]),
         &seeds,
-        |i, depth, mask, seed| {
-            let rails = Array::new();
-            for bit in (0..depth.min(8)).rev() {
-                rails.push(&((mask & (1 << bit)) != 0).into());
-            }
-            let row = js_sys::Object::new();
-            let out = record(&row);
-            if let Some(index) = seed.filter(|_| !seeds.is_empty() && groups.is_none()) {
-                let original = list.get(index as u32);
-                out.set_chat(&original);
-                out.set_branch(&record(&original).branch());
+        |node, depth, mask, seed| {
+            let i = if let Some(index) = seed.filter(|_| !seeds.is_empty() && expanded) {
+                entries[index]
             } else {
-                out.set_chat(&nodes[i].chat);
-                if show_branch {
-                    out.set_branch(&nodes[i].branch);
-                }
+                nodes[node]
+            };
+            out.extend([i, depth as u32, mask as u32]);
+            if !expanded {
+                let (base, head, _) = projection(i as usize);
+                out.extend([base as u32, head as u32]);
             }
-            out.set_level(depth);
-            out.set_rails(&rails);
-            rows.push(&row);
         },
     );
-    rows
+    out
 }
 
 // Iterative DFS visits siblings in reverse insertion order. Storing just
@@ -157,54 +171,18 @@ fn visit(
     }
 }
 
-#[wasm_bindgen]
-pub fn lineage(active: &JsValue, list: &Array) -> Array {
-    let family = Array::new();
-    let root_id = root(active);
-    for chat in list.iter() {
-        if root(&chat) == root_id {
-            family.push(&chat);
-        }
-    }
-    family.push(active);
-    tree(&family, None, false)
-}
-
-#[wasm_bindgen]
-pub fn branch_tree(active: &JsValue, list: &Array, include_versions: bool) -> Array {
-    let root_id = root(active);
-    let id = record(active).id();
-    let mut current = None;
-    let family = Array::new_with_length(1);
-    for chat in list.iter() {
-        if record(&chat).id() == id {
-            current.get_or_insert(chat);
-        } else if root(&chat) == root_id {
-            family.push(&chat);
-        }
-    }
-    let selected = if let Some(meta) = current.filter(|c| organized(c) >= organized(active)) {
-        let updated = assign(active);
-        copy_keys(
-            &updated,
-            &meta,
-            &["name", "autoTitle", "starred", "organizedAt"],
-        );
-        updated
-    } else {
-        active.clone()
-    };
-    family.set(0, selected);
-    if include_versions {
-        return tree(&family, None, true);
-    }
-    let groups = VersionGroups::build(&family, &id, false);
-    tree(&groups.visible(), Some(&groups), true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::visit;
+
+    #[test]
+    fn disconnected_cycle_preserves_first_duplicate_seed() {
+        let mut visited = Vec::new();
+        visit(&[2, 1], None, &[0, 1, 1], |id, _, _, seed| {
+            visited.push((id, seed))
+        });
+        assert_eq!(visited, [(0, None), (1, Some(1))]);
+    }
 
     #[test]
     fn self_cycle_and_orphans_are_visited_once_after_roots() {

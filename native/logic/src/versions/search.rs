@@ -54,44 +54,39 @@ fn location(chat: &JsValue, index: f64, side: &str) -> JsValue {
     ])
 }
 
-fn document(chat: &JsValue, index: f64, side: &str, text: JsValue, favorite: bool) -> JsValue {
-    let doc = location(chat, index, side);
-    put(&doc, "text", text);
-    put(&doc, "favorite", favorite);
-    doc
-}
-
+// Marshal only positions to the browser. A full index can contain hundreds
+// of thousands of messages, while a page normally needs just 40 JS objects.
+// The flags on input are text present (prompt, answer), then favorite for
+// each side. Each output triple is [chat, turn, title/side/favorite flags].
 #[wasm_bindgen]
-pub fn search_documents(list: &Array, title: &Function) -> Result<Array, JsValue> {
-    let docs = Array::new();
-    for chat in list.iter() {
-        let turns = arr(&chat, "turns");
-        let index = if turns.length() == 0 { -1. } else { 0. };
-        let favorite = get(&turns.get(0), "favoritePrompt").is_truthy();
-        docs.push(&document(
-            &chat,
-            index,
-            "prompt",
-            title.call1(&JsValue::UNDEFINED, &chat)?,
-            favorite,
-        ));
-        for i in (0..turns.length()).rev() {
-            let turn = turns.get(i);
-            for (side, key) in SIDES {
-                let text = get(&get(&turn, side), "text");
-                if text.is_truthy() {
-                    docs.push(&document(
-                        &chat,
-                        i as f64,
-                        side,
-                        text,
-                        get(&turn, key).is_truthy(),
-                    ));
-                }
+pub fn search_positions(lengths: &[u32], facts: &[u8]) -> Result<Vec<u32>, JsValue> {
+    let mut result =
+        Vec::with_capacity(lengths.len().saturating_add(facts.len()).saturating_mul(3));
+    let mut tail = facts;
+    for (chat, &n) in lengths.iter().enumerate() {
+        let (turns, next) = tail
+            .split_at_checked(n as usize)
+            .ok_or_else(|| err("Índice de mensagens inválido."))?;
+        tail = next;
+        let first = turns.first().copied().unwrap_or(0);
+        result.extend([
+            chat as u32,
+            if n == 0 { u32::MAX } else { 0 },
+            4 | u32::from((first & 4) >> 1),
+        ]);
+        for (turn, &flags) in turns.iter().enumerate().rev() {
+            if flags & 1 != 0 {
+                result.extend([chat as u32, turn as u32, u32::from((flags & 4) >> 1)]);
+            }
+            if flags & 2 != 0 {
+                result.extend([chat as u32, turn as u32, 1 | u32::from((flags & 8) >> 2)]);
             }
         }
     }
-    Ok(docs)
+    if !tail.is_empty() {
+        return Err(err("Índice de mensagens incompleto."));
+    }
+    Ok(result)
 }
 
 fn snippet(text: &JsString, position: i32, message: &JsValue) -> JsValue {
@@ -115,7 +110,7 @@ fn snippet(text: &JsString, position: i32, message: &JsValue) -> JsValue {
 #[wasm_bindgen]
 pub fn ranked_hits(
     latin: &Function,
-    docs: &Array,
+    read: &Function,
     ids: &Uint32Array,
     scope: &Set,
     term: &JsString,
@@ -131,7 +126,7 @@ pub fn ranked_hits(
         .and_then(|m| get(&m, "0").as_string())
         .unwrap_or_default();
     for i in 0..ids.length() {
-        let doc = docs.get(ids.get_index(i));
+        let doc = read.call1(&JsValue::UNDEFINED, &ids.get_index(i).into())?;
         if !doc.is_truthy() {
             continue;
         }

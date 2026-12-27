@@ -67,8 +67,9 @@ export function Library({ initialFavorites, active, list, select, compare, close
     const ids = new Set(folders.filter(f => folderPath(folders, f.id).some(p => p.id === folder)).map(f => f.id))
     return list.filter(c => c.folder && ids.has(c.folder))
   }, [list, folders, folder])
-  const {head,base,multiple}=useMemo(()=>versionGroups(list,active.id),[list,active.id])
-  const scope=useMemo(()=>inFolder.filter(c=>(head(c.id)?.id!==c.id)===versions),[inFolder,versions,head])
+  const {visible,base,multiple}=useMemo(()=>versionGroups(list,active.id),[list,active.id])
+  const heads=useMemo(()=>new Set(visible.map(row=>row.id)),[visible])
+  const scope=useMemo(()=>inFolder.filter(c=>heads.has(c.id)!==versions),[inFolder,versions,heads])
   const { hits,engine,pendingQuery,indexable } = useSearch(list,versions?scope:inFolder,term,fav,count + 1)
   const chats = folder ? scope.filter(c => c.folder === folder) : scope
   const versionCount=versions ? scope.length : inFolder.length-scope.length
@@ -148,7 +149,7 @@ export function Library({ initialFavorites, active, list, select, compare, close
         <FolderIcon size={17}/><span>{f.name}</span><ChevronRight size={14}/></button>)}
       {searching ? hits.slice(0,count).map(h =>
         <button className="hit" key={h.chat.id + h.index + h.side} onClick={() => select(h.chat,h.index < 0 ? undefined : h)}>
-          <small>{head(h.chat.id)?.id!==h.chat.id && t('Versão · ','Version · ','Versión · ')}{h.index < 0 ? t("Rascunho", "Draft", "Borrador") : (h.side === 'answer' ? t("IA", "AI", "IA") : t("Você", "You", "Tú")) + ' · ' + title(h.chat) + ' · ' + (h.index + 1)}</small>{h.snippet}
+          <small>{!heads.has(h.chat.id) && t('Versão · ','Version · ','Versión · ')}{h.index < 0 ? t("Rascunho", "Draft", "Borrador") : (h.side === 'answer' ? t("IA", "AI", "IA") : t("Você", "You", "Tú")) + ' · ' + title(h.chat) + ' · ' + (h.index + 1)}</small>{h.snippet}
         </button>) :
         chats.slice(0,count).map(c => <div className="row history-item" key={c.id}>
           <button className="go" onClick={() => select(c)}>
