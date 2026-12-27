@@ -1,7 +1,10 @@
 //! Normalization and whole-word and phrase bonuses for ASCII-compatible passages.
 //! Each call builds a small stack dictionary. No persistent query or heap.
 
-use super::{INPUT, document::LETTER};
+use super::{
+    INPUT, OUTPUT,
+    document::{LETTER, project},
+};
 use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 type Bytes = [AtomicU8];
@@ -24,6 +27,40 @@ fn same(a: &Bytes, b: &Bytes) -> bool {
 // INPUT[start..end] is the folded text. -1 requests the Unicode fallback.
 #[unsafe(no_mangle)]
 pub extern "C" fn passage(start: usize, end: usize, terms: usize, projected: u32) -> f64 {
+    score(start, end, terms, projected == 1, None)
+}
+
+// The stream decoder handles UTF-8 validation. On an unsupported character
+// leave scoring to the Unicode path, without advancing the source cursor.
+#[unsafe(no_mangle)]
+pub extern "C" fn document_window(start: usize, end: usize, terms: usize, whole_only: u32) -> f64 {
+    let Some(input) = INPUT.get(start..end) else {
+        return -1.0;
+    };
+    let mut pairs = [0u32; 128];
+    let Some((written, advance)) = project(input, true, Some(&mut pairs)) else {
+        return -1.0;
+    };
+    if advance == 0 || whole_only > 1 {
+        return -1.0;
+    }
+    OUTPUT[0].store(advance as u32, Relaxed);
+    score(
+        start,
+        start + written,
+        terms,
+        true,
+        Some((whole_only == 1, &pairs)),
+    )
+}
+
+fn score(
+    start: usize,
+    end: usize,
+    terms: usize,
+    projected: bool,
+    window: Option<(bool, &[u32; 128])>,
+) -> f64 {
     if !(1..=MAX_TERMS).contains(&terms) || start > end || end > INPUT.len() {
         return -1.0;
     }
@@ -49,6 +86,21 @@ pub extern "C" fn passage(start: usize, end: usize, terms: usize, projected: u32
     if begin != start || count < terms {
         return -1.0;
     }
+    // Any missing pair rules out a substring. Collisions only cost a full check.
+    let mut possible = 0u32;
+    if let Some((_, pairs)) = window {
+        for (i, term) in words[..terms].iter().enumerate() {
+            if term.windows(2).all(|p| {
+                let first = (p[0].load(Relaxed) & 127) as usize;
+                pairs[first] & (1 << (p[1].load(Relaxed) & 31)) != 0
+            }) {
+                possible |= 1 << i;
+            }
+        }
+        if possible == 0 {
+            return 0.0;
+        }
+    }
     let mut seen = 0u32;
     let mut consecutive = 0;
     let mut pos = start;
@@ -57,7 +109,7 @@ pub extern "C" fn passage(start: usize, end: usize, terms: usize, projected: u32
         let mut valid = false;
         while pos < end {
             let b = INPUT[pos].load(Relaxed);
-            let letter = b.is_ascii_alphanumeric() || (projected == 1 && b == LETTER);
+            let letter = b.is_ascii_alphanumeric() || (projected && b == LETTER);
             if !letter && !matches!(b, b'_' | b'-') {
                 break;
             }
@@ -85,9 +137,23 @@ pub extern "C" fn passage(start: usize, end: usize, terms: usize, projected: u32
                 usize::from(id == 0)
             };
             if consecutive == terms {
-                return terms as f64 + if terms > 1 { 0.25 } else { 0.0 };
+                let bonus = if terms > 1 { 0.25 } else { 0.0 };
+                return terms as f64 + bonus + if window.is_some() { 0.5 } else { 0.0 };
             }
         }
     }
-    seen.count_ones() as f64
+    let whole = seen.count_ones() as f64;
+    let Some((whole_only, _)) = window else {
+        return whole;
+    };
+    if !whole_only {
+        for (i, term) in words[..terms].iter().enumerate() {
+            if possible & !seen & (1 << i) != 0
+                && INPUT[start..end].windows(term.len()).any(|w| same(term, w))
+            {
+                seen |= 1 << i;
+            }
+        }
+    }
+    seen.count_ones() as f64 + whole / (2 * terms) as f64
 }

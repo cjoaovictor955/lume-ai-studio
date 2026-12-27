@@ -12,8 +12,8 @@ import { Files, data, IconButton } from '../ui/common.tsx'
 import { modelTitle, type Answer, type Source, type Turn } from './chat.ts'
 import { duration } from './timing.ts'
 import { markdownInterval, publicLink, reasoningStart, researchLinks } from './streamActivity.ts'
-import { compactFence, sampleMarkdown, streamBlocks } from './streamMarkdown.ts'
-import {prose,type DocumentViews} from './prose.ts'
+import { compactFence, sampleMarkdown, sampleReply, streamBlocks } from './streamMarkdown.ts'
+import {prose,streamTable,type DocumentViews} from './prose.ts'
 import {useFrame,type StreamFrame} from './streamFrame.ts'
 import './activity.css'
 
@@ -63,9 +63,11 @@ function CodeView({language,raw,children,offset}:{language:string,raw:string,chi
 }
 
 const plugins = [gfm]
+const StreamRows=createContext<ReactNode[]|undefined>(undefined)
 function Table({children}:{children?:ReactNode}){
+  const rows=useContext(StreamRows)
   return <div className="table-scroll" role="region" aria-label={t('Tabela','Table','Tabla')} tabIndex={0}>
-    <table>{children}</table>
+    <table>{children}{!!rows?.length && <tbody>{rows}</tbody>}</table>
   </div>
 }
 function Link({href,children}:{href?:string,children?:ReactNode}){
@@ -264,9 +266,23 @@ function CopyText({ value, label = t("Copiar", "Copy", "Copiar") }: { value: str
 }
 
 export type Action = 'editPrompt' | 'editAnswer' | 'favoritePrompt' | 'favoriteAnswer' | 'fork' | 'retry'
-export const Formatted = memo(function Formatted({text,stream}:{text:string,locale:string,stream?:boolean}) {
+// Keep the real GFM header and the same focusable Table mounted even when
+// an ambiguous suffix requires reparsing the complete block.
+function StreamingTable({text,language}:{text:string,language:string}){
+  const previous=useRef<ReturnType<typeof streamTable>>(undefined)
+  const table=streamTable(text,views,previous.current)
+  useLayoutEffect(()=>{if(table)previous.current=table},[table])
+  const source=table?.header??text
+  const content=useMemo(()=><Text text={source} locale={language}/>,[source,language])
+  return <StreamRows.Provider value={table?.rows}>{content}</StreamRows.Provider>
+}
+
+export const Formatted = memo(function Formatted({text,stream,locale}:{text:string,locale:string,stream?:boolean}) {
+  if(stream && text.startsWith('|'))return <StreamingTable text={text} language={locale}/>
   const fence=compactFence(text)
   if(!fence){
+    // A partial marker can force a GFM fallback on the next frame. Keep
+    // interactive links and code in the same tree to preserve their focus.
     const nodes=prose(text,stream?undefined:views)
     if(nodes)return nodes
   }
@@ -291,22 +307,25 @@ function LiveMarkdown({text,language,live}:{text:string,language:string,live:boo
   // Keep the same code viewer while a reply changes and on its last frame.
   const [stream]=useState(live)
   const [reader,open]=useState<Reading>()
-  const [shown,show]=useState(()=>live && text ? sampleMarkdown(text) : undefined)
+  const [shown,show]=useState(()=>live && text ? sampleReply(text) : undefined)
   const latest=useRef(text)
   useLayoutEffect(()=>{latest.current=text},[text])
-  const pending=live && (shown?.text ?? '')!==text
+  const pending=live && (shown?.sample.text ?? '')!==text
   // Keep the same boundaries after completion to preserve code scroll, folding
   // and line wrapping when the last chunk arrives.
   const current=live ? shown : undefined
-  const {blocks:parts}=useMemo(()=>current ?? sampleMarkdown(text),[current,text])
-  const blocks=useMemo(()=>stream?streamBlocks(parts):parts,[parts,stream])
+  const blocks=useMemo(()=>{
+    if(current)return current.display
+    const {blocks}=sampleMarkdown(text)
+    return stream?streamBlocks(blocks):blocks
+  },[current,text,stream])
   const tail=blocks.at(-1)?.length??0
   useEffect(()=>{
     if(!live && shown) { show(undefined); return }
     if(!pending)return
     function publish() {
       const value=latest.current
-      show(value ? sampleMarkdown(value,shown) : undefined)
+      show(value ? sampleReply(value,shown) : undefined)
     }
     if(!shown) { publish(); return }
     const delay=markdownInterval(tail)

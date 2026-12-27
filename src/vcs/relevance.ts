@@ -1,4 +1,4 @@
-import {foldLatin,passageBonus} from '../platform/native.ts'
+import {documentWindow,foldLatin,passageBonus} from '../platform/native.ts'
 import {fold} from '../history/fold.ts'
 
 const common=new Set(('de da do das dos os as um em na no nas nos para por que qual quais como com '+
@@ -17,6 +17,11 @@ export function passageRanker(query:string,wholeOnly=false,accelerate=true){
   const phrase=' '+terms.join(' ')+' '
   const canAccelerate=accelerate && terms.every(term=>/^[a-z0-9_-]+$/.test(term))
   let dictionary:Uint8Array|undefined
+  // Query terms take precedence if the entire query consists of common words.
+  const entries=()=>dictionary??=new TextEncoder().encode([...new Set([...terms,...common])].join(' ')+' ')
+  const rankBytes=canAccelerate && terms.length
+    ? (bytes:Uint8Array)=>documentWindow(entries(),bytes,terms.length,wholeOnly)
+    : undefined
   function rank(text:string){
     if(!terms.length)return 0
     const project=canAccelerate && text.length>=256 && /[^\x00-\x7f]/.test(text)
@@ -25,9 +30,7 @@ export function passageRanker(query:string,wholeOnly=false,accelerate=true){
     const matches=terms.filter(term=>key.includes(term))
     if(!matches.length)return 0
     if(canAccelerate && key.length>=256){
-      // Query terms take precedence if the entire query consists of common words.
-      dictionary??=new TextEncoder().encode([...new Set([...terms,...common])].join(' ')+' ')
-      const bonus=passageBonus(dictionary,key,terms.length,projected!==undefined)
+      const bonus=passageBonus(entries(),key,terms.length,projected!==undefined)
       if(bonus!==undefined){
         const whole=Math.floor(bonus)
         return (wholeOnly?whole:matches.length)+whole/(2*terms.length)+(bonus-whole)
@@ -40,20 +43,20 @@ export function passageRanker(query:string,wholeOnly=false,accelerate=true){
       (' '+tokens.filter(w=>!common.has(w) || terms.includes(w)).join(' ')+' ').includes(phrase)
     return (wholeOnly?whole:matches.length)+whole/(2*terms.length)+(adjacent ? 0.25 : 0)
   }
-  return {terms,rank}
+  return {terms,rank,rankBytes}
 }
 
 // Stable, bounded top four. Ties retain the earlier source passage. Once all
 // four have every term and the phrase bonus no later window can improve them.
 export function bestPassages(query:string,wholeOnly:boolean){
-  const {terms,rank}=passageRanker(query,wholeOnly)
+  const {terms,rank,rankBytes}=passageRanker(query,wholeOnly)
   const ceiling=terms.length+(terms.length>1 ? 0.75 : terms.length ? 0.5 : 0)
   const best:{score:number,text:string}[]=[]
   return {
     terms,
+    rankBytes,
     get complete(){return best.length===4 && best[3].score===ceiling},
-    offer(text:string,page?:number){
-      const score=rank(text)
+    offer(text:string,page?:number,score=rank(text)){
       if(!score && (wholeOnly || (terms.length && page===undefined)))return
       if(best.length===4 && score<=best[3].score)return
       let index=best.length

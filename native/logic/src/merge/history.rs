@@ -130,19 +130,18 @@ struct Remote {
 }
 
 impl Remote {
-    // Match only the already validated prefix. An exact local serialization,
-    // the same parsed row and its delimiter establish the next offset. Release
-    // the text on the first mismatch or the last match, before encoding the row.
-    fn matches(&mut self, row: &JsValue, local: &JsValue) -> bool {
-        let Some(json) = self.json.take() else {
+    // Advance only on the same parsed row, exact JSON and its delimiter.
+    // On a mismatch the caller can retry at the same offset with the remote JSON.
+    fn matches(&mut self, row: &JsValue, candidate: &JsValue) -> bool {
+        let Some(json) = self.json.as_ref() else {
             return false;
         };
-        if !local.is_string() || self.rows.get(self.index) != *row {
+        if !candidate.is_string() || self.rows.get(self.index) != *row {
             return false;
         }
         let Some(end) = self
             .offset
-            .checked_add(local.unchecked_ref::<JsString>().length())
+            .checked_add(candidate.unchecked_ref::<JsString>().length())
         else {
             return false;
         };
@@ -150,14 +149,15 @@ impl Remote {
         let delimiter = if more { "," } else { "]" };
         if end >= json.length()
             || json.slice(end, end + 1) != delimiter
-            || JsValue::from(json.slice(self.offset, end)) != *local
+            || JsValue::from(json.slice(self.offset, end)) != *candidate
         {
             return false;
         }
         if more {
             self.index += 1;
             self.offset = end + 1;
-            self.json = Some(json);
+        } else {
+            self.json = None;
         }
         true
     }
@@ -299,6 +299,14 @@ impl Batch {
                 left
             } else {
                 let serialized = serialize(&row)?;
+                // A changed row can still prove the boundary for the next pair.
+                // Stop reusing the wire text if even its own serialization differs.
+                if remote.json.is_some()
+                    && !row.is_undefined()
+                    && !remote.matches(&row, &serialized)
+                {
+                    remote.json = None;
+                }
                 if local == serialized {
                     left
                 } else {

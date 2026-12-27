@@ -7,7 +7,7 @@ import {renderToStaticMarkup} from 'react-dom/server'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import {markdownParts} from '../src/chat/streamActivity.ts'
-import {compactFence,sampleMarkdown} from '../src/chat/streamMarkdown.ts'
+import {compactFence,sampleMarkdown,sampleReply,streamBlocks} from '../src/chat/streamMarkdown.ts'
 
 console.log(process.version,process.platform,process.arch,cpus()[0].model)
 console.log('p50/p95 ms per run, full TS / sampled dispatch. 4 warmups, 21 measured pairs.')
@@ -39,6 +39,17 @@ compare('Split 128 growing snapshots of 1024 extra units',()=>stream.map(text=>m
     sample=sampleMarkdown(text,sample)
     return sample.blocks
   })
+})
+
+// Same Rust validation and output, with and without resuming at a sealed section.
+const sections=('## Plano 🐈\n\n'+'> Uma nota com **destaque**.\n\n'.repeat(72)).repeat(25)
+const snapshots=Array.from({length:96},(_,i)=>sections.slice(0,(i+1)*512))
+compare('96 section snapshots, rescan / resume',()=>{
+  let last
+  return snapshots.map(text=>streamBlocks((last=sampleMarkdown(text,last)).blocks))
+},()=>{
+  let last
+  return snapshots.map(text=>(last=sampleReply(text,last)).display)
 })
 
 // Isolate Markdown parsing and server-side markup. No DOM, layout or network.

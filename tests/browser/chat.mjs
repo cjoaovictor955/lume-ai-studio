@@ -90,11 +90,13 @@ async function setup(t,mobile=false,unavailable=false,extraChats=0){
       return Promise.resolve(new Response(new ReadableStream({start(controller){
         const emit=e=>controller.enqueue(new TextEncoder().encode(JSON.stringify(e)+'\n'))
         init.signal.addEventListener('abort',()=>controller.error(init.signal.reason))
+        window.appendReply=delta=>emit({type:'text',delta})
         window.finish=tail=>{
           if(tail)emit({type:'text',delta:tail})
           emit({type:'done'})
           controller.close()
           window.finish=undefined
+          window.appendReply=undefined
         }
         emit({type:'text',delta:window.reply})
         if(!window.hold)window.finish()
@@ -133,6 +135,61 @@ async function setup(t,mobile=false,unavailable=false,extraChats=0){
   }
   return {p,turn,input,button,frames,send,finish,open,stillReading,loads:()=>loads}
 }
+
+test('Tabela em andamento mantém o foco e o conteúdo ao completar células e receber uma referência',async t=>{
+  const {p,input,turn,finish,frames}=await setup(t)
+  const header='| Etapa | Descrição | Valor |\n| --- | --- | ---: |'
+  const rows=Array.from({length:55},(_,i)=>'\n| Item '+i+' | **Análise** 🐈 | '+i+' |').join('')
+  await p.evaluate(reply=>{window.hold=true;window.reply=reply},header+rows)
+  await input.fill('Gerar tabela')
+  await p.locator('.send:not(.stop)').last().click()
+  const text=turn(12).locator('.markdown')
+  const table=text.locator('.table-scroll')
+  await table.locator('tbody tr').nth(54).waitFor()
+  await table.focus()
+  const last=table.locator('tbody tr').last()
+  const append=async (chunk,expected,scope=last)=>{
+    await p.evaluate(s=>window.appendReply(s),chunk)
+    await scope.getByText(expected,{exact:true}).waitFor()
+    await frames()
+    assert(await table.evaluate(node=>node===document.activeElement))
+    assert.equal(await table.locator('tbody tr').count(),56)
+    assert.equal(await table.locator('tbody tr:first-child strong').textContent(),'Análise')
+  }
+  await append('\n| Etapa final','Etapa final')
+  await append(' | Preço | 1','1')
+  await append('25 |','125')
+  await append('\n\nNota com [fonte][manual].','Nota com [fonte][manual].',text)
+  await finish('\n\n[manual]: https://example.org/buscar?q=lume&lang=pt')
+  assert.equal(await text.locator('a').getAttribute('href'),'https://example.org/buscar?q=lume&lang=pt')
+  assert.equal(await last.locator('td').last().textContent(),'125')
+  const html=await text.innerHTML()
+  await p.reload()
+  await text.locator('a').waitFor()
+  assert.equal(await text.innerHTML(),html)
+})
+
+for(const table of [false,true])test('O link mantém o foco durante a formatação '+(table?'na tabela':'no parágrafo'),async t=>{
+  const {p,send,turn,finish}=await setup(t)
+  const link='[Ajuda](https://example.org/doc?q=lume&lang=pt)'
+  const first='Resposta 1 com orientações.\n\n'
+  if(table){
+    await p.evaluate(reply=>{window.reply=reply;window.hold=true},
+      '| Item | Guia |\n| --- | --- |\n| Ajuda | '+link+' |')
+    await p.locator('.composer textarea').fill('Criar tabela')
+    await p.locator('.send:not(.stop)').last().click()
+  }else await send(1,true,first+link)
+  const text=turn(12).locator('.markdown')
+  const anchor=text.getByRole('link',{name:'Ajuda'})
+  await anchor.focus()
+  for(const [piece,expected] of [[table?'\n| Nota | **Começo':' **Começo','**Começo'],[' novo**','Começo novo']]){
+    await p.evaluate(s=>window.appendReply(s),piece)
+    await text.getByText(expected,{exact:false}).last().waitFor()
+    assert(await anchor.evaluate(el=>el===document.activeElement))
+  }
+  await finish(table?' |':'.')
+  assert(await anchor.evaluate(el=>el===document.activeElement))
+})
 
 test('A lateral preserva a altura, o teclado e o rascunho ao deslocar uma linha entre blocos',async t=>{
   const {p,input,frames}=await setup(t,false,false,84)

@@ -38,6 +38,13 @@ pub fn document_boundaries(text: &str, minimum: u32) -> Vec<u32> {
     cuts
 }
 
+fn simple_url_part(part: &str) -> bool {
+    !part.is_empty()
+        && part
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
+}
+
 impl Plan {
     // The JS view slices this one leaf into label and URL at the unique "](".
     pub(super) fn link<'a>(&mut self, source: &'a str) -> Option<&'a str> {
@@ -46,14 +53,24 @@ impl Plan {
         let value = url
             .strip_prefix("https://")
             .or_else(|| url.strip_prefix("http://"))?;
+        // Only literal key=value pairs. In particular, GFM may decode an
+        // entity after '&', so leave semicolons and numeric references to it.
+        let path = if let Some((path, query)) = value.split_once('?') {
+            for pair in query.split('&') {
+                let (key, value) = pair.split_once('=')?;
+                if !simple_url_part(key) || !simple_url_part(value) {
+                    return None;
+                }
+            }
+            path
+        } else {
+            value
+        };
         if label.is_empty()
             || !literal(label)
             || label.contains(['*', '`', '\n'])
-            || value.is_empty()
-            || !value.starts_with(|c: char| c.is_ascii_alphanumeric())
-            || !value
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
+            || !path.starts_with(|c: char| c.is_ascii_alphanumeric())
+            || !simple_url_part(path)
         {
             return None;
         }

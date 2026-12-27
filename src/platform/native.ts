@@ -9,6 +9,8 @@ function bind(exports:WebAssembly.Exports) {
   }
   return { histogram:exports.histogram,positions:exports.positions,
     passage:exports.passage, foldLatin:exports.fold_latin,documentKey:exports.document_key,
+    documentWindow:exports.document_window,
+    foldPunctuated:exports.fold_punctuated,
     termFilter:exports.term_filter,termSlot:exports.term_slot,
     buffer: memory.buffer, input: Number(INPUT.value), output: Number(OUTPUT.value),
     pixels:RGBA instanceof WebAssembly.Global && typeof painted==='function'
@@ -113,15 +115,15 @@ export function termFilter(text:string){
   if(words)return new Uint32Array(wasm.buffer,wasm.output,words).slice()
 }
 
-export function foldLatin(text:string,forDocument=false) {
+export function foldLatin(text:string,mode:boolean|'punctuated'=false) {
   const wasm=loadRank()
-  const convert=forDocument?wasm?.documentKey:wasm?.foldLatin
+  const convert=mode==='punctuated'?wasm?.foldPunctuated:mode?wasm?.documentKey:wasm?.foldLatin
   if(!wasm || typeof convert!=='function' || !encoder.encodeInto || text.length>wasm.limit)return
   const input=new Uint8Array(wasm.buffer,wasm.input,wasm.limit)
   const {read,written}=encoder.encodeInto(text,input)
   if(read!==text.length)return
   const size=convert(written)
-  if(size>0 || (forDocument && size===0))return decoder.decode(input.subarray(0,size))
+  if(size>0 || (mode===true && size===0))return decoder.decode(input.subarray(0,size))
 }
 
 // Uses the same scratch area as ranking. Never retain a view across calls.
@@ -136,4 +138,15 @@ export function passageBonus(dictionary:Uint8Array, text:string, terms:number, p
   if(read!==text.length || written!==text.length)return
   const result=wasm.passage(dictionary.length,input.length,terms,Number(projected))
   if(result>=0)return result as number
+}
+
+// One complete window plus lookahead, at most three bytes per UTF-16 unit.
+export function documentWindow(dictionary:Uint8Array,bytes:Uint8Array,terms:number,wholeOnly:boolean){
+  const wasm=loadRank()
+  if(!wasm || typeof wasm.documentWindow!=='function' || dictionary.length+bytes.length>wasm.limit)return
+  const input=new Uint8Array(wasm.buffer,wasm.input,dictionary.length+bytes.length)
+  input.set(dictionary)
+  input.set(bytes,dictionary.length)
+  const score=Number(wasm.documentWindow(dictionary.length,input.length,terms,Number(wholeOnly)))
+  if(score>=0)return {score,advance:new Uint32Array(wasm.buffer,wasm.output,1)[0]}
 }

@@ -224,6 +224,8 @@ export function splice_text(text: string, start: number, end: number, replacemen
 
 export function start_id(recent: Array<any>, pointer: any, groups: VersionGroups): any;
 
+export function stream_table_rows(text: string, alignments: Uint32Array | number[]): Uint32Array | undefined;
+
 export function summarize_snapshot(state: any, host: any): any;
 
 export function sync_documents(host: any, account: any, store: any, rows: any): Promise<number>;
@@ -335,6 +337,7 @@ export interface InitOutput {
     readonly sorted_history: (a: any) => any;
     readonly splice_text: (a: any, b: number, c: number, d: any) => [number, number, number];
     readonly start_id: (a: any, b: any, c: number) => any;
+    readonly stream_table_rows: (a: number, b: number, c: number, d: number) => [number, number];
     readonly summarize_snapshot: (a: any, b: any) => [number, number, number];
     readonly sync_documents: (a: any, b: any, c: any, d: any) => any;
     readonly sync_drive: (a: any, b: any, c: any, d: any, e: any) => any;
@@ -361,7 +364,7 @@ export interface InitOutput {
     readonly versiongroups_visible_indices: (a: number) => [number, number];
     readonly versionindex_at: (a: number, b: any, c: number, d: any) => any;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__98: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__99: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

@@ -10,6 +10,7 @@ thread_local! {
     static NEEDS_FOLD:RegExp=RegExp::new(r"[^\x00-\x7f\u3000-\u3029\u3400-\u9fff\uff01-\uff60]","");
     static LATIN:RegExp=RegExp::new(r"[\u00c0-\u00ff]","");
     static OTHER:RegExp=RegExp::new(r"[\u0100-\uffff]","");
+    static PUNCTUATED:JsValue="punctuated".into();
     static OTHER_SCRIPT:RegExp=RegExp::new(r"[^\x00-\xff\u0300-\u036f\u2000-\u206f]","");
     static LATIN_MARKS:RegExp=RegExp::new(r"[\u0300-\u036f]","g");
     static NORMALIZED:WeakMap<JsValue,JsValue>=WeakMap::new_typed();
@@ -40,11 +41,20 @@ pub fn indexable_query(term: &JsString) -> bool {
 
 #[wasm_bindgen]
 pub fn fold_chat(text: &JsString, latin: &Function) -> Result<JsString, JsValue> {
-    if NEEDS_FOLD.with(|p| text.match_(p).is_none()) {
+    if NEEDS_FOLD.with(|p| text.search(p) < 0) {
         return Ok(text.to_lower_case());
     }
-    if LATIN.with(|p| text.match_(p).is_some()) && OTHER.with(|p| text.match_(p).is_none()) {
-        let result = latin.call1(&JsValue::UNDEFINED, text)?;
+    if LATIN.with(|p| text.search(p) >= 0) {
+        // Use the first non-Latin-1 character only to select a candidate.
+        // The native converter checks the entire input before returning a key.
+        let other = OTHER.with(|p| text.search(p));
+        let result = if other < 0 {
+            latin.call1(&JsValue::UNDEFINED, text)?
+        } else if (0x2010..=0x2026).contains(&(text.char_code_at(other as u32) as u32)) {
+            PUNCTUATED.with(|mode| latin.call2(&JsValue::UNDEFINED, text, mode))?
+        } else {
+            JsValue::UNDEFINED
+        };
         if result.is_string() {
             return Ok(result.unchecked_into());
         }

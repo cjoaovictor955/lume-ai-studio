@@ -128,6 +128,11 @@ reconstroem o índice. O salvamento usa as linhas atuais em ambos os casos.
   e offsets UTF-16 para construções Markdown sem ambiguidade. O React
   renderiza os elementos permitidos e mantém os controles de código,
   links e tabelas. Sintaxe complexa usa o mesmo interpretador GFM anterior.
+  Durante a resposta, `sampleReply` reaproveita seções validadas antes de
+  títulos quando o texto anterior é um prefixo exato do novo. Para tabelas
+  isoladas, `prose/stream.rs` processa a linha aberta e as linhas novas.
+  O cabeçalho, os alinhamentos e todo o prefixo são conferidos antes do
+  reúso. Links interativos continuam na árvore GFM para preservar o foco.
 - `logic/src/updates.rs` valida versão, plataforma, URL, tamanho e formato
   do hash. A verificação dos bytes baixados continua nos aplicativos.
 - Na sincronização, o núcleo reaproveita cálculos de registros idênticos
@@ -135,9 +140,10 @@ reconstroem o índice. O salvamento usa as linhas atuais em ambos os casos.
   Para um histórico entre 131.072 e 8.388.608 unidades UTF-16,
   o Rust pode manter até 16 MiB do JSON validado durante a leitura
   local. Compara o prefixo na ordem recebida, incluindo o delimitador de cada
-  conversa. Libera a referência no primeiro desvio ou na última comparação.
-  Para os demais registros usa a serialização normal. A decisão de conflito
-  e o formato do Drive continuam os mesmos.
+  conversa. Se a versão local diferir, tenta confirmar a posição seguinte
+  com a serialização do próprio registro remoto. Sem correspondência exata,
+  libera a referência e serializa os demais registros normalmente.
+  A decisão de conflito e o formato do Drive continuam os mesmos.
 
 ## Módulos de cálculo
 
@@ -158,6 +164,9 @@ e 0 para argumentos inválidos.
   até 65.536. Para vários blocos, conta as frequências e calcula as posições
   globais numa segunda passagem. Empates favorecem os índices mais recentes.
   O chamador copia os índices (`Uint32`) antes de reutilizar o módulo.
+- `src/chat_fold.rs` normaliza letras latinas e preserva aspas curvas,
+  travessões e reticências durante a busca de contexto. Quando algum
+  caractere não é reconhecido, a rotina Unicode recebe o texto original.
 - `src/terms.rs` cria, dentro de `rank`, um filtro de 256 bytes por turno
   para históricos com pelo menos 128 turnos, oito termos novos e trechos
   de pelo menos 256 caracteres. A busca testa os quatro bytes finais do termo
@@ -205,8 +214,13 @@ e 0 para argumentos inválidos.
   `passage(início, fim, termos, projetado)` recebe até 24 termos distintos,
   seguidos de palavras ignoradas, e o trecho normalizado, em 65.536 bytes no
   total. Devolve quantas palavras inteiras encontrou, mais 0,25 se encontrou a
-  frase na ordem certa. O valor −1 solicita a rotina original. A contagem de
-  correspondências parciais, a seleção e o texto exibido ficam no VCS.
+  frase na ordem certa. O valor −1 solicita a rotina original.
+  Para arquivos UTF-8, `document_window` reúne normalização, filtro de pares
+  de caracteres e pontuação de termos inteiros e parciais. Devolve o avanço
+  em bytes equivalente a 2.150 unidades UTF-16 em janelas de 2.400, com
+  ajuste nas fronteiras de pares substitutos. Consultas de até quatro termos
+  em blocos ASCII usam a busca direta. O VCS mantém os quatro melhores
+  trechos no texto original e verifica o arquivo inteiro mesmo após um acerto perfeito.
 - `src/text.rs` mede até 16.384 unidades UTF-16 por bloco sem dividir pares
   substitutos. `run(n)` escreve o peso em quartos de unidade e o orçamento em
   bytes. Para o planejamento do contexto, `messageSize` usa a mesma leitura

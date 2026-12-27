@@ -5,7 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server'
 import {createServer} from 'vite'
 import {newAnswer} from '../../src/chat/chat.ts'
 import {markdownParts} from '../../src/chat/streamActivity.ts'
-import {compactFence,sampleMarkdown} from '../../src/chat/streamMarkdown.ts'
+import {compactFence,sampleMarkdown,sampleReply,streamBlocks} from '../../src/chat/streamMarkdown.ts'
 
 const dense='Linha 🚀 漢字\n\n'.repeat(800)
 
@@ -176,4 +176,24 @@ test('Código literal preserva texto, idioma, controles e escapes durante e apó
       }
     }
   } finally {await vite.close()}
+})
+
+test('Seções validadas mantêm os mesmos cortes após cada trecho, edição e referência tardia',()=>{
+  const section='## Seção 🐈\n\n'+('> Nota com **destaque** e ação.\n\n').repeat(65)
+  const body=section.repeat(9)+'## Última\n\n[ref][id]'
+  let last=sampleReply('')
+  function check(text:string){
+    last=sampleReply(text,last)
+    assert.deepEqual(last.display,streamBlocks(sampleMarkdown(text).blocks))
+    assert.equal(last.display.join('\n\n'),text)
+  }
+  for(let i=0;i<body.length;i+=137)check(body.slice(0,i))
+  check(body)
+  assert.ok(last.display.length>4)
+  check(body+'\n\n[id]: /guia')
+  check(body.replace('Nota','[item][id]')+'\n\n[id]: /guia')
+  assert.equal(last.display.length,1)
+  check(section+'## A')
+  check(section+'## A\n\n'+dense.repeat(14))
+  check(dense+'\n\n[ref]: /nova')
 })

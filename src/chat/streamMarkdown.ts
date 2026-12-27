@@ -94,17 +94,36 @@ export function sampleMarkdown(text:string,previous?:Sample):Sample {
 
 // Container-heavy replies may have no ordinary split points. A validated
 // prefix before the next top-level heading can stay mounted during streaming.
-export function streamBlocks(blocks:string[]){
+type ReplySample={sample:Sample,display:string[]}
+export function sampleReply(text:string,previous?:ReplySample):ReplySample{
+  const sample=sampleMarkdown(text,previous?.sample)
+  return {sample,display:streamBlocks(sample.blocks,previous)}
+}
+
+export function streamBlocks(blocks:string[],previous?:ReplySample){
   if(blocks.length!==1)return blocks
   const text=blocks[0]
   if(text.length<markdownSize || text.length>131072 || !text.includes('\n\n#'))return blocks
-  const cuts=logic().document_boundaries(text,markdownSize)
-  if(!cuts.length)return blocks
   const out:string[]=[]
   let start=0
+  // Only Rust-validated cuts before headings can be resumed here. Ordinary
+  // paragraph boundaries can disappear when a reference definition arrives.
+  if(previous && previous.sample.blocks.length===1 && previous.display.length>1 &&
+    text.startsWith(previous.sample.text)){
+    for(let i=0;i<previous.display.length-1;i++){
+      const end=start+previous.display[i].length
+      out.push(text.slice(start,end))
+      start=end+2
+    }
+  }
+  const tail=text.slice(start)
+  const cuts=tail.length>=markdownSize && tail.includes('\n\n#')
+    ?logic().document_boundaries(tail,markdownSize):[]
+  if(!start && !cuts.length)return blocks
+  const offset=start
   for(const end of cuts){
-    out.push(text.slice(start,end-2))
-    start=end
+    out.push(text.slice(start,offset+end-2))
+    start=offset+end
   }
   out.push(text.slice(start))
   return out

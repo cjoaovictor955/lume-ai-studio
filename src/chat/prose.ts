@@ -20,7 +20,60 @@ export type DocumentViews={
 export function prose(text:string,views?:DocumentViews):ReactNode[]|undefined{
   if(text.length>131072)return
   const plan=views?logic().document_plan(text):logic().prose_plan(text)
-  if(!plan)return
+  if(plan)return renderPlan(text,plan,views)
+}
+
+type StreamTable={
+  text:string,header:string,columns:Uint32Array,rows:ReactNode[],views:DocumentViews
+  words:number,stableWords:number
+}
+
+// Only accept a standalone table. Let the document parser validate the
+// entire header and obtain cell alignments from its fixed-width triples.
+export function streamTable(text:string,views:DocumentViews,previous?:StreamTable):StreamTable|undefined{
+  if(text.length>131072 || !text.startsWith('|'))return
+  const first=text.indexOf('\n')
+  if(first<0 || text[first+1]!=='|')return
+  const second=text.indexOf('\n',first+1)
+  if(second<0)return
+  const header=text.slice(0,second)
+  let columns:Uint32Array,rows:ReactNode[]=[],start=second+1,used=0
+  if(previous && previous.views===views && header===previous.header){
+    columns=previous.columns
+    // A line becomes immutable only at LF. Even an edit or a version
+    // switch may reuse the rows if the whole sealed prefix still matches.
+    const end=previous.text.lastIndexOf('\n')+1
+    if(end<previous.text.length && text[previous.text.length]==='\n' && text.startsWith(previous.text)){
+      start=previous.text.length+1
+      rows=previous.rows.slice()
+      used=previous.words
+    }else if(text.startsWith(previous.text.slice(0,end))){
+      start=end
+      rows=previous.rows.slice(0,previous.rows.length-Number(end<previous.text.length))
+      used=previous.stableWords
+    }
+  }else{
+    const plan=logic().document_plan(header)
+    if(!plan || plan[0]!==Prose.Table)return
+    const align:number[]=[]
+    for(let i=0;i<plan.length;i+=3){
+      if(plan[i]===Prose.Link)return // Keep keyboard focus across GFM fallbacks.
+      if(plan[i]===Prose.HeadingCell)align.push(plan[i+1])
+    }
+    columns=new Uint32Array(align)
+  }
+  const tail=text.slice(start)
+  const plan=logic().stream_table_rows(tail,columns)
+  if(!plan || used+plan.length>8192*3)return
+  let stableWords=used+plan.length
+  if(!text.endsWith('\n'))for(let i=0;i<plan.length;i=plan[i+2])stableWords=used+i
+  // Avoid retaining an entire old snapshot through each small text slice.
+  const source=rows.length ? tail.split('').join('') : tail
+  rows.push(...renderPlan(source,plan,views,rows.length))
+  return {text,header,columns,rows,views,words:used+plan.length,stableWords}
+}
+
+function renderPlan(text:string,plan:Uint32Array,views?:DocumentViews,firstRow?:number){
   // The plan is immutable and self-contained. Traverse siblings once, with
   // inter-block whitespace matching the existing renderer.
   function read(words:Uint32Array,begin:number,end:number,level:'document'|'list'|'inline'):ReactNode[]{
@@ -52,11 +105,12 @@ export function prose(text:string,views?:DocumentViews):ReactNode[]|undefined{
       const children=leaf?text.slice(words[i+1],limit):read(words,i+3,limit,list?'list':'inline')
       const cell=kind===Prose.HeadingCell || kind===Prose.Cell
       const textAlign=cell?alignments[words[i+1]]:undefined
-      nodes.push(createElement(tags[kind],textAlign?{key:i,style:{textAlign}}:{key:i},children))
+      const key=firstRow!==undefined && kind===Prose.Row ? firstRow+nodes.length : i
+      nodes.push(createElement(tags[kind],textAlign?{key,style:{textAlign}}:{key},children))
       i=leaf?i+3:limit
     }
     if(level==='list')nodes.push('\n')
     return nodes
   }
-  return read(plan,0,plan.length,'document')
+  return read(plan,0,plan.length,firstRow===undefined?'document':'inline')
 }

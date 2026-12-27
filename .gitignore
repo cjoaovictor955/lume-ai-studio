@@ -5,6 +5,7 @@ dist/
 *.log
 *.tsbuildinfo
 .cache/
+.serena/cache/
 coverage/
 .vscode/
 .DS_Store

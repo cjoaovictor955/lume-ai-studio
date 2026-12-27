@@ -195,6 +195,7 @@ pub fn document_plan(text: &str) -> Option<Vec<u32>> {
 }
 
 mod document;
+mod stream;
 
 fn plan(text: &str, document: bool) -> Option<Vec<u32>> {
     if text.len() > 524288 || text.contains(['\t', '\r', '\0', '\u{feff}']) {
