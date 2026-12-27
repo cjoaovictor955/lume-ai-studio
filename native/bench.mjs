@@ -46,7 +46,7 @@ function compare(label, iterations, baseline, native) {
 }
 
 console.log(process.version, process.platform, process.arch, cpus()[0].model)
-console.log('First call (µs), C++ / Rust',
+console.log('First call (µs), speed / rank',
   measure(() => speedStats([35, 70, 0, 105]).median, 1).toFixed(2),
   measure(() => nativeOrder([0, 1, 2, 1])[0], 1).toFixed(2))
 console.log('p50/p95 of batch means (µs/call), original / Wasm')

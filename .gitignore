@@ -13,6 +13,7 @@ output/
 app/.gradle/
 app/build/
 app/windows/target/
+native/logic/target/
 local.properties
 *.p12
 *.jks

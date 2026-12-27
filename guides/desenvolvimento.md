@@ -26,7 +26,7 @@ Abra [127.0.0.1:4317](http://127.0.0.1:4317). Mantenha o processo ativo enquanto
 - [Mapa do projeto](../README.md#mapa-do-projeto) indica onde fica cada recurso. A interface começa em [src/main.tsx](../src/main.tsx). Os estilos específicos ficam junto do recurso e os gerais em [src/styles](../src/styles/).
 - [shared/models.ts](../shared/models.ts) reúne modelos, limites e recursos. O servidor valida as solicitações em [server/api.ts](../server/api.ts) e usa os [adaptadores de provedor](../server/providers/) para produzir o fluxo NDJSON.
 - Para testar apenas uma área, execute por exemplo `node --test "tests/history/*.test.ts"`. O comando `npm test` também inclui arquivos em subpastas.
-- [Módulos nativos](../native/README.md) reúne a busca com Tantivy e a ordenação de contexto em Rust, além do cálculo de mediana e pico em C++. Os artefatos WebAssembly já estão versionados. Consulte também os [avisos das dependências da busca](../native/THIRD_PARTY.txt).
+- [Módulos nativos](../native/README.md) reúne o núcleo Rust de histórico, catálogo e sincronização, a busca com Tantivy e os cálculos em Rust. Os artefatos WebAssembly já estão versionados. Consulte também os [avisos das dependências Rust](../native/THIRD_PARTY.txt).
 - Depois de atualizar o código, execute `npm ci` e `npm run build` de novo.
 
 ## Publicação e arquivos gerados

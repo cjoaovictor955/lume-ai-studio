@@ -1,4 +1,5 @@
 import {test} from 'node:test'
+import {logic} from '../../src/platform/logic.ts'
 import assert from 'node:assert/strict'
 import {IDBFactory,IDBObjectStore} from 'fake-indexeddb'
 import {getModel,withModel} from '../../shared/models.ts'
@@ -6,6 +7,29 @@ import {conversation,newAnswer} from '../../src/chat/chat.ts'
 import {empty,openWorkspace,WorkspaceConflict} from '../../src/history/workspace.ts'
 import {fork} from '../../src/history/versions.ts'
 import {compress,historyDelta,mergeHistory} from '../../src/account/syncHistory.ts'
+
+test('Catálogo Rust limita o cache sem excluir entradas e não lê corpos privados',()=>{
+  const rows=Array.from({length:4097},(_,i)=>({id:String(i),version:'v1',updated:i}))
+  const engine=logic()
+  const reader=new engine.CatalogReader(rows,rows.map(r=>r.id),new Map())
+  for(let n=reader.request();n!==-1;n=reader.request()){
+    reader.receive(n,{...rows[n],turns:[],get settings(){throw Error('leitura de credenciais')}})
+  }
+  const {entries,next,versions}=reader.finish()
+  assert.equal(next.size,4096)
+  assert.equal(entries.length,4097)
+  assert.equal(versions.size,4097)
+  const huge=new engine.CatalogReader([rows[0]],['0'],new Map())
+  const text='🧩'.repeat(2*1024*1024)
+  huge.receive(huge.request(),{...rows[0],turns:[{
+    prompt:{text,files:[{name:'a',get data(){throw Error('leitura de anexo')}}]},
+    answer:{text:'',get summary(){throw Error('leitura de raciocínio')}}
+  }]})
+  const result=huge.finish()
+  assert.equal(result.next.size,0)
+  assert.equal(result.entries[0].turns[0].prompt.text,text)
+  assert.deepEqual(result.entries[0].turns[0].prompt.files,[{name:'a'}])
+})
 
 async function setup(){
   Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true})

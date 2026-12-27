@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { withModel, getModel } from '../../shared/models.ts'
 import { conversation, newAnswer, forApi } from '../../src/chat/chat.ts'
 import { prepare } from '../../src/chat/context.ts'
-import { editAnswer, fold, folderPath, fork, lineage, rewritePrompt, searchMessages, spliceText } from '../../src/history/versions.ts'
+import { editAnswer, fold, folderPath, fork, lineage, revisionBranch, rewritePrompt, searchMessages, spliceText } from '../../src/history/versions.ts'
 
 function sample() {
   const chat = conversation(withModel(getModel()))
@@ -85,4 +85,23 @@ test('Caminhos de pastas são independentes dos nomes e toleram referências inv
   assert.deepEqual(folderPath(folders,'c').map(f => fold(f.name)),['projetos','estudio','notas'])
   assert.deepEqual(folderPath(folders,'z'),[])
   assert.equal(folderPath([{id:'a',parent:'a',name:'pasta'}],'a').length,1)
+})
+
+test('A edição conserva referências dos turnos e anexos, inclusive texto UTF-16 e nomes de arquivo', () => {
+  const c = sample()
+  const first = c.turns[0]
+  first.prompt.files = [{name:'ação.txt',mime:'text/plain',data:'anexo'}]
+  first.prompt.text = ''
+  first.favoritePrompt = true
+  const revision = revisionBranch(c,1,'Editar','prompt',1)
+  assert.equal(revision.turns[0],first)
+  assert.equal(fork(c,1,'Ramo').turns[1],c.turns[1])
+  assert.equal(searchMessages([c],'',true,5)[0].snippet,'ação.txt')
+  const text = '😊abc\ud800'
+  const prompt = rewritePrompt(first,text,2,5,'')
+  assert.equal(prompt.files,first.prompt.files)
+  assert.ok(prompt.text.includes(JSON.stringify({pergunta:'',antes:'😊',trecho:'abc',depois:'\ud800'})))
+  assert.equal(spliceText(text,2,5,'🐈'),'😊🐈\ud800')
+  assert.throws(()=>revisionBranch(c,1,'Editar','prompt',3),/Ponto de edição inválido/)
+  assert.throws(()=>rewritePrompt(first,text,3,2,''),/Selecione o trecho/)
 })

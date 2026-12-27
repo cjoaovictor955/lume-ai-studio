@@ -7,6 +7,7 @@ import {locale,t} from './ui/i18n.ts'
 import {preserveOutside} from './media/pixels.ts'
 import { lazy, memo, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { inputBasis, prepare, previewContext } from './chat/context.ts'
+import {logic} from './platform/logic.ts'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { checkpoints, replyTask } from './chat/replyTask.ts'
@@ -1534,6 +1535,15 @@ document.documentElement.lang=locale()
 const root = createRoot(document.getElementById('root')!)
 let defaults = readDefaults()
 async function start() {
+  // Never present an empty replacement workspace if the history engine is blocked.
+  try { logic() } catch {
+    root.render(<div className="restore-warning" role="alert">{t(
+      'O histórico precisa de WebAssembly. Habilite-o e recarregue o Lume. Seus dados não foram alterados.',
+      'History requires WebAssembly. Enable it and reload Lume. Your data has not changed.',
+      'El historial necesita WebAssembly. Actívalo y vuelve a cargar Lume. Tus datos no se han modificado.'
+    )}</div>)
+    return
+  }
   try {await loadConnections();defaults=readDefaults()}
   catch {console.warn('Conexões pessoais indisponíveis neste dispositivo.')}
   const saved = nativeApp || webEnabled() ? await unlock('history-sync') : undefined

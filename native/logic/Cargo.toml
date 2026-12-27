@@ -1,0 +1,20 @@
+[package]
+name = "lume-logic"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = { version = "=0.2.131", features = ["enable-interning"] }
+wasm-bindgen-futures = "=0.4.81"
+js-sys = "=0.3.108"
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+lto = true
+strip = "debuginfo"

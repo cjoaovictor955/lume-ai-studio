@@ -1,18 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { SearchRequest } from './tantivy.ts'
 import type { HistoryEntry } from '../chat/chat.ts'
-import { fold, rankedHits, searchDocuments, searchMessages } from './versions.ts'
+import { rankedHits, searchDocuments, searchMessages } from './versions.ts'
+import { logic } from '../platform/logic.ts'
 
 type Results = { list: HistoryEntry[], term: string, ids: Uint32Array }
 type Engine = 'loading' | 'ready' | 'fallback'
 
 export function useSearch(list: HistoryEntry[], scope: HistoryEntry[], term: string, favorites: boolean, limit: number) {
-  const indexable = useMemo(() => {
-    const words = fold(term).match(/[\p{L}\p{N}]+/gu)
-    if (!words || words.length > 64) return false
-    const encoder = new TextEncoder()
-    return words.every(word => word.length < 256 && encoder.encode(word).length < 256)
-  },[term])
+  const indexable = useMemo(() => logic().indexable_query(term),[term])
   const docs = useMemo(() => searchDocuments(list),[list])
   const allowed = useMemo(() => new Set(scope.map(c => c.id)),[scope])
   const worker = useRef<Worker | null>(null)

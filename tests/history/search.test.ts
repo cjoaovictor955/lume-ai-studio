@@ -3,10 +3,22 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { conversation, newAnswer } from '../../src/chat/chat.ts'
 import { fold, rankedHits, searchDocuments } from '../../src/history/versions.ts'
+import { logic } from '../../src/platform/logic.ts'
 import { startSearch, type SearchRequest } from '../../src/history/tantivy.ts'
 import { getModel, withModel } from '../../shared/models.ts'
 
 const wasm = await WebAssembly.compile(new Uint8Array(await readFile(new URL('../../native/search.wasm',import.meta.url))))
+
+test('A escolha do índice respeita as cotas por palavra em UTF-8 após normalizar a consulta', () => {
+  const {indexable_query}=logic()
+  assert.equal(indexable_query('… !'),false)
+  assert.equal(indexable_query('ação '.repeat(64)),true)
+  assert.equal(indexable_query('ação '.repeat(65)),false)
+  assert.equal(indexable_query('é'.repeat(255)),true)
+  assert.equal(indexable_query('é'.repeat(256)),false)
+  assert.equal(indexable_query('東'.repeat(85)),true)
+  assert.equal(indexable_query('東'.repeat(86)),false)
+})
 
 test('Tantivy combina palavras, completa prefixos, prioriza termos exatos e mantém os ids', async () => {
   const engine = await startSearch(wasm)

@@ -60,7 +60,7 @@ test('Descarta registros inválidos sem coerção e distingue zero, subconjuntos
   assert.deepEqual(check(turns),{input:4,output:2,reasoning:0,cached:0,lastInput:4,partial:false,
     partialCache:true,partialReasoning:true})
   for(const key of ['input','output','reasoning','cached']){
-    for(const value of [-1,-0,0.5,NaN,Infinity,-Infinity,20,Number.MAX_SAFE_INTEGER+1]){
+    for(const value of [-1,-0,Number.MIN_VALUE,0.5,NaN,Infinity,-Infinity,20,2**52-.5,2**52,2**52+1,Number.MAX_SAFE_INTEGER+1]){
       last.answer.usage={...row,[key]:value}
       check(turns)
     }

@@ -1,4 +1,5 @@
 import { test, type TestContext } from 'node:test'
+import {gzipSync} from 'node:zlib'
 import assert from 'node:assert/strict'
 import { IDBFactory } from 'fake-indexeddb'
 import { conversation, newAnswer } from '../../src/chat/chat.ts'
@@ -24,7 +25,8 @@ function sample() {
 function simulate(t:TestContext) {
   const exports=new Map<string,{text:string,hash:string,chat:string,mime:string}>()
   const profile={version:0,content:new Blob()}
-  const state={user:'42',fileId:'doc',content:new Blob(),puts:0,conflict:false,folder:false,shared:false,exports,edits:0,mediaReads:0,expired:false}
+  const state={user:'42',fileId:'doc',content:new Blob(),puts:0,conflict:false,folder:false,shared:false,exports,edits:0,mediaReads:0,expired:false,
+    changeDuringRead:false,revisionOffset:0}
   t.mock.method(globalThis,'fetch',async (url:string,init:RequestInit)=>{
     assert.equal(init.redirect,'error')
     assert.equal(init.credentials,'omit')
@@ -80,9 +82,15 @@ function simulate(t:TestContext) {
     }
     if(url.startsWith(root+'/files?')) {
       assert.equal(new URL(url).searchParams.get('spaces'),'appDataFolder')
-      return Response.json({files:state.puts?[{id:state.fileId,version:String(state.puts),size:state.content.size}]:[]})
+      return Response.json({files:state.puts?[{id:state.fileId,version:String(state.puts+state.revisionOffset),size:state.content.size}]:[]})
     }
-    if(url===root+'/files/'+state.fileId+'?alt=media') return new Response(state.content,{headers:{ETag:'v'+state.puts}})
+    if(url===root+'/files/'+state.fileId+'?alt=media'){
+      if(state.changeDuringRead){
+        state.revisionOffset++
+        return new Response(state.content)
+      }
+      return new Response(state.content,{headers:{ETag:'v'+state.puts}})
+    }
     assert.ok(init.body instanceof Blob)
     assert.ok(!(await init.body.text()).includes('confidencial'))
     if(init.method==='POST') {
@@ -103,6 +111,47 @@ function simulate(t:TestContext) {
   })
   return state
 }
+
+test('Sem ETag, uma alteração de versão entre a leitura e a conferência impede a gravação',async t=>{
+  const remote=simulate(t)
+  const db=await device()
+  const account=await connect({...credentials(),pass:''})
+  const local=sample()
+  await db.save(local)
+  const before=await db.cloudSnapshot()
+  const writes=remote.puts
+  remote.changeDuringRead=true
+  await assert.rejects(sync(db,account),/outra alteração/)
+  assert.equal(remote.revisionOffset,1)
+  assert.equal(remote.puts,writes)
+  assert.deepEqual(await db.cloudSnapshot(),before)
+  assert.equal((await db.read(local.chat.id))!.text,local.text)
+})
+
+test('Um arquivo legado é importado e uma leitura truncada ou duplicada preserva a base, o ramo e o rascunho',async t=>{
+  const remote=simulate(t)
+  const db=await device()
+  const local=sample()
+  await db.save(local)
+  const parent=sample().chat
+  const branch=fork(parent,0,'Ramo',1,true)
+  const encoded=(rows:unknown[])=>new Blob(['LUME-GZIP-1\n',new Uint8Array(gzipSync(JSON.stringify(rows)))])
+  remote.content=encoded([parent,branch])
+  remote.puts=1
+  const account=await connect({...credentials(),pass:''})
+  await sync(db,account)
+  const snapshot=await db.cloudSnapshot()
+  const writes=remote.puts
+  assert.equal(snapshot.chats.length,3)
+  assert.equal((await db.read(branch.id))!.chat.branch!.parent,parent.id)
+  for(const invalid of [remote.content.slice(0,14),encoded([parent,parent]),encoded([null])]){
+    remote.content=invalid
+    await assert.rejects(sync(db,account),/inválido|compatível/)
+    assert.equal(remote.puts,writes)
+    assert.deepEqual(await db.cloudSnapshot(),snapshot)
+    assert.equal((await db.read(local.chat.id))!.text,local.text)
+  }
+})
 
 test('PC e celular compartilham respostas concluídas e favoritos, sem rascunhos, e propagam exclusão',async t=>{
   const remote=simulate(t)

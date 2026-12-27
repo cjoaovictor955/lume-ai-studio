@@ -3,4 +3,5 @@
 *.woff2 binary
 docs/** linguist-generated=true
 native/modules.ts linguist-generated=true
+native/generated/** linguist-generated=true
 native/*.wasm binary

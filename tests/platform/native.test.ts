@@ -36,7 +36,7 @@ function checkRanking(rank: typeof rankByScore) {
   assert.deepEqual([...previous], [4, 2, 0, 3, 5, 1])
 }
 
-test('C++ e Rust carregam uma vez, preservam os cálculos e aceitam excedentes via TypeScript', t => {
+test('Módulos Rust carregam uma vez, preservam os cálculos e aceitam excedentes via TypeScript', t => {
   const instances = t.mock.method(WebAssembly, 'Instance')
   checkSpeed(speedStats)
   checkRanking(rankByScore)
@@ -53,6 +53,18 @@ test('Módulos não dependem de imports e recusam acesso além da área reservad
     assert.equal(run(capacity()), 1)
     assert.equal(run(capacity() + 1), 0)
     assert.equal(run(-1), 0)
+  }
+})
+
+test('Medição rejeita pixels incompletos, contadores negativos e NaN no próprio Wasm',()=>{
+  const {memory,INPUT,run,painted}=new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(modules.speed,'base64'))).exports
+  assert.ok(memory instanceof WebAssembly.Memory && INPUT instanceof WebAssembly.Global)
+  assert.ok(typeof run==='function' && typeof painted==='function')
+  for(const bytes of [-1,3,65540])assert.equal(painted(bytes),-1)
+  const bins=new Float64Array(memory.buffer,Number(INPUT.value),2)
+  for(const invalid of [-1,NaN]){
+    bins.set([10,invalid])
+    assert.equal(run(2),0)
   }
 })
 

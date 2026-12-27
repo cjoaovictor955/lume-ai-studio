@@ -4,7 +4,7 @@ import { media } from '../../native/modules.ts'
 import { wav } from '../../src/lab/experiments.ts'
 import { wavTypeScript } from '../../src/platform/media.ts'
 
-test('WAV em C++ preserva todos os bytes, inclusive nas fronteiras de blocos e com entradas deslocadas', t => {
+test('WAV em Rust preserva todos os bytes, inclusive nas fronteiras de blocos e com entradas deslocadas', t => {
   const instances = t.mock.method(WebAssembly, 'Instance')
   const samples = Float32Array.from({ length: 480_001 }, (_, i) => Math.sin(i * .125) * 1.01)
   samples.set([NaN, -Infinity, Infinity, 0, -0, 1, -1, .5, -.5, 1e-39], 1)

@@ -67,6 +67,33 @@ test('Mesclagem mantém digests, ordem, rascunhos e cópias divergentes em vári
   assert.deepEqual(again.next,result.next)
 })
 
+test('Ordem da base e referências dos turnos sobrevivem ao conflito com corte UTF-16',async()=>{
+  const a=chat(1),b=chat(2),same=chat(3)
+  const remote=chat(2)
+  remote.turns[0].prompt.text='x'.repeat(54)+'🚀'
+  const merged=await mergeHistory([a,b,same],[remote,same],{},new Set())
+  const copy=merged.chats[3]
+  assert.equal(copy.name,'Outra versão · '+'x'.repeat(54)+'\ud83d')
+  assert.equal(copy.turns,remote.turns)
+  assert.equal(merged.chats[0].turns,a.turns)
+  assert.notEqual(merged.chats[0],a)
+  assert.deepEqual(Object.keys(merged.next),[same.id,a.id,b.id,copy.id])
+  assert.equal(merged.next[copy.id],digest(copy))
+})
+
+test('Campos JSON extras permanecem dados durante a cópia de um histórico remoto',async()=>{
+  const remote={...chat(4),['__proto__']:{folder:'privada'},extension:{version:1}}
+  const [decoded]=await unpack(await compress([remote]))
+  const result=await mergeHistory([],[decoded],{},new Set())
+  const incoming=result.changes.get(remote.id)!
+  // JSON drops optional settings whose value is undefined.
+  assert.deepEqual(incoming,decoded)
+  assert.equal(Object.hasOwn(incoming,'__proto__'),true)
+  assert.equal(Object.getPrototypeOf(incoming),Object.prototype)
+  assert.equal(incoming.folder,undefined)
+  assert.equal(result.next[remote.id],digest(remote))
+})
+
 test('UTF-8 em vários blocos de gzip preserva caracteres e recusa arquivos truncados e excessivos',async()=>{
   const value={text:'ação 東京 🚀\0\ud800'.repeat(40000)}
   const data=await compress(value)

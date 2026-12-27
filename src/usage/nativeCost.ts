@@ -3,7 +3,7 @@ import {generation,generations,validUsage,type Generation,type Turn} from '../ch
 import {mediaCost} from './mediaRates.ts'
 import type {Cost,Rates} from './pricing.ts'
 
-// Float64 layouts and flags shared with native/src/cost.cpp.
+// Float64 layouts and flags shared with native/src/cost.rs.
 const requestFields=10,costFields=17,maxModels=128
 const tokens=1,audio=2,image=3,reported=4,unknown=5
 const recent=8,partial=16,tools=32,byok=64,partialMedia=128

@@ -20,7 +20,7 @@ Português (Brasil) · English · Español
 | --- | --- | --- |
 | Windows | [**↓ Lume.exe**](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.exe) | Windows 10 ou 11 x64 com WebView2. Portátil, sem assinatura Authenticode. |
 | Android | [**↓ Lume.apk**](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.apk) | Android 9 ou superior. Abra o APK com o instalador do sistema. |
-| Web | [**Usar agora**](https://cjoaovictor955.github.io/lume-ai-studio/) | Navegador atualizado. Sem instalação. |
+| Web | [**Usar agora**](https://cjoaovictor955.github.io/lume-ai-studio/) | Navegador atualizado com WebAssembly. Sem instalação. |
 
 [Notas da versão](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Verificar SHA-256](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/SHA256SUMS.txt) · [Instalação e atualizações](app/README.md)
 
@@ -59,31 +59,31 @@ O login é opcional. A sincronização pelo Drive está em teste com contas auto
 | [vcs](src/vcs/) · [lab](src/lab/) | Assistentes, documentos, ferramentas e Modo Teste |
 | [voice](src/voice/) · [media](src/media/) | Voz em tempo real e edição de imagens |
 | [server](server/) · [providers](server/providers/) · [shared](shared/) | API local, adaptadores, catálogo e tipos compartilhados |
-| [Windows](app/windows/) · [Android](app/android/) · [native](native/) | Aplicativos e módulos Rust e C++ |
+| [Windows](app/windows/) · [Android](app/android/) · [native](native/) | Núcleo Rust, módulos WebAssembly e integração C++ com Windows e Android |
 | [tests](tests/) | Testes agrupados por área |
 | [public](public/) · [scripts](scripts/) · [docs](docs/) | Recursos estáticos, geração do site e publicação no GitHub Pages |
 | [guides](guides/) | Manuais de uso e desenvolvimento |
 
 ## Linguagens
 
-Esta contagem local usa os bytes dos arquivos de código no índice Git, agrupados por extensão. Inclui testes e benchmarks e exclui os arquivos gerados em `docs/` e `native/modules.ts`. Os percentuais são arredondados e podem diferir do gráfico do GitHub.
+Esta contagem local usa os bytes dos arquivos de código no índice Git, agrupados por extensão. Inclui testes e benchmarks e exclui os arquivos gerados em `docs/`, `native/generated/` e `native/modules.ts`. Os percentuais são arredondados e podem diferir do gráfico do GitHub.
 
 <!-- languages:start -->
 | Linguagem | Bytes | Participação |
 | --- | ---: | ---: |
-| TypeScript | 1.422.925 | 81,85% |
-| CSS | 139.723 | 8,04% |
-| JavaScript | 64.189 | 3,69% |
-| Rust | 51.294 | 2,95% |
-| C++ | 30.448 | 1,75% |
-| Java | 23.873 | 1,37% |
-| PowerShell | 4.435 | 0,26% |
-| Batch | 795 | 0,05% |
+| TypeScript | 1.381.601 | 74,91% |
+| Rust | 209.908 | 11,38% |
+| CSS | 139.723 | 7,58% |
+| JavaScript | 62.481 | 3,39% |
+| Java | 23.873 | 1,29% |
+| C++ | 20.781 | 1,13% |
+| PowerShell | 4.435 | 0,24% |
+| Batch | 795 | 0,04% |
 | HTML | 505 | 0,03% |
 | C | 230 | 0,01% |
-| **Total** | **1.738.417** | **100%** |
+| **Total** | **1.844.332** | **100%** |
 <!-- languages:end -->
 
-Após preparar as alterações de código para o commit, execute `node scripts/languages.mjs --write` para atualizar a tabela ou `node scripts/languages.mjs --check` para conferi-la.
+Na raiz do projeto, crie a pasta `.cache` se necessário e compile o contador com `rustc --edition 2021 scripts/languages.rs --out-dir .cache`. Após preparar o código para o commit, use `./.cache/languages --write` para atualizar a tabela ou `./.cache/languages --check` para conferi-la. O comando `./.cache/languages --compare HEAD` compara a última revisão com o índice Git. Para comparar duas revisões, use `./.cache/languages --compare HEAD~1 HEAD`.
 
 [Licença MIT](LICENSE) · [Créditos e dependências](guides/desenvolvimento.md#licença)

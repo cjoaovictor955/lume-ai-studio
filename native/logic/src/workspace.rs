@@ -1,0 +1,474 @@
+//! History policy. These functions run synchronously inside the caller's
+//! IndexedDB transaction. No await is allowed between revision check and write.
+use super::*;
+use crate::versions::{automatic_version, organized_history, version_groups, version_link};
+use js_sys::{JsString, Map};
+
+fn flag(x: &JsValue, k: &str) -> bool {
+    get(x, k).is_truthy()
+}
+fn present(x: &JsValue, k: &str) -> bool {
+    !get(x, k).is_undefined()
+}
+fn any(x: &JsValue, k: &str) -> bool {
+    let list = get(x, k);
+    Array::is_array(&list) && list.unchecked_into::<Array>().length() > 0
+}
+fn field_or(x: &JsValue, k: &str, fallback: JsValue) -> JsValue {
+    let v = get(x, k);
+    if nullish(&v) {
+        fallback
+    } else {
+        v
+    }
+}
+fn branch_fields(row: &JsValue, chat: &JsValue) {
+    let branch = get(chat, "branch");
+    put(row, "parent", get(&branch, "parent"));
+    put(row, "thread", field_or(&branch, "thread", JsValue::NULL));
+    put(row, "automatic", automatic_version(chat));
+    put(row, "link", version_link(chat));
+}
+
+#[wasm_bindgen]
+pub fn summarize_snapshot(state: &JsValue, host: &JsValue) -> Result<JsValue, JsValue> {
+    let chat = get(state, "chat");
+    let settings = get(&chat, "settings");
+    let has_turns = any(&chat, "turns");
+    let configured = !has_turns && (flag(&settings, "system") || flag(&settings, "vcs"));
+    let draft = configured
+        || flag(state, "text")
+        || flag(state, "citation")
+        || any(state, "files")
+        || flag(state, "partial");
+    let branch = flag(&chat, "branch");
+    let expenses = any(&chat, "expenses");
+    if flag(&chat, "temporary") || !(draft || branch || expenses || has_turns) {
+        return Ok(JsValue::UNDEFINED);
+    }
+    let row = copy_fields(&chat, &["id", "updated"]);
+    if flag(&chat, "organizedAt") {
+        put(&row, "organizedAt", get(&chat, "organizedAt"))
+    }
+    if flag(&chat, "starred") {
+        put(&row, "starred", true)
+    }
+    put(&row, "pending", get(state, "pending"));
+    put(&row, "branch", branch);
+    if branch {
+        branch_fields(&row, &chat);
+    }
+    put(&row, "draft", draft);
+    put(&row, "opening", call(host, "opening", &[&chat])?);
+    put(&row, "topicVersion", 2);
+    let label = if has_turns || flag(&chat, "name") {
+        call(host, "title", &[&chat])?
+    } else {
+        let excerpt: JsValue = field_or(state, "text", "".into())
+            .unchecked_into::<JsString>()
+            .slice(0, 80)
+            .trim()
+            .into();
+        let first = get(&get(state, "files"), "0");
+        let vcs = get(&settings, "vcs");
+        if excerpt.is_truthy() {
+            excerpt
+        } else if flag(&first, "name") {
+            get(&first, "name")
+        } else if expenses {
+            get(host, "expenses")
+        } else if configured && flag(&vcs, "name") {
+            get(&vcs, "name")
+        } else if configured {
+            get(host, "system")
+        } else {
+            get(host, "draft")
+        }
+    };
+    put(&row, "label", label);
+    Ok(row)
+}
+
+#[wasm_bindgen]
+pub fn sidebar(groups: &JsValue) -> Result<Array, JsValue> {
+    let pinned = Array::new();
+    let rest = Array::new();
+    for row in arr(groups, "visible").iter() {
+        let id = get(&row, "id");
+        let meta = call(groups, "metadata", &[&id])?;
+        let label = field_or(&meta, "label", get(&row, "label"));
+        let starred = get(if meta.is_truthy() { &meta } else { &row }, "starred");
+        let branch = JsValue::from_bool(flag(&call(groups, "base", &[&id])?, "branch"));
+        let item = if label == get(&row, "label")
+            && starred == get(&row, "starred")
+            && branch == get(&row, "branch")
+        {
+            row
+        } else {
+            let out = assign(&row);
+            put(&out, "label", label);
+            put(&out, "branch", branch);
+            put(&out, "starred", &starred);
+            out
+        };
+        if starred.is_truthy() {
+            pinned.push(&item);
+        } else {
+            rest.push(&item);
+        }
+    }
+    Ok(pinned.concat(&rest))
+}
+
+#[wasm_bindgen]
+pub fn start_id(recent: &Array, pointer: &JsValue) -> JsValue {
+    let groups = version_groups(recent, &JsValue::UNDEFINED);
+    if nullish(pointer) {
+        return get(&groups.visible().get(0), "id");
+    }
+    if let Some(row) = recent.iter().find(|r| get(r, "id") == *pointer) {
+        if flag(&row, "thread") && !flag(&row, "link") && !flag(&row, "draft") {
+            return get(&groups.head(pointer), "id");
+        }
+    }
+    pointer.clone()
+}
+
+#[wasm_bindgen]
+pub fn library_rows(entries: &Array) -> Array {
+    recent_first(&organized_history(entries))
+}
+
+#[wasm_bindgen]
+pub fn backfill_batches(rows: &Array) -> Array {
+    let mut incomplete = Vec::new();
+    let mut previews = Vec::new();
+    for r in rows.iter() {
+        if flag(&r, "branch")
+            && (!present(&r, "thread")
+                || !flag(&r, "parent")
+                || !present(&r, "automatic")
+                || (flag(&r, "automatic") && !present(&r, "link")))
+        {
+            incomplete.push(r)
+        } else if get(&r, "topicVersion") != 2 && previews.len() < 40 {
+            previews.push(r)
+        }
+    }
+    incomplete.extend(
+        previews
+            .into_iter()
+            .take(40usize.saturating_sub(incomplete.len())),
+    );
+    incomplete
+        .chunks(12)
+        .map(|part| part.iter().collect::<Array>())
+        .collect()
+}
+
+#[wasm_bindgen]
+pub fn need_backfill(row: &JsValue, current: &JsValue) -> bool {
+    if nullish(current) {
+        return false;
+    }
+    if get(current, "topicVersion") != 2
+        || (flag(current, "branch")
+            && !(flag(current, "parent")
+                && present(current, "thread")
+                && present(current, "link")
+                && present(current, "automatic")))
+    {
+        return true;
+    }
+    for k in ["opening", "topicVersion"] {
+        put(row, k, get(current, k))
+    }
+    if flag(current, "branch") {
+        for k in ["parent", "thread", "automatic", "link"] {
+            put(row, k, get(current, k))
+        }
+    }
+    false
+}
+#[wasm_bindgen]
+pub fn backfill(
+    row: &JsValue,
+    current: &JsValue,
+    chat: &JsValue,
+    host: &JsValue,
+) -> Result<bool, JsValue> {
+    if nullish(chat) {
+        return Ok(false);
+    }
+    if flag(current, "branch") {
+        branch_fields(current, chat)
+    }
+    put(current, "opening", call(host, "opening", &[chat])?);
+    put(current, "topicVersion", 2);
+    need_backfill(row, current);
+    Ok(true)
+}
+
+fn valid_chat(id: &JsValue, chat: &JsValue) -> bool {
+    chat.is_truthy() && get(chat, "id") == *id && !flag(chat, "temporary")
+}
+#[wasm_bindgen]
+pub fn preview_turn(id: &JsValue, index: JsValue, chat: &JsValue) -> JsValue {
+    if valid_chat(id, chat) {
+        Reflect::get(&get(chat, "turns"), &index).unwrap_throw()
+    } else {
+        JsValue::UNDEFINED
+    }
+}
+#[wasm_bindgen]
+pub fn can_export(id: &JsValue, version: &JsValue, row: &JsValue, chat: &JsValue) -> bool {
+    row.is_truthy() && get(row, "version") == *version && valid_chat(id, chat) && any(chat, "turns")
+}
+#[wasm_bindgen]
+pub fn shared_history(chats: &Array) -> Array {
+    chats
+        .iter()
+        .filter(|c| !flag(c, "temporary") && any(c, "turns"))
+        .collect()
+}
+#[wasm_bindgen]
+pub fn valid_base(current: &JsValue, expected: &JsValue) -> Result<bool, JsValue> {
+    let base = if nullish(current) {
+        Object::new().into()
+    } else {
+        current.clone()
+    };
+    Ok(js_sys::JSON::stringify(&base)? == js_sys::JSON::stringify(expected)?)
+}
+#[wasm_bindgen]
+pub fn cloud_action(before: &JsValue, current: &JsValue, chat: &JsValue) -> String {
+    if before.is_truthy() != current.is_truthy()
+        || get(before, "version") != get(current, "version")
+    {
+        "abort"
+    } else if chat.is_truthy() {
+        "put"
+    } else if flag(before, "draft") || flag(before, "pending") {
+        "keep"
+    } else {
+        "remove"
+    }
+    .into()
+}
+#[wasm_bindgen]
+pub fn cloud_row(
+    chat: &JsValue,
+    before: &JsValue,
+    version: JsValue,
+    host: &JsValue,
+) -> Result<JsValue, JsValue> {
+    let row = summarize_snapshot(&obj(&[("chat", chat.clone())]), host)?;
+    if nullish(&row) {
+        return Err(err("Conversa remota inválida."));
+    }
+    put(&row, "draft", flag(before, "draft"));
+    put(&row, "pending", flag(before, "pending"));
+    put(&row, "version", version);
+    Ok(row)
+}
+
+fn revision(row: &JsValue) -> JsValue {
+    if nullish(row) {
+        JsValue::UNDEFINED
+    } else {
+        field_or(row, "version", "legacy".into())
+    }
+}
+#[wasm_bindgen]
+pub fn may_write(
+    id: &JsValue,
+    library: bool,
+    current: &JsValue,
+    editor: &Map,
+    listed: &Map,
+) -> bool {
+    let expected = if library && listed.has(id) {
+        listed.get(id)
+    } else {
+        editor.get(id)
+    };
+    revision(current) == expected
+}
+
+#[wasm_bindgen]
+pub fn restore_snapshot(
+    id: &JsValue,
+    record: &JsValue,
+    versions: &Map,
+    host: &JsValue,
+) -> Result<JsValue, JsValue> {
+    let draft = get(record, "draft");
+    let edit = get(record, "edit");
+    let chat = field_or(record, "chat", get(&draft, "blank"));
+    if !valid_chat(id, &chat) {
+        return Ok(JsValue::UNDEFINED);
+    }
+    let stored = get(&chat, "settings");
+    let settings = call(host, "restoreSettings", &[&stored])?;
+    if get(&settings, "provider") != get(&stored, "provider") {
+        return Err(err("Modelo indisponível."));
+    }
+    let row = get(record, "row");
+    if row.is_truthy() {
+        versions.set(id, &revision(&row));
+    } else {
+        versions.delete(id);
+    }
+    let join = |a: &JsValue, b: &JsValue, k: &str| {
+        call(
+            host,
+            "joinDraft",
+            &[&field_or(a, k, "".into()), &field_or(b, k, "".into())],
+        )
+    };
+    let partial = join(&draft, &edit, "partial")?;
+    put(&chat, "settings", settings);
+    let state = obj(&[
+        ("chat", chat),
+        ("text", join(&edit, &draft, "text")?),
+        (
+            "pending",
+            (flag(&draft, "pending") || edit.is_truthy()).into(),
+        ),
+        (
+            "partial",
+            if partial.is_truthy() {
+                partial
+            } else {
+                JsValue::UNDEFINED
+            },
+        ),
+        ("files", field_or(record, "files", Array::new().into())),
+    ]);
+    if flag(&draft, "citation") {
+        put(&state, "citation", get(&draft, "citation"))
+    }
+    Ok(state)
+}
+
+#[wasm_bindgen]
+pub fn library_card(id: &JsValue, row: &JsValue, chat: &JsValue, listed: &Map) -> JsValue {
+    if !valid_chat(id, chat) || nullish(row) {
+        return JsValue::UNDEFINED;
+    }
+    listed.set(id, &revision(row));
+    let card = copy_fields(
+        chat,
+        &[
+            "id",
+            "name",
+            "autoTitle",
+            "updated",
+            "branch",
+            "folder",
+            "temporary",
+            "starred",
+        ],
+    );
+    let label = get(row, "label");
+    if label.is_truthy() {
+        put(&card, "autoTitle", &label)
+    }
+    put(&card, "draftTitle", label);
+    put(&card, "turns", arr(chat, "turns").slice(0, 5));
+    card
+}
+
+#[wasm_bindgen]
+pub fn organize_chat(
+    request: &JsValue,
+    row: &JsValue,
+    chat: &JsValue,
+    version: JsValue,
+    host: &JsValue,
+) -> Result<bool, JsValue> {
+    if nullish(row) || !valid_chat(&get(request, "id"), chat) {
+        return Ok(false);
+    }
+    if flag(request, "organizedAt") {
+        put(chat, "organizedAt", get(request, "organizedAt"));
+        put(row, "organizedAt", get(request, "organizedAt"));
+    }
+    put(row, "version", version);
+    put(row, "label", call(host, "title", &[request])?);
+    put(row, "starred", get(request, "starred"));
+    if present(request, "starred") {
+        put(chat, "starred", get(request, "starred"))
+    }
+    for k in ["folder", "name"] {
+        put(chat, k, get(request, k))
+    }
+    Ok(true)
+}
+
+#[wasm_bindgen]
+pub fn save_id(chat: &JsValue) -> Result<JsValue, JsValue> {
+    if flag(chat, "temporary") {
+        return Err(err("Conversa temporária."));
+    }
+    Ok(get(chat, "id"))
+}
+
+#[wasm_bindgen]
+pub fn save_snapshot(
+    state: &JsValue,
+    previous: &JsValue,
+    version: JsValue,
+    host: &JsValue,
+    ops: &JsValue,
+) -> Result<bool, JsValue> {
+    let chat = get(state, "chat");
+    if flag(&chat, "temporary") {
+        return Err(err("Conversa temporária."));
+    }
+    let row = summarize_snapshot(state, host)?;
+    let branch = get(&chat, "branch");
+    let change = get(&branch, "change");
+    call(ops, "edit", &[&get(state, "edit")])?;
+    if (change == "prompt" || change == "answer") && nullish(previous) {
+        call(ops, "recover", &[&get(&branch, "parent")])?;
+    }
+    let store_chat = || -> Result<JsValue, JsValue> {
+        let copy = assign(&chat);
+        put(
+            &copy,
+            "settings",
+            call(host, "storedSettings", &[&get(&chat, "settings")])?,
+        );
+        Ok(copy)
+    };
+    if nullish(&row) {
+        call(ops, "blank", &[&obj(&[("blank", store_chat()?)])])?;
+    } else {
+        if chat != get(previous, "chat") || nullish(&summarize_snapshot(previous, host)?) {
+            call(ops, "chat", &[&store_chat()?])?;
+        }
+        put(&row, "updated", js_sys::Date::now());
+        put(&row, "version", version);
+        call(ops, "recent", &[&row])?;
+        let draft = if flag(&row, "draft") {
+            copy_fields(state, &["text", "pending", "partial", "citation"])
+        } else {
+            JsValue::UNDEFINED
+        };
+        call(ops, "draft", &[&draft])?;
+    }
+    let files = get(state, "files");
+    if files != get(previous, "files") {
+        call(
+            ops,
+            "files",
+            &[&if any(state, "files") {
+                files
+            } else {
+                JsValue::UNDEFINED
+            }],
+        )?;
+    }
+    Ok(row.is_truthy())
+}

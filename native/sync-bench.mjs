@@ -39,7 +39,7 @@ async function measure(label,operation) {
 
 const part=new Uint8Array(6*1024*1024)
 for(let i=0;i<part.length;i++)part[i]=(i*31+i%17)&255
-console.log('Base64 path',typeof part.toBase64==='function'?'Uint8Array.toBase64':'C++ Wasm')
+console.log('Base64 path',typeof part.toBase64==='function'?'Uint8Array.toBase64':'Rust Wasm')
 const first=performance.now()
 const encoded=current.base64(part)
 console.log('First call 6 MiB (ms)',(performance.now()-first).toFixed(3))

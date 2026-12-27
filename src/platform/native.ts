@@ -25,12 +25,12 @@ function lazyModule(encoded:string){
   }
 }
 
-const cpp = lazyModule(speed)
-const rust = lazyModule(rank)
+const loadSpeed = lazyModule(speed)
+const loadRank = lazyModule(rank)
 
 export function hasSelection(data:Uint8ClampedArray) {
   if(data.length%4) throw Error('Pixels RGBA incompletos.')
-  const wasm=cpp()
+  const wasm=loadSpeed()
   if(wasm?.pixels) {
     const scratch=new Uint8Array(wasm.buffer,wasm.pixels.input,65536)
     for(let i=0;i<data.length;i+=scratch.length) {
@@ -46,7 +46,7 @@ export function hasSelection(data:Uint8ClampedArray) {
 
 export function speedStats(bins: readonly number[]) {
   if (!bins.length) return { median: 0, peak: 0 }
-  const wasm = cpp()
+  const wasm = loadSpeed()
   if (wasm && bins.length <= wasm.limit) {
     new Float64Array(wasm.buffer, wasm.input, bins.length).set(bins)
     if (wasm.run(bins.length)) {
@@ -60,7 +60,7 @@ export function speedStats(bins: readonly number[]) {
 }
 
 export function rankByScore(scores: Uint8Array) {
-  const wasm = rust()
+  const wasm = loadRank()
   if (wasm && scores.length <= wasm.limit) {
     new Uint8Array(wasm.buffer, wasm.input, scores.length).set(scores)
     if (wasm.run(scores.length)) {
@@ -78,7 +78,7 @@ const decoder=new TextDecoder()
 
 // An exact match must include the last four UTF-8 bytes of the query.
 export function termSlot(term:string){
-  const wasm=rust()
+  const wasm=loadRank()
   if(!wasm || typeof wasm.termSlot!=='function')return
   const bytes=encoder.encode(term)
   if(bytes.length<4)return
@@ -86,7 +86,7 @@ export function termSlot(term:string){
 }
 
 export function termFilter(text:string){
-  const wasm=rust()
+  const wasm=loadRank()
   if(!wasm || typeof wasm.termFilter!=='function' || !encoder.encodeInto || text.length>wasm.limit)return
   const input=new Uint8Array(wasm.buffer,wasm.input,wasm.limit)
   const {read,written}=encoder.encodeInto(text,input)
@@ -96,7 +96,7 @@ export function termFilter(text:string){
 }
 
 export function foldLatin(text:string,forDocument=false) {
-  const wasm=rust()
+  const wasm=loadRank()
   const convert=forDocument?wasm?.documentKey:wasm?.foldLatin
   if(!wasm || typeof convert!=='function' || !encoder.encodeInto || text.length>wasm.limit)return
   const input=new Uint8Array(wasm.buffer,wasm.input,wasm.limit)
@@ -108,7 +108,7 @@ export function foldLatin(text:string,forDocument=false) {
 
 // Uses the same scratch area as ranking. Never retain a view across calls.
 export function passageBonus(dictionary:Uint8Array, text:string, terms:number, projected=false) {
-  const wasm=rust()
+  const wasm=loadRank()
   if(!wasm || typeof wasm.passage!=='function' || !encoder.encodeInto ||
     dictionary.length+text.length>wasm.limit)return
   const input=new Uint8Array(wasm.buffer,wasm.input,dictionary.length+text.length)

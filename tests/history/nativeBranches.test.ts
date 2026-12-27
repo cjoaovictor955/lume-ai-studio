@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {branches} from '../../native/modules.ts'
 import {getModel,withModel} from '../../shared/models.ts'
 import {conversation,type HistoryEntry} from '../../src/chat/chat.ts'
 import {versionIndex,type Link} from '../../src/history/messageVersions.ts'
@@ -15,7 +14,16 @@ function chain(count:number){
   return {root,list}
 }
 
-test('Árvores profundas preservam cada ramo e as oito colunas visíveis, inclusive acima da capacidade',t=>{
+test('Wasm bloqueado sinaliza falha sem substituir o histórico por uma árvore vazia',t=>{
+  const {root,list}=chain(4)
+  const before=structuredClone(list)
+  const blocked=t.mock.method(WebAssembly,'Module',function(){throw new WebAssembly.CompileError('bloqueado')})
+  assert.throws(()=>branchTree(root,list),WebAssembly.CompileError)
+  assert.equal(blocked.mock.callCount(),1)
+  assert.deepEqual(list,before)
+})
+
+test('Árvores profundas preservam cada ramo e as oito colunas visíveis, inclusive acima da antiga capacidade',t=>{
   const instances=t.mock.method(WebAssembly,'Instance')
   for(const count of [65536,65537]){
     const {root,list}=chain(count)
@@ -57,6 +65,18 @@ test('Um autorreferenciamento no primeiro ramo não o esconde quando há outra r
   }
 })
 
+test('Importações antigas preservam a ordem de IDs vazios e duplicados em ciclos isolados',()=>{
+  const {root}=chain(1)
+  const row=(id:string,parent:string)=>({...root,id,branch:{root:root.id,parent,at:0,kind:'Ramo'}})
+  const list=[root,row('b','c'),row('','c'),row('c','')]
+  assert.deepEqual(branchTree(root,list,true).map(r=>[r.chat.id,r.level,r.rails]),[
+    ['c',0,[]],['',1,[true]],['0',2,[true,false]],['b',1,[false]]
+  ])
+  const first=row('b','b'),last=row('b','b')
+  assert.equal(branchTree(root,[root,first,last],true)[1].chat,first)
+  assert.equal(lineage(root,[root,first,last])[1].chat,last)
+})
+
 test('Edições em turnos decrescentes continuam ligadas ao original, sem reter a matriz de ancestrais',()=>{
   const count=12000
   const rows=Array.from({length:count},(_,i)=>({
@@ -92,26 +112,12 @@ test('Ciclos de revisões conservam o retorno à continuação que iniciou cada 
   assert.equal(at('c',2),undefined)
 })
 
-test('Com Wasm bloqueado o índice continua dobrando os saltos e conserva o menor corte',async t=>{
-  const path='../../src/history/branchGraph.ts?blocked'
-  const graph:typeof import('../../src/history/branchGraph.ts')=await import(path)
-  const blocked=t.mock.method(WebAssembly,'Module',function(){throw new WebAssembly.CompileError('bloqueado')})
-  const first=Uint32Array.of(1,7,2,6,3,5,4,8)
-  const layers=graph.ancestorLayers(first)
-  assert.deepEqual(layers,[first,Uint32Array.of(2,6,3,5,4,0,4,0)])
-  assert.equal(graph.branchOrder(first),undefined)
-  assert.equal(blocked.mock.callCount(),1)
-})
-
-test('Os limites de memória são verificados antes de usar índices do grafo',()=>{
-  const {memory,INPUT,run,extend,capacity}=new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(branches,'base64'))).exports
-  assert.ok(memory instanceof WebAssembly.Memory && INPUT instanceof WebAssembly.Global)
-  assert.ok(typeof run==='function' && typeof extend==='function' && typeof capacity==='function')
-  const input=new Uint32Array(memory.buffer,Number(INPUT.value),2)
-  input[0]=2
-  assert.equal(run(1),0)
-  assert.equal(extend(1),-1)
-  assert.equal(extend(capacity()+1),-1)
-  input[0]=1
-  assert.equal(run(1),1)
+test('Coordenadas inválidas não acessam outro turno nem contaminam as demais versões',()=>{
+  const link=(index:number):Link=>({parent:'a',index,at:index,side:'answer',created:1})
+  for(const invalid of [-1,0.25,NaN,Infinity,2**53]){
+    const at=versionIndex([{id:'a'},{id:'b',link:link(invalid)},{id:'c',link:link(0)}])
+    assert.equal(at('a',invalid),undefined)
+    assert.equal(at('b',0),undefined)
+    assert.equal(at('a',0)?.answer?.next?.id,'c')
+  }
 })
