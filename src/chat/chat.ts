@@ -4,6 +4,7 @@ import {topic} from './topic.ts'
 import {locale,t} from '../ui/i18n.ts'
 import { runConnection } from '../models/connections.ts'
 import { speedStats } from '../platform/native.ts'
+import {bindings,ensureLogic} from '../platform/logic.ts'
 import type { Attachment, ChatEvent, ChatRequest, Message, Provider, Settings } from '../../shared/types.ts'
 import { catalogModel, getModel, modelEfforts, models, outputLimit, engines as providers, rememberModels, resolveModel, withModel } from '../../shared/models.ts'
 
@@ -168,7 +169,9 @@ export type HistoryEntry = Omit<Conversation,'settings' | 'beforeVcs' | 'turns'>
 
 export function opening(chat:HistoryEntry){
   const first=chat.turns[0]?.prompt
-  return first?.text.trim().replace(/(?:sk-|gsk_)\S{12,}/gi,'•••').slice(0,80).replace(/\s+/g,' ') || first?.files?.[0]?.name || ''
+  if(!first)return ''
+  ensureLogic()
+  return bindings.opening_text(first.text) || first.files?.[0]?.name || ''
 }
 export function stableTopic(chat:Conversation):Conversation{
   if(chat.name || chat.autoTitle || !chat.turns.length)return chat

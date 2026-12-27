@@ -120,6 +120,10 @@ export function cloud_action(before: any, current: any, chat: any): string;
 
 export function cloud_row(chat: any, before: any, version: any, host: any): any;
 
+export function code_match_at(index: Uint32Array, rank: number): number | undefined;
+
+export function code_match_index(text: string, size: number, pages: Uint32Array | number[], query: string): Uint32Array;
+
 export function code_matches(text: string, size: number, pages: Uint32Array | number[], query: string): Uint32Array;
 
 export function code_pages(text: string, size: number): Uint32Array;
@@ -159,6 +163,8 @@ export function may_write(id: any, library: boolean, current: any, editor: Map<a
 export function merge_history(local: Array<any>, remote: Array<any>, base: any, drafts: Set<any>, io: any): Promise<any>;
 
 export function need_backfill(row: any, current: any): boolean;
+
+export function opening_text(text: string): string;
 
 export function organize_chat(request: any, row: any, chat: any, version: any, host: any): boolean;
 
@@ -278,6 +284,8 @@ export interface InitOutput {
     readonly catalogreader_request: (a: number) => [number, number, number];
     readonly cloud_action: (a: any, b: any, c: any) => [number, number];
     readonly cloud_row: (a: any, b: any, c: any, d: any) => [number, number, number];
+    readonly code_match_at: (a: any, b: number) => number;
+    readonly code_match_index: (a: any, b: number, c: number, d: number, e: any) => [number, number];
     readonly code_matches: (a: any, b: number, c: number, d: number, e: any) => [number, number];
     readonly code_pages: (a: any, b: number) => [number, number];
     readonly compress_history: (a: any, b: any) => any;
@@ -303,6 +311,7 @@ export interface InitOutput {
     readonly may_write: (a: any, b: number, c: any, d: any, e: any) => number;
     readonly merge_history: (a: any, b: any, c: any, d: any, e: any) => any;
     readonly need_backfill: (a: any, b: any) => number;
+    readonly opening_text: (a: any) => any;
     readonly organize_chat: (a: any, b: any, c: any, d: any, e: any) => [number, number, number];
     readonly organized_history: (a: any, b: number, c: number, d: number) => [number, number];
     readonly outlineindex_find: (a: number, b: any, c: number, d: number) => [number, number];
@@ -364,7 +373,7 @@ export interface InitOutput {
     readonly versiongroups_visible_indices: (a: number) => [number, number];
     readonly versionindex_at: (a: number, b: any, c: number, d: any) => any;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__99: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__102: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

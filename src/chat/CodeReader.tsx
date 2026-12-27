@@ -59,8 +59,9 @@ export function CodeReader({text,name,close}:{text:string,name:string,close:()=>
   const pre=useRef<HTMLPreElement>(null)
   const pages=useMemo(()=>logic().code_pages(text,pageSize),[text])
   const term=useDeferredValue(query.trim())
-  const found=useMemo(()=>term?logic().code_matches(text,pageSize,pages,term):new Uint32Array(),[text,pages,term])
-  const current=found.length?found[index%found.length]:undefined
+  const hits=useMemo(()=>term?logic().code_match_index(text,pageSize,pages,term):undefined,[text,pages,term])
+  const count=hits?.[0]??0
+  const current=hits&&count?logic().code_match_at(hits,index%count):undefined
   const last=pages.length-2
   const page=Math.min(last,manual?.page??Math.floor((current??0)/pageSize))
   const first=page*pageSize
@@ -94,10 +95,10 @@ export function CodeReader({text,name,close}:{text:string,name:string,close:()=>
   }
   useLayoutEffect(()=>{if(!manual)reveal()},[manual,page,current,term,wrap])
   function next(delta:number){
-    if(!found.length||term!==query.trim())return
-    if(found.length===1&&!manual)reveal()
+    if(!count||term!==query.trim())return
+    if(count===1&&!manual)reveal()
     turn(undefined)
-    select(i=>(i+delta+found.length)%found.length)
+    select(i=>(i+delta+count)%count)
   }
   function download(){
     const link=document.createElement('a')
@@ -118,11 +119,11 @@ export function CodeReader({text,name,close}:{text:string,name:string,close:()=>
     </div>
     {(term||last>0)&&<div className="row code-nav">
       {term&&<div className="row">
-        <IconButton label={t('Resultado anterior','Previous result','Resultado anterior')} disabled={!found.length} onClick={()=>next(-1)}><ArrowUp size={16}/></IconButton>
-        <span role="status">{found.length?index%found.length+1:0}/{found.length}
+        <IconButton label={t('Resultado anterior','Previous result','Resultado anterior')} disabled={!count} onClick={()=>next(-1)}><ArrowUp size={16}/></IconButton>
+        <span role="status">{count?index%count+1:0}/{count}
           {current!==undefined&&<span className="sr"> · {t('Linha','Line','Línea')} {current+1}</span>}
         </span>
-        <IconButton label={t('Próximo resultado','Next result','Siguiente resultado')} disabled={!found.length} onClick={()=>next(1)}><ArrowDown size={16}/></IconButton>
+        <IconButton label={t('Próximo resultado','Next result','Siguiente resultado')} disabled={!count} onClick={()=>next(1)}><ArrowDown size={16}/></IconButton>
       </div>}
       {last>0&&<div className="row code-pages">
         <IconButton label={t('Página anterior','Previous page','Página anterior')} aria-disabled={!page} onClick={()=>page&&turn({page:page-1})}><ChevronLeft size={17}/></IconButton>

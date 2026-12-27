@@ -94,6 +94,18 @@ struct Jump {
 // Each layer doubles the distance and records the earliest edit along
 // the path. A slot shared through the whole jump precedes that cutoff.
 fn layers(links: &[Option<Link>]) -> Vec<Vec<Jump>> {
+    // An ancestor can only own a position strictly before an edit. When
+    // every edit cuts at the same position and no parent target precedes
+    // it, all earlier positions are guaranteed to have no revision arrows.
+    let mut edits = links.iter().flatten();
+    let Some(first) = edits.next() else {
+        return Vec::new();
+    };
+    if first.parent.slot >= first.cutoff
+        && edits.all(|l| l.cutoff == first.cutoff && l.parent.slot >= first.cutoff)
+    {
+        return Vec::new();
+    }
     let n = links.len();
     let absent = Jump { to: n, cutoff: 0 };
     let mut levels: Vec<Vec<Jump>> = vec![links
@@ -160,8 +172,7 @@ fn resolve(
 struct Step {
     position: usize,
     count: usize,
-    previous: Option<Point>,
-    next: Option<Point>,
+    offset: usize,
 }
 
 #[wasm_bindgen]
@@ -172,12 +183,18 @@ pub struct VersionIndex {
     links: Vec<Option<Link>>,
     layers: Vec<Vec<Jump>>,
     cycle_owners: HashMap<Point, Point>,
-    steps: HashMap<Point, Step>,
+    // Each edit ID has just one cutoff, but the same ID can be the
+    // original version of many other slots. Only those need a point key.
+    edits: Vec<Option<Step>>,
+    originals: HashMap<Point, Step>,
+    ordered: Vec<Point>,
 }
 
 impl VersionIndex {
     fn owner(&mut self, point: Point) -> Point {
-        if self.links[point.id].is_none_or(|link| point.slot >= link.cutoff) {
+        if self.layers.is_empty()
+            || self.links[point.id].is_none_or(|link| point.slot >= link.cutoff)
+        {
             return point;
         }
         let mut id = point.id;
@@ -200,7 +217,7 @@ impl VersionIndex {
         })
     }
 
-    fn build_steps(&mut self, order: &[usize]) {
+    fn groups(&mut self, order: &[usize]) -> HashMap<Point, Vec<Point>> {
         // There is at most one outgoing edit per ID. Only its own cutoff
         // can extend a chain, so cache roots by ID and reuse a single path.
         let mut parents = vec![None; self.links.len()];
@@ -252,6 +269,16 @@ impl VersionIndex {
                 group.push(point)
             }
         }
+        groups
+    }
+
+    fn build_steps(&mut self, order: &[usize]) {
+        let groups = self.groups(order);
+        // Store each target once. Adjacent offsets are only valid within
+        // this group, even when another group starts at the next offset.
+        self.ordered.reserve(order.len() + groups.len());
+        self.originals.reserve(groups.len());
+        self.edits.resize(self.links.len(), None);
         for (root, mut group) in groups {
             if group.len() < 2 {
                 continue;
@@ -274,15 +301,17 @@ impl VersionIndex {
                     })
             });
             for (i, &point) in group.iter().enumerate() {
-                self.steps.insert(
-                    point,
-                    Step {
-                        position: i + 1,
-                        count: group.len(),
-                        previous: i.checked_sub(1).map(|j| group[j]),
-                        next: group.get(i + 1).copied(),
-                    },
-                );
+                let step = Step {
+                    position: i + 1,
+                    count: group.len(),
+                    offset: self.ordered.len(),
+                };
+                if self.links[point.id].is_some_and(|link| point.slot == link.cutoff) {
+                    self.edits[point.id] = Some(step);
+                } else {
+                    self.originals.insert(point, step);
+                }
+                self.ordered.push(point);
             }
         }
     }
@@ -314,14 +343,21 @@ impl VersionIndex {
 
     fn step(&mut self, point: Point, via: Option<usize>) -> JsValue {
         let source = self.owner(point);
-        let Some(step) = self.steps.get(&source).copied() else {
+        let step = if self.links[source.id].is_some_and(|link| source.slot == link.cutoff) {
+            self.edits[source.id]
+        } else {
+            self.originals.get(&source).copied()
+        };
+        let Some(step) = step else {
             return JsValue::UNDEFINED;
         };
+        let previous = (step.position > 1).then(|| self.ordered[step.offset - 1]);
+        let next = (step.position < step.count).then(|| self.ordered[step.offset + 1]);
         obj(&[
             ("position", step.position.into()),
             ("count", step.count.into()),
-            ("previous", self.destination(step.previous, source, via)),
-            ("next", self.destination(step.next, source, via)),
+            ("previous", self.destination(previous, source, via)),
+            ("next", self.destination(next, source, via)),
         ])
     }
 }
@@ -329,7 +365,7 @@ impl VersionIndex {
 #[wasm_bindgen]
 impl VersionIndex {
     pub fn at(&mut self, id: &JsValue, index: f64, via: &JsValue) -> JsValue {
-        if self.steps.is_empty() {
+        if self.ordered.is_empty() {
             return JsValue::UNDEFINED;
         }
         let (Some(id), Some(slot)) = (
@@ -377,7 +413,9 @@ pub fn version_index(ids: Map, values: Array, present: Vec<u8>, data: &[f64]) ->
         layers: layers(&links),
         links,
         cycle_owners: HashMap::new(),
-        steps: HashMap::with_capacity(order.len()),
+        edits: Vec::new(),
+        originals: HashMap::new(),
+        ordered: Vec::new(),
     };
     index.build_steps(&order);
     index
@@ -420,6 +458,22 @@ mod tests {
         for active in [0, 7, 8] {
             assert!(components.rows(active, &rows).is_empty());
         }
+    }
+
+    #[test]
+    fn repeated_edits_at_one_coordinate_need_no_ancestor_table() {
+        let mut links = vec![None];
+        for id in 0..10_000 {
+            links.push(Some(Link {
+                parent: Point { id, slot: 41 },
+                cutoff: 41,
+                created: id as f64,
+            }));
+        }
+        assert!(layers(&links).is_empty());
+        // A fresh edit can address a different turn in the parent.
+        links[1].as_mut().unwrap().parent.slot = 39;
+        assert!(!layers(&links).is_empty());
     }
 
     #[test]

@@ -92,6 +92,16 @@ test('Estrutura completa, texto e escapes coincidem com a renderização GFM de 
   const vite=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,ws:false,watch:null},optimizeDeps:{noDiscovery:true}})
   try {
     const {Formatted,Text}=await vite.ssrLoadModule('/src/chat/Transcript.tsx')
+    const quote='> Resumo **completo** de ação 🐈. '+ 'Mais detalhes. '.repeat(74).trim()
+    const giant=(quote+'\n\n- Um\n- Dois\n\nConfira o [guia](https://example.org).\n\n').repeat(120)+
+      'Referência [final][ref].\n\n[ref]: https://example.org'
+    const pages=streamBlocks([giant])
+    assert.ok(giant.length>131072 && pages.length>10)
+    const reference=renderToStaticMarkup(createElement(Text,{text:giant}))
+    for(const stream of [true,false]){
+      const html=pages.map(text=>renderToStaticMarkup(createElement(Formatted,{text,stream}))).join('\n')
+      assert.equal(html,reference)
+    }
     const long=(documents.join('\n\n')+'\n\n').repeat(7)+'## Final'
     for(const suffix of ['','\n\n[ref]: /link','\n\n*item incompleto','\n\n- item\n\n- próximo','\n\n~~~js\n<script>']){
       const text=long+suffix

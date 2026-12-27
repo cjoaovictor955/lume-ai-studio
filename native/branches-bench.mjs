@@ -7,11 +7,38 @@ import * as messages from '../src/history/messageVersions.ts'
 
 // Only import a trusted, locally extracted release, e.g. .cache/release-1180.
 const variants=[{...tree,...messages}]
-if(process.argv[2]){
-  const file=name=>pathToFileURL(resolve(process.argv[2],'src/history',name+'.ts')).href
+const baseline=process.argv.slice(2).find(arg=>arg!=='--memory')
+if(baseline){
+  const file=name=>pathToFileURL(resolve(baseline,'src/history',name+'.ts')).href
   variants.unshift({...await import(file('versions')),...await import(file('messageVersions'))})
 }
 console.log(process.version,process.platform,cpus()[0].model)
+
+function revisions(count,descending){
+  const rows=Array.from({length:count},(_,i)=>{
+    const index=descending?count-i:20
+    return {id:String(i),link:i?{parent:String(i-1),at:index,index,created:i,side:'answer'}:null}
+  })
+  return api=>{
+    const at=api.versionIndex(rows)
+    return Array.from({length:40},(_,i)=>at(String(count-1),i))
+  }
+}
+
+// Use --memory only with builds using the Wasm logic module. Run first,
+// before any other benchmark has grown either instance's linear memory.
+if(process.argv.includes('--memory')){
+  const run=revisions(10000,false)
+  const outputs=[]
+  for(const [i,dir] of (baseline?[baseline,null]:[null]).entries()){
+    const {logic}=dir?await import(pathToFileURL(resolve(dir,'src/platform/logic.ts')).href):await import('../src/platform/logic.ts')
+    const {memory}=logic().initSync()
+    const bytes=memory.buffer.byteLength
+    outputs.push(run(variants[i]))
+    console.log(dir?'baseline':'current','10000 same slot + 40 lookups, Wasm linear memory growth (bytes)',memory.buffer.byteLength-bytes)
+  }
+  if(baseline)assert.deepEqual(outputs[0],outputs[1])
+}
 console.log('Warm p50/p95 ms, 21 samples, 5 warmups, includes bridge copies',
   variants.length===2?'(baseline / current)':'(current)')
 
@@ -83,13 +110,6 @@ measure('12000 mixed collapsed',api=>api.branchTree(mixed[0],mixed))
 measure('12000 mixed expanded',api=>api.branchTree(mixed[0],mixed,true))
 measure('12000 organization',api=>api.organizedHistory(mixed))
 measure('12000 visible groups',api=>api.versionGroups(mixed).visible)
-for(const [count,descending] of [[10000,false],[800,true]]){
-  const rows=Array.from({length:count},(_,i)=>{
-    const index=descending?count-i:20
-    return {id:String(i),link:i?{parent:String(i-1),at:index,index,created:i,side:'answer'}:null}
-  })
-  measure(count+' edits '+(descending?'descending':'same slot')+' + 40 lookups',api=>{
-    const at=api.versionIndex(rows)
-    return Array.from({length:40},(_,i)=>at(String(count-1),i))
-  })
+for(const [count,descending] of [[8,false],[10000,false],[800,true]]){
+  measure(count+' edits '+(descending?'descending':'same slot')+' + 40 lookups',revisions(count,descending))
 }

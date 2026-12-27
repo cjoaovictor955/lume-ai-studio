@@ -92,39 +92,55 @@ export function sampleMarkdown(text:string,previous?:Sample):Sample {
   return {text,blocks}
 }
 
-// Container-heavy replies may have no ordinary split points. A validated
-// prefix before the next top-level heading can stay mounted during streaming.
+// React keeps the first equal string received by a memoized block. A slice
+// can therefore pin a different full answer buffer at each refresh. Give
+// small displayed fragments their own storage, including the open tail (it
+// may become a closed block without ever changing again).
 type ReplySample={sample:Sample,display:string[]}
 export function sampleReply(text:string,previous?:ReplySample):ReplySample{
   const sample=sampleMarkdown(text,previous?.sample)
-  return {sample,display:streamBlocks(sample.blocks,previous)}
+  const parts=streamBlocks(sample.blocks,previous)
+  if(parts.length===1)return {sample,display:parts}
+  const display=parts.map((part,i)=>{
+    const old=previous?.display[i]
+    if(part===old)return old
+    if(part.length<2 || part.length>32768)return part
+    // Join two pieces instead of allocating a temporary array per code unit.
+    return [part[0],part.slice(1)].join('')
+  })
+  return {sample,display}
 }
 
+// The ordinary scanner stops at the first container. Let Rust validate
+// pages within that final block, never sending a whole giant reply to Wasm.
 export function streamBlocks(blocks:string[],previous?:ReplySample){
-  if(blocks.length!==1)return blocks
-  const text=blocks[0]
-  if(text.length<markdownSize || text.length>131072 || !text.includes('\n\n#'))return blocks
-  const out:string[]=[]
+  const last=blocks.length-1
+  const text=blocks[last]
+  if(!text || text.length<markdownSize || !text.includes('\n\n') ||
+    (text.length<8192 && !text.includes('\n\n#')))return blocks
+  const out=blocks.slice(0,last)
   let start=0
-  // Only Rust-validated cuts before headings can be resumed here. Ordinary
-  // paragraph boundaries can disappear when a reference definition arrives.
-  if(previous && previous.sample.blocks.length===1 && previous.display.length>1 &&
-    text.startsWith(previous.sample.text)){
-    for(let i=0;i<previous.display.length-1;i++){
+  if(previous && previous.sample.blocks.length===blocks.length &&
+    previous.display.length>blocks.length && text.startsWith(previous.sample.blocks[last])){
+    for(let i=last;i<previous.display.length-1;i++){
       const end=start+previous.display[i].length
       out.push(text.slice(start,end))
       start=end+2
     }
   }
-  const tail=text.slice(start)
-  const cuts=tail.length>=markdownSize && tail.includes('\n\n#')
-    ?logic().document_boundaries(tail,markdownSize):[]
-  if(!start && !cuts.length)return blocks
-  const offset=start
-  for(const end of cuts){
-    out.push(text.slice(start,offset+end-2))
-    start=offset+end
+  while(text.length-start>=markdownSize){
+    const offset=start
+    const window=text.slice(offset,offset+131072)
+    if(window.length<8192 && !window.includes('\n\n#'))break
+    const cuts=logic().document_boundaries(window,markdownSize)
+    if(!cuts.length)break
+    for(const end of cuts){
+      out.push(text.slice(start,offset+end-2))
+      start=offset+end
+    }
+    if(offset+window.length===text.length)break
   }
+  if(!start)return blocks
   out.push(text.slice(start))
   return out
 }

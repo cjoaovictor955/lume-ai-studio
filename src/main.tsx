@@ -116,6 +116,21 @@ function resizeEditor(box: HTMLTextAreaElement) {
 const narrow = matchMedia('(max-width: 539px)')
 type Initial = { account?:Account, state: Snapshot, db?: Workspace, recent: Recent[], defaults: Settings, restoredDraft?:string, restoredParts?:RestoredParts }
 
+// The root element lives for the entire session. Hand the startup snapshot
+// to the state initializers, then release it only after React commits them.
+function startup(initial:Initial){
+  let seed:Initial|undefined=initial
+  return {
+    db:initial.db,account:initial.account,
+    read(){
+      if(!seed)throw Error('Workspace already initialized')
+      return seed
+    },
+    snapshot:(chat:Conversation):Snapshot=>seed ? {...seed.state,pending:false} : empty(chat),
+    release(){seed=undefined}
+  }
+}
+
 // Keep the last confirmed status visible during short, successive IndexedDB writes.
 function DraftStatus({writing,live}:{writing:boolean,live:boolean}) {
   const [saved,setSaved]=useState(false)
@@ -180,15 +195,138 @@ const RecentList=memo(function RecentList({rows,limit,active,...actions}:RecentA
   return blocks
 })
 
-function App({ initial }: { initial: Initial }) {
+// Keep long-lived listeners out of the render scope. In V8, callbacks from
+// one render can share a closure that also owns the entire conversation.
+function useCurrentHandler<Args extends unknown[]>(handler:(...args:Args)=>void){
+  const latest=useRef(handler)
+  useLayoutEffect(()=>{latest.current=handler})
+  return latest
+}
+
+function useHandler<Args extends unknown[]>(handler:(...args:Args)=>void){
+  // Only capture the ref here, never the first handler's render scope.
+  const latest=useCurrentHandler(handler)
+  return useCallback((...args:Args)=>latest.current(...args),[])
+}
+
+function useLanguage(){
   const [language,setLanguage]=useState(locale)
   useEffect(()=>{
     const refreshLanguage=()=>setLanguage(locale())
     window.addEventListener('lume-language',refreshLanguage)
     return ()=>window.removeEventListener('lume-language',refreshLanguage)
   },[])
+  return language
+}
+
+function useReducedMotion(){
+  const [media]=useState(()=>matchMedia('(prefers-reduced-motion: reduce)'))
+  const [reduced,setReduced]=useState(media.matches)
+  useEffect(()=>{
+    const refresh=()=>setReduced(media.matches)
+    media.addEventListener('change',refresh)
+    refresh()
+    return ()=>media.removeEventListener('change',refresh)
+  },[media])
+  return reduced
+}
+
+function useScreenSize(setMobile:(value:boolean)=>void,setDrawer:(value:boolean)=>void){
+  useEffect(() => {
+    const resize = () => { setMobile(narrow.matches); setDrawer(false) }
+    narrow.addEventListener('change',resize)
+    return () => narrow.removeEventListener('change',resize)
+  },[setMobile,setDrawer])
+}
+
+function useProfileEvents(account:Account|undefined,tick:React.Dispatch<React.SetStateAction<number>>){
+  useEffect(()=>{
+    const changed=()=>{if(account) tick(n=>n+1)}
+    window.addEventListener('lume-profile',changed)
+    return ()=>window.removeEventListener('lume-profile',changed)
+  },[account,tick])
+}
+
+function useDraftBackup(db:Workspace|undefined,last:React.RefObject<Snapshot>){
+  useLayoutEffect(()=>{
+    if(!db)return
+    const leaving=(event:PageTransitionEvent)=>{
+      if(!event.persisted)db.keepDraft(last.current)
+    }
+    window.addEventListener('pagehide',leaving)
+    return ()=>window.removeEventListener('pagehide',leaving)
+  },[db,last])
+}
+
+function useKeyEvents(checkKeys:()=>void,keyCheck:React.RefObject<number>){
+  useEffect(() => {
+    const check=()=>{if(!document.hidden) void checkKeys()}
+    void checkKeys()
+    window.addEventListener('online',check)
+    document.addEventListener('visibilitychange',check)
+    return ()=>{
+      keyCheck.current++
+      window.removeEventListener('online',check)
+      document.removeEventListener('visibilitychange',check)
+    }
+  }, [checkKeys,keyCheck])
+}
+
+function useEditorSize(textarea:React.RefObject<HTMLTextAreaElement|null>){
+  useLayoutEffect(() => {
+    const box = textarea.current
+    if (!box) return
+    const composer = box.parentElement!
+    let width = composer.clientWidth
+    let pending=0
+    const observer = new ResizeObserver(entries=>{
+      if (width !== composer.clientWidth) {
+        width = composer.clientWidth
+        resizeEditor(box)
+      }
+      // Only ask for a new row when a native-sized single line actually
+      // wraps. A later shrink is measured at the narrow width by resizeEditor.
+      if(box.hasAttribute('data-expanded') || !box.value || box.closest('[data-sized-editor]'))return
+      const resized=entries.find(e=>e.target===box)
+      if(resized && resized.contentRect.height>parseFloat(getComputedStyle(box).lineHeight)+1 && !pending){
+        pending=requestAnimationFrame(()=>{
+          pending=0
+          if(box.value && !box.closest('[data-sized-editor]') && box.clientHeight>parseFloat(getComputedStyle(box).minHeight)+1)
+            box.setAttribute('data-expanded','')
+        })
+      }
+    })
+    observer.observe(composer)
+    if(sizeByContent && !touchInput)observer.observe(box)
+    return ()=>{observer.disconnect();cancelAnimationFrame(pending)}
+  }, [textarea])
+}
+
+function useDriveEvents(account:Account|undefined,
+  renewal:React.RefObject<ReturnType<typeof driveSession>|undefined>,
+  watcher:React.RefObject<ReturnType<typeof watchDrive>|undefined>,
+  running:React.RefObject<boolean>,panelRef:React.RefObject<Panel|undefined>,
+  refreshRef:React.RefObject<(probe?:boolean)=>Promise<void>>,
+  setSyncIssue:(value:boolean)=>void,syncProblem:(message:string)=>void){
+  useEffect(()=>{
+    if (!account) return
+    if(account.web){
+      renewal.current=driveSession(account,()=>{setSyncIssue(false);void refreshRef.current()},
+        ()=>syncProblem(t('O Google pediu confirmação. Abra Conta para reconectar.','Google needs confirmation. Reconnect in Account.','Google pide confirmación. Vuelve a conectar en Cuenta.')),
+        ()=>running.current || panelRef.current==='account')
+    }
+    const drive=watchDrive(probe=>void refreshRef.current(probe))
+    watcher.current=drive
+    return ()=>{renewal.current?.dispose();renewal.current=undefined;drive.dispose();watcher.current=undefined}
+  },[account,renewal,watcher,running,panelRef,refreshRef,setSyncIssue,syncProblem])
+}
+
+function App({ boot }: { boot: ReturnType<typeof startup> }) {
+  const {db,account,read:initial}=boot
+  useEffect(()=>{boot.release()},[boot])
+  const language=useLanguage()
   useEffect(bindHints,[])
-  const suffix=initial.db?.suffix??''
+  const suffix=db?.suffix??''
   const [rates,setRates]=useState(()=>overrides(preference('rates.1'+suffix)))
   function saveRate(id:string,rate?:Rates) {
     if(!resolveModel(id))return false
@@ -208,21 +346,12 @@ function App({ initial }: { initial: Initial }) {
   const [motionSetting,setMotionSetting]=useState(()=>preference('motion.1'+suffix))
   const [motionPreview,previewMotion]=useState<MotionMode>()
   const mode=motionPreview??motionMode(motionSetting,look.motion)
-  const [media]=useState(()=>matchMedia('(prefers-reduced-motion: reduce)'))
-  const [reduced,setReduced]=useState(media.matches)
-  useEffect(()=>{
-    const refresh=()=>setReduced(media.matches)
-    media.addEventListener('change',refresh)
-    refresh()
-    return ()=>media.removeEventListener('change',refresh)
-  },[media])
+  const reduced=useReducedMotion()
   const animate=mode==='on'||(mode==='system'&&!reduced)
   const [light, setLight] = useState(() => preference('theme'+suffix) === 'light')
   const [enter, setEnter] = useState(() => preference('enter'+suffix) !== 'false')
-  const [defaults, setDefaults] = useState(initial.defaults)
-  const [chat, setChat] = useState(initial.state.chat)
-  const db = initial.db
-  const account = initial.account
+  const [defaults, setDefaults] = useState(()=>initial().defaults)
+  const [chat, setChat] = useState(()=>initial().state.chat)
   const folderKey = 'folders.1' + (db?.suffix ?? '')
   const [syncState,setSyncState] = useState(t('Aguardando sincronização.','Waiting to sync.','Esperando sincronización.'))
   const [syncing,setSyncing] = useState(false)
@@ -237,7 +366,7 @@ function App({ initial }: { initial: Initial }) {
   const watcher = useRef<ReturnType<typeof watchDrive>|undefined>(undefined)
   const checkingDrive = useRef(false)
   const [syncTick,tick] = useState(0)
-  const [{rows:allRecent,structure},setRecentState]=useState(()=>recentState(initial.recent))
+  const [{rows:allRecent,structure},setRecentState]=useState(()=>recentState(initial().recent))
   function setRecent(value:Recent[]|((previous:Recent[])=>Recent[])){
     setRecentState(old=>recentState(typeof value==='function'?value(old.rows):value))
   }
@@ -251,7 +380,7 @@ function App({ initial }: { initial: Initial }) {
   const [conflict, setConflict] = useState(false)
   const [writing, setWriting] = useState(false)
   // Merely reopening a pending request must not supersede a tab still streaming it.
-  const last = useRef({...initial.state,pending:false})
+  const last = useRef(boot.snapshot(chat))
   const pendingWrite = useRef<Promise<boolean> | undefined>(undefined)
   const completedChat=useRef<Conversation|undefined>(undefined)
   const activeTask=useRef<ReturnType<typeof replyTask>>(undefined)
@@ -276,16 +405,16 @@ function App({ initial }: { initial: Initial }) {
   const [quota,setQuota]=useState<{model:string,time:number,requests?:number,tokens?:number}>()
   const [access, setAccess] = useState<Keys>({ openai: false, anthropic: false, gemini: false, groq: false, openrouter: false, deepseek: false })
   const keyCheck=useRef(0)
-  const [partial, setPartial] = useState(initial.state.partial)
+  const [partial, setPartial] = useState(()=>initial().state.partial)
   const [revisionText,setRevisionText]=useState('')
   // Keep last.current on the actual database snapshot. A recovered draft goes
   // through the normal revision guard before it can become durable.
-  const [draft, setDraft] = useState(initial.restoredDraft ?? initial.state.text)
-  const parts=initial.restoredParts??initial.state
-  const [citation,setCitation]=useState(parts.citation??'')
+  const [draft, setDraft] = useState(()=>initial().restoredDraft ?? initial().state.text)
+  const parts=()=>initial().restoredParts??initial().state
+  const [citation,setCitation]=useState(()=>parts().citation??'')
   const prefix=useMemo(()=>citation?quoteText(citation):'',[citation])
   const composed=prefix+draft
-  const [files, setFiles] = useState<Attachment[]>(parts.files)
+  const [files, setFiles] = useState<Attachment[]>(()=>parts().files)
   const [maskIndex,chooseMask]=useState(0)
   const [reading, setReading] = useState(false)
   const [drag, setDrag] = useState(false)
@@ -310,31 +439,27 @@ function App({ initial }: { initial: Initial }) {
       })
     }
   }
-  useEffect(() => {
-    const resize = () => { setMobile(narrow.matches); setDrawer(false) }
-    narrow.addEventListener('change',resize)
-    return () => narrow.removeEventListener('change',resize)
-  },[])
+  useScreenSize(setMobile,setDrawer)
   const [popup, setPopup] = useState<Popup>()
   const [panel, setPanel] = useState<Panel>()
   const panelRef=useRef(panel)
   useLayoutEffect(()=>{panelRef.current=panel},[panel])
   const [picture, setPicture] = useState<Attachment>()
-  const previewImage = useCallback((file:Attachment)=>{
+  const previewImage = useHandler((file:Attachment)=>{
     setPicture(file)
     open('picture')
-  },[])
+  })
   const [live, setLive] = useState<Live>()
   const [completedTurn,completed]=useState<Turn>()
   const [responseStatus, announce] = useState('')
   const [error, setError] = useState('')
   const [rejected, setRejected] = useState<{ chat: string, model: string, ceiling: number }>()
   const [reason, setReason] = useState('')
-  const [notice, setNotice] = useState(initial.restoredParts?.review ? t(
+  const [notice, setNotice] = useState(()=>initial().restoredParts?.review ? t(
     'Rascunho recuperado. Confira os anexos e a citação antes de enviar.',
     'Draft restored. Check the attachments and quote before sending.',
     'Borrador recuperado. Revisa los archivos y la cita antes de enviar.'
-  ) : initial.state.pending ? t('Envio interrompido. Pergunta recuperada sem reenviar.','Interrupted. Your question was recovered without resending.','Envío interrumpido. Pregunta recuperada sin reenviar.') : '')
+  ) : initial().state.pending ? t('Envio interrompido. Pergunta recuperada sem reenviar.','Interrupted. Your question was recovered without resending.','Envío interrumpido. Pregunta recuperada sin reenviar.') : '')
   const textarea = useRef<HTMLTextAreaElement>(null)
   const upload = useRef<HTMLInputElement>(null)
   const log = useRef<HTMLDivElement>(null)
@@ -350,11 +475,11 @@ function App({ initial }: { initial: Initial }) {
       box.scrollTop = box.scrollHeight
     })
   }
-  const quote = useCallback((text:string)=>{
+  const quote = useHandler((text:string)=>{
     if(controller.current || !text.trim())return
     setCitation(text.trim())
     requestAnimationFrame(()=>textarea.current?.focus())
-  },[])
+  })
   const [away, setAway] = useState(false)
   // Jump once after history navigation, even if the transcript loads lazily.
   const pendingEnd = useRef(true)
@@ -413,11 +538,7 @@ function App({ initial }: { initial: Initial }) {
   const needsChoice = preview.needsChoice
   const omitted = preview.omitted
 
-  useEffect(()=>{
-    const changed=()=>{if(account) tick(n=>n+1)}
-    window.addEventListener('lume-profile',changed)
-    return ()=>window.removeEventListener('lume-profile',changed)
-  },[account])
+  useProfileEvents(account,tick)
   function remember(key: string, value: string) {
     try {
       const storageKey='lume.'+key+(key===folderKey?'':suffix)
@@ -450,14 +571,7 @@ function App({ initial }: { initial: Initial }) {
   const sending = pendingPrompt?.initial.prompt
   const originalText=pendingPrompt?.original
   const retainedCitation=pendingPrompt?.citation??citation
-  useLayoutEffect(()=>{
-    if(!db)return
-    const leaving=(event:PageTransitionEvent)=>{
-      if(!event.persisted)db.keepDraft(last.current)
-    }
-    window.addEventListener('pagehide',leaving)
-    return ()=>window.removeEventListener('pagehide',leaving)
-  },[db])
+  useDraftBackup(db,last)
   useLayoutEffect(() => {
     if (db) try { pointTo(chat,db.suffix) } catch { setNotice(t('Não foi possível lembrar a conversa ativa.','Could not remember the active chat.','No se pudo recordar el chat activo.')) }
   },[chat.id])
@@ -562,10 +676,10 @@ function App({ initial }: { initial: Initial }) {
     configure(value)
     setError('')
   }
-  const reuse=useCallback((file:Attachment)=>{
+  const reuse=useHandler((file:Attachment)=>{
     setFiles(old=>[...old,file])
     open('image')
-  },[])
+  })
   function manageContext(message = '') {
     setReason(message)
     open('limit')
@@ -712,9 +826,7 @@ function App({ initial }: { initial: Initial }) {
     return activate(branch)
   }
   // Keep the transcript memoized while typing without closing over a stale draft.
-  const latestVisit = useRef(visit)
-  useLayoutEffect(() => { latestVisit.current = visit })
-  const visitRecent = useCallback((row:Recent) => void latestVisit.current(row), [])
+  const visitRecent=useHandler((row:Recent)=>void visit(row))
   const switcher = useMemo(() => chatSwitcher(), [])
   useLayoutEffect(() => {
     switcher?.update({
@@ -725,15 +837,12 @@ function App({ initial }: { initial: Initial }) {
     })
   })
   useLayoutEffect(() => switcher?.dispose, [switcher])
-  const latestAction = useRef(action)
-  useLayoutEffect(() => { latestAction.current = action })
-  const act = useCallback((turn: Turn, kind: Action) => latestAction.current(turn,kind), [])
+  const act=useHandler(action)
   function toggleTemporary() {
     void visit(conversation(defaults, !chat.temporary),undefined,false,true)
   }
   const [managed,manage]=useState<(HistoryEntry & {displayTitle:string})>()
-  const manageRef=useRef<(r:Recent)=>void>(()=>{})
-  useLayoutEffect(()=>{manageRef.current=async row=>{
+  const manageRecent=useHandler(async (row:Recent)=>{
     if(!db || moving || live || failed)return
     setMoving(true)
     try{
@@ -746,8 +855,7 @@ function App({ initial }: { initial: Initial }) {
       open('manage')
     }catch{setError(t('Reabra o histórico para atualizar esta conversa.','Reopen history to refresh this chat.','Vuelve a abrir el historial.'))}
     finally{setMoving(false)}
-  }})
-  const manageRecent=useCallback((row:Recent)=>manageRef.current(row),[])
+  })
   async function remove(c: HistoryEntry) {
     if (!db || moving) return
     setMoving(true)
@@ -939,17 +1047,7 @@ function App({ initial }: { initial: Initial }) {
       if(keyCheck.current===id) setNotice(t('Falha ao verificar as chaves. Tentaremos ao reconectar.','Could not check keys. Retrying on reconnect.','No se pudieron verificar las claves. Se reintentará al reconectar.'))
     }
   }
-  useEffect(() => {
-    const check=()=>{if(!document.hidden) void checkKeys()}
-    void checkKeys()
-    window.addEventListener('online',check)
-    document.addEventListener('visibilitychange',check)
-    return ()=>{
-      keyCheck.current++
-      window.removeEventListener('online',check)
-      document.removeEventListener('visibilitychange',check)
-    }
-  }, [])
+  useKeyEvents(useHandler(checkKeys),keyCheck)
   useEffect(() => {
     if (!db || (panel !== 'history' && panel !== 'projects' && panel !== 'tree') || (panel === 'tree' && chat.temporary)) return
     let cancelled = false
@@ -996,34 +1094,8 @@ function App({ initial }: { initial: Initial }) {
       document.removeEventListener('focusin', outside)
       document.removeEventListener('keydown', keyboard)
     }
-  }, [panel, popup, live !== undefined, reading, moving, switcher])
-  useLayoutEffect(() => {
-    const box = textarea.current
-    if (!box) return
-    const composer = box.parentElement!
-    let width = composer.clientWidth
-    let pending=0
-    const observer = new ResizeObserver(entries=>{
-      if (width !== composer.clientWidth) {
-        width = composer.clientWidth
-        resizeEditor(box)
-      }
-      // Only ask for a new row when a native-sized single line actually
-      // wraps. A later shrink is measured at the narrow width by resizeEditor.
-      if(box.hasAttribute('data-expanded') || !box.value || box.closest('[data-sized-editor]'))return
-      const resized=entries.find(e=>e.target===box)
-      if(resized && resized.contentRect.height>parseFloat(getComputedStyle(box).lineHeight)+1 && !pending){
-        pending=requestAnimationFrame(()=>{
-          pending=0
-          if(box.value && !box.closest('[data-sized-editor]') && box.clientHeight>parseFloat(getComputedStyle(box).minHeight)+1)
-            box.setAttribute('data-expanded','')
-        })
-      }
-    })
-    observer.observe(composer)
-    if(sizeByContent && !touchInput)observer.observe(box)
-    return ()=>{observer.disconnect();cancelAnimationFrame(pending)}
-  }, [])
+  }, [panel, popup, live !== undefined, reading, moving, switcher, chat.id])
+  useEditorSize(textarea)
   useLayoutEffect(()=>{
     if (textarea.current) resizeEditor(textarea.current)
   }, [draft,citation,look.font,look.handles])
@@ -1150,17 +1222,7 @@ function App({ initial }: { initial: Initial }) {
       if(mode==='sync' || !document.hidden) void refreshRef.current(mode==='probe')
     }
   },[syncing,live,reading,writing,moving,failed,chat.temporary,panel,syncBlocked])
-  useEffect(()=>{
-    if (!account) return
-    if(account.web){
-      renewal.current=driveSession(account,()=>{setSyncIssue(false);void refreshRef.current()},
-        ()=>syncProblem(t('O Google pediu confirmação. Abra Conta para reconectar.','Google needs confirmation. Reconnect in Account.','Google pide confirmación. Vuelve a conectar en Cuenta.')),
-        ()=>running.current || panelRef.current==='account')
-    }
-    const drive=watchDrive(probe=>void refreshRef.current(probe))
-    watcher.current=drive
-    return ()=>{renewal.current?.dispose();renewal.current=undefined;drive.dispose();watcher.current=undefined}
-  },[account])
+  useDriveEvents(account,renewal,watcher,running,panelRef,refreshRef,setSyncIssue,useHandler(syncProblem))
   useEffect(()=>{if(syncTick)watcher.current?.schedule()},[syncTick])
 
   const blocked = !!live || reading || moving
@@ -1208,9 +1270,7 @@ function App({ initial }: { initial: Initial }) {
     const row=(chat.temporary?temporary:allRecent).find(c=>c.id===to.id)
     if(row)void visit(row,{index:to.index,side:to.side,version:true})
   }
-  const versionAction=useRef(goVersion)
-  useLayoutEffect(()=>{versionAction.current=goVersion})
-  const selectVersion=useCallback((slot:number,to?:VersionTarget)=>void versionAction.current(slot,to),[])
+  const selectVersion=useHandler(goVersion)
   const swipeHandlers=useSwipes({
     enabled:look.swipes && !panel && !popup && !moving, mobile, drawer, chatId:chat.id,
     onSwipe:(zone,direction,index)=>{
@@ -1597,6 +1657,6 @@ async function start() {
   },account ? '.'+account.id : '')
   if(account) defaults=readDefaults(db.suffix)
   const initial = await db.start(defaults)
-  root.render(<App initial={{...initial,defaults,account}}/>)
+  root.render(<App boot={startup({...initial,defaults,account})}/>)
 }
-void start().catch(() => root.render(<App initial={{state:empty(conversation(defaults)),recent:[],defaults}}/>))
+void start().catch(() => root.render(<App boot={startup({state:empty(conversation(defaults)),recent:[],defaults})}/>))

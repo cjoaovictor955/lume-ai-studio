@@ -24,13 +24,13 @@ Português (Brasil) · English · Español
 
 [Notas da versão](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Verificar SHA-256](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/SHA256SUMS.txt) · [Instalação e atualizações](app/README.md)
 
-## Novidades da 1.25.0
+## Novidades da 1.26.0
 
-Enquanto o modelo responde, o Lume reaproveita seções já recebidas e linhas completas de tabelas simples. Você pode acompanhar as novas células e navegar com o teclado sem perder o foco quando o Markdown fica incompleto.
+O Lume abre respostas longas em blocos menores, preserva o texto original e libera os trechos antigos da geração. Ao trocar de conversa, a interface pode liberar o conteúdo do chat inicial e recuperar o histórico salvo quando você voltar.
 
-O Rust também prepara o contexto de conversas longas com pontuação em português e classifica trechos de documentos de texto dos VCS. A sincronização aproveita conversas iguais mesmo depois de encontrar uma edição. O formato do histórico e dos rascunhos continua o mesmo.
+O índice em Rust usa menos memória em conversas com muitas versões. O leitor de código também compacta as buscas que encontram milhares de linhas. As setas de navegação, os rascunhos e o formato do histórico continuam compatíveis com a versão anterior.
 
-[Atualizar o aplicativo](app/README.md#atualizar-para-a-1250) · [Como funciona a interface](native/README.md#interface-e-integração-com-os-aplicativos)
+[Atualizar o aplicativo](app/README.md#atualizar-para-a-1260) · [Como funciona a interface](native/README.md#interface-e-integração-com-os-aplicativos)
 
 ## Primeiros passos
 
@@ -79,17 +79,17 @@ Esta contagem local usa os bytes dos arquivos de código no índice Git, agrupad
 <!-- languages:start -->
 | Linguagem | Bytes | Participação |
 | --- | ---: | ---: |
-| TypeScript | 1.528.142 | 72,47% |
-| Rust | 288.219 | 13,67% |
-| CSS | 141.226 | 6,70% |
-| JavaScript | 100.360 | 4,76% |
-| Java | 23.873 | 1,13% |
-| C++ | 20.781 | 0,99% |
+| TypeScript | 1.537.856 | 72,25% |
+| Rust | 295.868 | 13,90% |
+| CSS | 141.226 | 6,63% |
+| JavaScript | 102.901 | 4,83% |
+| Java | 23.873 | 1,12% |
+| C++ | 20.781 | 0,98% |
 | PowerShell | 4.435 | 0,21% |
 | Batch | 795 | 0,04% |
 | HTML | 613 | 0,03% |
 | C | 230 | 0,01% |
-| **Total** | **2.108.674** | **100%** |
+| **Total** | **2.128.578** | **100%** |
 <!-- languages:end -->
 
 Na raiz do projeto, crie a pasta `.cache` se necessário e compile o contador com `rustc --edition 2021 scripts/languages.rs --out-dir .cache`. Após preparar o código para o commit, use `./.cache/languages --write` para atualizar a tabela ou `./.cache/languages --check` para conferi-la. O comando `./.cache/languages --compare HEAD` compara a última revisão com o índice Git. Para comparar duas revisões, use `./.cache/languages --compare HEAD~1 HEAD`.

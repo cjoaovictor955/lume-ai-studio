@@ -197,3 +197,30 @@ test('Seções validadas mantêm os mesmos cortes após cada trecho, edição e 
   check(section+'## A\n\n'+dense.repeat(14))
   check(dense+'\n\n[ref]: /nova')
 })
+
+test('Seções gigantes preservam limites, edições e referências entre janelas Rust',()=>{
+  const first='Introdução. '.repeat(178).trim()+'\n\n'
+  const section='## Parte 🐈\n\n> '+ 'ação e **itens**. '.repeat(110).trim()+'\n\n'
+  const text=first+section.repeat(146)+'Fim.'
+  let sample=sampleReply('')
+  for(const at of [8191,32768,131071,131072,131073,245689,text.length]){
+    const next=text.slice(0,at)
+    sample=sampleReply(next,sample)
+    assert.equal(sample.display.join('\n\n'),next)
+    assert.deepEqual(sample.display,streamBlocks(sampleMarkdown(next).blocks))
+  }
+  assert.ok(sample.display.length>80)
+  assert.ok(sample.display.every(part=>part.length<8192))
+  const changed=text.replace('ação','[ação][ref]')+'\n\n[ref]: /guia'
+  const updated=sampleReply(changed,sample)
+  // The independent introduction remains valid. The edited quote and
+  // the remote definition must be passed to the same GFM invocation.
+  assert.deepEqual(updated.display,[first.slice(0,-2),changed.slice(first.length)])
+  const leading='[início][ref]\n\n'+changed
+  assert.deepEqual(sampleReply(leading,updated).display,[leading])
+  assert.deepEqual(sampleReply('> Novo\n\ntexto',updated).display,['> Novo\n\ntexto'])
+  const loose='- começa\n\n'+('- continua\n\n').repeat(12200)+'- termina'
+  for(const input of [loose,'~~~md\n'+text,'<div>\n'+text]){
+    assert.deepEqual(streamBlocks([input]),[input])
+  }
+})

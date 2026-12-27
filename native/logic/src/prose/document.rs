@@ -2,9 +2,23 @@
 //! literal ASCII. Escapes, nested blocks and extensions fall back to GFM.
 use super::*;
 
-// A new unindented heading after a blank line cannot continue a list or a
-// quote. Reuse the prefix only if every block is self-contained: in particular,
-// an open fence, an HTML container or an unresolved reference prevents a cut.
+// Only restart on an unindented top-level block after a blank line. Do not
+// split before a list marker: it may extend a loose list in the prefix.
+// Check the entire prefix as well (references, fences, HTML, nested syntax).
+const PAGE: usize = 8192;
+
+fn restart(next: &[u8], minimum: usize) -> Option<usize> {
+    if next.first() == Some(&b'#') {
+        let level = next.iter().take(7).take_while(|&&b| b == b'#').count();
+        if level <= 6 && next.get(level) == Some(&b' ') && next.len() > level + 1 {
+            return Some(minimum);
+        }
+    } else if next.first().is_some_and(u8::is_ascii_alphabetic) || next.starts_with(b"> ") {
+        return Some(minimum.max(PAGE));
+    }
+    None
+}
+
 #[wasm_bindgen]
 pub fn document_boundaries(text: &str, minimum: u32) -> Vec<u32> {
     let mut cuts = Vec::new();
@@ -14,18 +28,19 @@ pub fn document_boundaries(text: &str, minimum: u32) -> Vec<u32> {
     let minimum = minimum.max(512) as usize;
     let mut start = 0;
     let mut offset = 0;
-    for (end, _) in text.match_indices("\n\n#") {
+    for (end, _) in text.match_indices("\n\n") {
         if end - start < minimum {
             continue;
         }
-        let prefix = &text[start..end];
-        let next = &text.as_bytes()[end + 2..];
-        let level = next.iter().take(7).take_while(|&&b| b == b'#').count();
-        if level > 6 || next.get(level) != Some(&b' ') || next.len() <= level + 1 {
+        let Some(target) = restart(&text.as_bytes()[end + 2..], minimum) else {
+            continue;
+        };
+        if end - start < target {
             continue;
         }
+        let prefix = &text[start..end];
         let units = prefix.encode_utf16().count();
-        if units < minimum {
+        if units < target {
             continue;
         }
         if !plan(prefix, true).is_some_and(|words| !words.is_empty()) {
@@ -180,4 +195,25 @@ impl Plan {
 
 fn cells(line: &str) -> Option<impl Iterator<Item = &str>> {
     Some(line.strip_prefix('|')?.strip_suffix('|')?.split('|'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_validate_utf16_and_container_boundaries() {
+        let first = format!("> {}", "🚀".repeat(PAGE / 2));
+        let second = format!("- {}", "é".repeat(PAGE));
+        let text = format!("{first}\n\n{second}\n\nNext\n\n> More");
+        assert_eq!(document_boundaries(&text, 1800), [2 * PAGE as u32 + 8]);
+        for suffix in ["- more", "  nested", "1. item", "\ttext", "###bad"] {
+            assert!(document_boundaries(&format!("{second}\n\n{suffix}"), 1800).is_empty());
+        }
+        for prefix in ["~~~ts\n", "<div>\n", "[x][id]\n", "> [ref]\n"] {
+            assert!(document_boundaries(&format!("{prefix}{first}\n\n> next"), 1800).is_empty());
+        }
+        let shorter = format!("> {}\n\nParagraph", "🚀".repeat(PAGE / 2 - 2));
+        assert!(document_boundaries(&shorter, 1800).is_empty());
+    }
 }

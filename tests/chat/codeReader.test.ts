@@ -6,7 +6,7 @@ import {createServer} from 'vite'
 import {logic} from '../../src/platform/logic.ts'
 
 test('O índice do leitor preserva linhas vazias, CRLF, UTF-16 e o LF final do Markdown',()=>{
-  const {code_pages,code_matches}=logic()
+  const {code_pages,code_matches,code_match_index,code_match_at}=logic()
   for(const text of ['', '\n', '\n\n', 'a\nb\n\nc', '🚀\r\n\r\n', 'İΣ\nAção\nİx\nX\n', '\ud800\n\udfff\n�',
     'const 🚀 = "ΔΣ";\n\nxXx\nAÇÃO\n'.repeat(121)+'fim\n\n']){
     const lines=text.replace(/\n$/,'').split('\n')
@@ -24,8 +24,32 @@ test('O índice do leitor preserva linhas vazias, CRLF, UTF-16 e o LF final do M
         const term=query.trim().toLowerCase()
         const matches=lines.flatMap((line,i)=>term&&line.toLowerCase().includes(term)?[i]:[])
         assert.deepEqual([...code_matches(text,size,pages,query)],matches)
+        const index=code_match_index(text,size,pages,query)
+        assert.equal(index[0],matches.length)
+        assert.deepEqual(matches.map((_,i)=>code_match_at(index,i)),matches)
+        assert.equal(code_match_at(index,matches.length),undefined)
       }
     }
+  }
+})
+
+test('A navegação salta entre blocos, preserva resultados esparsos e compacta buscas densas',()=>{
+  const {code_pages,code_match_index,code_match_at}=logic()
+  const lines:string[]=Array.from({length:40001},(_,i)=>i%3===2||i>=128&&i<4096?'':'let x = "let"')
+  lines[0]='let início'
+  lines[40000]='let fim'
+  const text=lines.join('\r\n')+'\n'
+  const expected=lines.flatMap((line,i)=>line?[i]:[])
+  for(const size of [127,128,40001]){
+    const pages=code_pages(text,size)
+    const sparse=code_match_index(text,size,pages,'fim')
+    assert.equal(sparse[0],1)
+    assert.equal(code_match_at(sparse,0),40000)
+    assert.ok(sparse.byteLength<=8)
+    const index=code_match_index(text,size,pages,'let')
+    assert.equal(index[0],expected.length)
+    assert.ok(index.byteLength<expected.length*4/10)
+    for(let i=expected.length-1;i>=0;i--)assert.equal(code_match_at(index,i),expected[i])
   }
 })
 

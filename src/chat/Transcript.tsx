@@ -317,7 +317,7 @@ function LiveMarkdown({text,language,live}:{text:string,language:string,live:boo
   const blocks=useMemo(()=>{
     if(current)return current.display
     const {blocks}=sampleMarkdown(text)
-    return stream?streamBlocks(blocks):blocks
+    return stream || (blocks.at(-1)?.length??0)>32768 ? streamBlocks(blocks):blocks
   },[current,text,stream])
   const tail=blocks.at(-1)?.length??0
   useEffect(()=>{

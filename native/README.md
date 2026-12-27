@@ -113,6 +113,15 @@ Ao mudar apenas o título provisório da primeira linha, `recent_change`
 preserva o agrupamento. Sincronização, reordenação e mudanças de versão
 reconstroem o índice. O salvamento usa as linhas atuais em ambos os casos.
 
+Na 1.26, `versions/navigation.rs` guarda os destinos de cada grupo uma
+única vez. Uma edição aponta para sua posição e para o tamanho do grupo.
+Se todos os cortes coincidem e nenhum pai aponta para uma posição anterior,
+o índice dispensa a tabela de saltos entre ancestrais. Os outros casos
+mantêm a resolução completa, inclusive para ciclos e pais ausentes.
+`workspace.rs` limita a leitura da prévia quando pode excluir a presença
+de uma chave nos primeiros 80 caracteres UTF-16. Se detectar uma chave,
+aplica a máscara no texto inteiro antes de extrair a prévia.
+
 - `logic/src/outline.rs` mantém o índice enquanto o diálogo estiver aberto.
   Ao refinar a busca, testa os resultados anteriores e retoma a leitura dos
   turnos restantes. Apagar texto ou ampliar o filtro permite rever os demais.
@@ -124,12 +133,19 @@ reconstroem o índice. O salvamento usa as linhas atuais em ambos os casos.
 - `logic/src/code_reader.rs` indexa páginas e linhas com correspondências
   em todo o bloco. O React monta apenas a página escolhida. O realce de
   sintaxe limita o trabalho em linhas minificadas sem cortar o texto.
+  `code_match_index` usa uma lista de linhas ou, quando menor, grupos
+  de 128 bits com contagens acumuladas. `code_match_at` consulta a linha
+  da posição pedida sem copiar o índice de volta ao WebAssembly.
 - `logic/src/prose.rs` e `prose/document.rs` geram um plano de elementos
   e offsets UTF-16 para construções Markdown sem ambiguidade. O React
   renderiza os elementos permitidos e mantém os controles de código,
   links e tabelas. Sintaxe complexa usa o mesmo interpretador GFM anterior.
   Durante a resposta, `sampleReply` reaproveita seções validadas antes de
-  títulos quando o texto anterior é um prefixo exato do novo. Para tabelas
+  títulos, parágrafos ou citações quando o prefixo é idêntico. O adaptador
+  limita cada chamada a 131.072 unidades UTF-16 e só avança se o Rust
+  confirmar um corte seguro. Fragmentos pequenos ganham armazenamento
+  próprio para que o React não retenha versões inteiras da resposta.
+  Para tabelas
   isoladas, `prose/stream.rs` processa a linha aberta e as linhas novas.
   O cabeçalho, os alinhamentos e todo o prefixo são conferidos antes do
   reúso. Links interativos continuam na árvore GFM para preservar o foco.

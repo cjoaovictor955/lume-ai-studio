@@ -2,7 +2,35 @@
 //! IndexedDB transaction. No await is allowed between revision check and write.
 use super::*;
 use crate::versions::{automatic_version, version_link, VersionGroups};
-use js_sys::{JsString, Map};
+use js_sys::{JsString, Map, RegExp};
+
+thread_local! {
+    static SECRET: RegExp = RegExp::new(r"(?:sk-|gsk_)\S{12,}", "gi");
+    static WHITESPACE: RegExp = RegExp::new(r"\s+", "g");
+}
+
+#[wasm_bindgen]
+pub fn opening_text(text: &JsString) -> JsString {
+    const LIMIT: u32 = 80;
+    // A match starting at the final visible unit can need four prefix
+    // units plus twelve non-spaces. If any match is possible, mask the full
+    // input first: replacing a token can bring more tokens into view.
+    const PROBE: u32 = LIMIT - 1 + 4 + 12;
+    let trimmed = text.trim();
+    let mut excerpt = SECRET.with(|pattern| {
+        if trimmed.length() > PROBE && trimmed.slice(0, PROBE).search(pattern) < 0 {
+            trimmed.slice(0, LIMIT)
+        } else {
+            trimmed.replace_by_pattern(pattern, "•••").slice(0, LIMIT)
+        }
+    });
+    if text.length() > 4096 {
+        // V8 can retain the entire prompt behind a short slice. Rebuild
+        // just the preview from UTF-16 units, including any lone surrogate.
+        excerpt = excerpt.split("").join("");
+    }
+    WHITESPACE.with(|pattern| excerpt.replace_by_pattern(pattern, " "))
+}
 
 fn flag(x: &JsValue, k: &str) -> bool {
     get(x, k).is_truthy()

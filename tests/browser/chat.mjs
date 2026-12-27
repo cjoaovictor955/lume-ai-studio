@@ -15,7 +15,7 @@ let browser
 before(async()=>{browser=await chromium.launch({channel:process.env.LUME_CHROMIUM||'chrome'})})
 after(async()=>{await browser?.close()})
 
-async function setup(t,mobile=false,unavailable=false,extraChats=0){
+async function setup(t,mobile=false,unavailable=false,extraChats=0,initialAnswer){
   const context=await browser.newContext({
     viewport:mobile?{width:390,height:810}:{width:1360,height:860},
     hasTouch:mobile,isMobile:mobile,reducedMotion:'reduce',locale:'pt-BR',serviceWorkers:'block'
@@ -47,6 +47,7 @@ async function setup(t,mobile=false,unavailable=false,extraChats=0){
   chat.name='Açúcar e café'
   chat.turns=Array.from({length:12},(_,i)=>({prompt:{role:'user',text:'Pergunta '+i},
     answer:{...newAnswer(settings.model),text:i===0?code:'Resposta '+i}}))
+  if(initialAnswer)chat.turns[11].answer.text=initialAnswer
   await p.goto(base+'seed')
   await p.evaluate(async ({chat,extraChats})=>{
     const db=await new Promise((resolve,reject)=>{
@@ -189,6 +190,41 @@ for(const table of [false,true])test('O link mantém o foco durante a formataç�
   }
   await finish(table?' |':'.')
   assert(await anchor.evaluate(el=>el===document.activeElement))
+})
+
+test('Reabrir a conversa inicial recupera o texto gigante e mantém cada rascunho no chat correto',async t=>{
+  const paragraph='Dados 🐈 do projeto. '.repeat(100).trim()
+  const text=Array.from({length:80},(_,i)=>'## Parte '+i+'\n\n> '+paragraph).join('\n\n')
+  const {p,input,turn}=await setup(t,false,false,3,text)
+  const answer=turn(11).locator('.markdown')
+  const check=async()=>{
+    await answer.locator('h2').last().waitFor()
+    assert.equal(await answer.locator('h2').count(),80)
+    assert.deepEqual(await answer.locator('blockquote p').allTextContents(),Array(80).fill(paragraph))
+  }
+  const select=async name=>{
+    const target=p.locator('.chat-link button:first-child').filter({hasText:name}).first()
+    await target.click()
+    await p.locator('.chat-link [aria-current=true]').filter({hasText:name}).waitFor()
+  }
+  await check()
+  await input.fill('Anotação principal')
+  await p.locator('.saved-draft').filter({hasText:'salvo'}).waitFor()
+  for(const name of ['Conversa 1','Conversa 2','Conversa 3']){
+    await select(name)
+    await turn(11).waitFor({state:'detached'})
+    assert.equal(await input.inputValue(),'')
+    await input.fill('Nota para '+name)
+    await p.locator('.saved-draft').filter({hasText:'salvo'}).waitFor()
+  }
+  await select('Açúcar e café')
+  await check()
+  assert.equal(await input.inputValue(),'Anotação principal')
+  await p.reload()
+  await check()
+  assert.equal(await input.inputValue(),'Anotação principal')
+  await select('Conversa 2')
+  assert.equal(await input.inputValue(),'Nota para Conversa 2')
 })
 
 test('A lateral preserva a altura, o teclado e o rascunho ao deslocar uma linha entre blocos',async t=>{
