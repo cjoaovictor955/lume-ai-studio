@@ -71,6 +71,7 @@ export function Library({ initialFavorites, active, list, select, compare, close
   const heads=useMemo(()=>new Set(visible.map(row=>row.id)),[visible])
   const scope=useMemo(()=>inFolder.filter(c=>heads.has(c.id)!==versions),[inFolder,versions,heads])
   const { hits,engine,pendingQuery } = useSearch(list,versions?scope:inFolder,term,fav,count + 1)
+  const awaitingResults = pendingQuery || (engine === 'loading' && list.length > 0)
   const chats = folder ? scope.filter(c => c.folder === folder) : scope
   const versionCount=versions ? scope.length : inFolder.length-scope.length
   const reset = () => { setAction(undefined); setEdit(undefined); setConfirm(false); setName(''); setError('') }
@@ -163,7 +164,7 @@ export function Library({ initialFavorites, active, list, select, compare, close
           {!!active.turns.length && !!c.turns.length && active.id !== c.id && <IconButton label={t("Comparar com ", "Compare with ", "Comparar con ") + title(c)} onClick={() => compare(c)}><Columns2 size={16}/></IconButton>}
           <IconButton label={t("Organizar ", "Organize ", "Organizar ") + title(c)} onClick={() => { reset(); setEdit(c); setName(title(c)); setDest(c.folder ?? '') }}><Ellipsis size={17}/></IconButton>
         </div>)}
-      {!pendingQuery && !(searching ? hits.length : chats.length || sub.length) && <p>{fav ? t("Nenhuma mensagem favorita aqui.", "No favorite messages here.", "Aquí no hay mensajes favoritos.") : t("Nenhuma conversa encontrada.", "No chats found.", "No se encontraron conversaciones.")}</p>}
+      {!awaitingResults && !(searching ? hits.length : chats.length || sub.length) && <p>{fav ? t("Nenhuma mensagem favorita aqui.", "No favorite messages here.", "Aquí no hay mensajes favoritos.") : t("Nenhuma conversa encontrada.", "No chats found.", "No se encontraron conversaciones.")}</p>}
       {(searching ? hits.length : chats.length) > count && <button onClick={() => setCount(count + 40)}>{t("Mostrar mais", "Show more", "Mostrar más")}</button>}
     </div>}
   </Dialog>

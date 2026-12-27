@@ -24,13 +24,11 @@ Português (Brasil) · English · Español
 
 [Notas da versão](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Verificar SHA-256](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/SHA256SUMS.txt) · [Instalação e atualizações](app/README.md)
 
-## Experimental 1.23.0-rc.1
+## Novidades da 1.23.0
 
-[Windows x64](https://github.com/cjoaovictor955/lume-ai-studio/releases/download/v1.23.0-rc.1/Lume.exe) · [Android](https://github.com/cjoaovictor955/lume-ai-studio/releases/download/v1.23.0-rc.1/Lume.apk) · [Notas e SHA-256](https://github.com/cjoaovictor955/lume-ai-studio/releases/tag/v1.23.0-rc.1)
+Use **Ctrl + K** e procure uma palavra. A busca exibe uma prévia local enquanto o Tantivy ordena os resultados. Se o índice não responder, a busca literal continua disponível. O código compilado pode ser reutilizado entre buscas. Cada janela recria seu próprio índice de mensagens.
 
-Use **Ctrl + K** e procure uma palavra. A busca exibe uma prévia local enquanto o Tantivy prepara os resultados por relevância. O código compilado pode ser reutilizado entre buscas. Cada janela recria seu próprio índice de mensagens.
-
-A instalação é manual. A experimental usa os mesmos dados locais da estável. Exporte as conversas importantes antes de testar e confira [como voltar ao canal estável](app/README.md#versão-experimental) antes de instalar no Android.
+Quem instalou a prévia 1.23.0-rc.1 pode [atualizar para a estável](app/README.md#atualizar-para-a-1230) sem desinstalar o aplicativo.
 
 ## Primeiros passos
 
@@ -79,17 +77,17 @@ Esta contagem local usa os bytes dos arquivos de código no índice Git, agrupad
 <!-- languages:start -->
 | Linguagem | Bytes | Participação |
 | --- | ---: | ---: |
-| TypeScript | 1.499.662 | 72,94% |
-| Rust | 274.532 | 13,35% |
-| CSS | 140.604 | 6,84% |
-| JavaScript | 90.418 | 4,40% |
+| TypeScript | 1.500.223 | 72,89% |
+| Rust | 274.532 | 13,34% |
+| CSS | 140.604 | 6,83% |
+| JavaScript | 92.076 | 4,47% |
 | Java | 23.873 | 1,16% |
 | C++ | 20.781 | 1,01% |
 | PowerShell | 4.435 | 0,22% |
 | Batch | 795 | 0,04% |
 | HTML | 613 | 0,03% |
 | C | 230 | 0,01% |
-| **Total** | **2.055.943** | **100%** |
+| **Total** | **2.058.162** | **100%** |
 <!-- languages:end -->
 
 Na raiz do projeto, crie a pasta `.cache` se necessário e compile o contador com `rustc --edition 2021 scripts/languages.rs --out-dir .cache`. Após preparar o código para o commit, use `./.cache/languages --write` para atualizar a tabela ou `./.cache/languages --check` para conferi-la. O comando `./.cache/languages --compare HEAD` compara a última revisão com o índice Git. Para comparar duas revisões, use `./.cache/languages --compare HEAD~1 HEAD`.

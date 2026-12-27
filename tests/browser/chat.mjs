@@ -315,8 +315,7 @@ test('A busca literal continua disponível se o download do índice falhar',asyn
   await p.locator('[data-turn-index="0"]').waitFor({state:'visible'})
 })
 
-test('A prévia continua visível até a ordenação e uma resposta antiga não substitui a busca atual',async t=>{
-  const {p}=await setup(t)
+async function holdSearchResults(p){
   await p.evaluate(()=>{
     window.held=[]
     window.Worker=class extends Worker {
@@ -331,6 +330,48 @@ test('A prévia continua visível até a ordenação e uma resposta antiga não 
     }
   })
   await p.keyboard.press('Control+k')
+}
+
+test('Não anuncia busca vazia antes de concluir uma consulta por palavras',async t=>{
+  const {p}=await setup(t)
+  await holdSearchResults(p)
+  const query=p.locator('.searchbox input')
+  await query.fill('acucar-cafe')
+  await p.waitForFunction(()=>window.held.length===1)
+  const empty=p.getByText('Nenhuma conversa encontrada.',{exact:true})
+  assert.equal(await empty.count(),0)
+  await p.evaluate(()=>window.held[0]())
+  await p.locator('dialog.library .hit').filter({hasText:'Açúcar e café'}).waitFor()
+  await query.fill('zzyyinexistente')
+  await p.waitForFunction(()=>window.held.length===2)
+  assert.equal(await empty.count(),0)
+  await p.evaluate(()=>window.held[1]())
+  await empty.waitFor()
+})
+
+test('Se o índice parar de responder, volta à busca literal e ignora entregas atrasadas',async t=>{
+  const {p}=await setup(t)
+  await p.clock.install()
+  await holdSearchResults(p)
+  const query=p.locator('.searchbox input')
+  await query.fill('acucar')
+  await p.waitForFunction(()=>window.held.length===1)
+  await p.evaluate(()=>window.held[0]())
+  await p.getByText('Busca local · Tantivy',{exact:true}).waitFor()
+  await query.fill('Pergunta 11')
+  await p.waitForFunction(()=>window.held.length===2)
+  await p.clock.fastForward(31000)
+  const fallback=p.getByText('Busca local básica · índice indisponível',{exact:true})
+  await fallback.waitFor({timeout:2000})
+  await p.evaluate(()=>window.held[1]())
+  await query.fill('Pergunta 10')
+  await p.locator('dialog.library .hit').filter({hasText:'Pergunta 10'}).waitFor()
+  assert.ok(await fallback.isVisible())
+})
+
+test('A prévia continua visível até a ordenação e uma resposta antiga não substitui a busca atual',async t=>{
+  const {p}=await setup(t)
+  await holdSearchResults(p)
   const query=p.locator('.searchbox input')
   const hit=p.locator('dialog.library .hit')
   await query.fill('acucar')

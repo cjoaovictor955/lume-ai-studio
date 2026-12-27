@@ -2,14 +2,12 @@
 
 [↓ Windows x64 · EXE](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.exe) · [↓ Android · APK](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.apk) · [Abrir o site](https://cjoaovictor955.github.io/lume-ai-studio/)
 
-## Versão experimental
+## Atualizar para a 1.23.0
 
-O [Lume 1.23.0-rc.1](https://github.com/cjoaovictor955/lume-ai-studio/releases/tag/v1.23.0-rc.1) inclui a recuperação de rascunhos da 1.22.1. A instalação é manual. O atualizador continua oferecendo apenas versões estáveis. Quem instalar essa prévia poderá atualizar para a estável 1.23.0 ou posterior.
+A versão estável 1.23.0 inclui as correções de rascunhos da 1.22.1 e a nova busca local. Para sair da prévia 1.23.0-rc.1, abra **Conta e histórico → Verificar atualizações** ou use os downloads desta página. Aguarde o salvamento e exporte conversas importantes antes de atualizar.
 
-Exporte as conversas importantes antes do teste. O perfil de cada aplicativo é compartilhado com a estável.
-
-- **Windows** — Feche o Lume antes de trocar o executável. Guarde uma cópia da versão estável para voltar se precisar. O executável não possui assinatura Authenticode.
-- **Android** — O APK usa o mesmo identificador e a mesma assinatura da versão estável. Ele atualiza a instalação existente. O código da versão experimental é 43 e o da 1.22.1 é 42. O instalador padrão não permite voltar para 42 por cima da prévia. Para preservar os dados, mantenha o aplicativo instalado e aguarde uma versão estável com código superior a 43. Desinstalar pode apagar os dados locais.
+- **Windows** — Feche o Lume e substitua o executável. O perfil local continua no mesmo lugar. O executável não possui assinatura Authenticode.
+- **Android** — Abra o APK e confirme a atualização no instalador do sistema. O código 44 permite atualizar por cima da 1.22.1 (42) e da 1.23.0-rc.1 (43), mantendo o identificador e a assinatura. Evite desinstalar o aplicativo, pois isso pode apagar dados locais.
 
 ## Alternar conversa no Windows
 
@@ -145,4 +143,4 @@ execute o aplicativo também em aparelho ou emulador.
 
 O teste integrado do Windows usa um perfil separado e verifica a conta, o rascunho e a busca local sem chamar modelos. O código zero indica sucesso. O APK é assinado em cada compilação usando uma identidade local criada na primeira execução, em `%LOCALAPPDATA%\LumeBuild`. A senha do arquivo PKCS12 fica protegida por DPAPI. Preserve a identidade fora do repositório e faça backup protegido para futuras versões. A proteção DPAPI depende do perfil do Windows. Para distribuir atualizações Android, mantenha a assinatura e aumente o versionCode e o versionName em `app/build.gradle`, atualize a versão em `src/platform/updates.ts` e publique a versão estável com a tag vX.Y.Z e os arquivos Lume.exe e Lume.apk.
 
-A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.23.0-rc.1 · Licenças**.
+A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.23.0 · Licenças**.

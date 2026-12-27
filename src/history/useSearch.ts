@@ -6,6 +6,7 @@ import { logic,postLogicJob } from '../platform/logic.ts'
 
 type Results = { list: HistoryEntry[], term: string, ids: Uint32Array }
 type Index = {list:HistoryEntry[], engine:'loading'|'ready'|'fallback'}
+type Query = Extract<SearchRequest,{term:string}>
 
 // Keep only executable code, never an account's search index. After the
 // first search, a new dialog can warm its own index without a new download.
@@ -20,7 +21,7 @@ export function useSearch(list: HistoryEntry[], scope: HistoryEntry[], term: str
   const requested = !!list.length && (indexable || !!current || !!compiled)
   const docs = useMemo(() => requested ? prepareSearch(list) : undefined,[requested,list])
   const allowed = useMemo(() => docs ? new Set(scope.map(c => c.id)) : undefined,[docs,scope])
-  const worker = useRef<Worker | null>(null)
+  const send = useRef<((query:Query)=>void) | null>(null)
   const pending = useRef({serial:0,term:''})
   const engine = !indexable ? 'literal' : current?.engine ?? 'loading'
   const [results, setResults] = useState<Results>()
@@ -36,11 +37,14 @@ export function useSearch(list: HistoryEntry[], scope: HistoryEntry[], term: str
       status('ready')
     }
     let active = true
+    let task: Worker | undefined
+    let queryTimeout: number | undefined
     const stop = () => {
       active = false
       clearTimeout(timeout)
-      worker.current?.terminate()
-      worker.current = null
+      clearTimeout(queryTimeout)
+      task?.terminate()
+      send.current = null
     }
     const failed = () => {
       if (!active) return
@@ -49,8 +53,15 @@ export function useSearch(list: HistoryEntry[], scope: HistoryEntry[], term: str
     }
     const timeout = window.setTimeout(failed,30000)
     try {
-      const task = new Worker(new URL('./search.worker.ts',import.meta.url), { type:'module' })
-      worker.current = task
+      task = new Worker(new URL('./search.worker.ts',import.meta.url), { type:'module' })
+      // Index completion and delivery of the current query are independent.
+      // A lost reply must not leave the history waiting indefinitely.
+      send.current = query => {
+        clearTimeout(queryTimeout)
+        if (!query.term) return
+        queryTimeout = window.setTimeout(failed,30000)
+        try { task?.postMessage(query) } catch { failed() }
+      }
       task.onerror = failed
       task.onmessageerror = failed
       task.onmessage = ({data}) => {
@@ -65,6 +76,7 @@ export function useSearch(list: HistoryEntry[], scope: HistoryEntry[], term: str
           return
         }
         if (data.serial === pending.current.serial) {
+          clearTimeout(queryTimeout)
           setResults({list,term:pending.current.term,ids:data.ids})
           markReady()
         }
@@ -75,7 +87,7 @@ export function useSearch(list: HistoryEntry[], scope: HistoryEntry[], term: str
   },[docs,list])
   useEffect(() => {
     pending.current = {term:indexable?term:'',serial:pending.current.serial+1}
-    if (indexable) worker.current?.postMessage(pending.current satisfies SearchRequest)
+    send.current?.(pending.current)
   },[indexable,term,docs])
 
   const hits = useMemo(() => {
