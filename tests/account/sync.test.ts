@@ -2,7 +2,8 @@ import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { IDBFactory } from 'fake-indexeddb'
 import { conversation, newAnswer } from '../../src/chat/chat.ts'
-import { getModel, withModel } from '../../shared/models.ts'
+import { forgetStudio, getModel, registerStudio, studioModel, withModel } from '../../shared/models.ts'
+import {changeLanguage,locale} from '../../src/ui/i18n.ts'
 import { empty, openWorkspace } from '../../src/history/workspace.ts'
 import {automaticVersion, branchTree, editAnswer, fork, lineage, versionGroups} from '../../src/history/versions.ts'
 import {versionIndex} from '../../src/history/messageVersions.ts'
@@ -591,6 +592,30 @@ test('Uma renovação Android que retorna outra conta bloqueia até a leitura do
   assert.equal(mock.mock.callCount(),1)
 })
 
+test('Exportação inclui o corpo legado sem índice e continua nos chats seguintes',async t=>{
+  const remote=simulate(t)
+  const pc=await device()
+  const account=await connect({...credentials(),pass:'',jsonCopies:true})
+  const first=sample(),second=sample()
+  first.chat.updated=second.chat.updated+10
+  await pc.save(first)
+  await pc.save(second)
+  const db=await new Promise<IDBDatabase>((resolve,reject)=>{
+    const request=indexedDB.open('lume-local.42')
+    request.onsuccess=()=>resolve(request.result)
+    request.onerror=()=>reject(request.error)
+  })
+  const tx=db.transaction('recent','readwrite')
+  tx.objectStore('recent').delete(first.chat.id)
+  await new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error)})
+  db.close()
+  const result=await sync(pc,account)
+  assert.equal(result.warning,'')
+  assert.equal(result.count,2)
+  assert.deepEqual(new Set([...remote.exports.values()].map(f=>f.chat)),new Set([first.chat.id,second.chat.id]))
+  assert.equal((await pc.read(first.chat.id))?.text,first.text)
+})
+
 test('Ativar JSON em histórico antigo preserva as conversas quando o envio de uma cópia falha',async t=>{
   const remote=simulate(t)
   const pc=await device(),phone=await device()
@@ -647,6 +672,57 @@ test('JSON por chat é atualizado entre dispositivos sem substituir Markdown, ar
   assert.equal(remote.exports.get(id)!.text,'edited')
   assert.equal(remote.exports.size,3)
   assert.deepEqual((await pc.read(original.chat.id))!.chat,next.chat)
+})
+
+test('Exportação confere cópias remotas, idioma, rótulos e edições sem depender da data',async t=>{
+  const remote=simulate(t)
+  const account=await connect({...credentials(),pass:'',exports:true,jsonCopies:true})
+  const db=await device()
+  const row=sample()
+  const id='@studio:chat-'+row.chat.id
+  const language=locale()
+  const languageStore={setItem(){}}
+  t.after(()=>{forgetStudio(id);changeLanguage(language,languageStore)})
+  registerStudio(studioModel(id,'Modelo A'))
+  row.chat.turns[0].answer.model=id
+  await db.save(row)
+  const reads=t.mock.method(Blob.prototype,'arrayBuffer')
+  const formats=()=>reads.mock.calls.flatMap(c=>c.this instanceof Blob &&
+    ['application/json','text/markdown'].includes(c.this.type) ? [c.this.type] : [])
+  const run=async()=>{
+    reads.mock.resetCalls()
+    assert.equal((await sync(db,account)).warning,'')
+    return formats()
+  }
+  assert.deepEqual(await run(),['application/json','text/markdown'])
+  assert.equal(remote.edits,2)
+  const priorExport=remote.exports.get('file0')!
+  assert.deepEqual(await run(),[])
+  assert.equal(remote.edits,2)
+  const saved=(await db.read(row.chat.id))!
+  const changed=structuredClone(saved)
+  changed.chat.turns[0].answer.text='Nova resposta com a mesma data'
+  await db.save(changed,saved)
+  assert.deepEqual(await run(),['application/json','text/markdown'])
+  assert.equal(remote.edits,4)
+  assert.match(remote.exports.get('file0')!.text,/mesma data/)
+  remote.exports.set('file0',priorExport)
+  assert.deepEqual(await run(),['application/json'])
+  assert.match(remote.exports.get('file0')!.text,/mesma data/)
+  changeLanguage('en',languageStore)
+  assert.deepEqual(await run(),['text/markdown'])
+  assert.match(remote.exports.get('file1')!.text,/## You/)
+  registerStudio(studioModel(id,'Modelo B'))
+  assert.deepEqual(await run(),['text/markdown'])
+  assert.match(remote.exports.get('file1')!.text,/## Modelo B/)
+  remote.exports.get('file0')!.text='edited'
+  assert.deepEqual(await run(),['application/json'])
+  assert.equal(remote.exports.get('file0')!.text,'edited')
+  assert.match(remote.exports.get('file2')!.text,/mesma data/)
+  remote.exports.delete('file2')
+  assert.deepEqual(await run(),['application/json'])
+  assert.match(remote.exports.get('file2')!.text,/mesma data/)
+  assert.deepEqual(await run(),[])
 })
 
 test('Só a conta Google basta para sincronizar sem senha extra. Markdown exclui anexos, ferramentas e rascunhos.',async t=>{

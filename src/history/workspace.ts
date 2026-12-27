@@ -1,9 +1,10 @@
+import {readCatalog,type Catalog} from './catalog.ts'
 import type { Attachment, Settings } from '../../shared/types.ts'
 import {joinDraft} from '../chat/drafts.ts'
 import {automaticVersion,organizedHistory,versionGroups} from './versions.ts'
 import {versionLink,type Link} from './messageVersions.ts'
 import {t} from '../ui/i18n.ts'
-import { conversation, restoreSettings, storedSettings, opening, title, type Conversation, type HistoryEntry, type ListedMessage } from '../chat/chat.ts'
+import { conversation, restoreSettings, storedSettings, opening, title, type Conversation, type HistoryEntry } from '../chat/chat.ts'
 
 export type Snapshot = { edit?:{id:string,text:string,partial?:string}, citation?:string, chat: Conversation, text: string, files: Attachment[], partial?: string, pending: boolean }
 export type Recent = { organizedAt?:number, opening?:string, topicVersion?:number, starred?:boolean, id: string, updated: number, label: string, branch: boolean, parent?:string, thread?:string|null, automatic?:boolean, link?:Link|null, draft: boolean, pending: boolean }
@@ -135,7 +136,7 @@ export class Workspace {
             const row={...summarize(empty(chat))!,draft:!!old?.draft,pending:!!old?.pending,version:crypto.randomUUID()}
             recent.put(row)
             applied.set(id,row)
-          } else if (!old?.draft) {
+          } else if (!old?.draft && !old?.pending) {
             applied.delete(id)
             recent.delete(id)
             chats.delete(id)
@@ -199,35 +200,15 @@ export class Workspace {
     }
     return rows
   }
+  private catalog:Catalog=new Map()
   list() {
-    // Retain text and filenames only. Keep attachment bodies, tool output and system prompts
-    // out of the library, and load the full conversation on selection or comparison.
-    const message = ({text,files}: ListedMessage) => ({text,files:files?.map(({name}) => ({name}))})
     return transaction(this.db,['chats','recent'],'readonly',tx => {
-      const entries: HistoryEntry[] = []
-      const index = tx.objectStore('recent').getAll()
-      const scan = tx.objectStore('chats').openCursor()
-      scan.onsuccess = () => {
-        const cursor = scan.result
-        if (!cursor) return
-        const {id,name,autoTitle,folder,updated,temporary,branch,turns,starred,organizedAt}: Conversation = cursor.value
-        entries.push({id,name,...(organizedAt && {organizedAt}),...(autoTitle && {autoTitle}),folder,updated,temporary,branch,starred,
-          turns:turns.map(t => ({ prompt:message(t.prompt),answer:message(t.answer),
-            favoritePrompt:t.favoritePrompt, favoriteAnswer:t.favoriteAnswer })) })
-        cursor.continue()
-      }
+      const {entries,next,versions}=readCatalog(tx,this.catalog)
       return () => {
-        const rows = new Map((index.result as (Recent & {version?:string})[]).map(row => [row.id,row]))
-        this.listedVersions.clear()
-        for (const entry of entries) {
-          const row = rows.get(entry.id)
-          if (!row) continue
-          this.listedVersions.set(entry.id,row.version ?? 'legacy')
-          if (!entry.turns.length) entry.draftTitle = row.label
-          else if(!entry.name && row.label)entry.autoTitle=row.label
-          entry.updated = row.updated
-        }
-        return organizedHistory(entries).sort((a,b) => b.updated-a.updated)
+        const list=organizedHistory(entries).sort((a,b)=>b.updated-a.updated)
+        this.listedVersions=versions
+        this.catalog=next
+        return list
       }
     })
   }
@@ -238,6 +219,20 @@ export class Workspace {
       return ()=>{
         const chat:Conversation|undefined=request.result
         return chat && !chat.temporary && chat.id===id ? chat.turns[index] : undefined
+      }
+    })
+  }
+  // Export only the revision approved by the merge. A later local edit must
+  // neither leak into a public copy nor be replaced by a folder assignment.
+  syncedChat(id:string,version:string|undefined){
+    return transaction(this.db,['recent','chats'],'readonly',tx=>{
+      const row=tx.objectStore('recent').get(id)
+      const chat=tx.objectStore('chats').get(id)
+      return ():Conversation=>{
+        const value:Conversation|undefined=chat.result
+        if(!row.result || row.result.version!==version || !value || value.id!==id || value.temporary || !value.turns.length)
+          throw new WorkspaceConflict('A conversa mudou durante a sincronização.')
+        return value
       }
     })
   }

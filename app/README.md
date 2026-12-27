@@ -2,6 +2,20 @@
 
 [↓ Windows x64 · EXE](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.exe) · [↓ Android · APK](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.apk) · [Abrir o site](https://cjoaovictor955.github.io/lume-ai-studio/)
 
+## Alternar conversa no Windows
+
+Use **Ctrl + Shift + K** ou o botão de alternar conversa na lateral. Digite
+parte do título, inclusive sem acentos. **Tab** alterna entre recentes,
+favoritos e ramificações. Use as setas e **Enter** para abrir ou **Esc** para
+cancelar. **Ctrl + K** mantém a busca de texto completo em todas as mensagens.
+
+O seletor usa Rust e [GPUI 0.3.0](https://docs.rs/gpui/0.3.0/) com DirectX.
+Ele recebe por um canal local até 20 mil títulos visíveis e seus indicadores.
+A posição escolhida é conferida contra a lista original e o perfil ativo.
+Se a janela não puder abrir, o histórico compartilhado continua disponível.
+O chat permanece no WebView2 e usa o mesmo perfil local das versões anteriores.
+O Android e o site mantêm a biblioteca compartilhada.
+
 ## Respostas em segundo plano
 
 - No Android, o envio abre um serviço de transferência com notificação discreta. Você pode mudar de aplicativo e retornar pela notificação, quando visível. O serviço mantém a sessão durante o recebimento e a gravação por até 20 minutos. O limite de cada requisição continua valendo. O serviço não reinicia pedidos interrompidos. Forçar a parada, restrições de bateria, falta de memória e perda de rede ainda podem interromper a resposta.
@@ -85,6 +99,10 @@ com `Main.java`, `android.cpp` e a verificação em `app/check.mjs`.
 Ferramentas usadas no Windows x64
 
 - PowerShell 7, Node 24 e Rust 1.100.1 MSVC, com os alvos `x86_64-pc-windows-msvc`, `aarch64-linux-android`, `armv7-linux-androideabi` e `x86_64-linux-android`.
+- Cargo no PATH ou em `CARGO`. O executável usa o arquivo de versões fixadas
+  `windows/Cargo.lock`. O SDK do Windows deve fornecer `fxc.exe` para os
+  shaders do GPUI. Se necessário, indique o compilador em `GPUI_FXC_PATH`.
+  A primeira compilação baixa e compila as dependências do seletor.
 - Visual Studio 2022 com MSVC x64 e Windows SDK. Aponte `VS_INSTALL` para a instalação e `WEBVIEW2` para o pacote NuGet [Microsoft.Web.WebView2 1.0.4402.50](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50) extraído.
 - Gradle 8.13 com `GRADLE` apontando para gradle.bat, Android Gradle Plugin 8.9.1 e Play Services Auth 21.4.0.
 - JDK 21 em `JAVA_HOME` e Android SDK em `ANDROID_HOME` com plataforma 35 e Build Tools 35.0.0. `ZIG` e `RUSTC` apontam para os executáveis Zig 0.14.1 e rustc MSVC. O código JNI é independente da libc e ligado com LLD, sem depender do runtime de C++ do aparelho.
@@ -100,12 +118,16 @@ node app/android/test-assets.mjs
 New-Item -ItemType Directory -Force output
 $env:LUME_ASSET_INDEX = (Resolve-Path .cache/app/index.rs).Path
 ./app/windows.cmd
+node app/windows/notices.mjs --check
+cargo test --locked --release --manifest-path app/windows/Cargo.toml
 ./app/android.ps1
 node app/check.mjs
 $test = Start-Process -FilePath (Resolve-Path output/Lume.exe) -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
 $test.ExitCode
 ```
 
+O autoteste do Windows abre o seletor GPUI oculto com títulos sintéticos,
+aciona filtros, busca e seleção pelo teclado e verifica o retorno ao WebView2.
 O teste de recursos de Android compila a ponte JNI no Windows x64 e usa
 `-Xcheck:jni` no JDK 21. Ele compara cada arquivo empacotado byte a byte e
 verifica leituras concorrentes, limites, retorno à marca e caminhos inválidos.
@@ -114,4 +136,4 @@ execute o aplicativo também em aparelho ou emulador.
 
 O teste integrado do Windows usa um perfil separado e verifica a conta, o rascunho e a busca local sem chamar modelos. O código zero indica sucesso. O APK é assinado em cada compilação usando uma identidade local criada na primeira execução, em `%LOCALAPPDATA%\LumeBuild`. A senha do arquivo PKCS12 fica protegida por DPAPI. Preserve a identidade fora do repositório e faça backup protegido para futuras versões. A proteção DPAPI depende do perfil do Windows. Para distribuir atualizações Android, mantenha a assinatura e aumente o versionCode e o versionName em `app/build.gradle`, atualize a versão em `src/platform/updates.ts` e publique a versão estável com a tag vX.Y.Z e os arquivos Lume.exe e Lume.apk.
 
-A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.18.0 · Licenças**.
+A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.19.0 · Licenças**.

@@ -1,5 +1,6 @@
 import { startSearch, type SearchRequest } from './tantivy.ts'
-import { fold } from './versions.ts'
+import { fold } from './fold.ts'
+import { foldChat } from './foldChat.ts'
 
 const ready = (async () => {
   const url = new URL('../../native/search.wasm',import.meta.url)
@@ -27,7 +28,7 @@ self.onmessage = ({data}: MessageEvent<SearchRequest>) => {
     const docs = data.documents
     void ready.then(engine => {
       size = docs.length
-      for (let i=0;i<size;i++) docs[i] = fold(docs[i])
+      for (let i=0;i<size;i++) docs[i] = foldChat(docs[i])
       engine.index(docs)
       readyForQueries = true
       self.postMessage({indexed:true})

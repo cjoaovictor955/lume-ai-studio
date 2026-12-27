@@ -22,6 +22,24 @@ function check(turns: Turn[], config: Settings, prompt: Message, ceiling?: numbe
   return plan
 }
 
+test('Prévia sem reuso adia fontes, preservando a relevância quando a compactação é ativada', () => {
+  const turns = Array.from({ length: 12 }, (_, i) => turn(String(i), 3500))
+  let reads = 0
+  turns[2].answer.sources.push({
+    type: 'source', url: 'https://example.org',
+    get title() { reads++; return 'Licitação pública' },
+  })
+  const prompt = { ...draft, text: 'licitacao' }
+  const rolling = check(turns, { ...settings, rolling: true, recallWeb: false }, prompt, 9400)
+  assert.equal(rolling.webNotes, 0)
+  assert.equal(reads, 0)
+  const compact = check(turns, { ...settings, compact: true }, prompt, 9400)
+  assert.equal(compact.messages[2].text, '2')
+  assert.match(compact.messages[3].text, /Licitação pública/)
+  assert.equal(compact.webNotes, 1)
+  assert.equal(check(turns, { ...settings, compact: true, recallWeb: false }, prompt, 9400).webNotes, 0)
+})
+
 test('Fixar e desafixar recalcula a janela mesmo se o chamador reaproveitar o histórico',()=>{
   const config={...settings,rolling:true}
   const turns=Array.from({length:5},(_,i)=>turn(String(i),1000))

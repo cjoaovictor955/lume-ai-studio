@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { newAnswer, type Turn } from '../../src/chat/chat.ts'
+import { outlineRows } from '../../src/chat/outlineRows.ts'
+import { fold } from '../../src/history/fold.ts'
+import { foldChat } from '../../src/history/foldChat.ts'
+
+function turn(text: string): Turn {
+  return { prompt: { role: 'user', text }, answer: newAnswer('local') }
+}
+
+test('Índice lê só até o resultado extra e preserva as posições a cada página', () => {
+  const turns = Array.from({ length: 120 }, (_, i) => turn('Pergunta ' + i))
+  const oldest = turns[0]
+  let reads = 0
+  Object.defineProperty(turns, 0, { get() { reads++; return oldest } })
+  const find = outlineRows(turns, 'Anexo')
+  const page = find('', 'Tudo', 60)
+  assert.equal(reads, 0)
+  assert.equal(page.hasMore, true)
+  assert.deepEqual(page.rows.map(row => row.index), Array.from({ length: 60 }, (_, i) => 119 - i))
+  const all = find('', 'Tudo', 120)
+  assert.equal(all.hasMore, false)
+  assert.equal(all.rows.length, 120)
+  assert.deepEqual(all.rows.slice(0, 60), page.rows)
+  assert.equal(all.rows.at(-1)?.index, 0)
+})
+
+test('Índice combina filtros e texto completo, incluindo anexos e resultados antigos', () => {
+  const turns = [turn('  ' + 'x'.repeat(300) + ' Ação  '), turn(' '), turn(''), turn('AÇÃO'), turn('Outro')]
+  turns[0].favoriteAnswer = true
+  turns[0].answer.text = '```ts\nconst a = 1\n```'
+  turns[1].prompt.files = [{ name: 'Ação.txt', mime: 'text/plain', data: 'texto' }]
+  turns[1].answer.sources.push({ type: 'source', title: 'Fonte', url: 'https://example.org' })
+  turns[2].answer.queries.push('consulta')
+  turns[3].favoritePrompt = true
+  turns[3].answer.summary = 'Resumo'
+  turns[3].answer.scripts.push({ type: 'code', code: 'x = 1' })
+  const find = outlineRows(turns, 'Anexo')
+  const hits = find('acao', 'Tudo', 2)
+  assert.equal(hits.hasMore, true)
+  assert.deepEqual(hits.rows.map(r => r.name), ['AÇÃO', 'Ação.txt'])
+  assert.deepEqual(find('acao', 'Tudo', 60).rows.map(r => r.index), [3, 1, 0])
+  assert.deepEqual(find('acao', 'Favoritos', 60).rows.map(r => r.index), [3, 0])
+  assert.deepEqual(find('acao', 'Raciocínio', 60).rows.map(r => r.index), [3])
+  assert.deepEqual(find('', 'Web', 60).rows.map(r => r.index), [2, 1])
+  assert.deepEqual(find('acao', 'Código', 60).rows.map(r => r.index), [3, 0])
+  assert.deepEqual(find('anexo', 'Web', 60).rows.map(r => r.index), [2])
+  assert.deepEqual(find('outro', 'Código', 60), { rows: [], hasMore: false })
+  assert.deepEqual(outlineRows(turns, 'Attachment')('anexo', 'Tudo', 60), { rows: [], hasMore: false })
+})
+
+test('A chave de busca permanece idêntica à normalização Unicode, inclusive além da memória nativa', () => {
+  for (let i = 0; i < 256; i++) {
+    const text = 'ORÇAMENTO ' + String.fromCharCode(i) + ' e AÇÃO'
+    assert.equal(foldChat(text), fold(text))
+  }
+  for (const text of ['', 'ascii', 'Saúde e ação', 'Ångström e 東京', 'Café\u0301 🦊', 'É'.repeat(32769) + 'fim'])
+    assert.equal(foldChat(text), fold(text))
+})

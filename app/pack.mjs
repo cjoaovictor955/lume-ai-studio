@@ -13,7 +13,7 @@ const html = await readFile(dir+'/index.html','utf8')
 await writeFile(dir+'/index.html',html.replace('</head>', '<script defer src="./download.js"></script></head>').replace('<head>',`<head>
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="${policy}">`))
-const notices = await Promise.all(['LICENSE','app/windows/WebView2-LICENSE.txt','app/windows/WebView2-NOTICE.txt','native/THIRD_PARTY.txt',dir+'/licenses.txt'].map(path=>readFile(path,'utf8')))
+const notices = await Promise.all(['LICENSE','app/windows/WebView2-LICENSE.txt','app/windows/WebView2-NOTICE.txt','app/windows/THIRD_PARTY.txt','native/THIRD_PARTY.txt',dir+'/licenses.txt'].map(path=>readFile(path,'utf8')))
 await writeFile(dir+'/licenses.txt',notices.join('\n\n'))
 const names = (await readdir(dir)).sort()
 const entries = names.map(n=>{

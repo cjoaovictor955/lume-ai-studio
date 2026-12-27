@@ -2,10 +2,9 @@ import { t } from '../ui/i18n.ts'
 import { useDeferredValue, useMemo, useState } from 'react'
 import { Brain, Code2, Globe, Star } from 'lucide-react'
 import type { Turn } from './chat.ts'
-import { fold } from '../history/versions.ts'
+import { fold } from '../history/fold.ts'
+import { filters, outlineRows } from './outlineRows.ts'
 import { Dialog } from '../ui/common.tsx'
-
-const filters = ['Tudo', 'Favoritos', 'Raciocínio', 'Web', 'Código'] as const
 
 export function Outline({ turns, close, select }: {
   turns: Turn[], close:()=>void, select:(index:number)=>void
@@ -19,16 +18,8 @@ export function Outline({ turns, close, select }: {
   const [filter, choose] = useState<typeof filters[number]>('Tudo')
   const [limit, more] = useState(60)
   const query = useDeferredValue(fold(text.trim()))
-  const rows = useMemo(() => turns.map((turn,index) => {
-    const {prompt,answer} = turn
-    const name = prompt.text.trim() || prompt.files?.[0]?.name || attachment
-    return { index, name, key:fold(name), favorite:turn.favoritePrompt || turn.favoriteAnswer,
-      reasoning:!!answer.summary, web:!!(answer.queries.length || answer.sources.length),
-      code:!!answer.scripts.length || answer.text.includes('```') }
-  }).reverse(), [turns,attachment])
-  const hits = useMemo(() => rows.filter(row => row.key.includes(query) &&
-    (filter === 'Tudo' || (filter === 'Favoritos' && row.favorite) || (filter === 'Web' && row.web) ||
-    (filter === 'Raciocínio' && row.reasoning) || (filter === 'Código' && row.code))), [rows, query, filter])
+  const find = useMemo(() => outlineRows(turns, attachment), [turns, attachment])
+  const { rows: hits, hasMore } = useMemo(() => find(query, filter, limit), [find, query, filter, limit])
   return <Dialog className="outline" heading={t("Nesta conversa", "In this chat", "En esta conversación")} close={close}>
     <input data-focus type="search" placeholder={t("Filtrar perguntas…", "Filter questions…", "Filtrar preguntas…")} aria-label={t("Filtrar perguntas", "Filter questions", "Filtrar preguntas")} value={text}
       onChange={e=>{ search(e.target.value); more(60) }}
@@ -37,14 +28,14 @@ export function Outline({ turns, close, select }: {
       onClick={()=>{choose(f); more(60)}}>{labels[f]}</button>)}</div>
     <div className="outline-items">
       {!hits.length && <p role="status">{t("Nenhuma pergunta encontrada.", "No questions found.", "No se encontraron preguntas.")}</p>}
-      {hits.slice(0,limit).map(row=><button key={row.index} onClick={()=>select(row.index)}>
+      {hits.map(row=><button key={row.index} onClick={()=>select(row.index)}>
         <small>{row.index+1}</small><span>{row.name.slice(0,240)}</span>
         {row.favorite && <Star size={14} aria-label={t("Favorito", "Favorite", "Favorito")}/>}
         {row.reasoning && <Brain size={14} aria-label={labels.Raciocínio}/>}
         {row.web && <Globe size={14} aria-label="Web"/>}
         {row.code && <Code2 size={14} aria-label={labels.Código}/>}
       </button>)}
-      {hits.length>limit && <button onClick={()=>more(limit+60)}>{t("Mostrar mais", "Show more", "Mostrar más")}</button>}
+      {hasMore && <button onClick={()=>more(limit+60)}>{t("Mostrar mais", "Show more", "Mostrar más")}</button>}
     </div>
   </Dialog>
 }

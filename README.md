@@ -26,6 +26,10 @@ Português (Brasil) · English · Español
 
 ## Primeiros passos
 
+No Windows, use **Ctrl + Shift + K** para alternar entre conversas pelo
+seletor nativo em Rust e GPUI. **Ctrl + K** busca também no texto das
+mensagens. [Atalhos e funcionamento do seletor](app/README.md#alternar-conversa-no-windows).
+
 1. Abra **Chaves de API** e escolha OpenAI, Anthropic, Google, Groq, OpenRouter ou DeepSeek. Para um servidor próprio, use **Modelos locais e APIs**.
 2. Selecione o modelo no topo. A estrela define o favorito para novas conversas.
 3. Envie uma mensagem. Clique no contador de tokens para ver a entrada, a parcela em cache e os totais da sessão.
@@ -59,5 +63,27 @@ O login é opcional. A sincronização pelo Drive está em teste com contas auto
 | [tests](tests/) | Testes agrupados por área |
 | [public](public/) · [scripts](scripts/) · [docs](docs/) | Recursos estáticos, geração do site e publicação no GitHub Pages |
 | [guides](guides/) | Manuais de uso e desenvolvimento |
+
+## Linguagens
+
+Esta contagem local usa os bytes dos arquivos de código no índice Git, agrupados por extensão. Inclui testes e benchmarks e exclui os arquivos gerados em `docs/` e `native/modules.ts`. Os percentuais são arredondados e podem diferir do gráfico do GitHub.
+
+<!-- languages:start -->
+| Linguagem | Bytes | Participação |
+| --- | ---: | ---: |
+| TypeScript | 1.422.925 | 81,85% |
+| CSS | 139.723 | 8,04% |
+| JavaScript | 64.189 | 3,69% |
+| Rust | 51.294 | 2,95% |
+| C++ | 30.448 | 1,75% |
+| Java | 23.873 | 1,37% |
+| PowerShell | 4.435 | 0,26% |
+| Batch | 795 | 0,05% |
+| HTML | 505 | 0,03% |
+| C | 230 | 0,01% |
+| **Total** | **1.738.417** | **100%** |
+<!-- languages:end -->
+
+Após preparar as alterações de código para o commit, execute `node scripts/languages.mjs --write` para atualizar a tabela ou `node scripts/languages.mjs --check` para conferi-la.
 
 [Licença MIT](LICENSE) · [Créditos e dependências](guides/desenvolvimento.md#licença)

@@ -1,8 +1,10 @@
 import {documentFile,documentMark,type Doc} from '../vcs/extensions.ts'
 import {profilePlan,validateProfile,importPreferences} from './profile.ts'
 import { exportParts, type Conversation } from '../chat/chat.ts'
+import {locale} from '../ui/i18n.ts'
+import {resolveModel} from '../../shared/models.ts'
 import { openWorkspace, type Workspace } from '../history/workspace.ts'
-import {base64,compress,decompress,maxFile,prepareHistory,sharedChat,unpack,type HistoryJob,type HistoryResult} from './syncHistory.ts'
+import {base64,compress,decompress,maxFile,historyDelta,sharedChat,unpack,type HistoryJob,type HistoryResult} from './syncHistory.ts'
 export {mergeHistory} from './syncHistory.ts'
 
 import { renew, type Session } from './oauth.ts'
@@ -46,10 +48,10 @@ async function decode(account:Account,bytes:Uint8Array<ArrayBuffer>,domain:strin
 // The worker has no network role. Its only input is the compressed payload
 // and identifiers for the same local snapshot. Never retry a validation error.
 async function historyPlan(db:Workspace,job:HistoryJob) {
-  if(typeof Worker==='undefined')return prepareHistory(db,job)
+  if(typeof Worker==='undefined')return historyDelta(db,job)
   let worker:Worker
   try { worker=new Worker(new URL('./history.worker.ts',import.meta.url),{type:'module'}) }
-  catch { return prepareHistory(db,job) }
+  catch { return historyDelta(db,job) }
   let timer:ReturnType<typeof setTimeout>|undefined
   try {
     const result=await new Promise<HistoryResult|undefined>((resolve,reject)=>{
@@ -67,7 +69,7 @@ async function historyPlan(db:Workspace,job:HistoryJob) {
     worker.terminate()
   }
   // Some embedded browsers block workers. The fallback checks the same snapshot.
-  return prepareHistory(db,job)
+  return historyDelta(db,job)
 }
 
 const api='https://www.googleapis.com'
@@ -235,7 +237,34 @@ async function listFiles(account:Account,filter:string) {
   } while(pageToken)
   return files
 }
-async function exportChats(account:Account,chats:Conversation[]) {
+type ExportStamp={source:string,hash:string,language?:string,labels?:Map<string,string>}
+type ExportCache={id:string,folder:string,json?:Map<string,ExportStamp>,md?:Map<string,ExportStamp>}
+const exportsByAccount=new WeakMap<Account,ExportCache>()
+const maxExportStamps=2048
+
+// Markdown headings can change without changing the conversation itself.
+function markdownLabels(chat:Conversation) {
+  const labels=new Map<string,string>()
+  for(const {answer:{model}} of chat.turns){
+    if(labels.has(model))continue
+    if(typeof model!=='string' || model.length>256 || labels.size>=8)return
+    const label=resolveModel(model)?.label ?? model
+    if(label.length>256)return
+    labels.set(model,label)
+  }
+  return labels
+}
+function exportMatches(stamp:ExportStamp,source:string,previous?:Item) {
+  if(stamp.source!==source || stamp.hash!==previous?.sha256Checksum)return false
+  if(stamp.labels){
+    if(stamp.language!==locale())return false
+    for(const [model,label] of stamp.labels)if((resolveModel(model)?.label ?? model)!==label)return false
+  }
+  return true
+}
+type ExportRow=Pick<Conversation,'id'|'updated'>
+type ReadChat=(id:string)=>Promise<Conversation>
+async function exportChats(account:Account,chats:ExportRow[],digests:Record<string,string>,readChat:ReadChat) {
   const mimeType='application/vnd.google-apps.folder'
   const folders=await listFiles(account,"mimeType='"+mimeType+"' and appProperties has { key='lume' and value='exports-v1' }")
   if(folders.length>1) throw Error('Há mais de uma pasta Lume. Verifique as cópias no Drive.')
@@ -244,25 +273,44 @@ async function exportChats(account:Account,chats:Conversation[]) {
     body:JSON.stringify({name:'Lume',mimeType,appProperties:{lume:'exports-v1'}})
   })).json()
   account.folder=checkedId(folder)
+  let cache=exportsByAccount.get(account)
+  if(!cache || cache.id!==account.id || cache.folder!==account.folder){
+    cache={id:account.id,folder:account.folder}
+    exportsByAccount.set(account,cache)
+  }
   // A first export can span many files. Prioritize the latest conversation
   // and keep Markdown working even when a JSON upload fails.
   const recent=[...chats].sort((a,b)=>b.updated-a.updated)
   let failed=false
   for(const format of ['json','md'] as const){
     if(format==='json'?account.jsonCopies!==true:!account.exports)continue
-    try { await exportFormat(account,recent,account.folder,format) }
+    try { cache[format]=await exportFormat(account,recent,account.folder,format,digests,readChat,cache[format]) }
     catch { failed=true }
   }
   if(failed)throw Error('Exportação pendente.')
 }
 
-async function exportFormat(account:Account,chats:Conversation[],folder:string,format:'md'|'json'){
+async function exportFormat(account:Account,chats:ExportRow[],folder:string,format:'md'|'json',
+  digests:Record<string,string>,readChat:ReadChat,cached?:Map<string,ExportStamp>){
   const type=format==='json'?'application/json':'text/markdown'
   const files=await listFiles(account,"'"+folder+"' in parents and mimeType='"+type+"'")
   const known=new Map(files.filter(f=>f.appProperties?.chat && !f.shared && f.sha256Checksum &&
     f.sha256Checksum===f.appProperties.hash).map(f=>[f.appProperties!.chat!,f]))
-  for(const chat of chats) {
-    if(chat.temporary || !chat.turns.length) continue
+  // Retain only metadata for recent chats. Publish after a successful pass.
+  const next=new Map<string,ExportStamp>()
+  for(const {id} of chats) {
+    const previous=known.get(id)
+    if(previous)checkedId(previous)
+    const source=digests[id]
+    const stamp=cached?.get(id)
+    const remember=!!source && next.size<maxExportStamps
+    if(stamp && exportMatches(stamp,source,previous)){
+      if(remember)next.set(id,stamp)
+      continue
+    }
+    const chat=await readChat(id)
+    const labels=remember && format==='md' ? markdownLabels(chat) : undefined
+    const language=labels && locale()
     // Explicit allowlist. Visible files are never trusted as sync input.
     const body=new Blob(format==='md'?exportParts(chat,undefined,true):[JSON.stringify({
       version:1,id:chat.id,title:chat.name || chat.autoTitle || '',
@@ -272,16 +320,17 @@ async function exportFormat(account:Account,chats:Conversation[],folder:string,f
     },null,2)],{type})
     const digest=await crypto.subtle.digest('SHA-256',await body.arrayBuffer())
     const hash=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')
-    const previous=known.get(chat.id)
+    if(remember && (format==='json' || labels))next.set(chat.id,{source,hash,labels,language})
     if(previous?.sha256Checksum===hash) continue
     const label=(chat.name || chat.turns[0].prompt.text).replace(/[\\/:*?"<>|\s]+/g,' ').trim().slice(0,64)
     const metadata={name:(label || 'Conversa')+' · '+chat.id.slice(0,8)+'.'+format,
       appProperties:{chat:chat.id,hash},...(previous?{}:{parents:[folder]})}
-    const path=previous?'/'+checkedId(previous):''
+    const path=previous?'/'+previous.id:''
     await request(account,'/upload'+root+'/files'+path+'?uploadType=multipart',{
       method:previous?'PATCH':'POST',body:multipart(metadata,body)
     })
   }
+  return next
 }
 
 // Immutable document IDs. Publish part zero last, so an interrupted upload
@@ -384,11 +433,15 @@ export async function sync(db:Workspace,account:Account,store?:StoragePair,
   lastRead.delete(account)
   const remote=await read(account)
   if(!remote) throw Error('Histórico remoto removido. Reconecte a conta para inicializar.')
-  const {local,plan,packed}=await historyPlan(db,{suffix:db.suffix,file:remote.file,data:remote.data})
+  const {local,plan,packed,legacy}=await historyPlan(db,{suffix:db.suffix,file:remote.file,data:remote.data})
   if(packed) await write(account,packed,remote.file)
   // Commit chats before optional data. Broken profile JSON, document transfers
   // and visible exports must never hide a successful history merge.
   const applied=await db.applyCloud(local,plan.changes,plan.next,remote.file.id)
+  const revisions=new Map(applied.recent.map(row=>[row.id,row.version]))
+  async function readChat(id:string) {
+    return plan.changes.get(id) ?? legacy.get(id) ?? db.syncedChat(id,revisions.get(id))
+  }
   const code=(await checksum(utf8.encode(remote.file.id))).slice(0,8)
   await receive?.(plan.changes,plan.chats.length,code)
   let warning=''
@@ -420,7 +473,7 @@ export async function sync(db:Workspace,account:Account,store?:StoragePair,
     for(const c of plan.chats) {
       const current=plan.changes.get(c.id) ?? original.get(c.id)
       const folder=profile.rows['place/'+c.id]
-      if(current && folder!==current.folder) placements.set(c.id,{...current,folder})
+      if(current && folder!==current.folder) placements.set(c.id,{...await readChat(c.id),folder})
     }
     if(placements.size){
       await db.applyCloud(applied,placements,plan.next,remote.file.id)
@@ -433,7 +486,7 @@ export async function sync(db:Workspace,account:Account,store?:StoragePair,
     warning='Histórico salvo. Perfil ou documentos pendentes. '+(error instanceof Error && error.constructor===Error?error.message:'Verifique os ajustes e o espaço disponível.')
   }
   if(account.exports || account.jsonCopies===true) {
-    try { await exportChats(account,plan.chats) }
+    try { await exportChats(account,plan.chats,plan.next,readChat) }
     catch { warning+=' Histórico sincronizado. Cópias pendentes. Confira as permissões e se a pasta Lume é privada.' }
   }
   // After a write, read back on the next cycle before trusting a version.

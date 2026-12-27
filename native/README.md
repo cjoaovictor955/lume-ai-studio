@@ -40,7 +40,7 @@ ultrapassam os limites sinalizam erro ao chamador.
 
 ## Migração incremental do núcleo
 
-O site e os dois aplicativos carregam oito módulos WebAssembly embutidos pelo
+O site e os dois aplicativos carregam dez módulos WebAssembly embutidos pelo
 Vite. Pelo padrão Strangler Fig, cada chamador continua usando a mesma API do
 Lume. `src/platform/wasm.ts` compila cada módulo uma vez, no primeiro uso.
 Se a execução estiver bloqueada, o adaptador usa TypeScript e evita novas
@@ -99,6 +99,15 @@ e 0 para argumentos inválidos.
   do corpo para ambos. A estimativa de tokens mantém a regra anterior.
   `src/chat/textSize.ts` evita a cópia para textos curtos ou quando a amostra
   inicial indica que o caminho TypeScript é mais econômico.
+- `src/branches.rs` percorre a árvore sem recursão. Cada par de inteiros
+  Uint32 descreve o pai e o ponto de edição. O módulo produz a ordem de
+  exibição ou calcula saltos entre ancestrais e o menor ponto de corte para
+  as setas de versão. Acima de 65.536 registros a implementação TypeScript
+  mantém a árvore inteira. Os vínculos persistidos permanecem intactos.
+- `src/syncCodec.cpp` codifica blocos de até 48 KiB em Base64. Em navegadores
+  sem `Uint8Array.toBase64`, o adaptador usa C++ em entradas a partir de
+  4 KiB e limpa a memória após a conversão. O WebCrypto continua responsável
+  pelos hashes e pela criptografia opcional do Drive.
 - `src/media.cpp` recebe até 12.288 amostras mono Float32 por chamada.
   `run(n, prefixo)` converte em PCM16 e produz Base64. O primeiro bloco reserva
   44 bytes em `HEADER` para o cabeçalho WAV. Os demais usam prefixo zero.
@@ -109,7 +118,16 @@ partir de 1 MiB roda em um worker descartável quando disponível. O leitor
 decodifica UTF-8 em partes sobrepostas e guarda a última consulta por objeto
 Blob em memória. PDFs usam o fluxo de texto de cada página. A interface
 React, a persistência e o protocolo de sincronização
-permanecem compartilhados. A integração JNI está em [app](../app/README.md).
+permanecem compartilhados. O seletor GPUI do Windows é um componente nativo
+separado dos módulos WebAssembly. Consulte [aplicativos](../app/README.md).
+
+O catálogo em memória compara a revisão do IndexedDB antes de reaproveitar
+o texto de uma conversa. Guarda até 4.096 projeções por área de trabalho com
+orçamento aproximado de quatro milhões de unidades UTF-16, incluindo uma
+reserva por objeto. O worker de sincronização devolve os corpos alterados e
+metadados dos demais. Uma exportação que precisa do texto confere a revisão
+local antes de lê-lo. A sincronização preserva o formato anterior e seus
+limites de 48 MiB de JSON e 16 MiB por arquivo privado compactado.
 
 ## Recompilar
 
@@ -144,6 +162,7 @@ node --test tests/platform/native.test.ts tests/chat/context.test.ts tests/model
 node --test tests/vcs/nativeRelevance.test.ts tests/chat/nativeText.test.ts tests/lab/media.test.ts
 node --test tests/chat/contextParity.test.ts tests/chat/nativeSelection.test.ts tests/chat/nativeUsage.test.ts
 node --test tests/vcs/documentScan.test.ts tests/usage/nativeCost.test.ts tests/chat/streamWire.test.ts tests/chat/streamMarkdown.test.ts
+node --test tests/history/*.test.ts tests/account/*.test.ts tests/chat/outlineRows.test.ts
 npm run check
 git diff -- native/modules.ts
 ```
@@ -171,7 +190,16 @@ node native/document-bench.mjs
 node native/cost-bench.mjs
 node native/stream-bench.mjs
 node native/markdown-bench.mjs
+node native/history-bench.mjs
+node native/branches-bench.mjs
+node native/sync-bench.mjs
+node --expose-gc native/chat-bench.mjs
 ```
+
+Para comparar histórico, árvore, sincronização e prévia, passe o caminho de
+uma cópia de confiança da versão 1.18.0 como último argumento. O catálogo
+usa fake-indexeddb. A sincronização mede o processamento local sem a rede.
+O teste do chat usa as coletas explícitas apenas nas medições de memória.
 
 `document-bench.mjs` e `cost-bench.mjs` aceitam como argumento a raiz de
 uma versão anterior de confiança para comparar os resultados. O primeiro

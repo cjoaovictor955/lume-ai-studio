@@ -12,6 +12,7 @@ output/
 .playwright-cli/
 app/.gradle/
 app/build/
+app/windows/target/
 local.properties
 *.p12
 *.jks

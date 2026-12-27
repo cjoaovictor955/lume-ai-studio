@@ -4,6 +4,7 @@ import type { Message, Settings } from '../../shared/types.ts'
 import { getModel, resolveModel, withModel, type Model } from '../../shared/models.ts'
 import { estimate, estimateMeasured, forApi, textFileSize, textSize, validUsage, visibleOutput, type Answer, type Turn } from './chat.ts'
 import { fold } from '../history/versions.ts'
+import { foldChat } from '../history/foldChat.ts'
 
 export function messageBytes(message: Message) {
   return textSize(message.text).bytes + attachmentBytes(message)
@@ -30,22 +31,37 @@ export function messageSize(message:Content) {
 }
 
 // Cache immutable turns, not entire conversations. Dropping a chat releases its entries.
-const cache = new WeakMap<Turn, { cost: number, bytes: number, keywords: string, web: string, links:Turn['answer']['sources'] }>()
-function stats(turn: Turn) {
+type TurnStats = {
+  cost: number, bytes: number
+  ranking?: { keywords: string, web: string }
+  links?: Answer['sources']
+}
+const cache = new WeakMap<Turn, TurnStats>()
+function stats(turn: Turn): TurnStats {
   const known = cache.get(turn)
   if (known) return known
   const { prompt, answer } = turn
   const input=messageSize(prompt),output=messageSize(answer)
   const bytes=input.bytes+output.bytes
   const cost=input.cost+output.cost+8
-  const keywords = fold([prompt.text.slice(0, 600), answer.text.slice(0, 900),
-    ...(prompt.files?.map(f => f.name) ?? [])].join(' '))
-  const links=preferredSources(turn)
-  const web = fold([...answer.queries.slice(-5).map(q => q.slice(0, 160)),
-    ...links.slice(0,5).map(s => s.title.slice(0,120))].join(' '))
-  const value = { bytes, cost, keywords, web, links }
+  const value = { bytes, cost }
   cache.set(turn, value)
   return value
+}
+
+// Opening a chat needs only the budgets. Build search keys on the first
+// compact request that actually contains terms, independently of web recall.
+function rankingText(turn: Turn) {
+  const size=stats(turn)
+  if(size.ranking)return size.ranking
+  const {prompt,answer}=turn
+  const keywords = foldChat([prompt.text.slice(0, 600), answer.text.slice(0, 900),
+    ...(prompt.files?.map(f => f.name) ?? [])].join(' '))
+  const links=preferredSources(turn)
+  const web = foldChat([...answer.queries.slice(-5).map(q => q.slice(0, 160)),
+    ...links.slice(0,5).map(s => s.title.slice(0,120))].join(' '))
+  size.ranking={keywords,web}
+  return size.ranking
 }
 
 export const maxBytes = 26 * 1024 * 1024
@@ -72,7 +88,7 @@ function rank(turns: Turn[], text: string, settings: Settings) {
   for(let i=0;i<turns.length;i++){
     const turn=turns[i]
     if(fresh.length){
-      const {keywords,web}=stats(turn)
+      const {keywords,web}=rankingText(turn)
       let bits=filters.get(turn)
       if(!bits && buildFilters && keywords.length>=256){
         bits=termFilter(keywords)
@@ -126,13 +142,16 @@ function excerpts(turns: Turn[], order: Iterable<number>, selected: Uint8Array, 
 function preferredSources(turn:Turn) {
   const {sources}=turn.answer
   if(!sources.length)return sources
+  const size=stats(turn)
+  if(size.links)return size.links
   const cited:typeof sources=[],other:typeof sources=[]
   for(const item of sources) {
     if(item.cited)cited.push(item)
     else if(other.length<40)other.push(item)
     if(cited.length===40)break
   }
-  return cited.concat(other.slice(0,40-cited.length))
+  size.links=cited.concat(other.slice(0,40-cited.length))
+  return size.links
 }
 
 function research(turn: Turn, seen: Set<string>, limit: number) {
@@ -151,7 +170,7 @@ function research(turn: Turn, seen: Set<string>, limit: number) {
   }
   const { queries } = turn.answer
   for (const q of queries.slice(-3)) add(q, 'Busca: ' + q.slice(0, 160))
-  for (const item of stats(turn).links) {
+  for (const item of preferredSources(turn)) {
     if (item.url.length > 600 || !/^https?:\/\//i.test(item.url)) continue
     add(item.url, item.title.slice(0, 130) + ' — ' + item.url)
     if (lines.length >= 7) break

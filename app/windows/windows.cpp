@@ -13,6 +13,7 @@
 using namespace Microsoft::WRL;
 using namespace std::literals;
 extern "C" const unsigned char* lume_asset(const unsigned char*,size_t,size_t*) noexcept;
+extern "C" int lume_switch(const wchar_t*,size_t,int) noexcept;
 
 namespace {
 constexpr auto root = L"https://lume.invalid/"sv;
@@ -25,6 +26,34 @@ bool generating=false,closeAfterSave=false;
 int result = 1;
 
 constexpr UINT oauthMessage=WM_APP+1;
+constexpr UINT switchMessage=WM_APP+2;
+// Only the COM thread touches the active request or posts into WebView2.
+std::wstring switchRequest;
+
+void switchHistory(std::wstring msg) {
+    constexpr size_t prefix=9+36+1;
+    if(msg.size()<=prefix || msg[prefix-1]!=L':')return;
+    for(size_t i=0;i<36;++i){
+        const wchar_t c=msg[i+9];
+        if(i==8 || i==13 || i==18 || i==23){ if(c!=L'-')return; }
+        else if(!(c>=L'0' && c<=L'9') && !(c>=L'a' && c<=L'f'))return;
+    }
+    const auto request=msg.substr(0,prefix);
+    if(!switchRequest.empty() || msg.size()>12*1024*1024+prefix){
+        web->PostWebMessageAsString((request+L"failed").c_str());
+        return;
+    }
+    switchRequest=request;
+    try {
+        std::thread([payload=std::move(msg),hwnd=window,smoke=testing]{
+            const int index=lume_switch(payload.data()+prefix,payload.size()-prefix,smoke?1:0);
+            PostMessageW(hwnd,switchMessage,0,static_cast<LPARAM>(index));
+        }).detach();
+    } catch(const std::system_error&) {
+        switchRequest.clear();
+        web->PostWebMessageAsString((request+L"failed").c_str());
+    }
+}
 std::mutex replyLock;
 std::wstring reply;
 std::atomic_bool authorizing=false;
@@ -103,6 +132,15 @@ void resize() {
 }
 LRESULT CALLBACK dispatch(HWND h,UINT msg,WPARAM w,LPARAM l) {
     switch(msg) {
+    case switchMessage: {
+        if(web && !switchRequest.empty()){
+            const auto value=l>=0 && l<20000 ? std::to_wstring(l) : l==-1 ? L"cancel"s : L"failed"s;
+            const auto message=switchRequest+value;
+            switchRequest.clear();
+            web->PostWebMessageAsString(message.c_str());
+        }
+        return 0;
+    }
     case oauthMessage: {
         std::lock_guard guard(replyLock);
         if(web && !reply.empty()) web->PostWebMessageAsString(reply.c_str());
@@ -193,6 +231,8 @@ HRESULT serve(ICoreWebView2Environment* env,ICoreWebView2WebResourceRequestedEve
 HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
     controller=c;
     CHECK(c->get_CoreWebView2(&web));
+    CHECK(web->AddScriptToExecuteOnDocumentCreated(
+        L"if(window===top && location.origin==='https://lume.invalid')window.lumeSwitcher=true;",nullptr));
     ComPtr<ICoreWebView2Settings> settings;
     CHECK(web->get_Settings(&settings));
     CHECK(settings->put_AreDevToolsEnabled(FALSE));
@@ -227,6 +267,7 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
                 if(!trusted || FAILED(e->TryGetWebMessageAsString(&raw)) || !raw) return S_OK;
                 std::wstring msg(raw);
                 CoTaskMemFree(raw);
+                if(msg.starts_with(L"switcher:")){switchHistory(std::move(msg));return S_OK;}
                 if(msg==L"reply:start"){
                     generating=true;
                     SetTimer(window,2,20*60*1000,nullptr);
@@ -261,6 +302,17 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
                     const wait=async ok=>{for(let i=0;i<150;i++){if(ok())return; await new Promise(r=>setTimeout(r,80))}throw Error()};
                     const box=()=>document.querySelector('textarea[aria-label="Mensagem"]');
                     await wait(box);
+                    if(window.lumeSwitcher!==true)throw Error();
+                    const prefix='switcher:'+crypto.randomUUID()+':';
+                    let choice;
+                    const bridge=window.chrome.webview;
+                    const receive=({data})=>{if(typeof data==='string' && data.startsWith(prefix))choice=data.slice(prefix.length)};
+                    bridge.addEventListener('message',receive);
+                    const row={title:'Autoteste',active:false,draft:false,starred:false,branch:false};
+                    bridge.postMessage(prefix+JSON.stringify({language:'pt',rows:[row,{...row,title:'Revisão 🚀',branch:true}]}));
+                    await wait(()=>choice!==undefined);
+                    bridge.removeEventListener('message',receive);
+                    if(choice!=='1')throw Error();
                     const signIn=document.querySelector('header [aria-label="Entrar com Google"]');
                     if(!signIn || !signIn.getClientRects().length) throw Error();
                     signIn.click();
@@ -296,8 +348,10 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
     return S_OK;
 }
 }
-int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR args,int show) {
-    testing=wcscmp(args,L"--self-test")==0;
+extern "C" int lume_main(int selfTest) {
+    const auto instance=GetModuleHandleW(nullptr);
+    constexpr int show=SW_SHOWNORMAL;
+    testing=selfTest!=0;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if(FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED))) return 1;
     struct Apartment { ~Apartment(){CoUninitialize();} } apartment;

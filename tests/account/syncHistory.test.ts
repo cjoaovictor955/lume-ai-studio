@@ -1,0 +1,115 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {getModel,withModel} from '../../shared/models.ts'
+import {newAnswer,type Conversation} from '../../src/chat/chat.ts'
+import {base64,compress,decompress,mergeHistory,unpack} from '../../src/account/syncHistory.ts'
+
+function chat(i:number):Conversation {
+  const settings=withModel(getModel())
+  return {id:i.toString(16).padStart(36,'0'),updated:i,settings,temporary:false,
+    turns:[{prompt:{role:'user',text:'Ação 🚀 東 e\u0301 \ud800'},
+      answer:{...newAnswer(settings.model),text:'Resposta\n'+i},favoriteAnswer:true}]}
+}
+function digest({folder:_folder,...c}:Conversation) {
+  return createHash('sha256').update(JSON.stringify(c)).digest('base64')
+}
+
+test('IDs ambíguos, modelos sem provedor e mensagens inválidas bloqueiam o plano',async()=>{
+  const row=chat(1)
+  for(const malformed of [
+    row, {...row,id:[row.id]}, {...chat(2),settings:{system:''}}, {...chat(2),turns:[null]}
+  ]){
+    const body=new Blob([JSON.stringify([row,malformed])])
+    const data=await new Response(body.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
+    await assert.rejects(unpack(data),/não é compatível/)
+  }
+})
+
+test('Mesclagem mantém digests, ordem, rascunhos e cópias divergentes em vários lotes',async()=>{
+  const local=Array.from({length:45},(_,i)=>({...chat(i),folder:'local'}))
+  const base=Object.fromEntries(local.map(c=>[c.id,digest(c)]))
+  const remote=await unpack(await compress(local))
+  remote[3].name='Do celular'
+  remote[3].folder='outra'
+  local[9].name='Do PC'
+  for(const i of [0,20,40]){
+    local[i].turns[0].answer.text='Minha edição'
+    remote[i].turns[0].answer.text='Outra edição'
+    remote[i].branch={parent:local[1].id,root:local[1].id,at:1,kind:'fork'}
+  }
+  const [deleted,draft]=remote.splice(41,2)
+  remote.push(chat(50))
+  const original=structuredClone({local,remote})
+  const result=await mergeHistory(local,remote,base,new Set([draft.id]))
+  assert.deepEqual({local,remote},original)
+  assert.equal(result.copies,3)
+  assert.equal(result.upload,true)
+  const copies=result.chats.filter(c=>!(c.id in base) && c.id!==remote.at(-1)!.id)
+  assert.equal(copies.length,3)
+  assert.deepEqual(result.chats.map(c=>c.id),
+    [...local.map(c=>c.id).filter(id=>id!==deleted.id),...copies.map(c=>c.id),remote.at(-1)!.id])
+  for(const [i,copy] of copies.entries()){
+    const {folder:_folder,...source}=remote[i*20]
+    assert.deepEqual(copy,{...source,id:copy.id,name:'Outra versão · '+source.turns[0].prompt.text})
+  }
+  assert.deepEqual([...result.changes.keys()],[copies[0].id,local[3].id,copies[1].id,copies[2].id,deleted.id,remote.at(-1)!.id])
+  assert.equal(result.changes.get(deleted.id),undefined)
+  assert.equal(result.changes.get(local[3].id)?.folder,'local')
+  assert.equal(result.changes.get(local[3].id)?.name,'Do celular')
+  assert.equal(result.chats[9].name,'Do PC')
+  assert.ok(result.chats.every(c=>!Object.hasOwn(c,'folder')))
+  assert.deepEqual(result.next,Object.fromEntries(result.chats.map(c=>[c.id,digest(c)])))
+  const roundtrip=await unpack(await compress(result.chats))
+  const again=await mergeHistory(result.chats,roundtrip,result.next,new Set())
+  assert.equal(again.upload,false)
+  assert.equal(again.changes.size,0)
+  assert.deepEqual(again.next,result.next)
+})
+
+test('UTF-8 em vários blocos de gzip preserva caracteres e recusa arquivos truncados e excessivos',async()=>{
+  const value={text:'ação 東京 🚀\0\ud800'.repeat(40000)}
+  const data=await compress(value)
+  assert.deepEqual(await decompress(data),value)
+  await assert.rejects(decompress(data.slice(0,-5)))
+  const chunk='x'.repeat(1024*1024)
+  const oversized=new Blob([...Array<string>(48).fill(chunk),'x'])
+  const zipped=await new Response(oversized.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
+  await assert.rejects(decompress(zipped),/grande demais/)
+})
+
+test('Falha no SHA-256 interrompe a mesclagem sem editar os originais',async t=>{
+  const local=Array.from({length:40},(_,i)=>chat(i))
+  const before=structuredClone(local)
+  const digest=t.mock.method(crypto.subtle,'digest')
+  digest.mock.mockImplementationOnce(async()=>{throw Error('Falha de teste')},19)
+  await assert.rejects(mergeHistory(local,[],{},new Set()),/Falha de teste/)
+  assert.deepEqual(local,before)
+})
+
+test('Base64 de partes de documento cobre blocos parciais, offsets e todos os bytes',t=>{
+  const instances=t.mock.method(WebAssembly,'Instance')
+  const bytes=new Uint8Array(6*1024*1024+7)
+  for(let i=0;i<bytes.length;i++)bytes[i]=i&255
+  for(const size of [0,1,2,3,32,4095,4096,4097,49151,49152,49153,98306,6*1024*1024]){
+    const part=bytes.subarray(7,7+size)
+    const expected=Buffer.from(part).toString('base64')
+    assert.equal(base64(part),expected)
+    Object.defineProperty(part,'toBase64',{value:undefined})
+    assert.equal(base64(part),expected)
+    if(size===32)assert.equal(instances.mock.callCount(),0)
+  }
+  assert.equal(instances.mock.callCount(),1)
+})
+
+test('Base64 com WebAssembly bloqueado conserva o padding sem recompilar',async t=>{
+  const blocked=t.mock.method(WebAssembly,'Module',function(){throw new WebAssembly.CompileError('blocked')})
+  const path='../../src/account/syncCodec.ts?blocked'
+  const fallback:typeof import('../../src/account/syncCodec.ts')=await import(path)
+  for(const size of [12287,12288,12289,49155]){
+    const bytes=Uint8Array.from({length:size},(_,i)=>i&255)
+    Object.defineProperty(bytes,'toBase64',{value:undefined})
+    assert.equal(fallback.base64(bytes),Buffer.from(bytes).toString('base64'))
+  }
+  assert.equal(blocked.mock.callCount(),1)
+})

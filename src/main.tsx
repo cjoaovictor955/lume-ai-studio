@@ -11,7 +11,7 @@ import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { checkpoints, replyTask } from './chat/replyTask.ts'
 import {
-  AudioLines, Ellipsis, Trash2, FlaskConical, FolderKanban, Blocks, Palette, ArrowDown, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, Star,
+  AudioLines, Ellipsis, Trash2, FlaskConical, FolderKanban, Blocks, Palette, ArrowDown, ArrowLeftRight, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, Star,
   PanelLeft, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X, Command, Maximize2, Monitor, Smartphone,
 } from 'lucide-react'
 import { getModel, resolveModel, engines as providers, withModel } from '../shared/models.ts'
@@ -31,6 +31,7 @@ import {templateLabel} from './chat/fields.ts'
 import { Outline } from './chat/Outline.tsx'
 import { Reference, Revision } from './chat/Revision.tsx'
 import { editAnswer, fork, organizedHistory, revisionBranch, versionGroups, type Folder, type Location } from './history/versions.ts'
+import { chatSwitcher } from './history/switcher.ts'
 import { versionSlot, versionIndex, versionLink, type VersionTarget } from './history/messageVersions.ts'
 import { Resize } from './ui/Resize.tsx'
 import { useSwipes } from './ui/useSwipes.ts'
@@ -645,6 +646,16 @@ function App({ initial }: { initial: Initial }) {
   const latestVisit = useRef(visit)
   useLayoutEffect(() => { latestVisit.current = visit })
   const visitRecent = useCallback((row:Recent) => void latestVisit.current(row), [])
+  const switcher = useMemo(() => chatSwitcher(), [])
+  useLayoutEffect(() => {
+    switcher?.update({
+      account: suffix, active: chat.id, recent, metadata: groups.metadata, language,
+      blocked: !!live || reading || moving || !!panel,
+      available: () => !document.hidden && !controller.current && !document.querySelector('dialog[open]'),
+      visit: visitRecent, fallback: () => open('history')
+    })
+  })
+  useLayoutEffect(() => switcher?.dispose, [switcher])
   const latestAction = useRef(action)
   useLayoutEffect(() => { latestAction.current = action })
   const act = useCallback((turn: Turn, kind: Action) => latestAction.current(turn,kind), [])
@@ -895,7 +906,9 @@ function App({ initial }: { initial: Initial }) {
         e.preventDefault(); open('prompts')
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !live && !reading) {
-        e.preventDefault(); open('history')
+        e.preventDefault()
+        if (switcher && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) switcher.open()
+        else open('history')
       }
     }
     document.addEventListener('pointerdown', outside)
@@ -906,7 +919,7 @@ function App({ initial }: { initial: Initial }) {
       document.removeEventListener('focusin', outside)
       document.removeEventListener('keydown', keyboard)
     }
-  }, [panel, popup, live !== undefined, reading, moving])
+  }, [panel, popup, live !== undefined, reading, moving, switcher])
   useLayoutEffect(() => {
     const box = textarea.current
     if (!box) return
@@ -1163,6 +1176,10 @@ function App({ initial }: { initial: Initial }) {
           <div className="recent-head">
             <h3>{t('Conversas','Chats','Chats')}</h3>
             <span className="space"/>
+            {switcher && <IconButton label={t('Alternar conversa (Ctrl + Shift + K)','Switch chat (Ctrl + Shift + K)','Cambiar de chat (Ctrl + Shift + K)')}
+              aria-keyshortcuts="Control+Shift+K" aria-haspopup="dialog" disabled={blocked} onClick={switcher.open}>
+              <ArrowLeftRight size={15}/>
+            </IconButton>}
             <IconButton label={previews?t('Ocultar início das conversas','Hide chat previews','Ocultar inicio de los chats'):t('Mostrar início das conversas','Show chat previews','Mostrar inicio de los chats')} aria-pressed={previews} onClick={()=>{
               if(remember('openings.1',String(!previews)))showPreviews(!previews)
             }}><TextQuote size={15}/></IconButton>

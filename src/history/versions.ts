@@ -1,5 +1,7 @@
 import {fold} from './fold.ts'
+import {foldChat} from './foldChat.ts'
 import {versionLink} from './messageVersions.ts'
+import {branchOrder} from './branchGraph.ts'
 import type { Message } from '../../shared/types.ts'
 import { conversation, generations, newAnswer, title, type Generation, type Conversation, type HistoryEntry, type ListedMessage, type Turn } from '../chat/chat.ts'
 
@@ -21,45 +23,64 @@ type RecordRow = Pick<HistoryEntry,'id'|'updated'|'branch'|'organizedAt'|'turns'
 // Parent describes the tree, thread identifies versions of the SAME chat.
 // Records predating thread IDs were separately navigable and can have their
 // own title, drafts and continuations. Never infer membership from a label.
-export function versionGroups<T extends RecordRow>(list:readonly T[],active?:string){
-  const byId=new Map(list.map(row=>[row.id,row]))
-  function owner(id:string){
-    const row=byId.get(id)
-    if(!row)return id
-    const thread=typeof row.branch==='boolean'
-      ? row.automatic && row.thread
-      : row.branch && automaticVersion({branch:row.branch}) && row.branch.thread
-    return typeof thread==='string' && thread ? thread : id
+function threadOwners(list:readonly RecordRow[]){
+  const owners=new Map<string,string>()
+  for(const row of list){
+    const thread=typeof row.branch==='boolean' ? row.automatic && row.thread
+      : row.branch?.thread && automaticVersion(row) && row.branch.thread
+    if(typeof thread==='string' && thread)owners.set(row.id,thread)
+    else if(owners.size)owners.delete(row.id)
   }
+  return (id:string)=>owners.get(id)??id
+}
+
+export function versionGroups<T extends RecordRow>(list:readonly T[],active?:string){
+  const owner=threadOwners(list)
   function incomplete(row:T){
     if('turns' in row)return automaticVersion(row) && !versionLink(row)
     return !!row.automatic && !row.link
   }
-  const heads=new Map<string,T>()
-  const organization=new Map<string,T>()
-  const counts=new Map<string,number>()
-  const drafts=new Set<string>()
+  const byId=new Map<string,T>()
+  const groups=new Map<string,{head:T,metadata?:T,multiple:boolean,draft:boolean}>()
   for(const row of list){
+    byId.set(row.id,row)
     const id=owner(row.id)
-    const prev=heads.get(id)
-    counts.set(id,(counts.get(id)??0)+1)
-    if('draft' in row && row.draft)drafts.add(id)
-    if((row.organizedAt??0)>(organization.get(id)?.organizedAt??0))organization.set(id,row)
-    if(!prev || row.id===active || (prev.id!==active && (incomplete(prev)!==incomplete(row)
-      ? incomplete(prev) : row.updated>prev.updated)))heads.set(id,row)
+    let group=groups.get(id)
+    if(!group){
+      group={head:row,multiple:false,draft:false}
+      groups.set(id,group)
+    }else{
+      group.multiple=true
+      const prev=group.head
+      if(row.id===active)group.head=row
+      else if(prev.id!==active){
+        const missing=incomplete(prev)
+        if(missing!==incomplete(row)?missing:row.updated>prev.updated)group.head=row
+      }
+    }
+    if('draft' in row && row.draft)group.draft=true
+    if((row.organizedAt??0)>(group.metadata?.organizedAt??0))group.metadata=row
   }
-  const head=(id:string)=>heads.get(owner(id))
+  const group=(id:string)=>groups.get(owner(id))
+  const head=(id:string)=>group(id)?.head
   const base=(id:string)=>byId.get(owner(id))
   const visible=list.filter(row=>head(row.id)===row)
-  return {visible,head,base,metadata:(id:string)=>organization.get(owner(id)),
-    multiple:(id:string)=>(counts.get(owner(id))??0)>1,hasDraft:(id:string)=>drafts.has(owner(id))}
+  return {visible,head,base,metadata:(id:string)=>group(id)?.metadata,
+    multiple:(id:string)=>!!group(id)?.multiple,hasDraft:(id:string)=>!!group(id)?.draft}
 }
 
 // Project shared organization without overwriting the stored snapshots.
 export function organizedHistory(list:HistoryEntry[]){
-  const groups=versionGroups(list)
+  if(!list.some(row=>(row.organizedAt??0)>0))return list.slice()
+  const owner=threadOwners(list)
+  const metadata=new Map<string,HistoryEntry>()
+  for(const row of list){
+    if(!row.organizedAt)continue
+    const id=owner(row.id)
+    if(row.organizedAt>(metadata.get(id)?.organizedAt??0))metadata.set(id,row)
+  }
   return list.map(row=>{
-    const source=groups.metadata(row.id)
+    const source=metadata.get(owner(row.id))
     if(!source || source===row)return row
     return {...row,name:source.name,autoTitle:source.autoTitle??row.autoTitle,starred:source.starred,folder:source.folder,organizedAt:source.organizedAt}
   })
@@ -74,14 +95,13 @@ export function branchTree(active:Conversation,list:HistoryEntry[],includeVersio
   const family=[selected,...members]
   if(includeVersions)return treeRows(family).map(row=>({...row,branch:row.chat.branch}))
   const {visible,base,head}=versionGroups(family,active.id)
-  function project<T extends HistoryEntry>(row:T):T{
+  function project(row:HistoryEntry){
     const origin=base(row.id)
     const branch=origin?.branch
     const parent=branch && head(branch.parent)
-    return {...row,branch:branch && {...branch,parent:parent?.id??branch.parent}}
+    return {id:row.id,original:row,branch:branch && {...branch,parent:parent?.id??branch.parent}}
   }
-  const originals=new Map(visible.map(c=>[c.id,c]))
-  return treeRows(visible.map(project)).map(row=>({...row,chat:originals.get(row.chat.id)!,branch:row.chat.branch}))
+  return treeRows(visible.map(project)).map(row=>({...row,chat:row.chat.original,branch:row.chat.branch}))
 }
 
 function expensesUntil(chat:Conversation,keep:number){
@@ -145,20 +165,46 @@ export function lineage(active: Conversation, list: HistoryEntry[]) {
   return treeRows([...nodes.values()])
 }
 
-function treeRows(entries:HistoryEntry[]){
+function treeRows<T extends Pick<HistoryEntry,'id'|'branch'>>(entries:T[]){
+  const positions=new Map<string,number>()
+  for(let i=0;i<entries.length;i++)positions.set(entries[i].id,i)
+  // Legacy duplicate and empty IDs use the original Map replacement order.
+  if(positions.size!==entries.length || positions.has(''))return referenceRows(entries)
+  const parents=new Uint32Array(2*entries.length)
+  for(let i=0;i<entries.length;i++){
+    const branch=entries[i].branch
+    parents[2*i]=branch?positions.get(branch.parent)??entries.length:entries.length
+  }
+  const order=branchOrder(parents)
+  if(!order)return referenceRows(entries)
+  const rows:{chat:T,level:number,rails:boolean[]}[]=[]
+  for(let i=0;i<entries.length;i++){
+    const flags=order[2*i+1]
+    const level=flags>>>8
+    const rails=new Array<boolean>(Math.min(level,8))
+    for(let j=0;j<rails.length;j++)rails[rails.length-1-j]=!!(flags & (1<<j))
+    rows.push({chat:entries[order[2*i]],level,rails})
+  }
+  return rows
+}
+
+function referenceRows<T extends Pick<HistoryEntry,'id'|'branch'>>(entries:T[]){
   const nodes=new Map(entries.map(c=>[c.id,c]))
-  const children = new Map<string, HistoryEntry[]>()
+  const children = new Map<string, T[]>()
   for (const c of nodes.values()) {
     const key = c.branch && nodes.has(c.branch.parent) ? c.branch.parent : ''
     const group = children.get(key) ?? []
     group.push(c)
     children.set(key, group)
   }
-  const rows: { chat: HistoryEntry, level: number, rails: boolean[] }[] = []
+  const rows: { chat: T, level: number, rails: boolean[] }[] = []
   const stack = (children.get('') ?? []).map(chat => ({ chat, level: 0, rails: [] as boolean[] }))
   const visited=new Set<string>()
   // Imported or partially synced trees can have missing parents or cycles.
-  for(const node of entries){
+  // The first iteration drains the roots. Recheck the first entry in case
+  // it was disconnected, e.g. the active branch points to itself.
+  for(let i=0;entries.length && i<=entries.length;i++){
+    const node=entries[i]??entries[0]
     if(!stack.length && !visited.has(node.id))stack.push({chat:node,level:0,rails:[]})
     while (stack.length) {
       const row = stack.pop()!
@@ -190,7 +236,7 @@ const texts = new WeakMap<ListedMessage, string>()
 function normalized(message: ListedMessage) {
   let text = texts.get(message)
   if (text === undefined) {
-    text = fold(message.text)
+    text = foldChat(message.text)
     texts.set(message, text)
   }
   return text
@@ -229,7 +275,7 @@ export function rankedHits(docs: IndexedDocument[], ids: Uint32Array, scope: Set
     const key = chat.id + ':' + index + side
     if (seen.has(key)) continue
     seen.add(key)
-    const pos = Math.max(0,fold(text).indexOf(first)-42)
+    const pos = Math.max(0,foldChat(text).indexOf(first)-42)
     hits.push({ chat,index,side,snippet:(pos ? '…' : '') + text.slice(pos,pos+155) })
     if (hits.length === limit) break
   }

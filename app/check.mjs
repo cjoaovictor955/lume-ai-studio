@@ -2,19 +2,31 @@ import { readFileSync, readdirSync, mkdtempSync, rmSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { hasCredential } from './windows/credentialScan.mjs'
 const files=readdirSync('.cache/app/web').map(n=>[n,readFileSync('.cache/app/web/'+n)])
 const apk=resolve('output/Lume.apk')
 const jar=resolve(process.env.JAVA_HOME,'bin','jar.exe')
 const names=execFileSync(jar,['tf',apk],{encoding:'utf8'}).split(/\r?\n/)
 assert.ok(names.includes('classes.dex') && names.includes('AndroidManifest.xml'))
 assert.ok(!names.some(n=>/\.p12|\.keystore|\.dpapi|\.env|\.map$/.test(n)))
-function verify(data) {
+function verify(data,windows=false) {
   for (const [name,contents] of files) assert.ok(data.includes(contents),name+' not embedded')
-  assert.equal(/gsk_[a-zA-Z0-9]{25,}|github_pat_[a-zA-Z0-9_]{40,}|sk-[a-zA-Z0-9_-]{32,}/.test(data.toString('latin1')),false,'credential pattern in binary')
+  assert.equal(hasCredential(data,windows),false,'credential pattern in binary')
 }
 const win=readFileSync('output/Lume.exe')
 assert.equal(win.readUInt16LE(win.readUInt32LE(60)+4),0x8664)
-verify(win)
+verify(win,true)
+// Nearby matches and a modified SVG table must still fail the scan.
+const marker=win.indexOf('alignment-baselinefxtargetYclip-pathlengthAdjustmask-size')
+const sample=Buffer.from('sk-'+'x'.repeat(40))
+if(marker>=0){
+  const table=win.subarray(marker,marker+2295)
+  assert(hasCredential(Buffer.concat([sample,table]),true))
+  assert(hasCredential(Buffer.concat([table,sample]),true))
+  const altered=Buffer.from(table)
+  altered[720]=altered[720]===65?66:65
+  assert(hasCredential(altered,true))
+}else assert(hasCredential(Buffer.concat([win,sample]),true))
 console.log('Windows x64 ·',files.length,'resources')
 const dir=mkdtempSync('.cache/app/check-')
 try {

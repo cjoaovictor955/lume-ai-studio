@@ -1,5 +1,6 @@
 import type {HistoryEntry} from '../chat/chat.ts'
 import type {Side} from './versions.ts'
+import {ancestorLayers} from './branchGraph.ts'
 
 // The sidebar index holds navigation coordinates only, never message contents.
 export type Link={parent:string,at:number,index:number,side:Side,created:number}
@@ -30,14 +31,57 @@ export function versionSlot(at:ReturnType<typeof versionIndex>,origin:Point,show
 }
 
 const key=(p:Point,side:Side)=>p.id+'/'+p.index+'/'+side
+
+// A regenerated answer shares the prompt at its own turn. Encoding the
+// prompt immediately before the answer makes both cutoffs strict.
+function indexedOwner(links:Map<string,Link>){
+  const ids=Array.from(links.keys())
+  const positions=new Map<string,number>()
+  for(let i=0;i<ids.length;i++)positions.set(ids[i],i)
+  const first=new Uint32Array(2*ids.length)
+  let i=0
+  for(const link of links.values()){
+    if(!Number.isInteger(link.index) || link.index<0 || link.index>0x7fffffff)return
+    first[2*i]=positions.get(link.parent)??ids.length
+    first[2*i+1]=2*link.index+Number(link.side==='answer')
+    i++
+  }
+  const layers=ancestorLayers(first)
+  return (point:Point,side:Side):Point|undefined=>{
+    const position=positions.get(point.id)
+    if(position===undefined)return point
+    const slot=2*point.index+Number(side==='answer')
+    if(slot>=first[2*position+1])return point
+    let cursor=position
+    for(let i=layers.length-1;i>=0;i--){
+      const layer=layers[i]
+      if(slot<layer[2*cursor+1] && layer[2*cursor]<ids.length)cursor=layer[2*cursor]
+    }
+    // The last edge can lead outside the link table, e.g. to a manual
+    // branch or to an original that has not yet arrived via sync.
+    const id=ids[cursor]
+    if(slot>=first[2*cursor+1])return {id,index:point.index}
+    if(first[2*cursor]===ids.length)return {id:links.get(id)!.parent,index:point.index}
+    // Still sharing after more jumps than links implies a cycle. Resolve
+    // just this coordinate with the original first-visit semantics below.
+  }
+}
+
 // Edits at a later turn share their earlier messages. A new answer shares
 // the question, while an edited question starts its own set of answers.
 export function versionIndex(rows:readonly Row[]) {
-  const ids=new Set(rows.map(row=>row.id))
   const links=new Map<string,Link>()
   for(const row of rows)if(row.link)links.set(row.id,row.link)
+  if(!links.size)return ()=>undefined
+  const ids=new Set<string>()
+  for(const row of rows)ids.add(row.id)
+  const indexed=indexedOwner(links)
   const owners=new Map<string,Point>()
   function owner(point:Point,side:Side) {
+    if(indexed && Number.isSafeInteger(point.index) && point.index>=0){
+      const source=indexed(point,side)
+      if(source)return source
+    }
     let cursor=point
     const seen=new Set<string>()
     for(;;){

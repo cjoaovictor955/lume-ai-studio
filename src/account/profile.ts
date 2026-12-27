@@ -42,7 +42,8 @@ export function validateProfile(data:unknown):Rows {
   for(const [key,value] of Object.entries(data)) check(key,value)
   return data as Rows
 }
-function snapshot(store:Store,suffix:string,chats:Conversation[]) {
+type Placement=Pick<Conversation,'id'|'folder'>
+function snapshot(store:Store,suffix:string,chats:Placement[]) {
   const rows:Rows={}
   for(const group of [...single,...collections]) {
     const value=store.getItem('lume.'+group+suffix)
@@ -63,7 +64,7 @@ async function digests(rows:Rows) {
     return [k,btoa(String.fromCharCode(...new Uint8Array(bytes)))]
   })))
 }
-export async function profilePlan(store:Store,suffix:string,chats:Conversation[],remote:Rows,ids:Set<string>) {
+export async function profilePlan(store:Store,suffix:string,chats:Placement[],remote:Rows,ids:Set<string>) {
   validateProfile(remote)
   const baseKey='lume.syncBase.1'+suffix
   const previous=store.getItem(baseKey)
