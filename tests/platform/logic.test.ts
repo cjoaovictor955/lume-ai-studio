@@ -28,11 +28,13 @@ test('WebView sem clonagem de módulo recebe o pedido original e outros erros s�
   logic()
   const seen:unknown[]=[]
   const job={query:'Consulta'}
+  const extra=new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0]))
   postLogicJob({postMessage(value){
     seen.push(value)
     if(value.logicModule)throw new DOMException('indisponível','DataCloneError')
-  }},job)
+  }},job,{searchModule:extra})
   assert.equal(seen.length,2)
+  assert.equal((seen[0] as {searchModule:WebAssembly.Module}).searchModule,extra)
   assert.equal(seen[1],job)
   const fail=new DOMException('interrompido','AbortError')
   let calls=0

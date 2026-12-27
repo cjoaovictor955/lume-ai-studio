@@ -2,7 +2,7 @@ import {readCatalog,type Catalog} from './catalog.ts'
 import type { Attachment, Settings } from '../../shared/types.ts'
 import {joinDraft} from '../chat/drafts.ts'
 import {organizedHistory,versionGroups} from './versions.ts'
-import {logic} from '../platform/logic.ts'
+import {bindings,ensureLogic,logic} from '../platform/logic.ts'
 import type {Link} from './messageVersions.ts'
 import {t} from '../ui/i18n.ts'
 import { conversation, restoreSettings, storedSettings, opening, title, type Conversation, type HistoryEntry } from '../chat/chat.ts'
@@ -17,7 +17,8 @@ const host={
   get draft(){return t('Rascunho','Draft','Borrador')}
 }
 export function summarize(state:Snapshot):Recent|undefined{
-  return logic().summarize_snapshot(state,host)
+  ensureLogic()
+  return bindings.summarize_snapshot(state,host)
 }
 export function sidebarRows(groups:ReturnType<typeof versionGroups<Recent>>,active?:string):Recent[]{
   const order=groups.native.sidebar_indices(active)
@@ -67,8 +68,19 @@ export function pointTo(chat: Conversation, suffix = '') {
 }
 
 const stores = ['chats','recent','drafts']
-export function openWorkspace(blocked: () => void, suffix = '') {
-  return new Promise<Workspace>((resolve,reject) => {
+export async function openWorkspace(blocked: () => void, suffix = '') {
+  return new Workspace(await openDatabase(blocked,suffix),suffix)
+}
+
+// The planning worker only reads the shared history. Reuse the upgrade
+// and transaction code without pulling in the full editor or its bindings.
+export async function openHistoryReader(blocked:()=>void,suffix='') {
+  const db=await openDatabase(blocked,suffix)
+  return {cloudSnapshot:()=>cloudSnapshot(db),close:()=>db.close()}
+}
+
+function openDatabase(blocked:()=>void,suffix:string) {
+  return new Promise<IDBDatabase>((resolve,reject) => {
     const request = indexedDB.open('lume-local'+suffix,2)
     request.onblocked = blocked
     request.onupgradeneeded = event => {
@@ -91,7 +103,7 @@ export function openWorkspace(blocked: () => void, suffix = '') {
     request.onsuccess = () => {
       const db = request.result
       db.onversionchange = () => db.close()
-      resolve(new Workspace(db,suffix))
+      resolve(db)
     }
     request.onerror = () => reject(request.error)
   })
@@ -113,6 +125,23 @@ function transaction<T>(db: IDBDatabase, names: string[], mode: IDBTransactionMo
 
 export class WorkspaceConflict extends Error {}
 
+// One consistent, credential-free snapshot. Unsent drafts stay local.
+function cloudSnapshot(db:IDBDatabase) {
+  ensureLogic()
+  return transaction(db,stores,'readonly',tx => {
+    const chats=tx.objectStore('chats').getAll()
+    const recent=tx.objectStore('recent').getAll()
+    const base=tx.objectStore('drafts').get(['sync','base'])
+    const file=tx.objectStore('drafts').get(['sync','file'])
+    return () => ({
+      chats:bindings.shared_history(chats.result) as Conversation[],
+      recent:recent.result as (Recent & {version?:string})[],
+      base:(base.result ?? {}) as Record<string,string>,
+      file:file.result as string|undefined
+    })
+  })
+}
+
 export class Workspace {
   private versions = new Map<string,string>()
   private saving = new Map<string,WriteQueue>()
@@ -127,20 +156,8 @@ export class Workspace {
   private db: IDBDatabase
   readonly suffix: string
   constructor(db: IDBDatabase, suffix = '') { this.db = db; this.suffix = suffix }
-  // A consistent, credential-free snapshot. Unsent drafts never leave this device.
   cloudSnapshot() {
-    return transaction(this.db,stores,'readonly',tx => {
-      const chats = tx.objectStore('chats').getAll()
-      const recent = tx.objectStore('recent').getAll()
-      const base = tx.objectStore('drafts').get(['sync','base'])
-      const file = tx.objectStore('drafts').get(['sync','file'])
-      return () => ({
-        chats:logic().shared_history(chats.result) as Conversation[],
-        recent:recent.result as (Recent & {version?:string})[],
-        base:(base.result ?? {}) as Record<string,string>,
-        file:file.result as string|undefined
-      })
-    })
+    return cloudSnapshot(this.db)
   }
   applyCloud(before: Pick<Awaited<ReturnType<Workspace['cloudSnapshot']>>,'recent'|'base'|'file'>, changes: Map<string,Conversation|undefined>, base: Record<string,string>, file=before.file) {
     return transaction(this.db,stores,'readwrite',tx => {

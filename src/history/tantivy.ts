@@ -1,4 +1,4 @@
-export type SearchRequest = { documents: string[] } | { term: string, serial: number }
+export type SearchRequest = { documents: string[], searchModule?:WebAssembly.Module, shareModule?:boolean } | { term: string, serial: number }
 
 // Narrow WASI host for a RAM-only index. No filesystem, environment or network access.
 export async function startSearch(module: WebAssembly.Module) {

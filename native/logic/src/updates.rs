@@ -19,6 +19,21 @@ fn parse(text: &str) -> Option<[u32; 3]> {
     parts.next().is_none().then_some(version)
 }
 
+// Only the locally installed build can be a release candidate. The updater
+// still accepts downloads exclusively from numeric, stable release tags.
+fn installed(text: &str) -> Option<([u32; 3], bool)> {
+    let Some((base, sequence)) = text.split_once("-rc.") else {
+        return Some((parse(text)?, false));
+    };
+    if !(1..=5).contains(&sequence.len())
+        || sequence.starts_with('0')
+        || !sequence.bytes().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((parse(base)?, true))
+}
+
 #[wasm_bindgen]
 pub fn update_due(last: f64, now: f64, foreground: bool, failures: u32) -> bool {
     let minutes = match failures {
@@ -33,12 +48,20 @@ fn invalid() -> JsValue {
     err("Versão inválida.")
 }
 fn newer(latest: &str, current: &str) -> Result<bool, JsValue> {
-    Ok(parse(latest).ok_or_else(invalid)? > parse(current).ok_or_else(invalid)?)
+    let latest = parse(latest).ok_or_else(invalid)?;
+    let (base, candidate) = installed(current).ok_or_else(invalid)?;
+    Ok(latest > base || (candidate && latest == base))
 }
 
 #[wasm_bindgen]
 pub fn site_newer(latest: &JsValue, current: &str) -> Result<bool, JsValue> {
-    newer(&latest.as_string().ok_or_else(invalid)?, current)
+    let latest = latest.as_string().ok_or_else(invalid)?;
+    // A locally served preview can report its own version. It must never
+    // trigger navigation to a different candidate.
+    if latest == current && installed(current).is_some() {
+        return Ok(false);
+    }
+    newer(&latest, current)
 }
 
 #[wasm_bindgen]
@@ -113,6 +136,18 @@ mod tests {
         ] {
             assert_eq!(parse(invalid), None)
         }
+    }
+    #[test]
+    fn installed_candidate_accepts_the_first_stable_of_its_series() {
+        assert_eq!(installed("1.23.0-rc.7"), Some(([1, 23, 0], true)));
+        assert_eq!(installed("1.23.0"), Some(([1, 23, 0], false)));
+        assert!(newer("1.23.0", "1.23.0-rc.7").unwrap());
+        assert!(!newer("1.22.1", "1.23.0-rc.7").unwrap());
+        assert!(!newer("1.23.0", "1.23.0").unwrap());
+        for suffix in ["", "0", "01", "1.rc.2", "+1", "9 ", "123456"] {
+            assert!(installed(&format!("1.23.0-rc.{suffix}")).is_none());
+        }
+        assert_eq!(parse("1.23.0-rc.7"), None);
     }
     #[test]
     fn hashes_have_fixed_case_prefix_and_length() {

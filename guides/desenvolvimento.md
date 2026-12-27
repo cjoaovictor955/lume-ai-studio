@@ -40,7 +40,9 @@ Abra [127.0.0.1:4317](http://127.0.0.1:4317). Mantenha o processo ativo enquanto
 | `.cache/` | Área de trabalho local para compilações e verificações |
 | `output/` | Instaladores e resultados locais, fora do Git |
 
-Execute `npm run build:pages` para preparar uma publicação a partir dos fontes. O script [pages.ts](../scripts/pages.ts) compila em uma pasta temporária. Os novos recursos recebem nomes com hash em `docs/assets/`. A versão anterior mantém os caminhos originais para abas que ainda estão abertas.
+Execute `npm run build:pages` para preparar uma publicação a partir dos fontes. O script [pages.ts](../scripts/pages.ts) compila em uma pasta temporária. As versões estáveis `X.Y.Z` usam `docs/`. Para versões `X.Y.Z-rc.N`, a saída fica em `.cache/preview-pages/`, sem alterar o site publicado. Os novos recursos recebem nomes com hash em `assets/`. A versão anterior mantém os caminhos originais para abas que ainda estão abertas.
+
+Antes de publicar, confira [os módulos nativos](../native/README.md) com `node native/build-logic.mjs --check`, `node native/build-search.mjs --check` e `node native/build.mjs --check`. Execute a [auditoria do índice Git](../README.md#linguagens) após preparar os arquivos. Em uma prévia, verifique também `git diff --exit-code main -- docs`.
 
 O inventário `docs/assets.json` é gerado automaticamente. Uma recompilação idêntica preserva a geração anterior. Apenas arquivos que constam no inventário e saíram das duas últimas gerações podem ser removidos. Revise `git diff --stat` e `git status --short` antes de publicar. Para atualizar o site, inclua todo o conjunto de mudanças em `docs/` no mesmo commit.
 

@@ -24,6 +24,14 @@ Português (Brasil) · English · Español
 
 [Notas da versão](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Verificar SHA-256](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/SHA256SUMS.txt) · [Instalação e atualizações](app/README.md)
 
+## Experimental 1.23.0-rc.1
+
+[Windows x64](https://github.com/cjoaovictor955/lume-ai-studio/releases/download/v1.23.0-rc.1/Lume.exe) · [Android](https://github.com/cjoaovictor955/lume-ai-studio/releases/download/v1.23.0-rc.1/Lume.apk) · [Notas e SHA-256](https://github.com/cjoaovictor955/lume-ai-studio/releases/tag/v1.23.0-rc.1)
+
+Use **Ctrl + K** e procure uma palavra. A busca exibe uma prévia local enquanto o Tantivy prepara os resultados por relevância. O código compilado pode ser reutilizado entre buscas. Cada janela recria seu próprio índice de mensagens.
+
+A instalação é manual. A experimental usa os mesmos dados locais da estável. Exporte as conversas importantes antes de testar e confira [como voltar ao canal estável](app/README.md#versão-experimental) antes de instalar no Android.
+
 ## Primeiros passos
 
 No Windows, use **Ctrl + Shift + K** para alternar entre conversas pelo
@@ -66,24 +74,26 @@ O login é opcional. A sincronização pelo Drive está em teste com contas auto
 
 ## Linguagens
 
-Esta contagem local usa os bytes dos arquivos de código no índice Git, agrupados por extensão. Inclui testes e benchmarks e exclui os arquivos gerados em `docs/`, `native/generated/` e `native/modules.ts`. Os percentuais são arredondados e podem diferir do gráfico do GitHub.
+Esta contagem local usa os bytes dos arquivos de código no índice Git, agrupados por extensão. Inclui testes e benchmarks. Os recursos publicados em `docs/`, a ponte gerada em `native/generated/`, `native/modules.ts` e os binários WebAssembly ficam fora da contagem. Os percentuais são arredondados e podem diferir do gráfico do GitHub.
 
 <!-- languages:start -->
 | Linguagem | Bytes | Participação |
 | --- | ---: | ---: |
-| TypeScript | 1.490.517 | 73,36% |
-| Rust | 263.716 | 12,98% |
-| CSS | 140.604 | 6,92% |
-| JavaScript | 86.249 | 4,24% |
-| Java | 23.873 | 1,17% |
-| C++ | 20.781 | 1,02% |
+| TypeScript | 1.499.662 | 72,94% |
+| Rust | 274.532 | 13,35% |
+| CSS | 140.604 | 6,84% |
+| JavaScript | 90.418 | 4,40% |
+| Java | 23.873 | 1,16% |
+| C++ | 20.781 | 1,01% |
 | PowerShell | 4.435 | 0,22% |
 | Batch | 795 | 0,04% |
 | HTML | 613 | 0,03% |
 | C | 230 | 0,01% |
-| **Total** | **2.031.813** | **100%** |
+| **Total** | **2.055.943** | **100%** |
 <!-- languages:end -->
 
 Na raiz do projeto, crie a pasta `.cache` se necessário e compile o contador com `rustc --edition 2021 scripts/languages.rs --out-dir .cache`. Após preparar o código para o commit, use `./.cache/languages --write` para atualizar a tabela ou `./.cache/languages --check` para conferi-la. O comando `./.cache/languages --compare HEAD` compara a última revisão com o índice Git. Para comparar duas revisões, use `./.cache/languages --compare HEAD~1 HEAD`.
+
+Use `./.cache/languages --check-assets` para conferir os atributos do Git, detectar saídas de compilação inesperadas e localizar cópias idênticas dos módulos gerados entre os fontes. Veja também [como recompilar os módulos e comparar os bytes](native/README.md).
 
 [Licença MIT](LICENSE) · [Créditos e dependências](guides/desenvolvimento.md#licença)

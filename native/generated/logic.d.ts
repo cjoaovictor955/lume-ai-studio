@@ -145,6 +145,8 @@ export function large_window(costs: Float64Array | number[], order: Uint32Array 
 
 export function library_card(id: any, row: any, chat: any, listed: Map<any, any>): any;
 
+export function literal_ids(texts: Array<any>, query: string, limit: number): Uint32Array;
+
 export function may_write(id: any, library: boolean, current: any, editor: Map<any, any>, listed: Map<any, any>): boolean;
 
 export function merge_history(local: Array<any>, remote: Array<any>, base: any, drafts: Set<any>, io: any): Promise<any>;
@@ -286,6 +288,7 @@ export interface InitOutput {
     readonly indexable_query: (a: any) => number;
     readonly large_window: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number];
     readonly library_card: (a: any, b: any, c: any, d: any) => any;
+    readonly literal_ids: (a: any, b: any, c: number) => [number, number];
     readonly may_write: (a: any, b: number, c: any, d: any, e: any) => number;
     readonly merge_history: (a: any, b: any, c: any, d: any, e: any) => any;
     readonly need_backfill: (a: any, b: any) => number;
@@ -347,7 +350,7 @@ export interface InitOutput {
     readonly versiongroups_visible_indices: (a: number) => [number, number];
     readonly versionindex_at: (a: number, b: any, c: number, d: any) => any;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__95: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__96: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

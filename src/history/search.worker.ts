@@ -3,11 +3,24 @@ import { fold } from './fold.ts'
 import { foldChat } from './foldChat.ts'
 import { prepareLogic,type LogicJob } from '../platform/logic.ts'
 
-async function loadSearch(){
+async function loadSearch(shared?:WebAssembly.Module,canShare=false){
+  if(shared)return startSearch(shared)
   const url = new URL('../../native/search.wasm',import.meta.url)
   const response = await fetch(url,{ credentials:'omit',redirect:'error' })
   if (!response.ok) throw new Error('Índice indisponível.')
-  return startSearch(await WebAssembly.compile(await response.arrayBuffer()))
+  const module=typeof WebAssembly.compileStreaming==='function' && response.headers.get('content-type')==='application/wasm'
+    ?await WebAssembly.compileStreaming(response)
+    :await WebAssembly.compile(await response.arrayBuffer())
+  const engine=await startSearch(module)
+  // Only send the compiled code back. The instance and every indexed
+  // document disappear when the dialog closes and its worker terminates.
+  if(canShare){
+    try { self.postMessage({searchModule:module}) }
+    catch(error){
+      if(!(error instanceof DOMException && error.name==='DataCloneError'))throw error
+    }
+  }
+  return engine
 }
 
 let ready:ReturnType<typeof loadSearch>|undefined
@@ -29,7 +42,10 @@ self.onmessageerror = () => self.postMessage({error:true})
 self.onmessage = ({data}: MessageEvent<LogicJob<SearchRequest>>) => {
   if ('documents' in data) {
     const docs = data.documents
-    ready??=Promise.all([loadSearch(),prepareLogic(data.logicModule)]).then(([engine])=>engine)
+    ready??=Promise.all([
+      loadSearch(data.searchModule,!!data.logicModule && data.shareModule),
+      prepareLogic(data.logicModule)
+    ]).then(([engine])=>engine)
     void ready.then(engine => {
       size = docs.length
       for (let i=0;i<size;i++) docs[i] = foldChat(docs[i])

@@ -267,6 +267,86 @@ test('Os workers distinguem motor indisponível, erro de entrega e dados inváli
   assert(!results[7].unavailable && !results[7].result)
 })
 
+test('O histórico adia o índice até buscar palavras e o reutiliza ao limpar e digitar',async t=>{
+  const {p}=await setup(t)
+  let workers=0,downloads=0
+  p.on('worker',w=>{if(w.url().includes('/search.worker-'))workers++})
+  p.context().on('request',r=>{if(/\/search-[^/]+\.wasm$/.test(r.url()))downloads++})
+  await p.keyboard.press('Control+k')
+  const query=p.locator('.searchbox input')
+  await query.waitFor()
+  await query.fill('~~~')
+  await p.getByText('Busca local · literal',{exact:true}).waitFor()
+  await p.locator('dialog.library .hit').first().waitFor()
+  assert.deepEqual([workers,downloads],[0,0])
+  await query.fill('acucar')
+  await p.getByText('Busca local · Tantivy',{exact:true}).waitFor()
+  await query.clear()
+  await p.locator('dialog.library .engine').waitFor({state:'hidden'})
+  await query.fill('Pergunta 11')
+  await p.getByText('Busca local · Tantivy',{exact:true}).waitFor()
+  await p.locator('dialog.library .hit').filter({hasText:'Pergunta 11'}).first().waitFor()
+  assert.deepEqual([workers,downloads],[1,1])
+  await p.locator('dialog.library').getByRole('button',{name:'Fechar',exact:true}).click()
+  await p.locator('dialog.library').waitFor({state:'hidden'})
+  // Reopen after the conversation changes. Only the program can be reused.
+  await p.evaluate(()=>{window.reply='Trecho exclusivo da resposta';window.hold=false})
+  await p.locator('.composer textarea').fill('Aquarela inédita')
+  await p.locator('.send:not(.stop)').last().click()
+  await p.locator('[data-turn-index="12"] .markdown').getByText('Trecho exclusivo da resposta').waitFor()
+  await p.keyboard.press('Control+k')
+  await query.fill('aquarela')
+  await p.getByText('Busca local · Tantivy',{exact:true}).waitFor()
+  await p.locator('dialog.library .hit').filter({hasText:'Aquarela inédita'}).waitFor()
+  assert.deepEqual([workers,downloads],[2,1])
+})
+
+test('A busca literal continua disponível se o download do índice falhar',async t=>{
+  const {p}=await setup(t)
+  await p.context().route('**/search-*.wasm',route=>route.fulfill({status:503,body:'offline'}))
+  await p.keyboard.press('Control+k')
+  await p.locator('.searchbox input').fill('acucar')
+  await p.getByText('Busca local básica · índice indisponível',{exact:true}).waitFor()
+  const hit=p.locator('dialog.library .hit').first()
+  await hit.waitFor()
+  assert.equal(await hit.evaluate(el=>el.lastChild.textContent),'Açúcar e café')
+  await hit.click()
+  await p.locator('dialog.library').waitFor({state:'hidden'})
+  await p.locator('[data-turn-index="0"]').waitFor({state:'visible'})
+})
+
+test('A prévia continua visível até a ordenação e uma resposta antiga não substitui a busca atual',async t=>{
+  const {p}=await setup(t)
+  await p.evaluate(()=>{
+    window.held=[]
+    window.Worker=class extends Worker {
+      constructor(url,options){
+        super(url,options)
+        if(String(url).includes('search.worker-'))this.addEventListener('message',event=>{
+          if(!event.isTrusted || !event.data?.ids)return
+          event.stopImmediatePropagation()
+          window.held.push(()=>this.dispatchEvent(new MessageEvent('message',{data:event.data})))
+        })
+      }
+    }
+  })
+  await p.keyboard.press('Control+k')
+  const query=p.locator('.searchbox input')
+  const hit=p.locator('dialog.library .hit')
+  await query.fill('acucar')
+  await p.waitForFunction(()=>window.held.length===1)
+  const frame=()=>p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))))
+  await frame()
+  assert.deepEqual(await hit.evaluateAll(rows=>rows.map(row=>row.lastChild.textContent)),['Açúcar e café'])
+  await query.fill('Pergunta 11')
+  await p.waitForFunction(()=>window.held.length===2)
+  await p.evaluate(()=>window.held[1]())
+  await p.getByText('Busca local · Tantivy',{exact:true}).waitFor()
+  await p.evaluate(()=>window.held[0]())
+  await frame()
+  assert.deepEqual(await hit.evaluateAll(rows=>rows.map(row=>row.lastChild.textContent)),['Pergunta 11'])
+})
+
 test('Tantivy encontra o título com acentos sem baixar o núcleo novamente',async t=>{
   const {p,loads}=await setup(t)
   await p.keyboard.press('Control+k')

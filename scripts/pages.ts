@@ -3,10 +3,10 @@ import { join, resolve } from 'node:path'
 import { build } from 'vite'
 import { version } from '../src/platform/updates.ts'
 import { webPolicy } from './policy.ts'
-import { planAssets } from './pageAssets.ts'
+import { pagesTarget, planAssets } from './pageAssets.ts'
 
 const root=resolve(import.meta.dirname,'..')
-const docs=join(root,'docs')
+const docs=pagesTarget(root,version)
 const cache=join(root,'.cache')
 await mkdir(cache,{recursive:true})
 const stage=await mkdtemp(join(cache,'pages-'))
@@ -30,6 +30,7 @@ try {
     if (name!=='assets') await cp(join(stage,name),join(docs,name),{recursive:true})
   }
   finish()
+  console.log('Lume '+version+' → '+docs)
 } finally {
   await rm(stage,{recursive:true,force:true})
 }

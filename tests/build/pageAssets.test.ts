@@ -3,7 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { planAssets } from '../../scripts/pageAssets.ts'
+import { pagesTarget,planAssets } from '../../scripts/pageAssets.ts'
+
+test('A compilação experimental nunca usa a pasta pública do canal estável',()=>{
+  const root=join(tmpdir(),'lume-site')
+  assert.equal(pagesTarget(root,'1.22.1'),join(root,'docs'))
+  assert.equal(pagesTarget(root,'1.23.0-rc.1'),join(root,'.cache','preview-pages'))
+  assert.throws(()=>pagesTarget(root,'../docs'),/version/i)
+})
 
 function fixture(t:TestContext) {
   const docs=mkdtempSync(join(tmpdir(),'lume pages-'))

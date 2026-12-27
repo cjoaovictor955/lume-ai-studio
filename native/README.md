@@ -20,17 +20,28 @@ O módulo Rust de estatísticas também expõe `painted(bytes)` e um buffer RGBA
 ## Busca local
 
 `src/search.rs` usa [Tantivy 0.27.0](https://docs.rs/tantivy/0.27.0/tantivy/)
-com `RamDirectory` e um gravador de segmento único. A biblioteca de conversas
-inicia um Web Worker que carrega `search.wasm` separadamente. O worker normaliza
+com `RamDirectory` e um gravador de segmento único. A primeira consulta com palavras
+inicia um Web Worker que carrega `search.wasm`. Abrir o histórico ou listar favoritos
+antes dessa consulta dispensa o download. O worker normaliza
 os textos e envia cada título, pergunta e resposta como um documento. Dentro do
 worker, `src/history/tantivy.ts` expõe as funções WASI necessárias sem dar acesso à rede,
 ao sistema de arquivos ou a variáveis de ambiente. O índice dura até o
-encerramento do worker. Se o módulo não carregar, o Lume usa a busca em TypeScript.
+encerramento do worker. Quando o navegador permite, apenas o módulo compilado
+é reaproveitado na próxima abertura. O índice e a memória ficam no worker.
+
+Enquanto o índice é preparado, a interface usa a busca literal do núcleo Rust.
+Se o download falhar, essa busca continua disponível. Para descartar grupos sem
+correspondências, a prévia pode reunir até 128 textos ou 65.536 unidades UTF-16
+por bloco. Textos maiores são examinados individualmente, sem truncamento.
+O núcleo confere cada ocorrência dentro de uma única mensagem ou título.
 
 Cada consulta exige todos os termos alfanuméricos no mesmo documento e aceita
 prefixos. Por exemplo, `manuscr revis` encontra “manuscrito revisado”. As
 correspondências exatas também pontuam por BM25. A busca retorna identificadores
-por relevância. A interface aplica os filtros de pasta e favoritos.
+por relevância. Quando todos os documentos de um segmento sem exclusões são
+solicitados, o Rust ordena os resultados diretamente, com desempate pela ordem
+dos documentos. Consultas com limite menor preservam o coletor `TopDocs`.
+A interface aplica os filtros de pasta e favoritos e descarta respostas antigas.
 
 O módulo aceita até 16 MiB de UTF-8 por entrada e 64 termos por consulta.
 O filtro de indexação ignora termos com 256 bytes ou mais. Consultas que
@@ -236,6 +247,7 @@ os avisos de terceiros com `node native/notices.mjs` após a compilação.
 
 ```sh
 node native/build-search.mjs
+node native/build-search.mjs --check
 node --test tests/history/search.test.ts
 git diff -- native/search.wasm native/Cargo.lock native/THIRD_PARTY.txt
 ```
@@ -243,7 +255,9 @@ git diff -- native/search.wasm native/Cargo.lock native/THIRD_PARTY.txt
 Para recompilar os módulos, use Rust e Cargo no PATH. As variáveis `RUSTC`,
 `CARGO` e `WASM_BINDGEN` permitem indicar executáveis específicos. Os arquivos
 em `native/generated/` são gerados. Regenerar e verificar no mesmo ambiente
-evita diferenças de compilador. Os avisos incluem as duas árvores de dependências.
+evita diferenças de compilador. O `wasm-bindgen` produz `logic.js` e `logic.d.ts`
+junto de `logic.wasm`. Os comandos com `--check` comparam a recompilação aos
+arquivos versionados sem substituir esses arquivos. Os avisos incluem as duas árvores de dependências.
 
 ```sh
 cargo install wasm-bindgen-cli --version 0.2.131 --locked

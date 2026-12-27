@@ -1,6 +1,6 @@
 import {quoteText,splitCitation} from '../../src/chat/drafts.ts'
 import { IDBFactory } from 'fake-indexeddb'
-import { empty, openWorkspace, pointTo, summarize, WorkspaceConflict } from '../../src/history/workspace.ts'
+import { empty, openHistoryReader, openWorkspace, pointTo, summarize, WorkspaceConflict } from '../../src/history/workspace.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { conversation, newAnswer, opening, stableTopic, title, readDefaults } from '../../src/chat/chat.ts'
@@ -232,6 +232,36 @@ test('A migração preserva o chat anterior e constrói os títulos para a later
   const db = await open()
   assert.equal((await db.recent())[0].label,'Sessão antiga')
   assert.deepEqual((await db.read(chat.id))?.chat,chat)
+})
+
+test('O leitor da sincronização abre o banco antigo e não expõe o conteúdo do rascunho',async()=>{
+  setup()
+  const {chat}=fresh()
+  chat.turns.push({prompt:{role:'user',text:'Conversa existente'},answer:newAnswer(chat.settings.model)})
+  const blocked=()=>assert.fail('Abertura bloqueada')
+  await new Promise<void>((resolve,reject)=>{
+    const req=indexedDB.open('lume-local.teste',1)
+    req.onupgradeneeded=()=>req.result.createObjectStore('chats',{keyPath:'id'}).put(chat)
+    req.onsuccess=()=>{req.result.close(); resolve()}
+    req.onerror=()=>reject(req.error)
+  })
+  const reader=await openHistoryReader(blocked,'.teste')
+  assert.equal((await reader.cloudSnapshot()).recent[0].label,'Conversa existente')
+  const editor=await openWorkspace(blocked,'.teste')
+  const saved=await editor.read(chat.id)
+  assert.ok(saved)
+  const draft:typeof saved={...saved,text:'SOMENTE_LOCAL',citation:'REFERÊNCIA_PRIVADA',
+    files:[{name:'arquivo_privado',mime:'text/plain',data:'DADOS_PRIVADOS'}]}
+  await editor.save(draft,saved)
+  const view=await reader.cloudSnapshot()
+  assert.deepEqual(view,await editor.cloudSnapshot())
+  assert.equal(view.chats.length,1)
+  assert.equal(view.chats[0].id,chat.id)
+  assert.doesNotMatch(JSON.stringify(view),/SOMENTE_LOCAL|REFERÊNCIA_PRIVADA|arquivo_privado|DADOS_PRIVADOS/)
+  assert.equal((await (await open()).cloudSnapshot()).chats.length,0)
+  reader.close()
+  await assert.rejects(reader.cloudSnapshot(),{name:'InvalidStateError'})
+  assert.deepEqual((await editor.read(chat.id))?.files,draft.files)
 })
 
 test('Rascunho e anexo sobrevivem à interrupção e saem juntos ao concluir a resposta', async () => {

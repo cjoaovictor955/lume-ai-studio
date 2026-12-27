@@ -3,6 +3,12 @@ import { join } from 'node:path'
 
 type Inventory = {current:string[],previous:string[]}
 
+export function pagesTarget(root:string,version:string) {
+  if(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(version))return join(root,'docs')
+  if(/^\d{1,5}\.\d{1,5}\.\d{1,5}-rc\.[1-9]\d{0,4}$/.test(version))return join(root,'.cache','preview-pages')
+  throw Error('Invalid Pages version')
+}
+
 // The previous build may still be loading a lazy chunk in an open tab.
 // Only retire files explicitly recorded by a past build. Early builds
 // used flat URLs, newer ones live under assets/.

@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use tantivy::collector::TopDocs;
 use tantivy::directory::RamDirectory;
 use tantivy::indexer::SingleSegmentIndexWriter;
-use tantivy::query::{BooleanQuery, FuzzyTermQuery, Query, TermQuery};
+use tantivy::query::{BooleanQuery, EnableScoring, FuzzyTermQuery, Query, TermQuery};
 use tantivy::schema::{Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions};
 use tantivy::tokenizer::{RemoveLongFilter, SimpleTokenizer, TextAnalyzer, TokenizerManager};
 use tantivy::{Index, IndexSettings, ReloadPolicy, Searcher, Term, doc};
@@ -112,6 +112,27 @@ impl Engine {
             return Some(Vec::new());
         }
         let query = BooleanQuery::intersection(clauses);
+        // The history worker needs every hit so it can apply folder and
+        // favorite filters afterwards. With one live segment, collect only
+        // matches instead of allocating a TopDocs queue for the whole library.
+        if limit == self.ids.len()
+            && let [segment] = searcher.segment_readers()
+            && !segment.has_deletes()
+        {
+            let weight = query
+                .weight(EnableScoring::enabled_from_searcher(searcher))
+                .ok()?;
+            let mut scores = Vec::new();
+            weight
+                .for_each(segment, &mut |id, score| scores.push((score, id)))
+                .ok()?;
+            // TopDocs breaks equal scores by insertion order, not external ID.
+            scores.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+            return scores
+                .into_iter()
+                .map(|(_, id)| self.ids.get(id as usize).copied())
+                .collect();
+        }
         let collector = TopDocs::with_limit(limit).order_by_score();
         searcher
             .search(&query, &collector)
@@ -211,4 +232,51 @@ pub extern "C" fn search(limit: usize) -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn results() -> *const u32 {
     STATE.with_borrow(|state| state.results.as_ptr())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_matches_preserve_top_docs_order_and_external_ids() {
+        let mut engine = Engine::new().unwrap();
+        for (id, text) in [
+            (81, "banco regional"),
+            (2, "bancos regionais"),
+            (63, "banco regional"),
+            (5, "banco regional"),
+            (10, "banco banco"),
+            (22, "東京"),
+        ] {
+            assert!(engine.add(id, text));
+        }
+        let engine = engine.finish().unwrap();
+        assert_eq!(engine.search("banco regional", 6).unwrap(), [81, 63, 5]);
+        for query in ["banc", "banco", "banco regi", "regio", "東", "xyz", "!"] {
+            let all = engine.search(query, usize::MAX).unwrap();
+            for limit in 0..engine.ids.len() {
+                assert_eq!(
+                    engine.search(query, limit).unwrap(),
+                    all[..limit.min(all.len())],
+                    "{query} {limit}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn no_results_before_finishing_and_query_limits_are_preserved() {
+        let mut engine = Engine::new().unwrap();
+        assert!(engine.add(9, "lume"));
+        assert!(engine.search("lume", 1).is_none());
+        let engine = engine.finish().unwrap();
+        assert_eq!(engine.search("lume", 1).unwrap(), [9]);
+        assert!(
+            engine
+                .search(&"lume ".repeat(MAX_QUERY_TERMS + 1), 1)
+                .is_none()
+        );
+        assert!(engine.search(&"é".repeat(MAX_WORD_BYTES / 2), 1).is_none());
+    }
 }

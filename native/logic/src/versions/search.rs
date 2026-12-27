@@ -185,6 +185,60 @@ fn normalized(latin: &Function, message: &JsValue) -> Result<JsString, JsValue> 
     })
 }
 
+fn literal_words(query: &JsString) -> Vec<String> {
+    unicode_fold(&query.trim())
+        .split_by_pattern(&RegExp::new(r"\s+", ""))
+        .iter()
+        .filter_map(|word| word.as_string())
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+fn position(text: &JsString, words: &[String]) -> Option<i32> {
+    let (first, rest) = words.split_first()?;
+    let pos = text.index_of(first, 0);
+    (pos >= 0 && rest.iter().all(|word| text.index_of(word, 0) >= 0)).then_some(pos)
+}
+
+// The flat index already exists while Tantivy starts. Reject a group in
+// one browser string operation, then verify matches within single messages.
+// A newline separates words and Unicode case contexts across boundaries.
+#[wasm_bindgen]
+pub fn literal_ids(texts: &Array, query: &JsString, limit: u32) -> Vec<u32> {
+    let words = literal_words(query);
+    let mut ids = Vec::new();
+    if words.is_empty() || limit == 0 {
+        return ids;
+    }
+    let len = texts.length();
+    let mut start = 0;
+    while start < len {
+        let mut end = start;
+        let mut size = 0u32;
+        while end < len && end - start < 128 {
+            size = size.saturating_add(texts.get(end).unchecked_ref::<JsString>().length());
+            if size > 65_536 && end != start {
+                break;
+            }
+            end += 1;
+        }
+        if end == start + 1
+            || position(&unicode_fold(&texts.slice(start, end).join("\n")), &words).is_some()
+        {
+            for i in start..end {
+                if position(&unicode_fold(texts.get(i).unchecked_ref()), &words).is_some() {
+                    ids.push(i);
+                    if ids.len() == limit as usize {
+                        return ids;
+                    }
+                }
+            }
+        }
+        start = end;
+    }
+    ids
+}
+
 #[wasm_bindgen]
 pub fn search_messages(
     host: &JsValue,
@@ -195,26 +249,26 @@ pub fn search_messages(
 ) -> Result<Array, JsValue> {
     let hits = Array::new();
     let latin: Function = get(host, "foldLatin").unchecked_into();
-    let term = unicode_fold(&query.trim());
-    let words: Vec<_> = term
-        .split_by_pattern(&RegExp::new(r"\s+", ""))
-        .iter()
-        .filter_map(|w| w.as_string())
-        .filter(|s| !s.is_empty())
-        .collect();
-    let matches = |text: &JsString| words.iter().all(|word| text.index_of(word, 0) >= 0);
+    let words = literal_words(query);
     for chat in list.iter() {
-        let title = call(host, "title", &[&chat])?;
-        let name = unicode_fold(title.unchecked_ref());
-        let title_match = !words.is_empty() && matches(&name);
+        let matching_title = if words.is_empty() {
+            None
+        } else {
+            let title = call(host, "title", &[&chat])?;
+            position(&unicode_fold(title.unchecked_ref()), &words).map(|pos| (title, pos))
+        };
         let turns = arr(&chat, "turns");
-        if turns.length() == 0 && title_match && !favorites {
+        if turns.length() == 0 && !favorites {
+            let Some((title, _)) = matching_title else {
+                continue;
+            };
             let hit = location(&chat, -1., "prompt");
             put(&hit, "snippet", title);
             hits.push(&hit);
             if hits.length() as f64 >= limit {
                 return Ok(hits);
             }
+            continue;
         }
         for i in (0..turns.length()).rev() {
             let turn = turns.get(i);
@@ -223,21 +277,25 @@ pub fn search_messages(
                     continue;
                 }
                 let message = get(&turn, side);
-                let pos = if let Some(first) = words.first() {
-                    let text = normalized(&latin, &message)?;
-                    if !(title_match && i == 0 && side == "prompt") && !matches(&text) {
-                        continue;
-                    }
-                    text.index_of(first, 0)
+                let pos = if words.is_empty() {
+                    Some(0)
                 } else {
-                    0
+                    position(&normalized(&latin, &message)?, &words)
+                };
+                let excerpt = if let Some(pos) = pos {
+                    snippet(get(&message, "text").unchecked_ref(), pos, &message)
+                } else if i == 0 && side == "prompt" {
+                    // A title-only match still opens the first prompt, but
+                    // its preview must show what actually matched.
+                    let Some((title, pos)) = &matching_title else {
+                        continue;
+                    };
+                    snippet(title.unchecked_ref(), *pos, &JsValue::UNDEFINED)
+                } else {
+                    continue;
                 };
                 let hit = location(&chat, i as f64, side);
-                put(
-                    &hit,
-                    "snippet",
-                    snippet(get(&message, "text").unchecked_ref(), pos, &message),
-                );
+                put(&hit, "snippet", excerpt);
                 hits.push(&hit);
                 if hits.length() as f64 >= limit {
                     return Ok(hits);

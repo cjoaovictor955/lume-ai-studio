@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
@@ -54,8 +54,8 @@ fn language(path: &str) -> Option<&'static str> {
     })
 }
 
-fn files(listing: &str) -> Result<Vec<(&str, &'static str)>> {
-    let mut files = Vec::new();
+fn entries(listing: &str) -> Result<Vec<(&str, &str)>> {
+    let mut rows = Vec::new();
     for record in listing.split_terminator('\0') {
         let (header, path) = record.split_once('\t').ok_or(GIT_ERROR)?;
         let mut parts = header.split(' ');
@@ -65,15 +65,119 @@ fn files(listing: &str) -> Result<Vec<(&str, &'static str)>> {
             return Err("Verifique se há conflitos no índice Git.".into());
         }
         if mode.starts_with("100") {
-            if let Some(name) = language(path) {
-                files.push((oid, name));
-            }
+            rows.push((oid, path));
         }
     }
+    Ok(rows)
+}
+
+fn files(listing: &str) -> Result<Vec<(&str, &'static str)>> {
+    let files: Vec<_> = entries(listing)?
+        .into_iter()
+        .filter_map(|(oid, path)| language(path).map(|name| (oid, name)))
+        .collect();
     if files.is_empty() {
         return Err("Nenhum arquivo de código encontrado.".into());
     }
     Ok(files)
+}
+
+const NATIVE_OUTPUTS: &[&str] = &[
+    "native/generated/logic.js",
+    "native/generated/logic.d.ts",
+    "native/generated/logic.wasm",
+    "native/modules.ts",
+    "native/search.wasm",
+];
+
+const BUILD_EXTENSIONS: &[&str] = &[
+    "apk",
+    "aab",
+    "idsig",
+    "aar",
+    "exe",
+    "class",
+    "o",
+    "obj",
+    "dll",
+    "so",
+    "pdb",
+    "rlib",
+    "rmeta",
+    "tsbuildinfo",
+    "map",
+];
+
+fn unexpected_output(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.starts_with("native/generated/") && !NATIVE_OUTPUTS.contains(&path)
+        || lower.starts_with("app/build/")
+        || lower.split('/').any(|part| {
+            matches!(
+                part,
+                ".cache" | "target" | "node_modules" | "dist" | "output" | ".gradle"
+            )
+        })
+        || lower
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| BUILD_EXTENSIONS.contains(&ext))
+        || lower.ends_with(".wasm")
+            && !path.starts_with("docs/assets/")
+            && !NATIVE_OUTPUTS.contains(&path)
+}
+
+// Inspect actual staged blobs and attributes. A renamed copy of the JS bridge
+// must be caught even if the extension alone makes it look like source code.
+fn audit(rows: &[(&str, &str)], attributes: &str) -> Result<usize> {
+    let mut fields = attributes.split_terminator('\0');
+    let outputs: HashSet<_> = rows
+        .iter()
+        .filter(|(_, path)| NATIVE_OUTPUTS.contains(path))
+        .map(|(oid, _)| *oid)
+        .collect();
+    let mut generated = 0;
+    for &(oid, path) in rows {
+        if fields.next() != Some(path) || fields.next() != Some("linguist-generated") {
+            return Err(GIT_ERROR.into());
+        }
+        let attr = fields.next().ok_or(GIT_ERROR)?;
+        let expected = path.starts_with("docs/") || NATIVE_OUTPUTS.contains(&path);
+        if unexpected_output(path) || (!expected && outputs.contains(oid)) {
+            return Err(format!("Artefato de compilação inesperado no índice Git: {path}").into());
+        }
+        if expected != matches!(attr, "true" | "set") {
+            return Err(format!("Confira linguist-generated em {path}").into());
+        }
+        generated += usize::from(expected);
+    }
+    if fields.next().is_some() {
+        return Err(GIT_ERROR.into());
+    }
+    Ok(generated)
+}
+
+fn check_assets() -> Result<()> {
+    let listing = git(&["ls-files", "-s", "-z"], None)?;
+    let rows = entries(&listing)?;
+    for expected in NATIVE_OUTPUTS {
+        if !rows.iter().any(|(_, path)| path == expected) {
+            return Err(format!("Arquivo gerado ausente: {expected}").into());
+        }
+    }
+    let paths = rows.iter().map(|(_, path)| format!("{path}\0")).collect();
+    let attrs = git(
+        &[
+            "check-attr",
+            "--cached",
+            "-z",
+            "--stdin",
+            "linguist-generated",
+        ],
+        Some(paths),
+    )?;
+    let count = audit(&rows, &attrs)?;
+    println!("{} arquivos verificados, {count} gerados.", rows.len());
+    Ok(())
 }
 
 fn bytes(n: u64) -> String {
@@ -174,6 +278,7 @@ fn run() -> Result<()> {
     env::set_current_dir(root.trim_end_matches(['\n', '\r']))?;
     match args.as_slice() {
         [] => println!("{}", table(None)?),
+        [mode] if mode == "--check-assets" => check_assets()?,
         [mode] if mode == "--write" || mode == "--check" => {
             let doc = fs::read_to_string("README.md")?;
             let next = replace_table(&doc, &table(None)?)?;
@@ -193,7 +298,11 @@ fn run() -> Result<()> {
             println!("{}\n{}", refs[0], table(Some(&refs[0]))?);
             println!("{}\n{}", second.unwrap_or("Índice Git"), table(second)?);
         }
-        _ => return Err("Use languages [--write | --check | --compare REF [REF]].".into()),
+        _ => {
+            return Err(
+                "Use languages [--write | --check | --check-assets | --compare REF [REF]].".into(),
+            )
+        }
     }
     Ok(())
 }
@@ -211,6 +320,47 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_outputs_do_not_hide_as_source_or_tests() {
+        for path in [
+            "native/target/a.rs",
+            "dist/index.js",
+            "app/build/gen.java",
+            "native/generated/binary.ts",
+            "out/logic.wasm",
+            "Lume.APK",
+            "app.exe",
+            "output-local/Lume.apk.idsig",
+            "packages/lume.aar",
+            "vendor.js.map",
+        ] {
+            assert!(unexpected_output(path), "{path}");
+        }
+        for path in [
+            "tests/build/pageAssets.test.ts",
+            "docs/assets/logic-aaaaaaaa.wasm",
+            "native/search.wasm",
+            "app/download.js",
+            "src/map",
+        ] {
+            assert!(!unexpected_output(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn audit_checks_git_attributes_and_bridge_copies_by_blob_id() {
+        let paths = [
+            ("x", "native/generated/logic.js"),
+            ("y", "src/ação\tapp.js"),
+        ];
+        let attrs="native/generated/logic.js\0linguist-generated\0true\0src/ação\tapp.js\0linguist-generated\0unspecified\0";
+        assert_eq!(audit(&paths, attrs).unwrap(), 1);
+        assert!(audit(&[paths[0], ("x", paths[1].1)], attrs).is_err());
+        assert!(audit(&paths, &attrs.replace("true", "unset")).is_err());
+        assert!(audit(&paths, &attrs.replace("unspecified", "true")).is_err());
+        assert!(audit(&paths, "").is_err());
+    }
 
     #[test]
     fn paths_are_nul_delimited_and_only_regular_source_files_count() {

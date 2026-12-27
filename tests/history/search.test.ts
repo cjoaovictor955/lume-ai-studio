@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { conversation, newAnswer } from '../../src/chat/chat.ts'
-import { fold, rankedHits, searchDocuments, prepareSearch } from '../../src/history/versions.ts'
+import { fold, rankedHits, searchDocuments, prepareSearch, searchMessages } from '../../src/history/versions.ts'
 import { logic } from '../../src/platform/logic.ts'
 import { startSearch, type SearchRequest } from '../../src/history/tantivy.ts'
 import { getModel, withModel } from '../../shared/models.ts'
@@ -67,6 +67,43 @@ test('Resultados do índice respeitam pasta e favorito, abrem o lado correto e n
   assert.deepEqual(rankedHits(docs,ids,scope,'relat',true,40).map(h => h.side),['answer'])
   assert.equal(rankedHits(docs,ids,new Set([draft.id]),'relat',false,40)[0].index,-1)
   assert.equal(engine.search('anexosecreto',5).length,0)
+})
+
+test('A busca literal mostra o título quando só ele corresponde, preservando o destino e os favoritos',()=>{
+  const settings=withModel(getModel())
+  const chat=conversation(settings)
+  chat.name='Açúcar e café'
+  chat.turns.push({prompt:{role:'user',text:'Pergunta sobre açúcar'},
+    answer:{...newAnswer(settings.model),text:'Resposta sem relação'}})
+  const [hit]=searchMessages([chat],'acucar cafe',false,10)
+  assert.equal(hit.snippet,chat.name)
+  assert.equal(hit.chat,chat)
+  assert.equal(hit.index,0)
+  assert.equal(hit.side,'prompt')
+  assert.deepEqual(searchMessages([chat],'acucar cafe',true,10),[])
+  chat.turns[0].favoritePrompt=true
+  assert.equal(searchMessages([chat],'acucar cafe',true,10)[0].snippet,chat.name)
+  assert.equal(searchMessages([chat],'acucar',true,10)[0].snippet,'Pergunta sobre açúcar')
+})
+
+test('A prévia em blocos exige todas as palavras na mesma mensagem sem cruzar os limites',()=>{
+  const texts:string[]=Array.from({length:512},(_,i)=>i%2?'AÇÚCAR':'cafe\u0301')
+  texts[127]='café e açúcar'
+  texts[128]='x'.repeat(90000)+' açúcar e cafe\u0301'
+  texts[255]='café com açúcar'
+  texts[511]='Açúcar\nCAFÉ'
+  const ids=(term:string,limit:number)=>[...logic().literal_ids(texts,term,limit)]
+  assert.deepEqual(ids('cafe acucar',10),[127,128,255,511])
+  assert.deepEqual(ids(' CAFÉ   AÇÚCAR ',2),[127,128])
+  assert.deepEqual(ids('cafeacucar',10),[])
+  assert.deepEqual(ids('açúcar',0),[])
+  assert.deepEqual(ids(' ',10),[])
+  const variants=['AÇÃO','Ação local','東京','école','ΔΟΣ','Dos','ВОСХОД','a\u0301','🖌','🙂']
+  const corpus=Array.from({length:900},(_,i)=>variants[i%variants.length]+' '+i)
+  for(const term of ['a','ação','eC','δΟς','東','о','🖌','99','🙂','ausente']){
+    const expected=corpus.flatMap((text,i)=>fold(text).includes(fold(term))?[i]:[])
+    assert.deepEqual([...logic().literal_ids(corpus,term,1000)],expected,term)
+  }
 })
 
 test('Índice compacto mantém título, posição e favoritos quando há mensagens sem texto',()=>{

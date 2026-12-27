@@ -5,22 +5,40 @@ import { rankedHits, prepareSearch, searchMessages } from './versions.ts'
 import { logic,postLogicJob } from '../platform/logic.ts'
 
 type Results = { list: HistoryEntry[], term: string, ids: Uint32Array }
-type Engine = 'loading' | 'ready' | 'fallback'
+type Index = {list:HistoryEntry[], engine:'loading'|'ready'|'fallback'}
+
+// Keep only executable code, never an account's search index. After the
+// first search, a new dialog can warm its own index without a new download.
+let compiled:WebAssembly.Module|undefined
 
 export function useSearch(list: HistoryEntry[], scope: HistoryEntry[], term: string, favorites: boolean, limit: number) {
   const indexable = useMemo(() => !!term && logic().indexable_query(term),[term])
-  const docs = useMemo(() => prepareSearch(list),[list])
-  const allowed = useMemo(() => new Set(scope.map(c => c.id)),[scope])
+  // A first visit to the history or favorites needs no search download.
+  // Keep a requested index across queries until its source changes.
+  const [index,setIndex] = useState<Index>()
+  const current = index?.list===list ? index : undefined
+  const requested = !!list.length && (indexable || !!current || !!compiled)
+  const docs = useMemo(() => requested ? prepareSearch(list) : undefined,[requested,list])
+  const allowed = useMemo(() => docs ? new Set(scope.map(c => c.id)) : undefined,[docs,scope])
   const worker = useRef<Worker | null>(null)
   const pending = useRef({serial:0,term:''})
-  const [engine, status] = useState<Engine>('loading')
+  const engine = !indexable ? 'literal' : current?.engine ?? 'loading'
   const [results, setResults] = useState<Results>()
   useEffect(() => {
-    if (!docs.texts.length) return
+    setResults(undefined)
+    if (!docs) { setIndex(undefined); return }
+    const status = (engine:Index['engine'])=>setIndex({list,engine})
     status('loading')
+    let ready = false
+    const markReady = () => {
+      if (ready) return
+      ready = true
+      status('ready')
+    }
     let active = true
     const stop = () => {
       active = false
+      clearTimeout(timeout)
       worker.current?.terminate()
       worker.current = null
     }
@@ -38,27 +56,43 @@ export function useSearch(list: HistoryEntry[], scope: HistoryEntry[], term: str
       task.onmessage = ({data}) => {
         if (!active) return
         if (data.error) { failed(); return }
-        if (data.indexed) { clearTimeout(timeout); status('ready'); return }
-        if (data.serial === pending.current.serial) setResults({list,term:pending.current.term,ids:data.ids})
+        if (data.searchModule instanceof WebAssembly.Module) { compiled=data.searchModule; return }
+        if (data.indexed) {
+          clearTimeout(timeout)
+          // Keep the literal preview until its corresponding ranked results
+          // arrive. Index completion alone has no matching message IDs.
+          if (!pending.current.term) markReady()
+          return
+        }
+        if (data.serial === pending.current.serial) {
+          setResults({list,term:pending.current.term,ids:data.ids})
+          markReady()
+        }
       }
-      postLogicJob(task,{documents:docs.texts} satisfies SearchRequest)
+      postLogicJob(task,{documents:docs.texts,shareModule:true} satisfies SearchRequest,compiled && {searchModule:compiled})
     } catch { failed() }
-    return () => { clearTimeout(timeout); stop() }
+    return stop
   },[docs,list])
   useEffect(() => {
-    pending.current = {term,serial:pending.current.serial+1}
+    pending.current = {term:indexable?term:'',serial:pending.current.serial+1}
     if (indexable) worker.current?.postMessage(pending.current satisfies SearchRequest)
   },[indexable,term,docs])
 
   const hits = useMemo(() => {
     if (!term && !favorites) return []
-    if (indexable && engine === 'ready') {
+    if (docs && allowed && engine === 'ready') {
       if (results?.list !== list || results.term !== term) return []
       return rankedHits(docs,results.ids,allowed,term,favorites,limit)
     }
+    if (docs && allowed && engine==='loading' && scope===list && !favorites) {
+      // A title and its first prompt can share one destination. Include both
+      // before the normal deduplication. Filtered lists use the full scan.
+      const ids=logic().literal_ids(docs.texts,term,limit*2)
+      return rankedHits(docs,ids,allowed,term,false,limit)
+    }
     // Literal search remains available during startup and for punctuation-only queries.
     return searchMessages(scope,term,favorites,limit)
-  },[docs,allowed,term,favorites,limit,scope,results,engine,list,indexable])
-  const pendingQuery = engine === 'ready' && indexable && (results?.list !== list || results.term !== term)
-  return { hits, engine, pendingQuery, indexable }
+  },[docs,allowed,term,favorites,limit,scope,results,engine,list])
+  const pendingQuery = engine === 'ready' && (results?.list !== list || results.term !== term)
+  return { hits,engine,pendingQuery }
 }

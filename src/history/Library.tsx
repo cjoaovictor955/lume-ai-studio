@@ -70,7 +70,7 @@ export function Library({ initialFavorites, active, list, select, compare, close
   const {visible,base,multiple}=useMemo(()=>versionGroups(list,active.id),[list,active.id])
   const heads=useMemo(()=>new Set(visible.map(row=>row.id)),[visible])
   const scope=useMemo(()=>inFolder.filter(c=>heads.has(c.id)!==versions),[inFolder,versions,heads])
-  const { hits,engine,pendingQuery,indexable } = useSearch(list,versions?scope:inFolder,term,fav,count + 1)
+  const { hits,engine,pendingQuery } = useSearch(list,versions?scope:inFolder,term,fav,count + 1)
   const chats = folder ? scope.filter(c => c.folder === folder) : scope
   const versionCount=versions ? scope.length : inFolder.length-scope.length
   const reset = () => { setAction(undefined); setEdit(undefined); setConfirm(false); setName(''); setError('') }
@@ -124,7 +124,11 @@ export function Library({ initialFavorites, active, list, select, compare, close
       <IconButton label={t("Nova pasta", "New folder", "Nueva carpeta")} onClick={() => { reset(); setQuery(''); setFav(false); setAction('new') }}><FolderPlus size={17}/></IconButton>
     </div>
     {term && !!list.length && !action && !edit && <small className="engine" role="status">
-      {pendingQuery ? t("Buscando…", "Searching…", "Buscando…") : engine === 'ready' ? (indexable ? t("Busca local · Tantivy", "Local search · Tantivy", "Búsqueda local · Tantivy") : t("Busca local · literal", "Local search · literal", "Búsqueda local · literal")) : engine === 'loading' ? t("Preparando o índice local…", "Preparing local index…", "Preparando el índice local…") : t("Busca local básica · índice indisponível", "Basic local search · index unavailable", "Búsqueda local básica · índice no disponible")}
+      {pendingQuery ? t("Buscando…", "Searching…", "Buscando…")
+        : engine === 'ready' ? t("Busca local · Tantivy", "Local search · Tantivy", "Búsqueda local · Tantivy")
+        : engine === 'literal' ? t("Busca local · literal", "Local search · literal", "Búsqueda local · literal")
+        : engine === 'loading' ? t("Preparando o índice local…", "Preparing local index…", "Preparando el índice local…")
+        : t("Busca local básica · índice indisponível", "Basic local search · index unavailable", "Búsqueda local básica · índice no disponible")}
     </small>}
     {(action || edit) && <form className="organize" onSubmit={e => { e.preventDefault(); submit() }}>
       <label className="field">{edit ? t("Nome da conversa", "Chat name", "Nombre de la conversación") : action === 'new' ? t("Nova pasta", "New folder", "Nueva carpeta") : t("Nome da pasta", "Folder name", "Nombre de carpeta")}

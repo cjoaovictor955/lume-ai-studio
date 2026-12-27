@@ -1,7 +1,7 @@
 import type {Conversation} from '../chat/chat.ts'
 import type {Workspace} from '../history/workspace.ts'
 import {resolveModel} from '../../shared/models.ts'
-import {logic} from '../platform/logic.ts'
+import {bindings,ensureLogic,logic} from '../platform/logic.ts'
 import {base64} from './syncCodec.ts'
 export {base64}
 
@@ -94,5 +94,6 @@ export function prepareHistory(db:Pick<Workspace,'cloudSnapshot'>,job:HistoryJob
   return logic().prepare_history(db,job,io,false)
 }
 export function historyDelta(db:Pick<Workspace,'cloudSnapshot'>,job:HistoryJob):Promise<HistoryResult> {
-  return logic().prepare_history(db,job,io,true)
+  ensureLogic()
+  return bindings.prepare_history(db,job,io,true)
 }
