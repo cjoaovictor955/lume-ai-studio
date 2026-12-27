@@ -1,6 +1,6 @@
 import {test,type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
-import {IDBDatabase as MemoryDatabase,IDBFactory} from 'fake-indexeddb'
+import {IDBDatabase as MemoryDatabase,IDBFactory,IDBObjectStore as MemoryStore} from 'fake-indexeddb'
 import {getModel,withModel} from '../../shared/models.ts'
 import {conversation,newAnswer} from '../../src/chat/chat.ts'
 import {empty,openWorkspace,pointTo,WorkspaceConflict} from '../../src/history/workspace.ts'
@@ -8,7 +8,7 @@ import {logic} from '../../src/platform/logic.ts'
 
 const defaults=withModel(getModel())
 const account='.example'
-const key='lume.draft.reload.1'+account
+const key='lume.draft.reload.2'+account
 const open=(suffix=account)=>openWorkspace(()=>assert.fail('Banco bloqueado'),suffix)
 function setup(t:TestContext){
   function storage(){
@@ -143,4 +143,251 @@ test('O Rust rejeita cache corrompido, chat apagado, outro ramo, resposta nova e
   assert.doesNotThrow(()=>db.keepDraft(last))
   await writing
   assert.equal((await db.start(defaults)).state.text,last.text)
+})
+
+for(const kind of ['excluir','limpar','limpar e sair']){
+  test('Um rascunho da primeira gravação não reaparece depois de outra aba '+kind,async t=>{
+    const first=setup(t)
+    const db=await open()
+    const pending={...first,text:'Não restaurar'}
+    const writing=db.save(pending,first)
+    db.keepDraft(pending)
+    await writing
+    const other=await open()
+    const saved=await other.read(first.chat.id)
+    assert.ok(saved)
+    if(kind==='excluir')await other.remove(first.chat.id)
+    else {
+      await other.save({...saved,text:''},saved)
+      if(kind==='limpar e sair')await other.discardEmpty(first.chat.id)
+    }
+    const reload=await (await open()).start(defaults)
+    assert.equal(reload.restoredDraft,undefined)
+    assert.equal(reload.state.text,'')
+    assert.deepEqual(reload.recent,[])
+    assert.equal(sessionStorage.getItem(key),null)
+    await assert.rejects(db.save(pending),WorkspaceConflict)
+  })
+}
+
+test('Limpar e redigitar usa a revisão intermediária mesmo com o editor vazio',async t=>{
+  const state=setup(t)
+  state.text='Texto anterior'
+  const db=await open()
+  await db.save(state)
+  const blank={...state,text:''}
+  const clearing=db.save(blank,state)
+  const next={...state,text:'Outro texto'}
+  interruptNextWrite(t)
+  const interrupted=assert.rejects(db.save(next,blank),/interrompida/)
+  db.keepDraft(next)
+  await Promise.all([clearing,interrupted])
+  const restart=await (await open()).start(defaults)
+  assert.equal(restart.state.text,'')
+  assert.equal(restart.restoredDraft,next.text)
+  assert.equal(restart.state.chat.id,state.chat.id)
+  await restart.db.save({...restart.state,text:next.text},restart.state)
+  assert.equal((await db.read(state.chat.id))?.text,next.text)
+})
+
+test('Uma aba com um editor vazio antigo não pode substituir outro editor vazio nem remover sua revisão',async t=>{
+  const state=setup(t)
+  const db=await open()
+  await db.save(state)
+  const other=await open()
+  const same=await other.read(state.chat.id)
+  assert.ok(same)
+  const edited={...state,chat:{...state.chat,updated:state.chat.updated+100}}
+  await db.save(edited,state)
+  await other.discardEmpty(same.chat.id)
+  assert.equal((await db.read(state.chat.id))?.chat.updated,edited.chat.updated)
+  await assert.rejects(other.save({...same,text:'obsoleta'},same),WorkspaceConflict)
+})
+
+test('Recuperar uma remoção interrompida não anexa arquivos ou citações removidos ao texto novo',async t=>{
+  const state=setup(t)
+  state.text='Antes'
+  state.citation='Citação removida'
+  state.files=[{name:'mesmo.txt',mime:'text/plain',data:'remover'},{name:'mesmo.txt',mime:'text/plain',data:'manter'}]
+  const db=await open()
+  await db.save(state)
+  const next={...state,text:'Depois',files:[state.files[1]],citation:undefined}
+  interruptNextWrite(t)
+  const interrupted=assert.rejects(db.save(next,state),/interrompida/)
+  db.keepDraft(next)
+  const raw=sessionStorage.getItem(key)!
+  for(const secret of ['mesmo.txt','remover','manter','Citação removida'])assert.ok(!raw.includes(secret))
+  await interrupted
+  const restart=await (await open()).start(defaults)
+  const recovered={...restart.state,...restart.restoredParts,text:restart.restoredDraft??restart.state.text}
+  assert.equal(recovered.text,next.text)
+  assert.deepEqual(recovered.files,next.files)
+  assert.equal(recovered.citation,undefined)
+  await restart.db.save(recovered,restart.state)
+  const read=await (await open()).read(state.chat.id)
+  assert.equal(read?.citation,undefined)
+  assert.deepEqual(read?.files,next.files)
+})
+
+test('Substituir por um arquivo homônimo ou outra citação não restaura o conteúdo anterior',async t=>{
+  const state=setup(t)
+  state.text='Rascunho'
+  state.citation='Anterior'
+  state.files=[{name:'igual.txt',mime:'text/plain',data:'anterior'}]
+  const db=await open()
+  await db.save(state)
+  const next={...state,files:[{...state.files[0],data:'mudança'}],citation:'Alterada'}
+  interruptNextWrite(t)
+  const stopped=assert.rejects(db.save(next,state),/interrompida/)
+  db.keepDraft(next)
+  await stopped
+  const loaded=await (await open()).start(defaults)
+  assert.equal(loaded.restoredDraft,state.text)
+  assert.deepEqual(loaded.restoredParts,{files:[],citation:undefined,review:true})
+})
+
+test('Uma escrita abortada na frente da fila não autoriza o uso de um arquivo substituído',async t=>{
+  const first=setup(t)
+  first.files=[{name:'nota.txt',mime:'text/plain',data:'antes'}]
+  const db=await open()
+  await db.save(first)
+  const second={...first,files:[{...first.files[0],data:'depois'}]}
+  const third={...second,text:'Texto pendente'}
+  interruptNextWrite(t)
+  const stopped=assert.rejects(db.save(second,first),/interrompida/)
+  interruptNextWrite(t)
+  const failed=assert.rejects(db.save(third,second),/interrompida/)
+  await stopped
+  db.keepDraft(third)
+  await failed
+  const restart=await (await open()).start(defaults)
+  assert.equal(restart.restoredDraft,third.text)
+  assert.deepEqual(restart.restoredParts,{files:[],citation:undefined,review:true})
+})
+
+for(const replace of [false,true])test('Após falhar uma gravação, digitar na fila salva o chat e '+(replace?'substitui':'remove')+' o anexo',async t=>{
+  const first=setup(t)
+  first.files=[{name:'nota.txt',mime:'text/plain',data:'antigo'}]
+  const db=await open()
+  await db.save(first)
+  const changed={...first,chat:{...first.chat,name:'Título novo'},
+    files:replace?[{...first.files[0],data:'novo'}]:[]}
+  const typing={...changed,text:'Rascunho'}
+  interruptNextWrite(t)
+  const stopped=assert.rejects(db.save(changed,first),/interrompida/)
+  const saved=db.save(typing,changed)
+  await Promise.all([stopped,saved])
+  const reopened=await (await open()).read(first.chat.id)
+  assert.equal(reopened?.text,typing.text)
+  assert.deepEqual(reopened?.files,typing.files)
+  assert.equal(reopened?.chat.name,typing.chat.name)
+})
+
+for(const middle of [false,true])test('Nova falha após salvar sem delta conserva só os anexos confirmados'+(middle?' na fila':''),async t=>{
+  const initial=setup(t)
+  initial.text='Antes'
+  initial.citation='Referência preservada'
+  initial.files=['um','dois'].map(data=>({name:'nota.txt',mime:'text/plain',data}))
+  const db=await open()
+  await db.save(initial)
+  const failed={...initial,files:[],citation:undefined}
+  interruptNextWrite(t)
+  await assert.rejects(db.save(failed,initial),/interrompida/)
+  // The editor retries a full save after a failure. A second interruption
+  // must compare against the real committed version, even without a delta.
+  const next={...initial,files:initial.files.slice(1),text:'Tentativa'}
+  const writing=middle?db.save(next):undefined
+  const final={...next,text:'Depois'}
+  interruptNextWrite(t)
+  const aborted=assert.rejects(db.save(final),/interrompida/)
+  db.keepDraft(final)
+  await Promise.all([writing,aborted])
+  const restart=await (await open()).start(defaults)
+  assert.equal(restart.restoredDraft,final.text)
+  const recovered={...restart.state,...restart.restoredParts,text:restart.restoredDraft}
+  await restart.db.save(recovered,restart.state)
+  const read=await (await open()).read(initial.chat.id)
+  assert.deepEqual(read?.files,final.files)
+  assert.equal(read?.citation,final.citation)
+  assert.equal(read?.text,final.text)
+})
+
+test('Uma falha já informada permite recuperar o texto ao sair, sem substituir outra revisão',async t=>{
+  const state=setup(t)
+  state.text='Confirmado'
+  const db=await open()
+  await db.save(state)
+  const next={...state,text:'Última tentativa'}
+  interruptNextWrite(t)
+  await assert.rejects(db.save(next,state),/interrompida/)
+  db.keepDraft(next)
+  assert.equal((await (await open()).start(defaults)).restoredDraft,next.text)
+  db.keepDraft(next)
+  const other=await open()
+  await other.read(state.chat.id)
+  await other.save({...state,text:'Corrigido'})
+  const opened=await (await open()).start(defaults)
+  assert.equal(opened.restoredDraft,undefined)
+  assert.equal(opened.state.text,'Corrigido')
+})
+
+test('A fila de digitação normal não regrava o histórico e os arquivos a cada tecla',async t=>{
+  const initial=setup(t)
+  initial.chat.turns.push({prompt:{role:'user',text:'Oi'},answer:newAnswer(defaults.model)})
+  initial.files=[{name:'nota.txt',mime:'text/plain',data:'mantido'}]
+  const db=await open()
+  await db.save(initial)
+  const put=MemoryStore.prototype.put
+  let largeWrites=0
+  t.mock.method(MemoryStore.prototype,'put',function(this:IDBObjectStore,...args:Parameters<typeof put>){
+    if(this.name==='chats'||(Array.isArray(args[1]) && args[1][1]==='files'))largeWrites++
+    return put.apply(this,args)
+  })
+  let previous=initial
+  const saves=Array.from('Teste de digitação',letter=>{
+    const current={...previous,text:previous.text+letter}
+    const writing=db.save(current,previous)
+    previous=current
+    return writing
+  })
+  await Promise.all(saves)
+  const saved=await (await open()).read(initial.chat.id)
+  assert.equal(saved?.text,'Teste de digitação')
+  assert.deepEqual(saved?.files,initial.files)
+  assert.deepEqual(saved?.chat.turns,initial.chat.turns)
+  assert.equal(largeWrites,0)
+})
+
+test('Migração da cópia de aba antiga exige uma revisão existente e sem anexos',async t=>{
+  const first=setup(t)
+  const db=await open()
+  const legacy='lume.draft.reload.1'+account
+  const record={id:first.chat.id,text:'Recuperado',versions:[null] as (string|null)[],turns:0,fresh:true}
+  sessionStorage.setItem(legacy,JSON.stringify(record))
+  assert.equal((await db.start(defaults)).restoredDraft,undefined)
+  assert.equal(sessionStorage.getItem(legacy),null)
+  first.text='Salvo'
+  await db.save(first)
+  const [row]=(await db.cloudSnapshot()).recent
+  assert.ok(row.version)
+  record.versions.push(row.version)
+  sessionStorage.setItem(legacy,JSON.stringify(record))
+  assert.equal((await db.start(defaults)).restoredDraft,record.text)
+  assert.equal(sessionStorage.getItem(legacy),null)
+  await db.save({...first,files:[{name:'nota.txt',mime:'text/plain',data:'conteúdo'}]},first)
+  const [updated]=(await db.cloudSnapshot()).recent
+  assert.ok(updated.version)
+  record.versions.push(updated.version)
+  sessionStorage.setItem(legacy,JSON.stringify(record))
+  assert.equal((await db.start(defaults)).restoredDraft,undefined)
+})
+
+test('Índices inválidos de recuperação não incluem outros arquivos',()=>{
+  const files=[{name:'privado.txt',mime:'text/plain',data:'privado'}]
+  const state={...empty(conversation(defaults)),files}
+  for(const keep of [[1],[-1],[0.1],[0,0],['0'],true,null,{}]){
+    const record={versions:['older','latest'],parts:[{count:1,keep}]}
+    assert.deepEqual(logic().resume_parts(record,state,'older'),{files:[],citation:undefined,review:true})
+    assert.equal(logic().resume_parts(record,state,'latest'),undefined)
+  }
 })

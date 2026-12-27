@@ -32,7 +32,29 @@ export function sidebarRows(groups:ReturnType<typeof versionGroups<Recent>>,acti
 }
 
 const pointer = 'lume.active.1'
-const reloadDraft = 'lume.draft.reload.1'
+const reloadDraft = 'lume.draft.reload.2'
+const previousReload = 'lume.draft.reload.1'
+type Parts=Pick<Snapshot,'files'|'citation'>
+type WriteQueue={last?:string, base?:Parts, entries:Map<string,Parts>, interrupted?:boolean}
+function draftParts({files,citation}:Parts):Parts { return {files,citation} }
+export type RestoredParts=Parts & {review:boolean}
+
+// Only compute a selection on page exit. Compare by object identity so that a
+// replacement with the same name (or even the same byte size) is never reused.
+function retainedParts(before:Parts|undefined, current:Parts) {
+  if(before && before.citation===current.citation && (before.files===current.files ||
+    (!before.files.length && !current.files.length)))return null
+  const files=before?.files??[]
+  const wanted=new Map<Attachment,number>()
+  for(const file of current.files)wanted.set(file,(wanted.get(file)??0)+1)
+  const keep:number[]=[]
+  for(let i=0;i<files.length;i++){
+    const left=wanted.get(files[i])??0
+    if(left){keep.push(i);wanted.set(files[i],left-1)}
+  }
+  const quote=!!current.citation && current.citation===before?.citation
+  return {count:files.length,keep,quote,review:keep.length!==current.files.length || (!!current.citation && !quote)}
+}
 export function activeId(suffix = '') {
   try { return sessionStorage.getItem(pointer+suffix) ?? localStorage.getItem(pointer+suffix) }
   catch { return null }
@@ -93,7 +115,13 @@ export class WorkspaceConflict extends Error {}
 
 export class Workspace {
   private versions = new Map<string,string>()
-  private saving = new Map<string,Set<string>>()
+  private saving = new Map<string,WriteQueue>()
+  // A failed editor retries without a delta. Keep only the attachment
+  // references for its last committed revision until the retry or navigation.
+  private retry?:{id:string,version?:string,queue:WriteQueue}
+  private interruptedQueue(id:string){
+    return this.retry?.id===id && this.retry.version===this.versions.get(id)?this.retry.queue:undefined
+  }
   // Inspecting the library must not authorize an older editor to overwrite a newer draft.
   private listedVersions = new Map<string,string>()
   private db: IDBDatabase
@@ -139,12 +167,14 @@ export class Workspace {
             const row=logic().cloud_row(chat,old,crypto.randomUUID(),host)
             chats.put(chat)
             recent.put(row)
+            if(!old)drafts.delete([id,'revision'])
             applied.set(id,row)
           }else if(action==='remove'){
             applied.delete(id)
             recent.delete(id)
             chats.delete(id)
             drafts.delete([id,'edit'])
+            drafts.put('removed',[id,'revision'])
           }
         }
       }
@@ -211,76 +241,121 @@ export class Workspace {
       }
     })
   }
-  read(id: string) {
+  private readRecord(id: string) {
     return transaction(this.db,stores,'readonly',tx => {
       const row = tx.objectStore('recent').get(id)
       const chat = tx.objectStore('chats').get(id)
       const draft = tx.objectStore('drafts').get(id)
       const files = tx.objectStore('drafts').get([id,'files'])
       const edit = tx.objectStore('drafts').get([id,'edit'])
-      return (): Snapshot | undefined => logic().restore_snapshot(id,{
-        row:row.result,chat:chat.result,draft:draft.result,files:files.result,edit:edit.result
-      },this.versions,host)
+      const blank = tx.objectStore('drafts').get([id,'revision'])
+      return () => {
+        const state:Snapshot|undefined=logic().restore_snapshot(id,{
+          row:row.result,chat:chat.result,draft:draft.result,files:files.result,edit:edit.result,
+          blankVersion:blank.result
+        },this.versions,host)
+        if(this.retry?.id===id)this.retry=undefined
+        return {state,version:state?this.versions.get(id):blank.result as string|undefined}
+      }
     })
   }
+  async read(id:string) { return (await this.readRecord(id)).state }
   async start(defaults: Settings) {
     const recent = await this.recent()
     const id:string|undefined=logic().start_id(recent,activeId(this.suffix),versionGroups(recent).native)
-    const state = id ? await this.read(id) : undefined
-    const restoredDraft=this.takeDraft(id,state)
-    return { state:state ?? empty(conversation(defaults)), recent, db:this, restoredDraft }
+    const record = id ? await this.readRecord(id) : undefined
+    const state = record?.state
+    const recovery=this.takeDraft(id,state,record?.version??null)
+    return { state:state ?? empty(conversation(defaults)), recent, db:this, ...recovery }
   }
   // Only on page exit, never on each keypress. Do not copy attachments,
   // settings, the transcript or interrupted requests into session storage.
   keepDraft(state:Snapshot) {
     const {chat,text}=state
-    const pending=this.saving.get(chat.id)
-    if(!pending || chat.temporary || state.pending || state.edit) return
+    const queue=this.saving.get(chat.id)??this.interruptedQueue(chat.id)
+    if(!queue || chat.temporary || state.pending || state.edit) return
     const base=this.versions.get(chat.id)??null
     const fresh=base===null && !chat.turns.length && !chat.branch
     if(base===null && !fresh) return
+    const parts=[queue.base,...queue.entries.values()].map(before=>retainedParts(before,state))
     try {
       sessionStorage.setItem(reloadDraft+this.suffix,JSON.stringify({
-        id:chat.id,text,versions:[base,...pending],turns:chat.turns.length,fresh
+        id:chat.id,text,versions:[base,...queue.entries.keys()],turns:chat.turns.length,fresh,
+        parts:parts.some(Boolean)?parts:undefined
       }))
     } catch { /* Storage blocked or full. The guarded IndexedDB writes still run. */ }
   }
-  private takeDraft(id:string|undefined,state:Snapshot|undefined):string|undefined {
+  private takeDraft(id:string|undefined,state:Snapshot|undefined,version:string|null) {
     const key=reloadDraft+this.suffix
     let record:unknown
     try {
       const raw=sessionStorage.getItem(key)
-      if(!raw) return
-      sessionStorage.removeItem(key)
-      record=JSON.parse(raw)
+      const older=sessionStorage.getItem(previousReload+this.suffix)
+      if(older)sessionStorage.removeItem(previousReload+this.suffix)
+      if(raw){
+        sessionStorage.removeItem(key)
+        record=JSON.parse(raw)
+      } else if(older && state && version && !state.files.length && !state.citation){
+        // The first format had neither attachment decisions nor blank revisions.
+        record=JSON.parse(older)
+      } else return
     } catch { return } // A broken or unavailable tab cache must not block history.
-    if(id) return logic().resume_draft(record,id,state,this.versions.get(id)??null)
+    if(!id || version==='removed')return
+    const restoredDraft:string|undefined=logic().resume_draft(record,id,state,version)
+    if(restoredDraft===undefined)return
+    const restoredParts:RestoredParts|undefined=logic().resume_parts(record,state,version)
+    return {restoredDraft,restoredParts}
   }
   private write(id: string, source: 'editor' | 'library',
-    run: (tx: IDBTransaction, row: IDBRequest<Recent | undefined>) => () => void) {
-    let conflict = false
+    run: (tx: IDBTransaction, row: IDBRequest<Recent | undefined>, mark:(version:string)=>void) => () => void) {
+    let failure:unknown
     return transaction(this.db,stores,'readwrite',tx => {
       // Check and write within one transaction. Abort all queued changes on a stale tab.
       const guard = tx.objectStore('recent').get(id)
-      guard.onsuccess = () => {
-        if (!logic().may_write(id,source==='library',guard.result,this.versions,this.listedVersions)) {
-          conflict = true
+      const drafts=tx.objectStore('drafts')
+      const key=[id,'revision']
+      let finish:()=>void
+      const check = (current?:Recent|{version:string}) => {
+        try {
+          if (!logic().may_write(id,source==='library',current,this.versions,this.listedVersions)) {
+            throw new WorkspaceConflict('Alteração em outra aba.')
+          }
+          // Plan the delta only after preceding transactions have settled.
+          let mark:string|undefined
+          finish=run(tx,guard,version=>{mark=version})
+          if(mark)drafts.put(mark,key)
+          else if(!guard.result && current)drafts.delete(key)
+        } catch(error) {
+          failure=error
           tx.abort()
         }
       }
-      return run(tx,guard)
+      guard.onsuccess = () => {
+        if(guard.result)return check(guard.result)
+        // Absence from the sidebar can mean new, cleared or deleted. Only
+        // update this separate, content-free guard after checking its old value.
+        const blank=drafts.get(key)
+        blank.onsuccess=()=>check(blank.result?{version:blank.result}:undefined)
+      }
+      return ()=>finish()
     }).catch(error => {
-      if (conflict) throw new WorkspaceConflict('Alteração em outra aba.')
-      throw error
+      throw failure??error
     })
   }
   save(state: Snapshot, previous?: Snapshot) {
     const id:string=logic().save_id(state.chat)
     const version=crypto.randomUUID()
-    const pending=this.saving.get(id)??new Set<string>()
-    this.saving.set(id,pending)
-    pending.add(version)
-    return this.write(id,'editor',tx=>{
+    const retry=this.interruptedQueue(id)
+    const queue:WriteQueue=this.saving.get(id)??{
+      base:retry?retry.base:previous && draftParts(previous),entries:new Map()
+    }
+    const expected=queue.last
+    queue.last=version
+    queue.interrupted=false
+    const parts=draftParts(state)
+    queue.entries.set(version,parts)
+    this.saving.set(id,queue)
+    return this.write(id,'editor',(tx,_,mark)=>{
       const drafts=tx.objectStore('drafts')
       const chats=tx.objectStore('chats')
       const recent=tx.objectStore('recent')
@@ -288,14 +363,17 @@ export class Workspace {
         if(value===undefined)drafts.delete(key)
         else drafts.put(value,key)
       }
-      const row=logic().save_snapshot(state,previous,version,host,{
+      // A queued predecessor can abort before its failure callback runs.
+      // Only omit unchanged values if that exact write actually committed.
+      const confirmed=expected?this.versions.get(id)===expected:!retry
+      logic().save_snapshot(state,confirmed?previous:undefined,version,host,{
         edit:(value:Snapshot['edit'])=>persist([id,'edit'],value),
         recover(parent:string){
           const key=[parent,'edit']
           const pending=drafts.get(key)
           pending.onsuccess=()=>{if(pending.result?.id===id)drafts.delete(key)}
         },
-        blank(value:unknown){chats.delete(id);recent.delete(id);drafts.put(value,id)},
+        blank(value:unknown){chats.delete(id);recent.delete(id);drafts.put(value,id);mark(version)},
         chat:(value:Conversation)=>chats.put(value),
         recent:(value:Recent)=>recent.put(value),
         draft:(value:unknown)=>persist(id,value),
@@ -303,12 +381,20 @@ export class Workspace {
       })
       return () => {
         this.listedVersions.delete(id)
-        if (row) this.versions.set(id,version)
-        else this.versions.delete(id)
+        this.versions.set(id,version)
+        queue.base=parts
+        this.retry=undefined
       }
+    }).catch(error=>{
+      if(queue.last===version && !(error instanceof WorkspaceConflict))queue.interrupted=true
+      throw error
     }).finally(()=>{
-      pending.delete(version)
-      if(!pending.size) this.saving.delete(id)
+      queue.entries.delete(version)
+      if(!queue.entries.size){
+        this.saving.delete(id)
+        if(queue.interrupted)this.retry={id,version:this.versions.get(id),queue}
+        else if(this.retry?.id===id)this.retry=undefined
+      }
     })
   }
   card(id:string) {
@@ -339,16 +425,27 @@ export class Workspace {
     return transaction(this.db,['drafts'],'readwrite',tx => {
       const drafts = tx.objectStore('drafts')
       const request = drafts.get(id)
-      request.onsuccess = () => { if (request.result?.blank) drafts.delete(id) }
+      const original = drafts.get([id,'revision'])
+      original.onsuccess = () => {
+        if(request.result?.blank && original.result===this.versions.get(id)){
+          drafts.delete(id)
+          drafts.put('removed',[id,'revision'])
+        }
+      }
       return () => undefined
     })
   }
   remove(id: string) {
-    return this.write(id,'library',tx => {
+    return this.write(id,'library',(tx,_,mark) => {
+      mark('removed')
       for (const name of stores) tx.objectStore(name).delete(id)
       tx.objectStore('drafts').delete([id,'files'])
       tx.objectStore('drafts').delete([id,'edit'])
-      return () => { this.versions.delete(id); this.listedVersions.delete(id) }
+      return () => {
+        this.versions.delete(id)
+        this.listedVersions.delete(id)
+        if(this.retry?.id===id)this.retry=undefined
+      }
     })
   }
 }

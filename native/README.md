@@ -49,6 +49,21 @@ ultrapassam os limites sinalizam erro ao chamador.
 
 ## Histórico, catálogo e Google Drive
 
+O leitor e o editor comparam a revisão no mesmo banco local. Ao limpar o
+editor, a revisão passa para a chave `[id, 'revision']` na coleção `drafts`.
+Ao remover, fica apenas um marcador de exclusão nessa chave, sem texto
+ou anexo. Assim, a ausência de uma entrada na lateral não autoriza outra aba
+a recriar um rascunho excluído. A versão 1.22.1 mantém o esquema anterior.
+As cópias de recarga em formato 1 só são aceitas para uma revisão existente
+sem anexos nem citação. O formato 2 usa índices dos arquivos da revisão que
+o navegador confirmou. O Rust verifica esses índices antes de recuperar o
+editor. A sessão da aba e os marcadores locais ficam fora do Drive.
+
+Cada gravação em fila registra a revisão esperada da anterior. Dentro da
+transação, o editor só omite o histórico e os anexos inalterados quando a
+revisão foi confirmada. Se uma gravação falhar, a seguinte salva o estado
+completo após verificar se outra aba modificou a conversa.
+
 O site, o Windows e o Android usam o mesmo núcleo Rust compilado para WebAssembly.
 O código em `logic/src/` tem quatro partes principais.
 

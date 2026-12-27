@@ -137,9 +137,90 @@ test('Falha de inicialização preserva o chat. No celular, Enter insere uma lin
   assert.equal(await input.inputValue(),'Linha 1\nLinha 2')
   await p.reload()
   assert.equal(await input.inputValue(),'Linha 1\nLinha 2')
-  assert.equal(await p.evaluate(()=>sessionStorage.getItem('lume.draft.reload.1')),null)
+  assert.deepEqual(await p.evaluate(()=>[1,2].map(n=>sessionStorage.getItem('lume.draft.reload.'+n))),[null,null])
   await p.reload()
   assert.equal(await input.inputValue(),'Linha 1\nLinha 2')
+})
+
+test('A recarga após o aviso de falha local recupera o texto sem reenviar',async t=>{
+  const {p,input}=await setup(t,true)
+  await p.evaluate(()=>{
+    const original=IDBDatabase.prototype.transaction
+    IDBDatabase.prototype.transaction=function(...args){
+      const tx=Reflect.apply(original,this,args)
+      if(tx.mode==='readwrite' && tx.objectStoreNames.contains('drafts')){
+        IDBDatabase.prototype.transaction=original
+        queueMicrotask(()=>tx.abort())
+      }
+      return tx
+    }
+  })
+  await input.fill('Continuar depois da falha')
+  await p.getByRole('alert').filter({hasText:'Salvamento local indisponível'}).waitFor()
+  for(let i=0;i<2;i++){
+    await p.reload()
+    assert.equal(await input.inputValue(),'Continuar depois da falha')
+    assert.equal(await p.locator('[data-turn-index="12"]').count(),0)
+  }
+})
+
+test('A recarga após remover um arquivo conserva apenas o outro de mesmo nome',async t=>{
+  const {p,input}=await setup(t,true)
+  const access=async insert=>p.evaluate(async insert=>{
+    const id=sessionStorage.getItem('lume.active.1')
+    const db=await new Promise((resolve,reject)=>{
+      const request=indexedDB.open('lume-local',2)
+      request.onsuccess=()=>resolve(request.result)
+      request.onerror=()=>reject(request.error)
+    })
+    const tx=db.transaction(['recent','drafts'],insert?'readwrite':'readonly')
+    const done=new Promise((resolve,reject)=>{ tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error) })
+    const drafts=tx.objectStore('drafts')
+    const key=[id,'files']
+    if(insert){
+      const recent=tx.objectStore('recent')
+      const row=recent.get(id)
+      row.onsuccess=()=>recent.put({...row.result,version:crypto.randomUUID(),draft:true})
+      drafts.put({text:'Meu texto',citation:'Minha referência'},id)
+      drafts.put(['arquivo removido','arquivo mantido'].map(data=>({name:'nota.txt',mime:'text/plain',data})),key)
+    }
+    const list=drafts.get(key)
+    await done
+    db.close()
+    return list.result.map(x=>x.data)
+  },insert)
+  assert.deepEqual(await access(true),['arquivo removido','arquivo mantido'])
+  await p.reload()
+  assert.equal(await input.inputValue(),'Meu texto')
+  const remove=p.getByRole('button',{name:'Remover nota.txt',exact:true})
+  assert.equal(await remove.count(),2)
+  await p.evaluate(()=>{
+    const original=IDBDatabase.prototype.transaction
+    IDBDatabase.prototype.transaction=function(...args){
+      const tx=Reflect.apply(original,this,args)
+      if(tx.mode==='readwrite' && tx.objectStoreNames.contains('drafts')){
+        IDBDatabase.prototype.transaction=original
+        queueMicrotask(()=>{
+          window.dispatchEvent(new PageTransitionEvent('pagehide'))
+          tx.abort()
+          window.testInterrupted=true
+        })
+      }
+      return tx
+    }
+  })
+  await remove.first().click()
+  await p.waitForFunction(()=>window.testInterrupted)
+  assert.deepEqual(await access(false),['arquivo removido','arquivo mantido'])
+  await p.reload()
+  await remove.first().waitFor()
+  assert.equal(await remove.count(),1)
+  assert.equal(await input.inputValue(),'Meu texto')
+  assert.equal(await p.locator('.draft-citation summary').textContent(),'Minha referência')
+  assert.deepEqual(await access(false),['arquivo mantido'])
+  await p.reload()
+  await remove.first().waitFor()
+  assert.equal(await remove.count(),1)
 })
 
 test('Os workers distinguem motor indisponível, erro de entrega e dados inválidos',async t=>{
