@@ -15,10 +15,10 @@ let browser
 before(async()=>{browser=await chromium.launch({channel:process.env.LUME_CHROMIUM||'chrome'})})
 after(async()=>{await browser?.close()})
 
-async function setup(t,mobile=false,unavailable=false,extraChats=0,initialAnswer,alternative){
+async function setup(t,mobile=false,unavailable=false,extraChats=0,initialAnswer,alternative,userAgent){
   const context=await browser.newContext({
     viewport:mobile?{width:390,height:810}:{width:1360,height:860},
-    hasTouch:mobile,isMobile:mobile,reducedMotion:'reduce',locale:'pt-BR',serviceWorkers:'block'
+    hasTouch:mobile,isMobile:mobile,userAgent,reducedMotion:'reduce',locale:'pt-BR',serviceWorkers:'block'
   })
   t.after(()=>context.close())
   const errors=[]
@@ -144,6 +144,27 @@ async function setup(t,mobile=false,unavailable=false,extraChats=0,initialAnswer
     assert(await reader.getByRole('searchbox').evaluate(el=>document.activeElement===el))
   }
   return {p,turn,input,button,frames,send,finish,open,stillReading,loads:()=>loads}
+}
+
+for(const [platform,ext,mobile] of [['Android 15','apk',true],['Windows NT 10.0','exe',false],['iPhone',null,true]]){
+  test('Baixar Lume na lateral · '+platform,async t=>{
+    const {p,button}=await setup(t,mobile,false,0,undefined,undefined,'Mozilla/5.0 ('+platform+')')
+    if(mobile)await p.locator('.menu-btn').tap()
+    const entry=p.locator('.rail .get-lume')
+    await entry.getByText('Baixar Lume',{exact:true}).waitFor()
+    const url='https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.'
+    if(ext){
+      assert.equal(await entry.getAttribute('href'),url+ext)
+      assert.equal(await entry.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true)
+      await p.route(url+ext,r=>r.fulfill({headers:{'Content-Disposition':'attachment; filename=Lume.'+ext},body:'test'}))
+      const [file]=await Promise.all([p.waitForEvent('download'),entry.click()])
+      assert.equal(file.suggestedFilename(),'Lume.'+ext)
+      await button(p,'Outros instaladores').click()
+    }else await entry.click()
+    const links=p.locator('dialog.downloads a')
+    await links.first().waitFor()
+    assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(n=>n.href)),[url+'apk',url+'exe'])
+  })
 }
 
 test('JSON do Drive abre uma cópia isolada e mantém a conversa e o rascunho após F5',async t=>{

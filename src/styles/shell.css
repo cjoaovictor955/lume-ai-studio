@@ -4,10 +4,21 @@
 .app .rail-controls .icon span { display:none }
 .rail-controls .icon svg { width:18px;height:18px }
 .app.expanded .rail-controls {
-  width:100%;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;
+  width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;
   border-top:1px solid var(--border);padding-top:9px
 }
-.app.expanded .rail-controls:not(:has(.get-lume)) { grid-template-columns:repeat(4,minmax(0,1fr)) }
+.installer { display:flex;align-items:center;flex:none }
+.app .rail .installer .get-lume { text-decoration:none;display:flex;align-items:center;justify-content:center }
+.app.expanded .installer { width:100%;background:var(--touch);border-radius:13px }
+.app.expanded .rail .installer .get-lume { flex:1;min-width:0;gap:8px;padding:0 4px 0 10px;justify-content:flex-start;color:var(--ink);font-size:13px }
+.installer .get-lume svg { color:var(--accent);flex:none }
+.installer .format { margin-left:auto;font-size:10px;letter-spacing:.04em;color:var(--muted) }
+.app .rail .installer button.icon { width:38px;padding:0;justify-content:center }
+.app .rail .installer button.icon svg { width:16px }
+.app:not(.expanded) .installer button { display:none }
+@media(min-width:540px) and (max-width:920px){
+  .app.expanded .installer .icon .format { display:none }
+}
 .app.expanded .rail-controls .icon { width:100%;min-width:0;height:40px }
 .app .rail-controls .connected::after { top:7px;left:calc(50% + 4px) }
 .rail .recent-head { margin:10px 0 5px;position:sticky;top:0;background:var(--rail);z-index:1 }
@@ -73,7 +84,7 @@
 .rail :is(.commands-launch,.new) svg { flex:none }
 @media(min-width:540px) and (max-width:920px) {
   .app.expanded .rail > .icon:not(.rail-toggle) { padding:0 7px;gap:7px;font-size:12px }
-  .app.expanded .rail-controls { grid-template-columns:repeat(3,minmax(0,1fr));gap:3px }
+  .app.expanded .rail-controls { gap:3px }
   .app.expanded .rail-controls .icon { height:35px;min-height:34px }
 }
 @media(max-width:539px){

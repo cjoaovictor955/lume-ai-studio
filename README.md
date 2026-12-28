@@ -79,17 +79,17 @@ Esta contagem local usa os bytes dos arquivos de código no índice Git, agrupad
 <!-- languages:start -->
 | Linguagem | Bytes | Participação |
 | --- | ---: | ---: |
-| TypeScript | 1.647.728 | 70,16% |
-| Rust | 342.815 | 14,60% |
-| JavaScript | 159.488 | 6,79% |
-| CSS | 147.625 | 6,29% |
+| TypeScript | 1.648.582 | 70,12% |
+| Rust | 342.815 | 14,58% |
+| JavaScript | 160.723 | 6,84% |
+| CSS | 148.334 | 6,31% |
 | Java | 23.873 | 1,02% |
 | C++ | 20.781 | 0,88% |
 | PowerShell | 4.435 | 0,19% |
 | Batch | 795 | 0,03% |
 | HTML | 613 | 0,03% |
 | C | 230 | 0,01% |
-| **Total** | **2.348.383** | **100%** |
+| **Total** | **2.351.181** | **100%** |
 <!-- languages:end -->
 
 Na raiz do projeto, crie a pasta `.cache` se necessário e compile o contador com `rustc --edition 2021 scripts/languages.rs --out-dir .cache`. Após preparar o código para o commit, use `./.cache/languages --write` para atualizar a tabela ou `./.cache/languages --check` para conferi-la. O comando `./.cache/languages --compare HEAD` compara a última revisão com o índice Git. Para comparar duas revisões, use `./.cache/languages --compare HEAD~1 HEAD`.

@@ -79,6 +79,21 @@ const MaskEditor=lazy(()=>import('./media/MaskEditor.tsx').then(m=>({default:m.M
 const loadTranscript = () => import('./chat/Transcript.tsx')
 const Exchange = lazy(loadTranscript)
 const nativeApp = location.origin === 'https://lume.invalid'
+const installer=/Android/i.test(navigator.userAgent)?'apk':/Windows NT/i.test(navigator.userAgent)?'exe':undefined
+const installerUrl=(ext:'apk'|'exe')=>'https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.'+ext
+
+function DownloadLume({choose}:{choose:()=>void}){
+  const label=t('Baixar Lume','Download Lume','Descargar Lume')
+  if(!installer)return <IconButton className="get-lume" label={label} onClick={choose}><Download/><span>{label}</span></IconButton>
+  const format=installer==='apk'?'Android · APK':'Windows · EXE'
+  return <div className="installer">
+    <a className="icon get-lume" href={installerUrl(installer)} download={'Lume.'+installer}
+      referrerPolicy="no-referrer" aria-label={label+' · '+format} data-hint={label+' · '+format}>
+      <Download/><span>{label}</span><span className="format">{installer.toUpperCase()}</span>
+    </a>
+    <IconButton label={t('Outros instaladores','Other installers','Otros instaladores')} onClick={choose}><ChevronDown/></IconButton>
+  </div>
+}
 type Panel = 'manage' | 'voice' | 'voiceKeys' | 'recovery' | 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'projects' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
 type Live = { revision?:Conversation, original:string, citation:string, initial: Turn, start: number, frame:StreamFrame, average:ReturnType<typeof textMeter>['average'] }
@@ -1432,9 +1447,9 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       <IconButton label={t('Comandos','Commands','Comandos')} className="commands-launch" aria-keyshortcuts="Control+. Meta+." disabled={blocked} onClick={()=>open('commands')}>
         <Command/><span>{t('Comandos','Commands','Comandos')}</span><kbd>Ctrl .</kbd>
       </IconButton>
+      {!nativeApp && <DownloadLume choose={()=>open('download')}/>}
       <div className="rail-controls" role="group" aria-label={t('Preferências','Preferences','Preferencias')}>
       <IconButton label={t('Chaves de API','API keys','Claves de API')} className={access[s.provider] ? 'connected' : ''} disabled={!!live} onClick={() => open('keys')}><KeyRound/><span>{t('Chaves de API','API keys','Claves de API')}</span></IconButton>
-      {!nativeApp && <IconButton label={t('Baixar Lume','Download Lume','Descargar Lume')} className="get-lume" onClick={()=>open('download')}><Download size={16}/><span>{t('Baixar Lume','Download Lume','Descargar Lume')}</span></IconButton>}
       <IconButton label={t('Personalizar','Customize','Personalizar')} onClick={()=>open('personal')}><Palette/><span>{t('Personalizar','Customize','Personalizar')}</span></IconButton>
       <IconButton label={light ? t('Tema escuro','Dark theme','Tema oscuro') : t('Tema claro','Light theme','Tema claro')} onClick={theme}>{light ? <Moon/> : <Sun/>}<span>{light ? t('Tema escuro','Dark theme','Tema oscuro') : t('Tema claro','Light theme','Tema claro')}</span></IconButton>
       <IconButton label={t('Configurações','Settings','Configuración')} disabled={!!live} onClick={() => open('settings')}><Settings2/><span>{t('Configurações','Settings','Configuración')}</span></IconButton>
@@ -1628,8 +1643,8 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
     {panel==='write' && <WritingRoom value={draft} change={setDraft} close={()=>{close();focusEnd()}}/>}
     {panel==='download' && <Dialog heading={t('Baixar Lume','Download Lume','Descargar Lume')} className="downloads" close={close}>
       <small>{t('Última versão estável no GitHub','Latest stable version on GitHub','Última versión estable en GitHub')}</small>
-      {['apk','exe'].map(ext=><a key={ext}
-        href={'https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.'+ext}>
+      {(['apk','exe'] as const).map(ext=><a key={ext} download={'Lume.'+ext} referrerPolicy="no-referrer"
+        href={installerUrl(ext)}>
         {ext==='apk'?<Smartphone/>:<Monitor/>}<span>{ext==='apk'?'Android':'Windows x64'}<small>{ext.toUpperCase()}</small></span><Download size={18}/></a>)}
     </Dialog>}
     {panel && <PanelBoundary key={panel} close={close}>
