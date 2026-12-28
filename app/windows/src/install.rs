@@ -20,6 +20,30 @@ unsafe extern "C" {
     fn lume_link(path: *const u16, target: *const u16, dir: *const u16, create: i32) -> i32;
     fn lume_product_version(path: *const u16) -> u64;
     fn lume_publish_new(staged: *const u16, target: *const u16) -> i32;
+    fn lume_wait_active(installed: *const u16, wait: i32) -> i32;
+}
+
+fn active(dest: &Path, wait: bool) -> io::Result<bool> {
+    // SAFETY: the native function only borrows this UTF-16 string during the call.
+    match unsafe { lume_wait_active(wide(dest).as_ptr(), i32::from(wait)) } {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(io::Error::other(
+            "O Windows não conseguiu consultar a sessão atual.",
+        )),
+    }
+}
+
+fn install_when_closed(source: &Path, dest: &Path) -> io::Result<()> {
+    let previous = version(dest);
+    if !ordinary(dest)? || previous == 0 || previous >= version(source) {
+        return Err(io::Error::other("A versão instalada mudou."));
+    }
+    active(dest, true)?;
+    if !ordinary(dest)? || version(dest) != previous {
+        return Ok(());
+    }
+    update::replace_when_free(source, dest)
 }
 
 fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
@@ -195,16 +219,27 @@ fn run(arg: &str) -> io::Result<Option<i32>> {
     if arg == "--finish-update" {
         return update::finish(&source, &dest).map(|_| Some(0));
     }
+    if arg == "--update-on-exit" {
+        return install_when_closed(&source, &dest).map(|_| Some(0));
+    }
     if installed && let Some(id) = arg.strip_prefix("--updated=").and_then(|s| s.parse().ok()) {
         update::cleanup(&source, id);
     }
     if installed && arg != "--setup" && arg != "--install" {
+        update::cleanup_previous(&source);
         return Ok(None);
     }
+    let deferred = !installed
+        && arg != "--install"
+        && version(&dest) > 0
+        && version(&dest) < version(&source)
+        && active(&dest, false)?;
     let action = if arg == "--install" {
         7
     } else {
-        let mode = if !dest.try_exists()? {
+        let mode = if deferred {
+            3
+        } else if !dest.try_exists()? {
             0
         } else if version(&dest) < version(&source) {
             1
@@ -219,6 +254,9 @@ fn run(arg: &str) -> io::Result<Option<i32>> {
         1 => return Ok(None),
         4..=7 => {}
         _ => return Err(io::Error::other("Não foi possível abrir o instalador.")),
+    }
+    if deferred {
+        return install_when_closed(&source, &dest).map(|_| Some(0));
     }
     install(&source, &dest)?;
     let mut errors = Vec::new();
@@ -252,11 +290,9 @@ pub fn start(arg: &str) -> Option<i32> {
     match run(arg) {
         Ok(status) => status,
         Err(err) => {
-            if !matches!(arg, "--install" | "--test-install") {
+            if !matches!(arg, "--install" | "--test-install" | "--update-on-exit") {
                 notice(
-                    &format!(
-                        "Não foi possível concluir a instalação.\n\n{err}\n\nFeche o Lume e tente novamente ou escolha Usar sem instalar."
-                    ),
+                    &format!("Não foi possível concluir a instalação.\n\n{err}"),
                     false,
                 );
             }
@@ -267,7 +303,7 @@ pub fn start(arg: &str) -> Option<i32> {
 
 // Exercise the packaged PE and real shell links in an isolated directory.
 fn smoke(source: &Path) -> io::Result<()> {
-    for (mode, expected) in [(1, 7), (2, 6), (3, 1), (4, 0), (5, 4)] {
+    for (mode, expected) in [(1, 7), (2, 6), (3, 1), (4, 0), (5, 4), (6, 4)] {
         // SAFETY: the modal test consumes the path before returning.
         let choice = unsafe {
             lume_setup(
@@ -276,6 +312,8 @@ fn smoke(source: &Path) -> io::Result<()> {
                     2
                 } else if mode == 5 {
                     1
+                } else if mode == 6 {
+                    3
                 } else {
                     0
                 },

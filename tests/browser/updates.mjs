@@ -44,6 +44,7 @@ for(const win of [true,false])test('Atualização · '+(win?'Windows revisa e re
       window.reply=(state,stale)=>listeners.forEach(fn=>fn({data:(stale?'upgrade:old:':id)+state}))
     }else{
       window.prompt=(name,data)=>{
+        if(name==='lume-update-exit'){window.gate=data;return 'ok'}
         if(name!=='lume-update')return null
         window.calls.push(data)
         return 'ok'
@@ -53,27 +54,34 @@ for(const win of [true,false])test('Atualização · '+(win?'Windows revisa e re
   },win)
   await page.goto('https://lume.invalid/index.html')
   const bar=page.locator('.release-bar'),action=bar.locator('.release-action')
-  await bar.waitFor()
   const calls=()=>page.evaluate(()=>window.calls)
   const reply=state=>page.evaluate(state=>window.reply(state),state)
   const expected=next+':'+'a'.repeat(64)
+  await page.waitForFunction(()=>window.calls.length===1)
   if(win){
-    assert.deepEqual(await calls(),[])
-    await action.click()
+    assert.equal(await bar.count(),0)
+    await page.evaluate(()=>window.dispatchEvent(new Event('lume-check')))
     await page.evaluate(()=>window.reply('ready',true))
   }
+  await bar.waitFor()
   assert.deepEqual(await calls(),['prepare:'+expected])
   await reply('progress:41')
   await bar.getByText(/41%/).waitFor()
   assert(await action.isDisabled())
+  if(!win){
+    await reply('automatic')
+    await page.waitForFunction(()=>window.gate==='allow')
+    assert.equal(await bar.count(),0)
+  }
   await reply('ready')
+  if(!win)await page.waitForFunction(()=>window.gate==='defer')
   await bar.getByText(win?'Reiniciar e atualizar':'Instalar',{exact:true}).waitFor()
   assert(await bar.evaluate(e=>e.scrollWidth===e.clientWidth))
   await action.click()
   assert.deepEqual(await calls(),['prepare:'+expected,'install:'+expected])
   await reply(win?'failed':'denied')
   await bar.getByText(win?'Tentar de novo':'Autorizar').waitFor()
-  assert.equal(await bar.locator('a').getAttribute('href'),asset.browser_download_url)
+  assert.equal(await bar.locator('a').count(),0)
   await bar.locator('.release-dismiss').click()
   await page.reload()
   await page.locator('.composer').waitFor()

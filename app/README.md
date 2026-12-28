@@ -2,12 +2,12 @@
 
 [↓ Windows x64 · EXE](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.exe) · [↓ Android · APK](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.apk) · [Abrir o site](https://cjoaovictor955.github.io/lume-ai-studio/)
 
-## Atualizar para a 1.33.0
+## Atualizar para a 1.34.0
 
 Aguarde o salvamento antes de atualizar. Mantenha o aplicativo instalado para preservar o perfil local. Abra **Conta e histórico → Verificar atualizações** ou use os downloads acima.
 
-- **Windows** — Vindo da 1.32.0 ou anterior, feche o Lume e abra o EXE novo uma vez. Escolha **Atualizar e abrir**. O instalador preserva os atalhos e separa instalação, atualização e reparo. O executável não possui assinatura Authenticode.
-- **Android** — Confirme a instalação pelo Android. A versão 1.33.0 (55) atualiza a 1.32.0 (54) com o mesmo pacote e a mesma assinatura.
+- **Windows** — Na versão 1.33.0 instalada, use **Baixar** e **Reiniciar e atualizar** uma vez. Em versões anteriores, abra o novo EXE e escolha **Atualizar ao sair** se a janela estiver aberta ou **Atualizar e abrir** se estiver fechada. Os atalhos e o perfil são mantidos. O executável não possui assinatura Authenticode.
+- **Android** — Confirme a instalação pelo Android. A versão 1.34.0 (56) atualiza a 1.33.0 (55) com o mesmo pacote e a mesma assinatura.
 
 ## Ajustar tamanhos
 
@@ -19,7 +19,7 @@ O próprio **Lume.exe** contém o instalador em Rust e C++. Ele instala somente 
 
 **Usar sem instalar** abre o executável portátil. Os dois modos compartilham o perfil local da versão anterior em `%LOCALAPPDATA%\Lume-Studio`. O instalador não acessa as conversas. O chat usa WebView2, o seletor de conversas usa GPUI e o programa não inclui Electron.
 
-Para reparar os atalhos, execute o download novamente ou rode `Lume.exe --setup` na pasta de instalação. Se o arquivo estiver em uso, aguarde o término da resposta, feche o Lume e tente novamente. Para desinstalar, feche o programa e remova apenas o executável instalado e os atalhos. Mantenha o perfil para preservar os dados.
+Para reparar os atalhos, execute o download novamente ou rode `Lume.exe --setup` na pasta de instalação. Para desinstalar, feche o programa e remova apenas o executável instalado e os atalhos. Mantenha o perfil para preservar os dados.
 
 - `--portable` abre o chat sem exibir o instalador.
 - `--install` instala com os dois atalhos sem abrir o chat. O código de saída é 0 para sucesso, 1 em caso de falha e 2 para instalação com algum atalho indisponível.
@@ -68,8 +68,8 @@ Desde a 1.9.0 os apps verificam o GitHub Releases ao abrir e aproximadamente a c
 
 - No site, a consulta lê apenas o arquivo de versão do próprio Lume. Se a tela inicial estiver vazia e sem interação, a página pode carregar a nova versão automaticamente. Durante o uso, escolha **Atualizar site** quando terminar o que está fazendo. Aguarde o salvamento e saia de chats temporários antes de atualizar.
 
-- O Android baixa a atualização no cache em redes sem franquia. Em redes tarifadas, o download depende de um toque. O app confere o SHA-256 do GitHub, o pacote, a versão e o certificado local antes de oferecer a instalação. Confirme pelo instalador do sistema. O Android pode pedir autorização para instalar a partir do Lume. Você também pode baixar a atualização manualmente na página de versões.
-- A partir da versão 1.33.0 instalada no Windows, use **Baixar** e depois **Reiniciar e atualizar**. O aplicativo consulta a versão estável oficial, confere tamanho, SHA-256 e versão do produto, abre o instalador verificado, fecha a janela e reabre após a troca. A sessão portátil oferece o download manual. Se houver outra instância aberta, encerre-a antes de tentar novamente.
+- No Android, o download automático usa redes sem franquia. Em redes tarifadas, toque para baixar. O app confere SHA-256, pacote, versão e certificado. No Android 12 ou superior, com permissão para instalar apps dessa origem, o Lume tenta aplicar a atualização ao ir para segundo plano quando a sessão está livre. Se o sistema exigir confirmação, volte ao app e toque em **Instalar**. O arquivo fica no cache privado.
+- A partir da 1.34.0 instalada no Windows, o Lume baixa a versão estável e valida origem, tamanho, SHA-256 e versão do produto. Ao fechar a janela normalmente, o atualizador aguarda a saída do app e substitui o executável sem reabrir o Lume. A próxima abertura limpa a cópia temporária correspondente. Se preferir reiniciar imediatamente, abra **Verificar atualizações**. No modo portátil, use **Instalar no PC** para aderir às atualizações automáticas.
 
 ## Conectar os dois aparelhos
 
@@ -159,4 +159,4 @@ execute o aplicativo também em aparelho ou emulador.
 
 O teste integrado do Windows usa um perfil separado e verifica a conta, o rascunho e a busca local sem chamar modelos. O código zero indica sucesso. O APK é assinado em cada compilação usando uma identidade local criada na primeira execução, em `%LOCALAPPDATA%\LumeBuild`. A senha do arquivo PKCS12 fica protegida por DPAPI. Preserve a identidade fora do repositório e faça backup protegido para futuras versões. A proteção DPAPI depende do perfil do Windows. Para distribuir atualizações Android, mantenha a assinatura e aumente o versionCode e o versionName em `app/build.gradle`, atualize a versão em `src/platform/updates.ts` e publique a versão estável com a tag vX.Y.Z e os arquivos Lume.exe e Lume.apk.
 
-A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.33.0 · Licenças**.
+A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.34.0 · Licenças**.

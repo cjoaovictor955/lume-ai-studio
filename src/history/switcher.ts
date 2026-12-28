@@ -21,7 +21,9 @@ type State = {
   fallback: () => void
 }
 
-function displayTitle(row: Recent) {
+export function switchTitle(original:Recent,meta?:Recent){
+  const row=meta?.named===false && original.named===false && original.opening && isPlaceholder(meta.label)
+    ? original : meta ?? original
   // Before the first exchange the sidebar label may be unsent text or a filename.
   if ((row.draft || row.pending) && !row.opening) return ''
   // Keep the label on one line and avoid splitting a surrogate pair at the limit.
@@ -55,10 +57,8 @@ export function chatSwitcher(host: Host = window) {
     const rows = source.recent.slice(0, 20000).map(row => {
       ids.push(row.id)
       const meta=source.metadata(row.id)
-      const topic=meta?.named===false && row.named===false && row.opening && isPlaceholder(meta.label)
-        ? row : meta ?? row
       return {
-        title: displayTitle(topic), active: row.id === source.active,
+        title: switchTitle(row,meta), active: row.id === source.active,
         starred: !!row.starred, branch: !!row.branch, draft: showsDraft(row)
       }
     })

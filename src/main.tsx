@@ -95,7 +95,8 @@ function DownloadLume({choose}:{choose:()=>void}){
     <IconButton label={t('Outros instaladores','Other installers','Otros instaladores')} onClick={choose}><ChevronDown/></IconButton>
   </div>
 }
-type Panel = 'manage' | 'voice' | 'voiceKeys' | 'recovery' | 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'projects' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
+const QuickSwitch=lazy(()=>import('./history/QuickSwitch.tsx').then(m=>({default:m.QuickSwitch})))
+type Panel = 'quickSwitch' | 'manage' | 'voice' | 'voiceKeys' | 'recovery' | 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'projects' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
 type Live = { revision?:Conversation, original:string, citation:string, initial: Turn, start: number, frame:StreamFrame, average:ReturnType<typeof textMeter>['average'] }
 
@@ -1148,7 +1149,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !live && !reading) {
         e.preventDefault()
-        if (switcher && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) switcher.open()
+        if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) switcher ? switcher.open() : open('quickSwitch')
         else open('history')
       }
     }
@@ -1444,10 +1445,10 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
             </label>
             {recentFilter!=='all' && <IconButton label={t('Mostrar todas as conversas','Show all chats','Mostrar todos los chats')} onClick={()=>filterRecent('all')}><X/></IconButton>}
             <span className="space"/>
-            {switcher && <IconButton label={t('Alternar conversa (Ctrl + Shift + K)','Switch chat (Ctrl + Shift + K)','Cambiar de chat (Ctrl + Shift + K)')}
-              aria-keyshortcuts="Control+Shift+K" aria-haspopup="dialog" disabled={blocked} onClick={switcher.open}>
+            <IconButton label={t('Alternar conversa (Ctrl + Shift + K)','Switch chat (Ctrl + Shift + K)','Cambiar de chat (Ctrl + Shift + K)')}
+              aria-keyshortcuts="Control+Shift+K" aria-haspopup="dialog" disabled={blocked} onClick={switcher?.open??(()=>open('quickSwitch'))}>
               <ArrowLeftRight size={15}/>
-            </IconButton>}
+            </IconButton>
             <IconButton label={previews?t('Ocultar início das conversas','Hide chat previews','Ocultar inicio de los chats'):t('Mostrar início das conversas','Show chat previews','Mostrar inicio de los chats')} aria-pressed={previews} onClick={()=>{
               if(remember('openings.1',String(!previews)))showPreviews(!previews)
             }}><TextQuote size={15}/></IconButton>
@@ -1760,6 +1761,8 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
     {panel === 'settings' && <SettingsPanel context={modelContext} rates={rates} access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
       touchInput={touchInput} enter={enter} setEnter={v => { setEnter(v); remember('enter', String(v)) }} apply={configure} close={close}/>}
     {panel === 'outline' && <Outline turns={history} close={close} select={index=>void visit(chat,{index,side:'prompt'})}/>}
+    {panel==='quickSwitch'&&<QuickSwitch active={chat.id} rows={recent} metadata={groups.metadata} close={close}
+      select={row=>{close();visitRecent(row)}} search={()=>open('history')}/>}
     {panel === 'history' && <Library loading={!!db && !listReady} initialFavorites={onlyStars} active={chat} list={list} select={visit} remove={remove} update={organize}
       compare={showReference} close={close} folders={folders} changeFolders={changeFolders}/>}
     {panel === 'tree' && <Tree loading={!!db && !chat.temporary && !listReady} active={chat} list={chat.temporary ? temporary : list} select={visit}

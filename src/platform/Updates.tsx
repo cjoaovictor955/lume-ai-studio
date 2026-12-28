@@ -10,6 +10,7 @@ const key='lume.update.checked.'+version
 export function Updates({disabled,web,idle}:{disabled:boolean,web:boolean,idle:boolean}) {
   const [release,setRelease]=useState<Release>()
   const [status,setStatus]=useState('')
+  const [manualPanel,showManual]=useState(false)
   const [checkingManually,setCheckingManually]=useState(false)
   const [dismissed,hide]=useState(false)
   const windows=!web && desktop()
@@ -40,6 +41,12 @@ export function Updates({disabled,web,idle}:{disabled:boolean,web:boolean,idle:b
       location.replace(release.url)
   },[release,idle,disabled,web])
 
+  useEffect(()=>{
+    if(web||windows||status!=='automatic')return
+    const signal=(state:string)=>window.prompt('lume-update-exit',state)
+    signal(disabled?'defer':'allow')
+    return ()=>{signal('defer')}
+  },[disabled,web,windows,status])
   function run(mode:'prepare'|'install',file:Release) {
     if(busy.current) return
     busy.current=true
@@ -68,7 +75,7 @@ export function Updates({disabled,web,idle}:{disabled:boolean,web:boolean,idle:b
         if(busy.current)percent(Number(state.slice(9)))
         return
       }
-      if(!['ready','failed','metered','portable','denied','permission'].includes(state))return
+      if(!['ready','automatic','failed','metered','portable','denied','permission'].includes(state))return
       clearTimeout(alarm.current)
       percent(undefined)
       request.current=''
@@ -83,6 +90,7 @@ export function Updates({disabled,web,idle}:{disabled:boolean,web:boolean,idle:b
     }
     async function check(event?:Event) {
       if(event?.type==='lume-check') {
+        showManual(true)
         hide(false)
         remind.current=0
         if(busy.current) return
@@ -120,7 +128,7 @@ export function Updates({disabled,web,idle}:{disabled:boolean,web:boolean,idle:b
             }catch{ /* The in-memory reminder still works. */ }
             hide(remind.current>now)
           }
-          if(!web && !windows && (changed || retry || manual)) {
+          if(!web && (changed || retry || manual)) {
             retry=metered=false
             run('prepare',file)
           }
@@ -163,13 +171,15 @@ export function Updates({disabled,web,idle}:{disabled:boolean,web:boolean,idle:b
   if(dismissed || (!release && !checkingManually)) return null
   const waiting=checkingManually || status==='busy'
   const problem=status==='failed' || status==='denied'
-  const Icon=waiting?LoaderCircle:status==='ready'?ShieldCheck:web || problem?RefreshCw:Download
+  const automatic=(windows&&status==='ready')||status==='automatic'
+  if(!manualPanel && (windows && !problem && status!=='portable' || status==='automatic'))return null
+  const Icon=waiting?LoaderCircle:status==='ready'||automatic?ShieldCheck:web || problem?RefreshCw:Download
   const detail=checkingManually?t('Buscando atualizações…','Checking for updates…','Buscando actualizaciones…')
     :status==='busy'&&applying?t('Reiniciando…','Restarting…','Reiniciando…')
     :status==='busy'&&progress!==undefined?t('Baixando','Downloading','Descargando')+' · '+progress+'%'
     :status==='permission'?t('Permita instalar pelo Lume','Allow installs from Lume','Permite instalar desde Lume')
-    :status==='portable'?t('Modo portátil','Portable mode','Modo portátil')
-    :status==='ready'&&windows?t('Pronto para reiniciar','Ready to restart','Listo para reiniciar')
+    :status==='portable'?t('Instalador pronto','Installer ready','Instalador listo')
+    :automatic?t('Atualização automática ao sair','Updates automatically on exit','Actualización automática al salir')
     :status==='busy'?t('Preparando atualização…','Preparing update…','Preparando actualización…')
     :status==='failed'?t('Falha na atualização','Update failed','Error al actualizar')
     :status==='denied'?t('Instalação não autorizada','Installation not authorized','Instalación no autorizada')
@@ -182,22 +192,21 @@ export function Updates({disabled,web,idle}:{disabled:boolean,web:boolean,idle:b
       <span>{release && !checkingManually && <strong>Lume {release.version}</strong>}{detail}</span>
     </div>
     {progress!==undefined&&<div aria-hidden="true" className="update-progress" style={{width:progress+'%'}}/>}
-    {release && !checkingManually && (status==='portable'?
-      <a className="release-action" href={release.url} target="_blank" rel="noreferrer">{t('Baixar atualização','Download update','Descargar actualización')}</a>:
-      <button className="release-action" disabled={disabled || waiting} onClick={e=>{if(!e.isTrusted)return
+    {release && !checkingManually && <button className="release-action" disabled={disabled || waiting} onClick={e=>{if(!e.isTrusted)return
         if(web)location.replace(release.url)
-        else run(windows&&status!=='ready'?'prepare':'install',release)
+        else run(windows&&status!=='ready'&&status!=='portable'?'prepare':'install',release)
       }}>
         {web?t('Atualizar site','Refresh site','Actualizar sitio')
           :windows&&status==='ready'?t('Reiniciar e atualizar','Restart and update','Reiniciar y actualizar')
+          :status==='portable'?t('Instalar no PC','Install on PC','Instalar en PC')
+          :status==='automatic'?t('Atualizar agora','Update now','Actualizar ahora')
           :windows&&!problem?t('Baixar','Download','Descargar')
           :status==='ready'?t('Instalar','Install','Instalar')
           :status==='metered'?t('Baixar com dados móveis','Download using mobile data','Descargar con datos móviles')
           :status==='denied'?t('Autorizar','Allow','Autorizar')
           :status==='failed'?t('Tentar de novo','Retry','Reintentar')
           :t('Atualizar','Update','Actualizar')}
-      </button>)}
-    {problem&&release&&!web&&<a className="update-manual" href={release.url} target="_blank" rel="noreferrer">{t('Baixar arquivo','Download file','Descargar archivo')}</a>}
+      </button>}
     {!checkingManually && <button className="release-dismiss" aria-label={t('Lembrar depois','Remind me later','Recordármelo más tarde')}
       onClick={()=>{
         remind.current=Date.now()+30*minute

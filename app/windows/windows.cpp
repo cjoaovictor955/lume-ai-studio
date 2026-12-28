@@ -47,10 +47,12 @@ ComPtr<ICoreWebView2> web;
 HWND window;
 bool testing;
 bool generating=false,closeAfterSave=false;
+bool normalClose=false;
 int result = 1;
 
 extern "C" int lume_upgrade(const char*,size_t,HWND,int) noexcept;
 extern "C" void lume_cancel_upgrade() noexcept;
+extern "C" void lume_upgrade_on_close() noexcept;
 std::future<int> upgradeTask;
 std::wstring updateId;
 void updateState(const std::wstring& state){
@@ -411,6 +413,7 @@ LRESULT CALLBACK dispatch(HWND h,UINT msg,WPARAM w,LPARAM l) {
             SetWindowTextW(h,L"Lume · Concluindo resposta…");
             return 0;
         }
+        normalClose=!testing;
         break;
     case WM_SIZE:
         if(w!=SIZE_MINIMIZED){
@@ -436,7 +439,7 @@ LRESULT CALLBACK dispatch(HWND h,UINT msg,WPARAM w,LPARAM l) {
         }
         return 0;
     case WM_DESTROY:
-        lume_cancel_upgrade();
+        if(!normalClose)lume_cancel_upgrade();
         project.loaded=false;
         project.folder.clear();
         if (controller) controller->Close();
@@ -726,6 +729,13 @@ extern "C" int lume_main(int selfTest) {
     MSG msg{};
     while(GetMessageW(&msg,nullptr,0,0)>0) {
         TranslateMessage(&msg); DispatchMessageW(&msg);
+    }
+    // Release the WebView first. A download in progress can finish without
+    // holding a visible window open, or interrupting an unfinished answer.
+    if(normalClose){
+        if(upgradeTask.valid())upgradeTask.wait();
+        lume_upgrade_on_close();
+        lume_cancel_upgrade();
     }
     return result;
 }

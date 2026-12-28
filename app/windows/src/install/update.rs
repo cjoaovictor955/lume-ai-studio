@@ -97,6 +97,7 @@ fn valid(bytes: &[u8], expected: &Offer) -> bool {
 
 struct Package {
     request: String,
+    portable: bool,
     path: PathBuf,
     lock: Option<fs::File>,
 }
@@ -131,6 +132,7 @@ fn stage(dir: &Path, request: &str, bytes: &[u8], offer: &Offer) -> Option<Packa
     let path = folder.join("Lume.exe");
     let mut item = Package {
         request: request.into(),
+        portable: false,
         path,
         lock: None,
     };
@@ -164,8 +166,9 @@ fn stage(dir: &Path, request: &str, bytes: &[u8], offer: &Offer) -> Option<Packa
 fn prepare(request: &str, owner: isize) -> Option<i32> {
     let dir = folder(0).ok()?.join(r"Programs\Lume");
     let source = env::current_exe().ok()?;
-    if source != dir.join("Lume.exe") {
-        return Some(2);
+    let portable = source != dir.join("Lume.exe");
+    if portable {
+        fs::create_dir_all(&dir).ok()?;
     }
     if fs::symlink_metadata(&dir).ok()?.file_attributes() & 0x400 != 0 {
         return None;
@@ -176,7 +179,7 @@ fn prepare(request: &str, owner: isize) -> Option<i32> {
         .as_ref()
         .is_some_and(|p| p.request == request)
     {
-        return Some(1);
+        return Some(if portable { 2 } else { 1 });
     }
     let json = fetch(&format!("/repos/{REPO}/releases/latest"), 1024 * 1024, 0)?;
     let target = offer(request, &json, numeric(env!("CARGO_PKG_VERSION"))?)?;
@@ -186,23 +189,34 @@ fn prepare(request: &str, owner: isize) -> Option<i32> {
         return None;
     }
     slot.take();
-    *slot = Some(stage(&dir, request, &bytes, &target)?);
+    let mut package = stage(&dir, request, &bytes, &target)?;
+    package.portable = portable;
+    *slot = Some(package);
     drop(slot);
     if CLOSING.load(std::sync::atomic::Ordering::Acquire) {
         lume_cancel_upgrade();
         return None;
     }
-    Some(1)
+    Some(if portable { 2 } else { 1 })
 }
 
-fn restart(request: &str) -> Option<i32> {
+fn launch_mode(portable: bool, restart: bool) -> Option<&'static str> {
+    match (portable, restart) {
+        (true, false) => None,
+        (true, true) => Some("--setup"),
+        (false, false) => Some("--update-on-exit"),
+        (false, true) => Some("--finish-update"),
+    }
+}
+
+fn handoff(request: Option<&str>) -> Option<i32> {
     let mut slot = READY.try_lock().ok()?;
     let item = slot.as_ref()?;
-    if item.request != request {
+    if request.is_some_and(|value| item.request != value) {
         return None;
     }
     Command::new(&item.path)
-        .arg("--finish-update")
+        .arg(launch_mode(item.portable, request.is_some())?)
         .current_dir(item.path.parent()?)
         .spawn()
         .ok()?;
@@ -212,6 +226,11 @@ fn restart(request: &str) -> Option<i32> {
         handed.path.clear();
     }
     Some(1)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn lume_upgrade_on_close() {
+    let _ = std::panic::catch_unwind(|| handoff(None));
 }
 
 #[unsafe(no_mangle)]
@@ -225,7 +244,7 @@ unsafe extern "C" fn lume_upgrade(data: *const u8, len: usize, owner: isize, app
         if apply == 0 {
             prepare(request, owner)
         } else {
-            restart(request)
+            handoff(Some(request))
         }
     })
     .ok()
@@ -253,6 +272,11 @@ fn apply(source: &Path, dest: &Path) -> io::Result<u32> {
             "A instalação mudou. Baixe a versão atual.",
         ));
     }
+    replace_when_free(source, dest)?;
+    Ok(id)
+}
+
+pub(super) fn replace_when_free(source: &Path, dest: &Path) -> io::Result<()> {
     for attempt in 0..41 {
         match install(source, dest) {
             Ok(()) => break,
@@ -262,7 +286,7 @@ fn apply(source: &Path, dest: &Path) -> io::Result<u32> {
             Err(e) => return Err(e),
         }
     }
-    Ok(id)
+    Ok(())
 }
 
 pub(super) fn finish(source: &Path, dest: &Path) -> io::Result<()> {
@@ -294,6 +318,25 @@ pub(super) fn cleanup(source: &Path, id: u32) {
     }
 }
 
+// After an update on exit there is deliberately no relaunch. Only reclaim
+// our numbered staging folders containing an exact copy of this installed EXE.
+pub(super) fn cleanup_previous(source: &Path) {
+    let Some(dir) = source.parent() else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if let Some(id) = name
+            .to_str()
+            .and_then(|s| s.strip_prefix(".lume-update-"))
+            .and_then(|s| s.parse::<u32>().ok())
+        {
+            cleanup(source, id);
+        }
+    }
+}
+
 pub(super) fn smoke(source: &Path, root: &Path) -> io::Result<()> {
     let bytes = fs::read(source)?;
     let tag = env!("CARGO_PKG_VERSION");
@@ -308,7 +351,12 @@ pub(super) fn smoke(source: &Path, root: &Path) -> io::Result<()> {
     if offer(&request, release.as_bytes(), version(source)).is_some()
         || offer(&format!("{tag}:{}", "0".repeat(64)), release.as_bytes(), 0).is_some()
         || valid(&bytes[1..], &target)
-        || restart(&request).is_some()
+        || handoff(Some(&request)).is_some()
+        || handoff(None).is_some()
+        || launch_mode(true, false).is_some()
+        || launch_mode(true, true) != Some("--setup")
+        || launch_mode(false, false) != Some("--update-on-exit")
+        || launch_mode(false, true) != Some("--finish-update")
     {
         return Err(problem());
     }
@@ -319,7 +367,7 @@ pub(super) fn smoke(source: &Path, root: &Path) -> io::Result<()> {
     if offer(&request, json.to_string().as_bytes(), 0).is_some() {
         return Err(problem());
     }
-    let item = stage(root, &request, &bytes, &target).ok_or_else(problem)?;
+    let mut item = stage(root, &request, &bytes, &target).ok_or_else(problem)?;
     if fs::File::options().write(true).open(&item.path).is_ok() {
         return Err(problem());
     }
@@ -329,6 +377,9 @@ pub(super) fn smoke(source: &Path, root: &Path) -> io::Result<()> {
     let mut different = bytes.clone();
     different.push(0);
     fs::write(&prior, &different)?;
+    if active(&prior, false)? || active(&prior, true)? {
+        return Err(problem());
+    }
     let hold = fs::File::options().read(true).share_mode(1).open(&prior)?;
     let unlock = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(350));
@@ -337,6 +388,11 @@ pub(super) fn smoke(source: &Path, root: &Path) -> io::Result<()> {
     let id = apply(&item.path, &prior)?;
     unlock.join().map_err(|_| problem())?;
     if id != process::id() || !equal_files(&prior, source)? {
+        return Err(problem());
+    }
+    item.lock.take();
+    cleanup_previous(&prior);
+    if item.path.exists() || !prior.exists() {
         return Err(problem());
     }
     drop(item);

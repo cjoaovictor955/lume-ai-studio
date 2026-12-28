@@ -1,4 +1,4 @@
-import {type ReactNode,useState} from 'react'
+import {type ReactNode,useState,useEffect} from 'react'
 import {ArrowUpRight,Copy,Download,Check,LoaderCircle} from 'lucide-react'
 import {Formatted} from '../chat/Transcript.tsx'
 import {locale,t} from '../ui/i18n.ts'
@@ -22,10 +22,19 @@ export function Results({report,running,send,preview}:{report:Report,running:boo
     cancelled:t('Cancelado','Cancelled','Cancelado'),error:t('Falha','Failed','Error')
   }
   const calls=report.rows.reduce((a,b)=>a+b.calls,0)
+  const done=report.rows.filter(r=>r.status==='done').length
+  const total=report.rows.length
+  useEffect(()=>{
+    if(!running||!total||location.origin==='https://lume.invalid')return
+    const previous=document.title
+    const progress=done+'/'+total+' · '+previous
+    document.title=progress
+    return ()=>{if(document.title===progress)document.title=previous}
+  },[running,done,total])
   return <div className="desk-report">
     <div className="desk-line">
       <strong>{t('Execução','Run','Ejecución')}</strong>
-      <small role="status">{report.rows.filter(r=>r.status==='done').length}/{report.rows.length} · {calls} {calls===1?t('chamada','call','llamada'):t('chamadas','calls','llamadas')}</small>
+      <small role="status">{done}/{total} · {calls} {calls===1?t('chamada','call','llamada'):t('chamadas','calls','llamadas')}</small>
       <button disabled={running} onClick={()=>exportReport(report,labels)}><Download size={15}/> .md</button>
     </div>
     <details><summary>{new Date(report.created).toLocaleString()} · {report.task.slice(0,55)}</summary><pre>{report.task}</pre></details>

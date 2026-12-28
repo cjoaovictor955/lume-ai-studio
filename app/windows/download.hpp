@@ -36,13 +36,13 @@ extern "C" size_t lume_fetch(const wchar_t* path,unsigned char* buffer,size_t ca
         }
         if(status!=200)return 0;
         size_t used=0,last=0;
-        while(GetTickCount64()<until && used<cap && (!owner || IsWindow(owner))){
+        while(GetTickCount64()<until && used<cap){
             DWORD got=0;
             if(!WinHttpReadData(req.get(),buffer+used,static_cast<DWORD>(std::min<size_t>(65536,cap-used)),&got))return 0;
             if(!got)return used;
             used+=got;
             auto percent=used*100/(cap-1);
-            if(owner&&percent>last&&percent<100){
+            if(owner&&percent>last&&percent<100&&IsWindow(owner)){
                 PostMessageW(owner,WM_APP+5,percent,0);
                 last=percent;
             }

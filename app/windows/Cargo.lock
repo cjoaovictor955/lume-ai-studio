@@ -2516,7 +2516,7 @@ dependencies = [
 
 [[package]]
 name = "lume-windows"
-version = "1.33.0"
+version = "1.34.0"
 dependencies = [
  "gpui",
  "gpui_platform",

@@ -43,9 +43,10 @@ function previewText(text:string,sign:string){
   return text.split('\n').map(line=>sign+' '+line.replace(/\r$/,'␍')).join('\n')
 }
 
-function Proposal({action,folder,pending,disabled,result,approve,attach}:{
-  action:Action,folder:string,pending:boolean,disabled:boolean,result?:ActionResult,approve:()=>void,attach:(text:string)=>void
+function Proposal({action,folder,pending,disabled,result,approve,attach,previewOnly}:{
+  action:Action,folder:string,pending:boolean,disabled:boolean,result?:ActionResult,approve:()=>void,attach:(text:string)=>void,previewOnly:boolean
 }){
+  const [copied,mark]=useState<'done'|'failed'>()
   const command=action.op==='run'?commands[action.profile]:undefined
   const title=action.op==='run'?t('Executar','Run','Ejecutar'):action.op==='create'?t('Criar','Create','Crear'):t('Substituir','Replace','Sustituir')
   const target=action.op==='run'?command:action.path
@@ -53,10 +54,15 @@ function Proposal({action,folder,pending,disabled,result,approve,attach}:{
   return <section className="pc-action" aria-label={title+' '+target}>
     <strong>{title} · <bdi>{folder}</bdi></strong>
     <code dir="ltr">{target}</code>
-    {action.op==='run'?<small>{t('O projeto pode executar código com suas permissões, inclusive fora da pasta.','Project code may run with your permissions, even outside this folder.','El proyecto puede ejecutar código con tus permisos, incluso fuera de la carpeta.')} · 120 s</small>:
+    {action.op==='run'?previewOnly?<small>{t('Revise o comando. Ele não será executado neste dispositivo.','Review the command. It will not run on this device.','Revisa el comando. No se ejecutará en este dispositivo.')}</small>:<small>{t('O projeto pode executar código com suas permissões, inclusive fora da pasta.','Project code may run with your permissions, even outside this folder.','El proyecto puede ejecutar código con tus permisos, incluso fuera de la carpeta.')} · 120 s</small>:
       <pre dir="ltr" tabIndex={0}>{action.op==='replace'&&<span className="pc-before">{previewText(action.before,'−')}</span>}
         <span className="pc-after">{previewText(action.after,'+')}</span></pre>}
-    {!result?.ok&&<button type="button" aria-label={review+' · '+title+' '+target} disabled={disabled}
+    {previewOnly&&<button type="button" onClick={async()=>{
+      try{await navigator.clipboard.writeText(action.op==='run'?commands[action.profile]:action.after);mark('done')}
+      catch{mark('failed')}
+    }}>{copied==='done'?t('Copiado','Copied','Copiado'):action.op==='run'?t('Copiar comando','Copy command','Copiar comando'):t('Copiar alteração','Copy edit','Copiar cambio')}</button>}
+    {copied==='failed'&&<small role="alert">{t('Selecione e copie o texto acima.','Select and copy the text above.','Selecciona y copia el texto de arriba.')}</small>}
+    {!previewOnly&&!result?.ok&&<button type="button" aria-label={review+' · '+title+' '+target} disabled={disabled}
       onClick={e=>{if(e.isTrusted)approve()}}>{review}</button>}
     <div role="status">{pending?t('Aguardando o Windows…','Waiting for Windows…','Esperando a Windows…'):result&&<>
       <strong>{result.ok?t('Concluído','Completed','Completado'):t('Não concluído','Not completed','No completado')}</strong>
@@ -69,7 +75,8 @@ function Proposal({action,folder,pending,disabled,result,approve,attach}:{
 }
 
 export function useProjectActions(enabled:boolean,busy:boolean,attach:(text:string)=>void){
-  const [available,show]=useState(false)
+  const [available,show]=useState<boolean>()
+  const [previewOnly,previewMode]=useState(false)
   const [folder,select]=useState('')
   const [notice,warn]=useState('')
   const [pending,wait]=useState('')
@@ -94,7 +101,7 @@ export function useProjectActions(enabled:boolean,busy:boolean,attach:(text:stri
     save({})
   }
   function accept(report:Report){
-    if(folder&&granted.current&&mounted.current)setLookup(()=>currentProposals(report))
+    if((previewOnly||folder&&granted.current)&&mounted.current)setLookup(()=>currentProposals(report))
   }
   async function request(key:string,action?:Action){
     if(active.current||busy||!enabled||!available||!mounted.current)return
@@ -128,7 +135,13 @@ export function useProjectActions(enabled:boolean,busy:boolean,attach:(text:stri
     }else warn(message(result))
   }
   const disabled=busy||!!pending
-  const controls=enabled&&available&&<div className="pc-controls">
+  const controls=enabled&&available===false?<div className="pc-controls">
+    <label className="desk-line"><input type="checkbox" checked={previewOnly} disabled={disabled} onChange={e=>{
+      previewMode(e.target.checked)
+      begin()
+    }}/>{t('Propor alterações e comandos','Suggest edits and commands','Proponer cambios y comandos')}</label>
+    {previewOnly&&<small>{t('Revise e copie cada proposta. A execução local exige o app do Windows.','Review and copy suggestions. Local execution requires the Windows app.','Revisa y copia las propuestas. La ejecución local requiere la aplicación de Windows.')}</small>}
+  </div>:enabled&&available&&<div className="pc-controls">
     <div>
       {folder&&<bdi>{folder}</bdi>}
       <button type="button" disabled={disabled} onClick={e=>{if(e.isTrusted)void request('folder')}}><FolderOpen size={15}/>
@@ -141,17 +154,17 @@ export function useProjectActions(enabled:boolean,busy:boolean,attach:(text:stri
     <span role="status">{pending==='folder'?t('Aguardando o Windows…','Waiting for Windows…','Esperando a Windows…'):notice}</span>
   </div>
   function preview(report:Report,i:number){
-    if(!enabled||!folder||busy)return null
+    if(!enabled||(!previewOnly&&!folder)||busy)return null
     const row=lookup?.(report,i)
     if(!row)return null
     return <>
       {row.omitted&&<small>{t('Propostas inválidas ou acima do limite foram ignoradas.','Invalid or excess proposals were skipped.','Se omitieron propuestas no válidas o excesivas.')}</small>}
       {row.actions.map((action,j)=>{
         const key=i+'-'+j
-        return <Proposal key={key} action={action} folder={folder} pending={pending===key} disabled={disabled}
+        return <Proposal key={key} previewOnly={previewOnly} action={action} folder={previewOnly?t('Proposta','Suggestion','Propuesta'):folder} pending={pending===key} disabled={disabled}
           result={results[key]} approve={()=>void request(key,action)} attach={attach}/>
       })}
     </>
   }
-  return {controls,preview,begin,accept,prompt:enabled&&folder?actionPrompt:'',pending:!!pending}
+  return {controls,preview,begin,accept,prompt:enabled&&(folder||previewOnly)?actionPrompt:'',pending:!!pending}
 }

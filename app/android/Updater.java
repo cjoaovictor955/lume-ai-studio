@@ -1,6 +1,11 @@
 package studio.lume.app;
 
 import android.app.Activity;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.pm.PackageInstaller;
+import android.os.Build;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -16,7 +21,7 @@ import java.util.Arrays;
 import java.util.function.Consumer;
 import javax.net.ssl.HttpsURLConnection;
 
-final class Updater {
+public final class Updater {
     private static final String RELEASES="https://github.com/cjoaovictor955/lume-ai-studio/releases/download/v";
     private static final int MAX_BYTES=64*1024*1024;
     private static final Object lock=new Object();
@@ -25,6 +30,74 @@ final class Updater {
     private final File apk;
     private String pending;
     private boolean busy;
+    private String prepared;
+    private volatile boolean background;
+    private static final String PREF="lume-self-update";
+
+    public static final class Result extends BroadcastReceiver {
+        @Override public void onReceive(Context context,Intent intent){
+            int status=intent.getIntExtra(PackageInstaller.EXTRA_STATUS,PackageInstaller.STATUS_FAILURE);
+            if(status==PackageInstaller.STATUS_PENDING_USER_ACTION){
+                // Do not open an installer over another application. Leave the
+                // checked APK in the cache for the normal, foreground flow.
+                int id=intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID,-1);
+                if(id>=0)try{context.getPackageManager().getPackageInstaller().abandonSession(id);}
+                catch(RuntimeException ignored){/* A terminal session is already gone. */}
+            }
+        }
+    }
+
+    private boolean eligible(String version){
+        if(Build.VERSION.SDK_INT<31 || version.equals(app.getSharedPreferences(PREF,0).getString("attempt","")))return false;
+        try{return app.getPackageManager().canRequestPackageInstalls();}
+        catch(SecurityException denied){return false;}
+    }
+    void foreground(){
+        background=false;
+        if(prepared!=null && !busy)report.accept(eligible(prepared.split(":")[1])?"automatic":"ready");
+    }
+    void onExit(){
+        if(prepared==null || busy || pending!=null || Build.VERSION.SDK_INT<31)return;
+        String[] fields=prepared.split(":");
+        if(!eligible(fields[1]))return;
+        background=true;
+        new Thread(()->{
+            synchronized(lock){
+                PackageInstaller installer=app.getPackageManager().getPackageInstaller();
+                int id=-1;
+                try{
+                    if(!background || !matches(apk,fields[2]))return;
+                    verify(fields[1]);
+                    PackageInstaller.SessionParams params=new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                    params.setAppPackageName(app.getPackageName());
+                    params.setSize(apk.length());
+                    params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+                    id=installer.createSession(params);
+                    try(PackageInstaller.Session session=installer.openSession(id)){
+                        try(InputStream in=new FileInputStream(apk);OutputStream out=session.openWrite("base.apk",0,apk.length())){
+                            byte[] buffer=new byte[65536];
+                            for(int n;(n=in.read(buffer))!=-1;){
+                                if(!background)return;
+                                out.write(buffer,0,n);
+                            }
+                            session.fsync(out);
+                        }
+                        Intent result=new Intent(app,Result.class).setAction(app.getPackageName()+".UPDATE_RESULT");
+                        PendingIntent callback=PendingIntent.getBroadcast(app,id,result,PendingIntent.FLAG_MUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+                        if(!background || !eligible(fields[1]))return;
+                        app.getSharedPreferences(PREF,0).edit().putString("attempt",fields[1]).apply();
+                        session.commit(callback.getIntentSender());
+                        id=-1;
+                    }
+                }catch(Exception error){
+                    app.getSharedPreferences(PREF,0).edit().putString("attempt",fields[1]).apply();
+                }finally{
+                    if(id>=0)try{installer.abandonSession(id);}
+                    catch(RuntimeException ignored){/* The system may already have ended this session. */}
+                }
+            }
+        },"Lume-Install").start();
+    }
 
     Updater(Activity app,Consumer<String> report) {
         this.app=app;
@@ -39,6 +112,7 @@ final class Updater {
         if(busy || request==null || !request.matches("(prepare|install):[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}:[0-9a-f]{64}")) return false;
         String[] fields=request.split(":");
         boolean install="install".equals(fields[0]);
+        prepared=null;
         busy=true;
         new Thread(()->{
             try {
@@ -55,7 +129,10 @@ final class Updater {
                     busy=false;
                     if(app.isDestroyed()) return;
                     if(install) openInstaller(request);
-                    else report.accept("ready");
+                    else{
+                        prepared=request;
+                        report.accept(eligible(fields[1])?"automatic":"ready");
+                    }
                 });
             } catch(Exception failure) { finish("failed"); }
         },"Lume-Update").start();

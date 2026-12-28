@@ -56,6 +56,7 @@ public final class Main extends Activity {
     private static final String HOME = "https://lume.invalid/index.html";
     private WebView view;
     private Updater updater;
+    private boolean leaving,updateAllowed;
     private ValueCallback<Uri[]> chooser;
     private PermissionRequest micRequest;
     private boolean canRecord(PermissionRequest request) {
@@ -234,6 +235,11 @@ public final class Main extends Activity {
                     response.confirm(updater.start(data)?"ok":"error");
                     return true;
                 }
+                if (HOME.equals(url) && HOME.equals(v.getUrl()) && "lume-update-exit".equals(message)) {
+                    updateAllowed="allow".equals(data);
+                    response.confirm("ok");
+                    return true;
+                }
                 if (HOME.equals(url) && HOME.equals(v.getUrl()) && "lume-google".equals(message)) {
                     response.confirm("started");
                     v.post(()->authorize("login".equals(data)));
@@ -309,8 +315,23 @@ public final class Main extends Activity {
     }
     @Override public void onBackPressed() {
         view.evaluateJavascript("(function(){const d=document.querySelector('dialog[open]');if(d){d.dispatchEvent(new Event('cancel'));return true}const p=document.querySelector('.shade:not([inert]),.popup');if(p){if(p.classList.contains('shade'))p.click();else document.body.dispatchEvent(new Event('pointerdown',{bubbles:true}));return true}return false})()", result -> {
-            if(!"true".equals(result)) moveTaskToBack(true);
+            if(!"true".equals(result)) leaving=moveTaskToBack(true);
         });
+    }
+    @Override protected void onUserLeaveHint(){
+        super.onUserLeaveHint();
+        leaving=true;
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        leaving=false;
+        if(updater!=null)updater.foreground();
+    }
+    @Override protected void onStop(){
+        super.onStop();
+        if(leaving && updateAllowed && running==null && !isChangingConfigurations() &&
+           chooser==null && saving==null && micRequest==null && HOME.equals(view.getUrl()))updater.onExit();
+        leaving=false;
     }
     @Override protected void onDestroy() {
         if(micRequest!=null){micRequest.deny();micRequest=null;}

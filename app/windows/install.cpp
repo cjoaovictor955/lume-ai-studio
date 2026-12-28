@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 #include <wrl.h>
 #include <string>
 #include <vector>
@@ -120,12 +121,13 @@ INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         setup->dpi=GetDpiForWindow(hwnd);
         lumeDarkFrame(hwnd);
         SetDlgItemTextW(hwnd,111,setup->path);
-        const bool upgrade=setup->mode==1;
+        const bool waiting=setup->mode==3;
+        const bool upgrade=waiting||setup->mode==1;
         if(upgrade){
             SetDlgItemTextW(hwnd,110,L"Atualizar o Lume");
             SetDlgItemTextW(hwnd,116,L"Suas conversas, ajustes e atalhos serão mantidos.");
-            SetDlgItemTextW(hwnd,111,L"Feche a versão anterior antes de continuar.");
-            SetDlgItemTextW(hwnd,IDOK,L"Atualizar e abrir");
+            SetDlgItemTextW(hwnd,111,waiting?L"Continue usando o Lume. A atualização será feita ao sair.":L"A nova versão estará pronta em instantes.");
+            SetDlgItemTextW(hwnd,IDOK,waiting?L"Atualizar ao sair":L"Atualizar e abrir");
             SetDlgItemTextW(hwnd,IDCANCEL,L"Depois");
         }else if(setup->mode==2){
             SetDlgItemTextW(hwnd,110,L"Reparar o Lume");
@@ -168,6 +170,14 @@ INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
                 !GetDlgItem(hwnd,IDOK) || !GetDlgItem(hwnd,IDCANCEL)) {
                 EndDialog(hwnd, -1);
                 return TRUE;
+            }
+            if (setup->test == 6) {
+                wchar_t caption[64]{};
+                GetDlgItemTextW(hwnd,IDOK,caption,64);
+                if (wcscmp(caption,L"Atualizar ao sair") != 0) {
+                    EndDialog(hwnd,-1);
+                    return TRUE;
+                }
             }
             if (setup->test == 2) CheckDlgButton(hwnd,112,BST_UNCHECKED);
             if (setup->test == 5){
@@ -273,6 +283,32 @@ extern "C" int lume_setup(const wchar_t* path, int update, int test) noexcept {
     if (setup.heading) DeleteObject(setup.heading);
     if (setup.background) DeleteObject(setup.background);
     return static_cast<int>(choice);
+}
+
+// Match the installed image, not a window title or another user's Lume.
+// Wait on a real handle so PID reuse cannot redirect the wait.
+extern "C" int lume_wait_active(const wchar_t* installed,int wait) noexcept {
+    HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
+    if(snapshot==INVALID_HANDLE_VALUE)return -1;
+    PROCESSENTRY32W entry{sizeof(PROCESSENTRY32W)};
+    int found=0;
+    for(BOOL more=Process32FirstW(snapshot,&entry);more;more=Process32NextW(snapshot,&entry)){
+        if(entry.th32ProcessID==GetCurrentProcessId()||_wcsicmp(entry.szExeFile,L"Lume.exe"))continue;
+        HANDLE proc=OpenProcess(SYNCHRONIZE|PROCESS_QUERY_LIMITED_INFORMATION,FALSE,entry.th32ProcessID);
+        if(!proc)continue;
+        wchar_t path[32768];
+        DWORD length=_countof(path);
+        if(QueryFullProcessImageNameW(proc,0,path,&length)&&
+           CompareStringOrdinal(path,-1,installed,-1,TRUE)==CSTR_EQUAL){
+            auto state=WaitForSingleObject(proc,wait?INFINITE:0);
+            if(state==WAIT_FAILED)found=-1;
+            else if(state==WAIT_TIMEOUT)found=1;
+        }
+        CloseHandle(proc);
+        if(found)break;
+    }
+    CloseHandle(snapshot);
+    return found;
 }
 
 extern "C" void lume_setup_notice(const wchar_t* text, int warning) noexcept {

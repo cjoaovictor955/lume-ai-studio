@@ -1314,7 +1314,7 @@ async function openStudio(t,mode,mobile=false){
     window.fetch=(url,init)=>{
       if(url==='/api/chat'){
         window.teamRequests.push(JSON.parse(init.body))
-        window.reply='Retorno da etapa '+window.teamRequests.length
+        window.reply=window.teamText??'Retorno da etapa '+window.teamRequests.length
         init.signal.addEventListener('abort',()=>{window.teamAborted=true},{once:true})
       }
       return send(url,init)
@@ -1479,7 +1479,10 @@ test('Work · alterna projetos e abre o resultado como rascunho sem alterar o ch
 
 test('Code · só persiste o trecho confirmado e permite revisar o Drive pelo teclado',async t=>{
   const {p,desk,button,enter,leave,request,question,calls}=await openStudio(t,'Code')
-  assert.equal(await desk.locator('.pc-controls').count(),0)
+  // The web now offers a copy-only preview. Folder access and execution
+  // must remain absent and the opt-in must start off.
+  assert.equal(await desk.locator('.pc-controls button').count(),0)
+  assert.equal(await request.getByRole('checkbox',{name:'Propor alterações e comandos'}).isChecked(),false)
   const explorer=desk.locator('.xp')
   await explorer.locator('input[type=file]:not([webkitdirectory])').setInputFiles([
     {name:'teste.ts',mimeType:'text/plain',buffer:Buffer.from('const privado = 1\nconst exposto = 2')}
@@ -1594,4 +1597,39 @@ test('Alças · arraste por toque no Code não envia o pedido nem desloca a pág
   assert.equal(await height(),first+50)
   assert.equal(await p.locator('.desk-stage').evaluate(el=>el.scrollLeft),0)
   assert.equal(await p.locator('.desk-report').count(),0)
+})
+
+test('Troca rápida no site · busca sem acento, teclado e seleção da conversa',async t=>{
+  const {p,input}=await setup(t,false,false,4)
+  await input.fill('Rascunho da origem')
+  await p.keyboard.press('Control+Shift+k')
+  const list=p.locator('dialog.quick-switch')
+  const field=list.getByRole('combobox')
+  await field.fill('acucar cafe')
+  await list.getByRole('option',{name:'Açúcar e café'}).waitFor()
+  await field.fill('Conversa 2')
+  await field.press('Enter')
+  await list.waitFor({state:'detached'})
+  await p.locator('[data-chat=sidebar-2] [aria-current=true]').waitFor()
+  assert.equal(await input.inputValue(),'')
+})
+
+test('Code no navegador · proposta local revisável sem execução e sem reativar histórico',async t=>{
+  const {p,desk,button,enter,leave,request,question,calls}=await openStudio(t,'Code')
+  const text='\n```lume-action\n{"op":"replace","path":"src/test.ts","before":"abc","after":"xyz"}\n```'
+  await p.evaluate(text=>{
+    window.teamText=text
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async s=>{window.copied=s}}})
+  },text)
+  await request.getByRole('checkbox',{name:'Propor alterações e comandos'}).check()
+  await request.getByRole('textbox',{name:'Pedido'}).fill('Propor mudança')
+  await button(request,'Executar').click()
+  await button(question,'Executar').click()
+  await button(desk,'Copiar alteração').click()
+  assert.equal(await p.evaluate(()=>window.copied),'xyz')
+  assert(JSON.stringify(await calls()).includes('lume-action'))
+  assert.equal(await desk.getByRole('button',{name:/Revisar no Windows/}).count(),0)
+  await leave()
+  await enter()
+  assert.equal(await desk.locator('.pc-action').count(),0)
 })

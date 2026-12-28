@@ -1,0 +1,6 @@
+.app .quick-switch input {width:100%;background:var(--field);padding:12px;border-radius:12px}
+.quick-results {overflow:auto;max-height:49dvh;margin:10px 0;overscroll-behavior:contain}
+.quick-results button {width:100%;min-height:42px;display:flex;align-items:center;gap:9px;padding:8px 11px;text-align:left}
+.quick-results span {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.quick-results [aria-selected=true] {background:var(--tint);color:var(--accent)}
+.quick-results button:hover {background:var(--touch)}

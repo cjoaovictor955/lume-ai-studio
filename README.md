@@ -24,18 +24,18 @@ Português (Brasil) · English · Español
 
 [Notas da versão](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Verificar SHA-256](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/SHA256SUMS.txt) · [Instalação e atualizações](app/README.md)
 
-## Novidades da 1.33.0
+## Novidades da 1.34.0
 
-- **Windows** ganhou um instalador redimensionável com botões escuros, atalhos legíveis e uma tela curta para atualizar. Nas próximas versões, baixe, confira o progresso e reinicie pelo próprio app instalado.
-- **Android** mostra o progresso do APK e mantém o pedido de instalação ao recriar a tela de permissão. A confirmação final continua no Android.
-- **Alças de tamanho** para janelas, painéis de Work e Code e campos de texto. Arraste, use as setas ou restaure com Enter ou dois toques. Em Personalizar, você pode ocultar as alças.
+- **Windows** baixa e verifica a atualização em segundo plano. Feche o Lume normalmente para aplicar a nova versão instalada, sem abrir o navegador.
+- **Android** tenta instalar a atualização ao sair quando o sistema permite. Se for preciso confirmar, o APK verificado fica disponível no app.
+- **Site e Android** ganham um seletor rápido de conversas e a revisão de alterações e comandos de Work e Code. No site, acompanhe o progresso da equipe no título da aba.
 
-[Guia de Work, Code e cache](guides/work-code.md) · [Atualizar o aplicativo](app/README.md#atualizar-para-a-1330) · [Medições e testes](native/README.md#medir)
+[Guia de Work, Code e cache](guides/work-code.md) · [Atualizar o aplicativo](app/README.md#atualizar-para-a-1340) · [Medições e testes](native/README.md#medir)
 
 ## Primeiros passos
 
-No Windows, use **Ctrl + Shift + K** para alternar entre conversas pelo
-seletor nativo em Rust e GPUI. **Ctrl + K** busca também no texto das
+Use **Ctrl + Shift + K** ou o botão na lateral para alternar entre conversas.
+No Windows, o seletor é nativo em Rust e GPUI. **Ctrl + K** busca também no texto das
 mensagens. [Atalhos e funcionamento do seletor](app/README.md#alternar-conversa-no-windows).
 
 1. Abra **Chaves de API** e escolha OpenAI, Anthropic, Google, Groq, OpenRouter ou DeepSeek. Para um servidor próprio, use **Modelos locais e APIs**.
@@ -79,17 +79,17 @@ Esta contagem local usa os bytes dos arquivos de código no índice Git, agrupad
 <!-- languages:start -->
 | Linguagem | Bytes | Participação |
 | --- | ---: | ---: |
-| TypeScript | 1.846.486 | 67,44% |
-| Rust | 449.693 | 16,43% |
-| JavaScript | 184.438 | 6,74% |
-| CSS | 170.395 | 6,22% |
-| C++ | 55.983 | 2,04% |
-| Java | 24.679 | 0,90% |
+| TypeScript | 1.852.614 | 67,20% |
+| Rust | 452.938 | 16,43% |
+| JavaScript | 186.738 | 6,77% |
+| CSS | 170.720 | 6,19% |
+| C++ | 58.063 | 2,11% |
+| Java | 29.693 | 1,08% |
 | PowerShell | 4.435 | 0,16% |
 | Batch | 871 | 0,03% |
 | HTML | 613 | 0,02% |
 | C | 230 | 0,01% |
-| **Total** | **2.737.823** | **100%** |
+| **Total** | **2.756.915** | **100%** |
 <!-- languages:end -->
 
 Na raiz do projeto, crie a pasta `.cache` se necessário e compile o contador com `rustc --edition 2021 scripts/languages.rs --out-dir .cache`. Após preparar o código para o commit, use `./.cache/languages --write` para atualizar a tabela ou `./.cache/languages --check` para conferi-la. O comando `./.cache/languages --compare HEAD` compara a última revisão com o índice Git. Para comparar duas revisões, use `./.cache/languages --compare HEAD~1 HEAD`.

@@ -87,6 +87,10 @@ O arquivo privado `lume-desks-1.enc` é independente dos chats. O limite por arq
 
 Se houver edições concorrentes, abra o projeto no modo correto, entre em **Drive e versões** e consulte **Versões preservadas**. Antes de restaurar uma cópia, confira o pedido e a equipe. A versão substituída fica na lista. Uma tela ocupada pode aguardar o próximo ciclo. Em conflito de escrita entre abas, copie as alterações pendentes antes de recarregar.
 
+## Revisar propostas no site e no Android
+
+Em **Work** ou **Code**, ative **Propor alterações e comandos**. Confira os arquivos e as diferenças sugeridas antes de escolher **Copiar alteração** ou **Copiar comando**. A proposta não altera o projeto nem executa comandos. No navegador, o título da aba indica o progresso da equipe enquanto ela trabalha.
+
 ## Ações locais no Windows
 
 1. Em **Work** ou **Code**, clique em **Propor ações no PC** e escolha uma pasta de projeto confiável. Essa escolha identifica a raiz local para a sessão. Ela não envia os arquivos à IA.
