@@ -1,4 +1,5 @@
 import {ResizeEnabled} from './ui/PanelGrip.tsx'
+import {resetSizes} from './ui/dimensions.ts'
 import {topic} from './chat/topic.ts'
 import {withVoice} from './voice/voiceHistory.ts'
 import {applyAssistant} from './chat/vcsSession.ts'
@@ -1477,7 +1478,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
     {look.handles && mobile && <Resize part="rail" suffix={suffix}/>}
     <main inert={space!=='chat' || drawer}>
       {look.handles && side && !mobile && <Resize part="rail" suffix={suffix}/>}
-      {reference && <Resize key={reference.id} part="comparison" suffix={suffix}/>}
+      {look.handles && reference && <Resize key={reference.id} part="comparison" suffix={suffix}/>}
       <header>
         <IconButton label={t('Abrir menu','Open menu','Abrir menú')} className="mobile menu-btn" onClick={toggleSide}><Menu/></IconButton>
         {!side && <div className="brand">Lume</div>}
@@ -1645,13 +1646,19 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       previewMotion(undefined)
       previewLook(appearance(preference('appearance.1'+suffix)))
       close()
-    }} apply={value=>{
+    }} apply={(value,reset)=>{
       if(motionPreview){
         if(!remember('motion.1',motionPreview))return
         setMotionSetting(motionPreview)
         previewMotion(undefined)
       }
-      if(remember('appearance.1',JSON.stringify(value))) close()
+      if(!remember('appearance.1',JSON.stringify(value)))return
+      if(reset){
+        try{resetSizes(localStorage,suffix)}
+        catch{setNotice(t('Não foi possível restaurar todos os tamanhos.','Could not reset all sizes.','No se pudieron restablecer todos los tamaños.'))}
+        window.dispatchEvent(new Event('lume-reset-sizes'))
+      }
+      close()
     }}/>}
     {panel==='recovery' && partial && <Dialog className="recovery" close={close}
       heading={t('Texto interrompido','Interrupted text','Texto interrumpido')}>

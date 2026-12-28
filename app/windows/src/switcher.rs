@@ -18,6 +18,12 @@ struct Switcher {
 }
 
 impl Switcher {
+    fn search_messages(&self, cx: &mut Context<Self>) {
+        // The parent opens the shared full-text search. Only titles belong here.
+        self.result.set(crate::SEARCH_MESSAGES);
+        cx.quit();
+    }
+
     fn choose(&self, at: usize, cx: &mut Context<Self>) {
         if let Some(index) = self.list.visible.get(at) {
             self.result.set(crate::PICKED + *index as i32);
@@ -36,6 +42,14 @@ impl Switcher {
     fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         match key.key.as_str() {
+            "k" if key.modifiers.control
+                && !key.modifiers.shift
+                && !key.modifiers.alt
+                && !key.modifiers.platform =>
+            {
+                self.search_messages(cx);
+                return;
+            }
             "escape" => {
                 cx.quit();
                 return;
@@ -80,6 +94,11 @@ impl Render for Switcher {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = &self.list;
         let prompt = list.t(["Buscar por título", "Find by title", "Buscar por título"]);
+        let search = list.t([
+            "Buscar no conteúdo  ·  Ctrl + K",
+            "Search message text  ·  Ctrl + K",
+            "Buscar en el contenido  ·  Ctrl + K",
+        ]);
         let empty = list.t([
             "Nenhuma conversa encontrada",
             "No matches",
@@ -175,11 +194,7 @@ impl Render for Switcher {
                             range
                                 .map(|at| {
                                     let row = &state.rows[state.visible[at]];
-                                    let title = if row.title.trim().is_empty() {
-                                        draft.to_owned()
-                                    } else {
-                                        row.title.replace(['\n', '\r', '\t'], " ")
-                                    };
+                                    let title = row.title.replace(['\n', '\r', '\t'], " ");
                                     div()
                                         .id(("chat", at))
                                         .h(px(44.))
@@ -193,13 +208,15 @@ impl Render for Switcher {
                                         .hover(|d| d.bg(rgb(0x292d35)))
                                         .child(
                                             div()
-                                                .w(px(16.))
+                                                .w(px(32.))
                                                 .text_color(rgb(if row.starred {
                                                     0xe9c37a
                                                 } else {
                                                     MUTED
                                                 }))
-                                                .child(if row.starred {
+                                                .child(if row.starred && row.branch {
+                                                    "★ ↳"
+                                                } else if row.starred {
                                                     "★"
                                                 } else if row.branch {
                                                     "↳"
@@ -208,16 +225,20 @@ impl Render for Switcher {
                                                 }),
                                         )
                                         .child(div().flex_1().truncate().child(title))
-                                        .when(row.active || row.draft, |d| {
+                                        .when(row.draft, |d| {
                                             d.child(
                                                 div()
                                                     .text_size(px(12.))
-                                                    .text_color(rgb(if row.active {
-                                                        ACCENT
-                                                    } else {
-                                                        MUTED
-                                                    }))
-                                                    .child(if row.active { active } else { draft }),
+                                                    .text_color(rgb(MUTED))
+                                                    .child(draft),
+                                            )
+                                        })
+                                        .when(row.active, |d| {
+                                            d.child(
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .text_color(rgb(ACCENT))
+                                                    .child(active),
                                             )
                                         })
                                         .on_click(
@@ -233,6 +254,17 @@ impl Render for Switcher {
                     .my_2(),
                 )
             })
+            .child(
+                div()
+                    .id("search-messages")
+                    .cursor_pointer()
+                    .px_5()
+                    .py_2()
+                    .text_color(rgb(ACCENT))
+                    .hover(|d| d.bg(rgb(0x292d35)))
+                    .on_click(cx.listener(|this, _, _, cx| this.search_messages(cx)))
+                    .child(search),
+            )
             .child(
                 div()
                     .border_t_1()

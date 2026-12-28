@@ -79,6 +79,20 @@ pub fn pane_size(value: f64, min: f64, max: f64) -> f64 {
     value.max(min).min(max).round()
 }
 
+// Keep the fixed axis in the DOM. Only the movable dimension crosses the
+// Wasm boundary, including when restoring preferences on a smaller display.
+#[wasm_bindgen]
+pub fn panel_width(start: f64, dx: f64, viewport: f64, dialog: bool) -> f64 {
+    let (min, gutter) = if dialog { (300., 24.) } else { (294., 396.) };
+    pane_size(start + dx, min, (viewport - gutter).floor().max(1.))
+}
+
+#[wasm_bindgen]
+pub fn panel_height(start: f64, dy: f64, viewport: f64, dialog: bool) -> f64 {
+    let (min, ratio) = if dialog { (180., 0.94) } else { (64., 0.72) };
+    pane_size(start + dy, min, (viewport * ratio).floor().max(1.))
+}
+
 #[wasm_bindgen]
 pub fn pane_key(
     key: &str,
@@ -135,6 +149,20 @@ pub fn transcript_range(count: u32, page: u32, size: u32, anchor: Option<u32>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn grips_fit_the_viewport_after_rotation_and_preserve_fixed_axes() {
+        // The keyboard and a narrow screen can leave less room than the preferred minimum.
+        assert_eq!(panel_width(900., 0., 280., true), 256.);
+        assert_eq!(panel_width(100., 0., 1200., true), 300.);
+        assert_eq!(panel_width(800., 0., 900., false), 504.);
+        assert_eq!(panel_width(250., -800., 1100., false), 294.);
+        assert_eq!(panel_height(500., 0., 180., true), 169.);
+        assert_eq!(panel_height(900., 0., 650., false), 468.);
+        assert_eq!(panel_height(200., -1000., 650., false), 64.);
+        assert_eq!(panel_height(80., 1., 0., true), 1.);
+        assert_eq!(panel_width(f64::NAN, 0., 760., true), 300.);
+        assert_eq!(panel_height(260., 12., 580., true), 272.);
+    }
     #[test]
     fn new_turns_extend_the_reading_window_without_omitting_history() {
         assert_eq!(transcript_range(1200, 0, 12, None), [1188, 1200, 1188]);

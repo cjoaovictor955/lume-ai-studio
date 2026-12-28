@@ -24,13 +24,14 @@ Português (Brasil) · English · Español
 
 [Notas da versão](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Verificar SHA-256](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/SHA256SUMS.txt) · [Instalação e atualizações](app/README.md)
 
-## Novidades da 1.34.0
+## Novidades da 1.35.0
 
-- **Windows** baixa e verifica a atualização em segundo plano. Feche o Lume normalmente para aplicar a nova versão instalada, sem abrir o navegador.
-- **Android** tenta instalar a atualização ao sair quando o sistema permite. Se for preciso confirmar, o APK verificado fica disponível no app.
-- **Site e Android** ganham um seletor rápido de conversas e a revisão de alterações e comandos de Work e Code. No site, acompanhe o progresso da equipe no título da aba.
+- **Alças de tamanho** respondem melhor ao toque e a várias teclas seguidas. Restaure as medidas do dispositivo em **Personalizar → Elementos e movimento**.
+- **Alternar conversa** tem filtros de favoritos e ramificações no site e no Android. Acesse a busca no conteúdo diretamente do seletor nas três versões.
+- **Work e Code** mantêm o botão de parar acessível quando a janela encolhe. No Windows, revise e copie propostas sem liberar uma pasta.
+- **Android** salva áudio MP3, código, relatórios e vetores JSON pelo seletor do sistema.
 
-[Guia de Work, Code e cache](guides/work-code.md) · [Atualizar o aplicativo](app/README.md#atualizar-para-a-1340) · [Medições e testes](native/README.md#medir)
+[Comparar site, Windows e Android](guides/plataformas.md) · [Guia de Work, Code e cache](guides/work-code.md) · [Atualizar o aplicativo](app/README.md#atualizar-para-a-1350) · [Medições e testes](native/README.md#medir)
 
 ## Primeiros passos
 
@@ -79,17 +80,17 @@ Esta contagem local usa os bytes dos arquivos de código no índice Git, agrupad
 <!-- languages:start -->
 | Linguagem | Bytes | Participação |
 | --- | ---: | ---: |
-| TypeScript | 1.852.614 | 67,20% |
-| Rust | 452.938 | 16,43% |
-| JavaScript | 186.738 | 6,77% |
-| CSS | 170.720 | 6,19% |
-| C++ | 58.063 | 2,11% |
-| Java | 29.693 | 1,08% |
+| TypeScript | 1.861.433 | 66,41% |
+| Rust | 460.472 | 16,43% |
+| JavaScript | 213.636 | 7,62% |
+| CSS | 171.318 | 6,11% |
+| C++ | 58.197 | 2,08% |
+| Java | 31.857 | 1,14% |
 | PowerShell | 4.435 | 0,16% |
 | Batch | 871 | 0,03% |
 | HTML | 613 | 0,02% |
 | C | 230 | 0,01% |
-| **Total** | **2.756.915** | **100%** |
+| **Total** | **2.803.062** | **100%** |
 <!-- languages:end -->
 
 Na raiz do projeto, crie a pasta `.cache` se necessário e compile o contador com `rustc --edition 2021 scripts/languages.rs --out-dir .cache`. Após preparar o código para o commit, use `./.cache/languages --write` para atualizar a tabela ou `./.cache/languages --check` para conferi-la. O comando `./.cache/languages --compare HEAD` compara a última revisão com o índice Git. Para comparar duas revisões, use `./.cache/languages --compare HEAD~1 HEAD`.

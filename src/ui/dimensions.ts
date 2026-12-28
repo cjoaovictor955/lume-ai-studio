@@ -28,3 +28,18 @@ export function savedSize(raw:string|null) {
   const value=Number(raw)
   if(value>0)return value
 }
+
+// Chat panes and the Work/Code sidebar belong to a profile. Fields and
+// dialogs use device-wide preferences. No conversation data is stored here.
+export function resetSizes(store:Storage,suffix:string) {
+  const keys:string[]=[]
+  for(let i=0;i<store.length;i++){
+    const key=store.key(i)
+    if(!key)continue
+    const pane=/^lume\.size\.1\.(?:rail\.(?:drawer|small|large)|(?:editor|comparison)\.(?:small|large)|chat\.(?:small|large)\.(?:fluid|\d+))/.exec(key)
+    const sidebar=/^lume\.resize\.1\.sidebar\.(?:work|code)(.*)\.(?:small|large)$/.exec(key)
+    if((pane&&key.slice(pane[0].length)===suffix)||sidebar?.[1]===suffix||
+      /^lume\.resize\.1\.(?:window|field)\..+\.(?:small|large)$/.test(key))keys.push(key)
+  }
+  for(const key of keys)store.removeItem(key)
+}

@@ -386,7 +386,8 @@ LRESULT CALLBACK dispatch(HWND h,UINT msg,WPARAM w,LPARAM l) {
         break;
     case switchMessage: {
         if(web && !switchRequest.empty()){
-            const auto value=l>=0 && l<20000 ? std::to_wstring(l) : l==-1 ? L"cancel"s : L"failed"s;
+            const auto value=l>=0 && l<20000 ? std::to_wstring(l) :
+                l==-1 ? L"cancel"s : l==-3 ? L"search"s : L"failed"s;
             const auto message=switchRequest+value;
             switchRequest.clear();
             web->PostWebMessageAsString(message.c_str());
@@ -514,7 +515,8 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
         [](auto*,auto* e){
             // An approved operation belongs to this document only. Never
             // deliver its output to a freshly loaded copy at the same URL.
-            const bool allowed=!project.busy() && uri(e)==home &&
+            // Reloading would discard the in-flight reply and its save callback.
+            const bool allowed=!project.busy() && !generating && uri(e)==home &&
                                SUCCEEDED(e->get_NavigationId(&project.navigation));
             if(allowed){
                 project.loaded=false;

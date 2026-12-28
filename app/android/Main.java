@@ -10,7 +10,6 @@ import android.content.*;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.*;
-import android.util.Base64;
 import android.view.*;
 import android.webkit.*;
 import android.widget.*;
@@ -58,6 +57,7 @@ public final class Main extends Activity {
     private Updater updater;
     private boolean leaving,updateAllowed;
     private ValueCallback<Uri[]> chooser;
+    private boolean chooseMultiple;
     private PermissionRequest micRequest;
     private boolean canRecord(PermissionRequest request) {
         return !isDestroyed() && HOME.equals(view.getUrl()) &&
@@ -74,6 +74,40 @@ public final class Main extends Activity {
         else request.deny();
     }
     private byte[] saving;
+    static final class Export {
+        final String ext,mime;
+        final byte[] bytes;
+        Export(String data) {
+            int split=data.indexOf(',');
+            // 24 MiB of bytes, plus the extension and comma outside the Base64 budget.
+            if(split<1 || split>7 || data.length()-split-1>32*1024*1024) throw new IllegalArgumentException();
+            ext=data.substring(0,split);
+            switch(ext) {
+                case "txt": case "js": case "ts": case "tsx": case "jsx": case "rs": case "cpp":
+                case "java": case "py": case "go": case "sql": case "css": case "lua": case "c":
+                case "cs": mime="text/plain"; break;
+                case "json": mime="application/json"; break;
+                case "md": mime="text/markdown"; break;
+                case "png": mime="image/png"; break;
+                case "jpg": case "jpeg": mime="image/jpeg"; break;
+                case "webp": mime="image/webp"; break;
+                case "mp3": mime="audio/mpeg"; break;
+                default: throw new IllegalArgumentException();
+            }
+            bytes=Base64.getDecoder().decode(data.substring(split+1));
+        }
+    }
+    // Keep mixed extension lists unrestricted. Document providers may report source files
+    // as plain text or generic binary, so a partial MIME filter hides valid attachments.
+    static String[] mediaTypes(String[] accepted) {
+        Set<String> result=new LinkedHashSet<>();
+        for(String group:accepted) for(String item:group.split(",")) {
+            String type=item.trim().toLowerCase(Locale.ROOT);
+            if(!type.matches("(audio|video|image)/([a-z0-9.+-]+|[*])")) return new String[0];
+            result.add(type);
+        }
+        return result.toArray(new String[0]);
+    }
     // Owned on the main thread only. A removed task can hand its active
     // renderer to the service until IndexedDB confirms the final write.
     private static WebView running;
@@ -218,12 +252,17 @@ public final class Main extends Activity {
                 if(micRequest==request)micRequest=null;
             }
             @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> callback,FileChooserParams params) {
-                if (chooser!=null) chooser.onReceiveValue(null);
+                if (chooser!=null || !HOME.equals(v.getUrl())) { callback.onReceiveValue(null); return true; }
                 chooser=callback;
+                chooseMultiple=params.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE;
+                String[] types=mediaTypes(params.getAcceptTypes());
                 Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
+                        .setType(types.length==1?types[0]:"*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,chooseMultiple);
+                if(types.length>1) picker.putExtra(Intent.EXTRA_MIME_TYPES,types);
                 try { startActivityForResult(picker,1); }
-                catch(ActivityNotFoundException e) { chooser=null; callback.onReceiveValue(null); }
+                catch(ActivityNotFoundException|SecurityException e) {
+                    chooser=null; callback.onReceiveValue(null); notice("Não foi possível abrir o seletor de arquivos.");
+                }
                 return true;
             }
             @Override public boolean onJsPrompt(WebView v,String url,String message,String data,JsPromptResult response) {
@@ -245,29 +284,18 @@ public final class Main extends Activity {
                     v.post(()->authorize("login".equals(data)));
                     return true;
                 }
-                if (!HOME.equals(url) || !"lume-save".equals(message)) return false;
-                if (saving!=null || data==null || data.length()>32*1024*1024) {
+                if (!HOME.equals(url) || !HOME.equals(v.getUrl()) || !"lume-save".equals(message)) return false;
+                if (saving!=null || data==null) {
                     response.confirm("error"); return true;
                 }
-                int split=data.indexOf(',');
-                String ext=split>0 && split<8 ? data.substring(0,split) : "";
-                String mime;
-                switch(ext) {
-                    case "txt": mime="text/plain"; break;
-                    case "json": mime="application/json"; break;
-                    case "md": mime="text/markdown"; break;
-                    case "png": mime="image/png"; break;
-                    case "jpg": case "jpeg": mime="image/jpeg"; break;
-                    case "webp": mime="image/webp"; break;
-                    default: response.confirm("error"); return true;
-                }
                 try {
-                    saving=Base64.decode(data.substring(split+1),Base64.DEFAULT);
+                    Export file=new Export(data);
+                    saving=file.bytes;
                     Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType(mime).putExtra(Intent.EXTRA_TITLE,"Lume-"+System.currentTimeMillis()+"."+ext);
+                        .setType(file.mime).putExtra(Intent.EXTRA_TITLE,"Lume-"+System.currentTimeMillis()+"."+file.ext);
                     startActivityForResult(save,2);
                     response.confirm("ok");
-                } catch (IllegalArgumentException|ActivityNotFoundException e) {
+                } catch (IllegalArgumentException|ActivityNotFoundException|SecurityException e) {
                     saving=null; response.confirm("error");
                 }
                 return true;
@@ -297,8 +325,9 @@ public final class Main extends Activity {
                 else files.add(data.getData());
             }
             files.removeIf(uri -> uri==null || !"content".equals(uri.getScheme()));
-            chooser.onReceiveValue(files.isEmpty()?null:files.toArray(new Uri[0]));
+            ValueCallback<Uri[]> callback=chooser;
             chooser=null;
+            callback.onReceiveValue(files.isEmpty()?null:chooseMultiple?files.toArray(new Uri[0]):new Uri[]{files.get(0)});
         }
         if(code==2 && saving!=null) {
             byte[] bytes=saving;
@@ -314,7 +343,21 @@ public final class Main extends Activity {
         }
     }
     @Override public void onBackPressed() {
-        view.evaluateJavascript("(function(){const d=document.querySelector('dialog[open]');if(d){d.dispatchEvent(new Event('cancel'));return true}const p=document.querySelector('.shade:not([inert]),.popup');if(p){if(p.classList.contains('shade'))p.click();else document.body.dispatchEvent(new Event('pointerdown',{bubbles:true}));return true}return false})()", result -> {
+        view.evaluateJavascript("""
+            (function(){
+              const d=document.activeElement?.closest('dialog[open]') || document.querySelector('dialog[open]');
+              if(d){d.dispatchEvent(new Event('cancel',{cancelable:true}));return true}
+              const p=document.querySelector('.shade:not([inert]),.popup');
+              if(p){
+                if(p.classList.contains('shade'))p.click();
+                else document.body.dispatchEvent(new Event('pointerdown',{bubbles:true}));
+                return true
+              }
+              const back=document.querySelector('.desk-body[data-open=true] .desk-back');
+              if(back && back.getClientRects().length && !back.closest('[inert]')){back.click();return true}
+              return false
+            })()
+            """, result -> {
             if(!"true".equals(result)) leaving=moveTaskToBack(true);
         });
     }

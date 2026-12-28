@@ -46,11 +46,11 @@
   box-shadow:0 0 0 3px var(--base)
 }
 [data-resize=rail] { left:-12px }
-[data-resize=chat] { right:-15px;height:46px;width:22px }
+[data-resize=chat] { right:-13px;height:46px }
 [data-resize=chat]::after { height:27px }
 [data-resize=comparison] { right:-12px }
 [data-resize=editor], [data-resize=comparison][aria-orientation=horizontal] {
-  top:0;left:50%;right:auto;width:min(40%,146px);height:22px;translate:-50% -50%;cursor:row-resize
+  top:0;left:50%;right:auto;width:min(40%,146px);height:24px;translate:-50% -50%;cursor:row-resize
 }
 [data-resize=editor]::after, [data-resize=comparison][aria-orientation=horizontal]::after {
   width:49px;height:5px
@@ -77,7 +77,9 @@
   }
   .app[data-motion=true][data-swipes=true] [data-swiping] { translate:var(--swipe-x) 0;transition:none }
   @media(min-width:540px) {
-    .app[data-motion=true]:not(:has([data-resize][data-dragging])) > .rail {
+    /* Animate opening the rail, but never interpolate a keyboard step or the
+       next key will start at a transient width. */
+    .app[data-motion=true]:not([data-sized-rail],:has([data-resize=rail]:is(:focus,[data-dragging]))) > .rail {
       transition:flex-basis .21s ease-out,width .21s ease-out
     }
   }
@@ -129,4 +131,3 @@
 .app[data-handles=false] .panel-grip {display:none}
 .app :is(.voice.in-call,.writing-room) .panel-grip[data-axis=field] {display:none}
 @media(max-width:820px){.app .panel-grip[data-axis=sidebar]{display:none}}
-@media(pointer:fine){[data-resize]:not(:hover,:focus-visible,[data-dragging])::after{opacity:.28;box-shadow:none}}

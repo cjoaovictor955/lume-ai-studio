@@ -2,16 +2,18 @@
 
 [↓ Windows x64 · EXE](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.exe) · [↓ Android · APK](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.apk) · [Abrir o site](https://cjoaovictor955.github.io/lume-ai-studio/)
 
-## Atualizar para a 1.34.0
+## Atualizar para a 1.35.0
 
 Aguarde o salvamento antes de atualizar. Mantenha o aplicativo instalado para preservar o perfil local. Abra **Conta e histórico → Verificar atualizações** ou use os downloads acima.
 
-- **Windows** — Na versão 1.33.0 instalada, use **Baixar** e **Reiniciar e atualizar** uma vez. Em versões anteriores, abra o novo EXE e escolha **Atualizar ao sair** se a janela estiver aberta ou **Atualizar e abrir** se estiver fechada. Os atalhos e o perfil são mantidos. O executável não possui assinatura Authenticode.
-- **Android** — Confirme a instalação pelo Android. A versão 1.34.0 (56) atualiza a 1.33.0 (55) com o mesmo pacote e a mesma assinatura.
+- **Windows** — Na 1.34.0 instalada, feche a janela normalmente após o download automático. Na versão 1.33.0 instalada, use **Baixar** e **Reiniciar e atualizar** uma vez. Em versões anteriores, abra o novo EXE e escolha **Atualizar ao sair** se a janela estiver aberta ou **Atualizar e abrir** se estiver fechada. Os atalhos e o perfil são mantidos. O executável não possui assinatura Authenticode.
+- **Android** — Confirme a instalação pelo Android. A versão 1.35.0 (57) atualiza a 1.34.0 (56) com o mesmo pacote e a mesma assinatura.
+
+[Comparar recursos das três plataformas](../guides/plataformas.md)
 
 ## Ajustar tamanhos
 
-Arraste as alças com o mouse ou o dedo. No teclado, use as setas e pressione Enter para restaurar. Um toque duplo também restaura o tamanho. Os ajustes ficam neste dispositivo. No celular, Work e Code alternam entre painéis e mantêm a alça do pedido. Use **Personalizar → Ajustar tamanhos por arraste** para mostrar ou ocultar as alças. No instalador, arraste o canto inferior direito ou as bordas.
+Arraste as alças com o mouse ou o dedo. No teclado, use as setas e pressione Enter para restaurar. Um toque duplo também restaura o tamanho. Os ajustes ficam neste dispositivo. No celular, Work e Code alternam entre painéis e mantêm a alça do pedido. Use **Personalizar → Ajustar tamanhos por arraste** para mostrar ou ocultar as alças. Para restaurar as medidas, marque **Restaurar tamanhos neste dispositivo ao salvar** em **Elementos e movimento** e salve o visual. No instalador, arraste o canto inferior direito ou as bordas.
 
 ## Instalar no Windows
 
@@ -37,7 +39,7 @@ Ele recebe por um canal local até 20 mil títulos visíveis e seus indicadores.
 A posição escolhida é conferida contra a lista original e o perfil ativo.
 Se a janela não puder abrir, o histórico compartilhado continua disponível.
 O chat permanece no WebView2 e usa o mesmo perfil local das versões anteriores.
-O Android e o site mantêm a biblioteca compartilhada.
+No seletor do Windows, **Buscar no conteúdo** abre a busca completa. No Android e no site, use os botões de filtro e as setas de página para percorrer o histórico. No Android, o seletor de arquivos permite selecionar vários arquivos. A exportação aceita até 24 MiB por arquivo.
 
 ## Respostas em segundo plano
 
@@ -159,4 +161,4 @@ execute o aplicativo também em aparelho ou emulador.
 
 O teste integrado do Windows usa um perfil separado e verifica a conta, o rascunho e a busca local sem chamar modelos. O código zero indica sucesso. O APK é assinado em cada compilação usando uma identidade local criada na primeira execução, em `%LOCALAPPDATA%\LumeBuild`. A senha do arquivo PKCS12 fica protegida por DPAPI. Preserve a identidade fora do repositório e faça backup protegido para futuras versões. A proteção DPAPI depende do perfil do Windows. Para distribuir atualizações Android, mantenha a assinatura e aumente o versionCode e o versionName em `app/build.gradle`, atualize a versão em `src/platform/updates.ts` e publique a versão estável com a tag vX.Y.Z e os arquivos Lume.exe e Lume.apk.
 
-A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.34.0 · Licenças**.
+A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.35.0 · Licenças**.

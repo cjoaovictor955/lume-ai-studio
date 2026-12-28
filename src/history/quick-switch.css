@@ -1,6 +1,14 @@
 .app .quick-switch input {width:100%;background:var(--field);padding:12px;border-radius:12px}
-.quick-results {overflow:auto;max-height:49dvh;margin:10px 0;overscroll-behavior:contain}
-.quick-results button {width:100%;min-height:42px;display:flex;align-items:center;gap:9px;padding:8px 11px;text-align:left}
+.quick-switch .dialog-body {display:flex;flex-direction:column;max-height:calc(90dvh - 2px)}
+.quick-switch .dialog-body>:not(.quick-results) {flex:none}
+.quick-switch .history-filter {flex-wrap:wrap}
+.quick-switch .history-filter button {min-height:40px;padding-inline:5px}
+.quick-results {overflow:auto;max-height:49dvh;margin:10px 0 0;overscroll-behavior:contain}
+.quick-results:not(:empty) {min-height:44px}
+.quick-results button {width:100%;min-height:44px;display:flex;align-items:center;gap:9px;padding:8px 11px;text-align:left}
 .quick-results span {flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .quick-results [aria-selected=true] {background:var(--tint);color:var(--accent)}
 .quick-results button:hover {background:var(--touch)}
+.quick-pages {display:flex;align-items:center;justify-content:center;gap:12px;margin:4px 0 8px}
+.quick-pages output {font-size:12px;color:var(--soft);font-variant-numeric:tabular-nums}
+.quick-pages button {min-height:44px;min-width:44px}

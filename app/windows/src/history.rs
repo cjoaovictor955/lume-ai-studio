@@ -51,7 +51,7 @@ fn fold(text: &str) -> String {
 
 impl History {
     pub fn new(request: Request) -> Option<Self> {
-        let rows = request.rows;
+        let mut rows = request.rows;
         if rows.is_empty()
             || rows.len() > MAX_ROWS
             || rows.iter().any(|r| r.title.encode_utf16().count() > 160)
@@ -63,6 +63,13 @@ impl History {
             "es" => 2,
             _ => 0,
         };
+        // Draft text and filenames are deliberately omitted by the WebView.
+        // Index the same placeholder QuickSwitch displays on the other clients.
+        for row in &mut rows {
+            if row.title.trim().is_empty() {
+                row.title = ["Nova conversa", "New chat", "Nueva conversación"][lang].into();
+            }
+        }
         let selected = rows.iter().position(|r| r.active).unwrap_or(0);
         let keys = rows.iter().map(|r| fold(&r.title)).collect();
         Some(Self {
@@ -116,6 +123,32 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_titles_match_the_localized_new_chat_label() {
+        for (language, label, query) in [
+            ("pt", "Nova conversa", "conversa nova"),
+            ("en", "New chat", "new chat"),
+            ("es", "Nueva conversación", "conversacion"),
+        ] {
+            let mut list = History::new(Request {
+                language: language.into(),
+                rows: vec![Row {
+                    title: String::new(),
+                    active: true,
+                    draft: true,
+                    starred: false,
+                    branch: false,
+                }],
+            })
+            .unwrap();
+            list.query = query.into();
+            list.refresh(Filter::All);
+            assert_eq!(list.visible, [0], "{language}");
+            assert_eq!(list.rows[0].title, label);
+        }
+    }
+
     #[test]
     fn large_history_preserves_original_positions() {
         let rows = (0..MAX_ROWS)

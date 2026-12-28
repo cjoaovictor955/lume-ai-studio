@@ -2,6 +2,7 @@ import {useDeferredValue,useEffect,useMemo,useRef,useState} from 'react'
 import {ChevronLeft,ChevronRight,FileCode2,Files,FolderOpen,Plus,Search,X} from 'lucide-react'
 import type {ProjectIndex} from '../../native/generated/logic.js'
 import {logic} from '../platform/logic.ts'
+import {installer} from '../platform/Downloads.tsx'
 import {IconButton} from '../ui/common.tsx'
 import {t} from '../ui/i18n.ts'
 import './explorer.css'
@@ -101,6 +102,8 @@ function Results({project,onContext}:Props & {project:Project}){
 }
 
 export function Explorer({onContext}:Props){
+  // Android's native chooser opens documents, not a directory tree.
+  const directories=!(location.origin==='https://lume.invalid'&&installer==='apk')
   const folder=useRef<HTMLInputElement>(null)
   const files=useRef<HTMLInputElement>(null)
   const task=useRef<AbortController>(undefined)
@@ -153,10 +156,10 @@ export function Explorer({onContext}:Props){
   }
 
   return <section className="xp" aria-label={t('Projeto local','Local project','Proyecto local')}>
-    <input hidden type="file" ref={folder} multiple webkitdirectory="" onChange={e=>void open(e.currentTarget)}/>
+    {directories&&<input hidden type="file" ref={folder} multiple webkitdirectory="" onChange={e=>void open(e.currentTarget)}/>}
     <input hidden type="file" ref={files} multiple onChange={e=>void open(e.currentTarget)}/>
     <div className="xp-actions">
-      <button type="button" disabled={busy} onClick={()=>folder.current?.click()}><FolderOpen/>{t('Abrir pasta','Open folder','Abrir carpeta')}</button>
+      {directories&&<button type="button" disabled={busy} onClick={()=>folder.current?.click()}><FolderOpen/>{t('Abrir pasta','Open folder','Abrir carpeta')}</button>}
       <button type="button" disabled={busy} onClick={()=>files.current?.click()}><Files/>{t('Arquivos','Files','Archivos')}</button>
       {(project||busy)&&<IconButton label={busy?t('Cancelar','Cancel','Cancelar'):t('Fechar projeto','Close project','Cerrar proyecto')}
         onClick={()=>{if(busy){task.current?.abort();loading(false)}else show(undefined);report(false)}}><X/></IconButton>}

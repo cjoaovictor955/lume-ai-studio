@@ -36,6 +36,12 @@ export function Resize({part,suffix,preset,onReset}:Props){
     let key='',custom:number|undefined
     let drag:{id:number,start:number,value:number,prior?:number,moved:boolean}|undefined
     let lastTap=-Infinity
+    function editorHeight(){
+      // On touch the automatic row uses margins instead of padding. A fixed
+      // row includes that same space inside its height.
+      const style=getComputedStyle(editor)
+      return editor.offsetHeight+parseFloat(style.marginTop)+parseFloat(style.marginBottom)
+    }
     function limits(){
       const style=getComputedStyle(root)
       return bounds(part,{
@@ -43,7 +49,7 @@ export function Resize({part,suffix,preset,onReset}:Props){
         height:root.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom),
         rail:drawer.matches?0:rail.offsetWidth,drawer:drawer.matches,split:root.classList.contains('split'),stacked:stacked.matches,
         stageWidth:stage.clientWidth,
-        stageHeight:stage.clientHeight-Math.max(0,area.offsetHeight-editor.offsetHeight-64)
+        stageHeight:stage.clientHeight-Math.max(0,area.offsetHeight-editorHeight()-64)
       })
     }
     let limit=limits()
@@ -62,7 +68,7 @@ export function Resize({part,suffix,preset,onReset}:Props){
     function sync(){
       limit=limits()
       if(!drag?.moved)paint(custom)
-      const value=limit.vertical?target.offsetWidth:target.offsetHeight
+      const value=part==='editor'?editorHeight():limit.vertical?target.offsetWidth:target.offsetHeight
       node.setAttribute('aria-orientation',limit.vertical?'vertical':'horizontal')
       node.setAttribute('aria-valuemin',String(Math.min(limit.min,value)))
       node.setAttribute('aria-valuemax',String(Math.max(limit.max,value)))
@@ -116,6 +122,7 @@ export function Resize({part,suffix,preset,onReset}:Props){
     }
     function load(){
       end(true)
+      lastTap=-Infinity
       key=sizeKey(part,suffix,stacked.matches,preset,drawer.matches)
       try{custom=savedSize(localStorage.getItem(key))}
       catch{custom=undefined}
@@ -164,9 +171,18 @@ export function Resize({part,suffix,preset,onReset}:Props){
     }
     node.addEventListener('pointercancel',cancel,options)
     node.addEventListener('lostpointercapture',cancel,options)
-    window.addEventListener('blur',()=>end(true),options)
+    function interrupt(){
+      lastTap=-Infinity
+      end(true)
+    }
+    window.addEventListener('blur',interrupt,options)
+    window.addEventListener('pagehide',interrupt,options)
+    document.addEventListener('visibilitychange',interrupt,options)
+    window.addEventListener('lume-reset-sizes',load,options)
     node.addEventListener('keydown',e=>{
       if(drag || e.ctrlKey || e.altKey || e.metaKey)return
+      // The observer may still be waiting for the first frame after reflow.
+      sync()
       const next=keySize(e.key,Number(node.getAttribute('aria-valuenow')),limit,e.shiftKey?1:10)
       if(next===undefined && e.key!=='Enter')return
       e.preventDefault()
@@ -188,6 +204,9 @@ export function Resize({part,suffix,preset,onReset}:Props){
     drawer.addEventListener('change',load,options)
     return ()=>{
       events.abort()
+      cancelAnimationFrame(frame)
+      drag=undefined
+      node.removeAttribute('data-dragging')
       observer.disconnect()
       cancelAnimationFrame(pending)
       document.removeEventListener('keydown',escape,true)

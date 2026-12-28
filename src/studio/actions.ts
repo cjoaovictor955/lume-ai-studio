@@ -1,3 +1,4 @@
+import {logic} from '../platform/logic.ts'
 import type {Report} from './team.ts'
 
 export const commands={
@@ -45,18 +46,13 @@ function proposals(text:string,budget:number):Proposals {
   const result:Proposals={actions:[],omitted:false}
   if(!text.includes('```lume-action'))return result
   if(!budget||text.length>256*1024)return {...result,omitted:true}
-  const lines=text.split(/\r?\n/)
-  let blocks=0
-  for(let i=0;i<lines.length;i++){
-    const fence=/^ {0,3}(`{3,}|~{3,})/.exec(lines[i])?.[1]
-    if(!fence)continue
-    const proposal=lines[i].trimEnd()==='```lume-action'
-    const start=++i
-    while(i<lines.length&&!(lines[i].trim().startsWith(fence)&&/^(`+|~+)$/.test(lines[i].trim())))i++
-    if(!proposal)continue
-    if(i===lines.length||++blocks>4||result.actions.length>=budget){result.omitted=true;break}
-    const block=lines.slice(start,i).join('\n')
-    if(new TextEncoder().encode(block).length>32768){result.omitted=true;continue}
+  const ranges=logic().proposal_ranges(text)
+  result.omitted=!!ranges[0]
+  for(let i=1;i<ranges.length;i+=2){
+    if(result.actions.length>=budget){result.omitted=true;break}
+    // Slice the original JS string so invalid surrogates cannot turn into
+    // valid replacement characters across the UTF-8 Wasm boundary.
+    const block=text.slice(ranges[i],ranges[i+1]).replace(/\r\n/g,'\n')
     try{
       const action:unknown=JSON.parse(block)
       // All permitted keys and values are strings. Count their delimiters to

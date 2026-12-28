@@ -1,10 +1,10 @@
 import {createContext,useContext,useLayoutEffect,useRef,type ComponentProps} from 'react'
 import {t} from './i18n.ts'
+import {panelSize} from './panelSize.ts'
 import './resize.css'
 
 type Kind='window'|'sidebar'|'field'
 type Size={width:number,height:number}
-const clamp=(n:number,min:number,max:number)=>Math.round(Math.max(Math.min(min,max),Math.min(n,max)))
 
 // Only stable UI identifiers enter local storage. Never use a user-supplied
 // heading, project name, prompt or field value as a preference key.
@@ -24,6 +24,7 @@ function Grip({kind,slot}:GripProps){
     const key=()=>'lume.resize.1.'+kind+'.'+slot+(small.matches?'.small':'.large')
     const horizontal=kind!=='field',vertical=kind!=='sidebar'
     let size:Size|undefined,frame=0,lastTap=-Infinity
+    let preferred:Size|undefined
     let drag:{id:number,x:number,y:number,start:Size,previous?:Size,moved:boolean}|undefined
     const measure=()=>({width:kind==='sidebar'?parent.offsetWidth:target.offsetWidth,height:target.offsetHeight})
     function paint(){
@@ -36,25 +37,29 @@ function Grip({kind,slot}:GripProps){
       target.toggleAttribute('data-custom-size',!!size)
     }
     function store(){
+      preferred=size
       try{
         if(size)localStorage.setItem(key(),JSON.stringify(size))
         else localStorage.removeItem(key())
       }catch{ /* Private storage unavailable. Keep this session's size. */ }
     }
-    function load(){
-      size=undefined
-      try{
-        const value=JSON.parse(localStorage.getItem(key())||'null')
-        if(value&&[value.width,value.height].every(n=>Number.isInteger(n)&&n>0&&n<=32768))size=value
-      }catch{ /* Ignore invalid saved dimensions. */ }
+    function fit(){
+      end(true)
+      lastTap=-Infinity
+      // Keep the user's original size when the viewport temporarily shrinks.
+      size=preferred && panelSize(kind,preferred,0,0,innerWidth,innerHeight)
       paint()
     }
+    function load(){
+      preferred=undefined
+      try{
+        const value=JSON.parse(localStorage.getItem(key())||'null')
+        if(value&&[value.width,value.height].every(n=>Number.isInteger(n)&&n>0&&n<=32768))preferred=value
+      }catch{ /* Ignore invalid saved dimensions. */ }
+      fit()
+    }
     function apply(start:Size,x:number,y:number){
-      const modal=kind==='window'
-      size={
-        width:horizontal?clamp(start.width+x,modal?300:294,modal?innerWidth-24:innerWidth-396):start.width,
-        height:vertical?clamp(start.height+y,modal?180:64,innerHeight*(modal ? .94 : .72)):start.height
-      }
+      size=panelSize(kind,start,x,y,innerWidth,innerHeight)
       if(!frame)frame=requestAnimationFrame(paint)
     }
     function end(abort=false){
@@ -98,22 +103,35 @@ function Grip({kind,slot}:GripProps){
     },opt)
     grip.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();if(e.detail===0)reset()},opt)
     grip.addEventListener('keydown',e=>{
-      if(drag)return
-      const step=e.shiftKey?1:12
-      const x=horizontal?(e.key==='ArrowRight'?step:e.key==='ArrowLeft'?-step:0):0
-      const y=vertical?(e.key==='ArrowDown'?step:e.key==='ArrowUp'?-step:0):0
+      if(drag||e.altKey||e.ctrlKey||e.metaKey)return
+      const step=e.shiftKey?1:10
+      const edge=e.key==='Home'?-1:e.key==='End'?1:0
+      const x=horizontal?(edge?edge*innerWidth:e.key==='ArrowRight'?step:e.key==='ArrowLeft'?-step:0):0
+      const down=kind==='window'?-step:step
+      const y=vertical?(edge?edge*innerHeight:e.key==='ArrowDown'?down:e.key==='ArrowUp'?-down:0):0
       if(!x&&!y&&e.key!=='Enter'&&e.key!==' ')return
       e.preventDefault()
       e.stopPropagation()
       if(!x&&!y)reset()
-      else {apply(size??measure(),x,y);store()}
+      else {
+        apply(size??measure(),x,y)
+        cancelAnimationFrame(frame)
+        paint()
+        store()
+      }
     },opt)
     document.addEventListener('keydown',e=>{
       if(e.key==='Escape'&&drag){e.preventDefault();e.stopPropagation();end(true)}
     },{...opt,capture:true})
-    for(const event of ['lostpointercapture','pointercancel'])grip.addEventListener(event,()=>end(true),opt)
+    function cancel(e:PointerEvent){if(drag?.id===e.pointerId)end(true)}
+    grip.addEventListener('lostpointercapture',cancel,opt)
+    grip.addEventListener('pointercancel',cancel,opt)
     window.addEventListener('blur',()=>end(true),opt)
-    small.addEventListener('change',()=>{end(true);load()},opt)
+    window.addEventListener('pagehide',()=>end(true),opt)
+    document.addEventListener('visibilitychange',()=>end(true),opt)
+    small.addEventListener('change',load,opt)
+    window.addEventListener('resize',fit,opt)
+    window.addEventListener('lume-reset-sizes',load,opt)
     load()
     return ()=>{events.abort();cancelAnimationFrame(frame);size=undefined;paint()}
   },[kind,slot])

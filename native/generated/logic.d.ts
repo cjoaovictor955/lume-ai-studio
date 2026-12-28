@@ -245,6 +245,10 @@ export function pane_key(key: string, value: number, min: number, max: number, v
 
 export function pane_size(value: number, min: number, max: number): number;
 
+export function panel_height(start: number, dy: number, viewport: number, dialog: boolean): number;
+
+export function panel_width(start: number, dx: number, viewport: number, dialog: boolean): number;
+
 export function prepare_history(db: any, job: any, io: any, delta: boolean): Promise<any>;
 
 export function preview_turn(id: any, index: any, chat: any): any;
@@ -252,6 +256,12 @@ export function preview_turn(id: any, index: any, chat: any): any;
 export function profile_placements(local: Array<any>, plan: any, rows: any, read_chat: Function): Promise<Map<any, any>>;
 
 export function profile_plan(store: any, suffix: string, chats: Array<any>, remote: any, ids: Set<any>, io: any): Promise<any>;
+
+/**
+ * Element zero signals omitted content. The remaining pairs are UTF-16
+ * ranges. Only exact, top-level proposal fences qualify, even in examples.
+ */
+export function proposal_ranges(text: string): Uint32Array;
 
 export function prose_plan(text: string): Uint32Array | undefined;
 
@@ -411,6 +421,8 @@ export interface InitOutput {
     readonly pane_frame: (a: number, b: number, c: number) => number;
     readonly pane_key: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly pane_size: (a: number, b: number, c: number) => number;
+    readonly panel_height: (a: number, b: number, c: number, d: number) => number;
+    readonly panel_width: (a: number, b: number, c: number, d: number) => number;
     readonly prepare_history: (a: any, b: any, c: any, d: number) => any;
     readonly preview_turn: (a: any, b: any, c: any) => any;
     readonly profile_placements: (a: any, b: any, c: any, d: any) => any;
@@ -419,6 +431,7 @@ export interface InitOutput {
     readonly projectindex_insert: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly projectindex_new: () => number;
     readonly projectindex_search: (a: number, b: number, c: number) => [number, number];
+    readonly proposal_ranges: (a: number, b: number) => [number, number];
     readonly prose_plan: (a: number, b: number) => [number, number];
     readonly ranked_hits: (a: any, b: any, c: any, d: any, e: any, f: number, g: number) => [number, number, number];
     readonly read_revision: (a: any, b: any, c: any, d: any, e: any) => any;
@@ -488,7 +501,7 @@ export interface InitOutput {
     readonly visitcache_reuse: (a: number, b: any, c: any, d: any) => any;
     readonly wave_mesh: (a: number) => [number, number];
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__134: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__137: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

@@ -63,7 +63,8 @@ export type MotionMode='system'|'on'|'off'
 export function motionMode(raw:string|null,legacy:boolean):MotionMode {
   return raw==='on'||raw==='off'||raw==='system'?raw:legacy?'system':'off'
 }
-export function Personal({value,preview,apply,close,mode,setMode,reduced}:{mode:MotionMode,setMode:(mode:MotionMode)=>void,reduced:boolean,value:Look,preview:(v:Look)=>void,apply:(v:Look)=>void,close:()=>void}) {
+export function Personal({value,preview,apply,close,mode,setMode,reduced}:{mode:MotionMode,setMode:(mode:MotionMode)=>void,reduced:boolean,value:Look,preview:(v:Look)=>void,apply:(v:Look,reset:boolean)=>void,close:()=>void}) {
+  const [reset,setReset]=useState(false)
   const [start]=useState(value)
   const [initialMode]=useState(mode)
   const sample=useRef<HTMLDivElement>(null)
@@ -129,6 +130,9 @@ export function Personal({value,preview,apply,close,mode,setMode,reduced}:{mode:
     </details>
     <details><summary>{t('Elementos e movimento', 'Elements and motion', 'Elementos y movimiento')}</summary>
       {(Object.keys(flags) as (keyof typeof flags)[]).map(k=><Switch title={flags[k]()} key={k} on={value[k]} change={v=>patch({[k]:v})}/>)}
+      <label className="row"><input type="checkbox" checked={reset} onChange={e=>setReset(e.target.checked)}/>
+        {t('Restaurar tamanhos neste dispositivo ao salvar','Reset sizes on this device when saving','Restablecer tamaños en este dispositivo al guardar')}
+      </label>
       {value.swipes && <small>{t(
         'Deslize sobre a mensagem para alternar versões. Com uma só versão, deslize à esquerda para editar ou à direita para citar a resposta.',
         'Swipe on a message to switch versions. With one version, swipe left to edit or right to quote the reply.',
@@ -136,8 +140,8 @@ export function Personal({value,preview,apply,close,mode,setMode,reduced}:{mode:
       )}</small>}
     </details>
     <div className="buttons sticky-actions">
-      <IconButton disabled={value===start && mode===initialMode} label={t('Desfazer alterações','Undo changes','Deshacer cambios')} onClick={()=>{preview(start);setMode(initialMode)}}><RotateCcw size={16}/></IconButton>
-      <button onClick={cancel}>{t('Cancelar', 'Cancel', 'Cancelar')}</button><button className="primary" onClick={()=>apply(value)}>{t('Salvar visual', 'Save appearance', 'Guardar apariencia')}</button>
+      <IconButton disabled={!reset && value===start && mode===initialMode} label={t('Desfazer alterações','Undo changes','Deshacer cambios')} onClick={()=>{preview(start);setMode(initialMode);setReset(false)}}><RotateCcw size={16}/></IconButton>
+      <button onClick={cancel}>{t('Cancelar', 'Cancel', 'Cancelar')}</button><button className="primary" onClick={()=>apply(value,reset)}>{t('Salvar visual', 'Save appearance', 'Guardar apariencia')}</button>
     </div>
   </Dialog>
 }

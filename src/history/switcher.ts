@@ -73,6 +73,7 @@ export function chatSwitcher(host: Host = window) {
       if (pending !== detach) return
       detach()
       if (result === 'cancel' || !current?.available()) return
+      if (result === 'search') return current.fallback()
       const id = /^(0|[1-9]\d{0,4})$/.test(result) ? ids[Number(result)] : undefined
       const row = id && current.recent.find(item => item.id === id)
       if (row) current.visit(row)

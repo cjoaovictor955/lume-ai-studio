@@ -10,8 +10,14 @@ function exportReport(report:Report,labels:Record<string,string>){
   const a=document.createElement('a')
   a.href=url
   a.download='Lume-'+report.created+'.md'
-  a.click()
-  setTimeout(()=>URL.revokeObjectURL(url),2000)
+  // Android intercepts downloads through a document click listener.
+  a.hidden=true
+  document.body.append(a)
+  try{a.click()}
+  finally{
+    a.remove()
+    setTimeout(()=>URL.revokeObjectURL(url),2000)
+  }
 }
 
 export function Results({report,running,send,preview}:{report:Report,running:boolean,send:(text:string)=>void,preview?:(i:number)=>ReactNode}){
@@ -31,9 +37,10 @@ export function Results({report,running,send,preview}:{report:Report,running:boo
     document.title=progress
     return ()=>{if(document.title===progress)document.title=previous}
   },[running,done,total])
-  return <div className="desk-report">
+  const title=t('Execução','Run','Ejecución')
+  return <div className="desk-report" tabIndex={-1} role="region" aria-label={title}>
     <div className="desk-line">
-      <strong>{t('Execução','Run','Ejecución')}</strong>
+      <strong>{title}</strong>
       <small role="status">{done}/{total} · {calls} {calls===1?t('chamada','call','llamada'):t('chamadas','calls','llamadas')}</small>
       <button disabled={running} onClick={()=>exportReport(report,labels)}><Download size={15}/> .md</button>
     </div>

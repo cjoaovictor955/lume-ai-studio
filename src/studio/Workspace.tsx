@@ -1,5 +1,5 @@
 import {TextArea,PanelGrip} from '../ui/PanelGrip.tsx'
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {ArrowUp,ArrowDown,Braces,CheckCheck,History,Library,Plus,Users,Play,Square,SlidersHorizontal,X} from 'lucide-react'
 import {engines,resolveModel} from '../../shared/models.ts'
 import type {Settings} from '../../shared/types.ts'
@@ -31,6 +31,14 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
   const code=mode==='code'
   const [tab,open]=useState<Tab>(code?'files':'board')
   const [show,toggle]=useState(false)
+  const [media]=useState(()=>matchMedia('(max-width:820px)'))
+  const [compact,resize]=useState(media.matches)
+  useEffect(()=>{
+    const update=()=>resize(media.matches)
+    media.addEventListener('change',update)
+    return ()=>media.removeEventListener('change',update)
+  },[media])
+  const panelVisible=!compact||show
   const [selected,select]=useState(0)
   const [temporary,attach]=useState<string[]>([])
   const saved=data.excerpts??[]
@@ -42,6 +50,21 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
   const active=useRef<AbortController|undefined>(undefined)
   const form=useRef<HTMLTextAreaElement>(null)
   const nav=useRef<HTMLDivElement>(null)
+  const stage=useRef<HTMLDivElement>(null)
+  const pendingFocus=useRef<'back'|'form'|'report'|null>(null)
+  // Move focus with the panel commit. A queued animation frame can steal
+  // focus back from the user's next tap or keypress.
+  useLayoutEffect(()=>{
+    const target=pendingFocus.current
+    pendingFocus.current=null
+    if(target==='back')nav.current?.querySelector<HTMLButtonElement>('.desk-back')?.focus()
+    if(target==='form')form.current?.focus()
+    if(target==='report'){
+      const result=stage.current?.querySelector<HTMLElement>('.desk-report')
+      result?.focus({preventScroll:true})
+      result?.scrollIntoView({block:'start'})
+    }
+  },[show,tab,report])
   const {team,task,tasks,history}=data
   const {members,strategy,rounds,parallel,cap}=team
   const m=members[selected]
@@ -57,8 +80,13 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
   const go=(target:Tab)=>{
     open(target);toggle(true)
     if(nav.current)nav.current.scrollTop=0
+    if(compact&&!show)pendingFocus.current='back'
   }
-  const focus=()=>{toggle(false);requestAnimationFrame(()=>form.current?.focus())}
+  const focus=()=>{
+    if(!show){form.current?.focus();return}
+    pendingFocus.current='form'
+    toggle(false)
+  }
   const configure=(i:number)=>{select(i);go('team')}
   function move(offset:number){
     const order=members.slice()
@@ -95,6 +123,8 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
   const start=t('Executar','Run','Ejecutar')
   async function run(){
     if(active.current||pc.pending)return
+    // A desktop panel must not cover Stop if the window narrows mid-run.
+    toggle(false)
     error('')
     const controller=new AbortController()
     active.current=controller
@@ -171,10 +201,15 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
     attach(old=>old.filter(text=>text!==file))
   }
   return <div className="desk-body" data-open={show}>
-    <div className="desk-side" inert={busy}>
+    <div className="desk-side" inert={busy} onKeyDown={e=>{
+      if(compact&&show&&e.key==='Escape'&&!e.defaultPrevented&&!e.nativeEvent.isComposing&&!document.querySelector('dialog[open]')){
+        e.preventDefault()
+        focus()
+      }
+    }}>
       <PanelGrip kind="sidebar" slot={mode+suffix}/>
       <nav aria-label={t('Painéis','Panels','Paneles')}>
-        {tabs.map(([value,Icon,label])=><button key={value} aria-pressed={tab===value} onClick={()=>go(value)}><Icon size={17}/>{label}</button>)}
+        {tabs.map(([value,Icon,label])=><button key={value} aria-pressed={panelVisible&&tab===value} onClick={()=>go(value)}><Icon size={17}/>{label}</button>)}
       </nav>
       <div className="desk-pages" ref={nav}>
         <button className="desk-back" onClick={focus}><X size={16}/>{t('Voltar à tarefa','Back to task','Volver a la tarea')}</button>
@@ -216,19 +251,22 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
         </div>}
         {tab==='runs'&&<div className="desk-board">
           <small>{t('Últimas 20 execuções, por projeto e modo.','Last 20 runs, by project and mode.','Últimas 20 ejecuciones, por proyecto y modo.')}</small>
-          {history.map(r=><button key={r.created} aria-pressed={report?.created===r.created} onClick={()=>{display(r);toggle(false)}}>
+          {history.map(r=><button key={r.created} aria-pressed={report?.created===r.created} onClick={()=>{
+            pendingFocus.current='report'
+            display(r);toggle(false)
+          }}>
             {r.task.slice(0,120)}<small>{new Date(r.created).toLocaleString()}</small></button>)}
         </div>}
       </div>
     </div>
-    <div className="desk-stage">
+    <div className="desk-stage" ref={stage}>
       <div className="desk-page">
         <div className="desk-intro">
           <small>{project?.name??'Lume'} / {code?'Code':'Work'}</small>
           <h1>{code?t('O que vamos construir?','What shall we build?','¿Qué vamos a construir?'):t('Qual é o objetivo?','What is the goal?','¿Cuál es el objetivo?')}</h1>
         </div>
         <div className="desk-roster" inert={busy}>
-          {members.map((v,i)=><button key={v.id} aria-pressed={tab==='team'&&selected===i} onClick={()=>configure(i)}>
+          {members.map((v,i)=><button key={v.id} aria-pressed={panelVisible&&tab==='team'&&selected===i} onClick={()=>configure(i)}>
             <span>{i+1}</span><div>{v.name}<small>{resolveModel(v.settings.model)?.label??v.settings.model}{v.vcs?' · VCS':''}{v.settings.promptCache?' · Cache':''}</small></div>
             <SlidersHorizontal size={15}/></button>)}
           {members.length<8&&<button onClick={add}><Plus size={16}/>{t('Agente','Agent','Agente')}</button>}

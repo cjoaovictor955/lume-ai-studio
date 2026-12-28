@@ -116,6 +116,7 @@ mod folders;
 mod layout;
 mod merge;
 mod outline;
+mod proposals;
 mod prose;
 mod selection;
 mod skill_library;

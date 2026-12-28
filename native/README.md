@@ -327,6 +327,12 @@ metadados dos demais. Uma exportação que precisa do texto confere a revisão
 local antes de lê-lo. A sincronização preserva o formato anterior e seus
 limites de 48 MiB de JSON e 16 MiB por arquivo privado compactado.
 
+## Propostas e dimensões da interface
+
+O módulo `logic/src/proposals.rs` identifica os intervalos UTF-16 das propostas de Work e Code em uma passagem por resposta. A ponte lê apenas os trechos correspondentes no texto original e valida o JSON, as chaves e o orçamento de ações. A revisão no Windows permanece obrigatória para alterações no disco ou comandos.
+
+O módulo `logic/src/layout.rs` calcula também os limites dos campos, das janelas e da barra lateral de Work e Code. O navegador informa o espaço disponível e mantém a medida preferida separada daquela que cabe na tela.
+
 ## Recompilar
 
 Versões usadas com Node 24.18.0 no Windows x64

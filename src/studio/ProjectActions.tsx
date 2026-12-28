@@ -104,7 +104,7 @@ export function useProjectActions(enabled:boolean,busy:boolean,attach:(text:stri
     if((previewOnly||folder&&granted.current)&&mounted.current)setLookup(()=>currentProposals(report))
   }
   async function request(key:string,action?:Action){
-    if(active.current||busy||!enabled||!available||!mounted.current)return
+    if(active.current||busy||!enabled||!available||previewOnly||!mounted.current)return
     if(action&&(!granted.current||!folder||results[key]?.ok))return
     active.current=true
     if(action&&results[key])save(old=>{
@@ -135,23 +135,24 @@ export function useProjectActions(enabled:boolean,busy:boolean,attach:(text:stri
     }else warn(message(result))
   }
   const disabled=busy||!!pending
-  const controls=enabled&&available===false?<div className="pc-controls">
-    <label className="desk-line"><input type="checkbox" checked={previewOnly} disabled={disabled} onChange={e=>{
+  const controls=enabled&&available!==undefined&&<div className="pc-controls">
+    {!folder&&<label className="desk-line"><input type="checkbox" checked={previewOnly} disabled={disabled} onChange={e=>{
       previewMode(e.target.checked)
       begin()
-    }}/>{t('Propor alterações e comandos','Suggest edits and commands','Proponer cambios y comandos')}</label>
-    {previewOnly&&<small>{t('Revise e copie cada proposta. A execução local exige o app do Windows.','Review and copy suggestions. Local execution requires the Windows app.','Revisa y copia las propuestas. La ejecución local requiere la aplicación de Windows.')}</small>}
-  </div>:enabled&&available&&<div className="pc-controls">
-    <div>
+    }}/>{t('Propor alterações e comandos','Suggest edits and commands','Proponer cambios y comandos')}</label>}
+    {previewOnly&&<small>{available?
+      t('Apenas revisar e copiar, sem acesso a pastas ou execução local.','Review and copy only, without folder access or local execution.','Solo revisar y copiar, sin acceso a carpetas ni ejecución local.'):
+      t('Revise e copie cada proposta. A execução local exige o app do Windows.','Review and copy suggestions. Local execution requires the Windows app.','Revisa y copia las propuestas. La ejecución local requiere la aplicación de Windows.')}</small>}
+    {available&&!previewOnly&&<div>
       {folder&&<bdi>{folder}</bdi>}
       <button type="button" disabled={disabled} onClick={e=>{if(e.isTrusted)void request('folder')}}><FolderOpen size={15}/>
         {folder?t('Desconectar pasta','Disconnect folder','Desconectar carpeta'):
           t('Propor ações no PC…','Propose PC actions…','Proponer acciones en PC…')}</button>
-    </div>
+    </div>}
     {folder&&<small>{t('Inclua os trechos necessários. Confirme cada edição ou comando no Windows. Até 4 propostas por resposta e 12 por execução.',
       'Add relevant excerpts. Confirm each edit or command in Windows. Up to 4 proposals per reply and 12 per run.',
       'Añade los fragmentos necesarios. Confirma cada cambio o comando en Windows. Hasta 4 propuestas por respuesta y 12 por ejecución.')}</small>}
-    <span role="status">{pending==='folder'?t('Aguardando o Windows…','Waiting for Windows…','Esperando a Windows…'):notice}</span>
+    {available&&!previewOnly&&<span role="status">{pending==='folder'?t('Aguardando o Windows…','Waiting for Windows…','Esperando a Windows…'):notice}</span>}
   </div>
   function preview(report:Report,i:number){
     if(!enabled||(!previewOnly&&!folder)||busy)return null

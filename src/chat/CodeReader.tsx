@@ -104,7 +104,11 @@ export function CodeReader({text,name,close}:{text:string,name:string,close:()=>
     const link=document.createElement('a')
     link.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}))
     link.download='Lume.'+(/^(js|ts|tsx|jsx|rs|cpp|java|py|go|sql|css|json|md|lua|c|cs)$/i.test(name)?name:'txt')
+    // The Android download bridge listens on document, not on detached nodes.
+    link.hidden=true
+    document.body.append(link)
     link.click()
+    link.remove()
     setTimeout(()=>URL.revokeObjectURL(link.href),30000)
   }
   return <Dialog heading={name+' · '+pages[0]+' '+t('linhas','lines','líneas')} close={close} className="code-reader">

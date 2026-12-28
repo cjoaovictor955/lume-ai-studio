@@ -57,6 +57,14 @@ test('rejeita campos extras, repetidos, caminhos externos, caracteres ocultos e 
   }
 })
 
+test('uma cerca recuada dentro de um exemplo não libera propostas internas',()=>{
+  const example=['~~~~md','    ~~~~',block(run),'~~~~'].join('\n')
+  assert.deepEqual(read(example)?.actions,[])
+  const edit={op:'create',path:'src/a.rs',after:'ação 🦀'}
+  assert.deepEqual(read(['🦀 texto',example,block(edit)].join('\r\n'))?.actions,[edit])
+  assert.deepEqual(read(block({...edit,after:'\ud800'}))?.actions,[])
+})
+
 test('limita propostas por resposta e por execução e evita processar respostas enormes',()=>{
   const many=Array(5).fill(block(run)).join('\n')
   const result=report(many,many,many,many)

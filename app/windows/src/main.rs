@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 // Keep normal cancellation and errors distinct from a valid zero-based index.
 const PICKED: i32 = 0x10000;
+const SEARCH_MESSAGES: i32 = PICKED + history::MAX_ROWS as i32;
 const LIMIT: usize = 24 * 1024 * 1024;
 
 fn child(input: &str, test: bool) -> std::io::Result<i32> {
@@ -45,6 +46,7 @@ fn child(input: &str, test: bool) -> std::io::Result<i32> {
         if let Some(status) = process.try_wait()? {
             return Ok(match status.code() {
                 Some(0) => -1,
+                Some(SEARCH_MESSAGES) => -3,
                 Some(n) if (PICKED..PICKED + history::MAX_ROWS as i32).contains(&n) => n - PICKED,
                 _ => -2,
             });
