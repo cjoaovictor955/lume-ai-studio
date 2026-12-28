@@ -9,7 +9,8 @@ import {locale,t} from '../ui/i18n.ts'
 import {ask} from '../ui/interface.ts'
 import {agentSettings,type Agent} from '../vcs/vcsHistory.ts'
 import {DocumentProbe} from '../vcs/vcsProbe.tsx'
-import {fold,folderPath,type Folder} from './versions.ts'
+import {fold,type Folder} from './versions.ts'
+import {folderIndex} from './folderIndex.ts'
 
 export type ProjectActions={
   folders:Folder[],history:HistoryEntry[],visit:(chat:HistoryEntry)=>void,
@@ -54,7 +55,6 @@ export function Projects(p:Props) {
     const start=agent && !getModel(agent.settings.model).unavailable
       ? (text:string)=>p.start(current.id,agentSettings(agent),text) : undefined
     const update=(patch:Partial<typeof project>)=>store(p.folders.map(f=>f===current?{...f,project:{...project,...patch}}:f))
-    const chats=p.history.filter(c=>folderPath(p.folders,c.folder).some(f=>f.id===current.id))
     return <Dialog className="workshop projects" heading={current.name} close={p.close}>
       <div className="row"><button onClick={()=>{fail('');p.select()}}><ChevronLeft size={16}/>{label()}</button>
         <div className="space"/>
@@ -78,9 +78,7 @@ export function Projects(p:Props) {
         {agent && <small>{t('Chats com este VCS compartilham arquivos e ações. As instruções são individuais.','Chats using this VCS share files and actions. Instructions are per chat.','Los chats con este VCS comparten archivos y acciones. Las instrucciones son individuales.')}</small>}
       </div>
       <ProjectNotes value={project.notes} save={notes=>update({notes})} start={start}/>
-      <section className="project-list"><h3>{t('Conversas','Chats','Conversaciones')} · {chats.length}</h3>
-        {chats.map(c=><button key={c.id} onClick={()=>p.visit(c)}><MessageSquare size={16}/><span>{title(c)}</span><small>{new Date(c.updated).toLocaleDateString(locale())}</small></button>)}
-      </section>
+      <ProjectChats key={current.id} id={current.id} folders={p.folders} history={p.history} visit={p.visit}/>
       <button className="project-convert" onClick={async()=>{
         if(await ask(t('Converter em pasta comum? As notas do projeto serão removidas. Chats, VCS e documentos serão mantidos.','Convert to a regular folder? Project notes will be removed. Chats, VCS and documents will stay.','¿Convertir en carpeta normal? Se eliminarán las notas del proyecto. Se conservarán los chats, VCS y documentos.'),t('Converter','Convert','Convertir'))
           && store(p.folders.map(f=>f===current?{...f,project:undefined}:f)))p.select()
@@ -111,6 +109,19 @@ export function Projects(p:Props) {
       <FolderKanban/><span>{f.name}<small>{p.agents.find(a=>a.id===f.project?.vcs)?.name??t('Configurar VCS','Set up VCS','Configurar VCS')}</small></span><ChevronRight size={16}/>
     </button>)}
   </Dialog>
+}
+
+function ProjectChats({id,folders,history,visit}:Pick<ProjectActions,'folders'|'history'|'visit'> & {id:string}){
+  const [limit,show]=useState(40)
+  const tree=useMemo(()=>folderIndex(folders),[folders])
+  const chats=useMemo(()=>tree.inside(history,id),[tree,history,id])
+  return <section className="project-list">
+    <h3>{t('Conversas','Chats','Conversaciones')} · {chats.length}</h3>
+    {chats.slice(0,limit).map(c=><button key={c.id} onClick={()=>visit(c)}>
+      <MessageSquare size={16}/><span>{title(c)}</span><small>{new Date(c.updated).toLocaleDateString(locale())}</small>
+    </button>)}
+    {limit<chats.length && <button onClick={()=>show(n=>n+40)}>{t('Mostrar mais','Show more','Mostrar más')}</button>}
+  </section>
 }
 
 function Resources({suffix,agent,start}:{suffix:string,agent:Agent,start?:(text:string)=>void}){

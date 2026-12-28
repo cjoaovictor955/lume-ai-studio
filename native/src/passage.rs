@@ -41,9 +41,11 @@ pub extern "C" fn document_window(start: usize, end: usize, terms: usize, whole_
     let Some((written, advance)) = project(input, true, Some(&mut pairs)) else {
         return -1.0;
     };
-    if advance == 0 || whole_only > 1 {
+    if input.is_empty() || whole_only > 1 {
         return -1.0;
     }
+    // A complete PDF passage or final chunk may fit before the overlap.
+    let advance = if advance == 0 { input.len() } else { advance };
     OUTPUT[0].store(advance as u32, Relaxed);
     score(
         start,
@@ -101,6 +103,9 @@ fn score(
             return 0.0;
         }
     }
+    // A missing pair rules out the phrase. Once every possible term has
+    // a whole match, nothing later in the window can improve the score.
+    let phrase_impossible = possible != (1 << terms) - 1;
     let mut seen = 0u32;
     let mut consecutive = 0;
     let mut pos = start;
@@ -130,6 +135,9 @@ fn score(
         } else if link as usize <= terms {
             let id = link as usize - 1;
             seen |= 1 << id;
+            if phrase_impossible && seen == possible {
+                break;
+            }
             // Terms are distinct, so only the first one can restart a phrase.
             consecutive = if id == consecutive {
                 consecutive + 1

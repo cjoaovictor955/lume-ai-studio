@@ -13,7 +13,7 @@ import { modelTitle, type Answer, type Source, type Turn } from './chat.ts'
 import { duration } from './timing.ts'
 import { markdownInterval, publicLink, reasoningStart, researchLinks } from './streamActivity.ts'
 import { compactFence, sampleMarkdown, sampleReply, streamBlocks } from './streamMarkdown.ts'
-import {prose,streamTable,type DocumentViews} from './prose.ts'
+import {prose,streamItems,streamTable,type DocumentViews} from './prose.ts'
 import {useFrame,type StreamFrame} from './streamFrame.ts'
 import './activity.css'
 
@@ -279,6 +279,10 @@ function StreamingTable({text,language}:{text:string,language:string}){
 }
 
 export const Formatted = memo(function Formatted({text,stream,locale,defer}:{text:string,locale:string,stream?:boolean,defer?:boolean}) {
+  const previous=useRef<ReturnType<typeof streamItems>>(undefined)
+  const items=stream?streamItems(text,previous.current):undefined
+  useLayoutEffect(()=>{if(items)previous.current=items},[items])
+  if(items)return items.content
   if(stream && text.startsWith('|'))return <StreamingTable text={text} language={locale}/>
   const fence=compactFence(text)
   if(!fence){

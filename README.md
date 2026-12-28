@@ -24,15 +24,13 @@ Português (Brasil) · English · Español
 
 [Notas da versão](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Verificar SHA-256](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/SHA256SUMS.txt) · [Instalação e atualizações](app/README.md)
 
-## Novidades da 1.29.0
+## Novidades da 1.30.0
 
-Clique em **Conversas** na lateral para ver favoritas, rascunhos ou ramos. Abrir o chat atual mantém o ponto de leitura. Ao alternar entre chats recentes, o núcleo em Rust verifica se pode reutilizar as mensagens sem carregar o histórico inteiro de novo.
+Ao abrir **Projetos**, você vê o total de conversas de todas as subpastas. As primeiras 40 aparecem de imediato. Use **Mostrar mais** para avançar ou **Ctrl + K** para buscar uma conversa diretamente.
 
-Abra **Buscar conversas** com **Ctrl + K**. Filtre por título, pergunta, resposta ou favorito, use aspas para buscar uma frase exata e navegue com as setas e Enter. A busca local destaca os termos e permite ordenar os resultados do índice por relevância ou data.
+O Lume reaproveita trechos de listas e citações enquanto a resposta chega. O núcleo em Rust também acelera a atualização da lateral, a seleção de contexto em históricos longos e a consulta a documentos do VCS. A leitura de anexos do Drive mantém o formato usado nas versões anteriores.
 
-O lápis da lateral aparece quando há uma mensagem, citação ou anexo por enviar. Uma resposta parcial pode ser recuperada sem ser marcada como rascunho. Ao editar, o Lume mantém o assunto da conversa. Para experimentar um título diferente, abra as opções do chat, confira a sugestão e confirme em **Renomear**.
-
-[Atualizar o aplicativo](app/README.md#atualizar-para-a-1290) · [Busca local em Rust](native/README.md#busca-local)
+[Atualizar o aplicativo](app/README.md#atualizar-para-a-1300) · [Comparativo com a versão 1.29.0](guides/desempenho-1.30.md) · [Medições e testes](native/README.md#medir)
 
 ## Primeiros passos
 
@@ -81,17 +79,17 @@ Esta contagem local usa os bytes dos arquivos de código no índice Git, agrupad
 <!-- languages:start -->
 | Linguagem | Bytes | Participação |
 | --- | ---: | ---: |
-| TypeScript | 1.611.294 | 70,57% |
-| Rust | 327.624 | 14,35% |
-| CSS | 147.625 | 6,47% |
-| JavaScript | 146.084 | 6,40% |
-| Java | 23.873 | 1,05% |
-| C++ | 20.781 | 0,91% |
+| TypeScript | 1.647.728 | 70,16% |
+| Rust | 342.815 | 14,60% |
+| JavaScript | 159.488 | 6,79% |
+| CSS | 147.625 | 6,29% |
+| Java | 23.873 | 1,02% |
+| C++ | 20.781 | 0,88% |
 | PowerShell | 4.435 | 0,19% |
 | Batch | 795 | 0,03% |
 | HTML | 613 | 0,03% |
 | C | 230 | 0,01% |
-| **Total** | **2.283.354** | **100%** |
+| **Total** | **2.348.383** | **100%** |
 <!-- languages:end -->
 
 Na raiz do projeto, crie a pasta `.cache` se necessário e compile o contador com `rustc --edition 2021 scripts/languages.rs --out-dir .cache`. Após preparar o código para o commit, use `./.cache/languages --write` para atualizar a tabela ou `./.cache/languages --check` para conferi-la. O comando `./.cache/languages --compare HEAD` compara a última revisão com o índice Git. Para comparar duas revisões, use `./.cache/languages --compare HEAD~1 HEAD`.

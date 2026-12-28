@@ -1,3 +1,4 @@
+import {decodeBase64} from './base64.ts'
 // Lazily compile once per realm. Cache a blocked module as unavailable.
 export function lazyWasm(encoded:string){
   let instance:WebAssembly.Exports|null|undefined
@@ -18,6 +19,6 @@ function instantiate(encoded:string){
   // Wasm memory is little-endian. Typed arrays use the host byte order.
   if (typeof WebAssembly === 'undefined' || typeof atob === 'undefined' ||
     new Uint8Array(new Uint16Array([1]).buffer)[0] !== 1) return null
-  const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0))
+  const bytes = decodeBase64(encoded)
   return new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports
 }

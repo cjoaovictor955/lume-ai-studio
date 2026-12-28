@@ -1,5 +1,6 @@
 import {logic,postLogicJob} from '../platform/logic.ts'
 import {documentFile,documentMark} from '../vcs/extensions.ts'
+import {decodeBytes} from './syncCodec.ts'
 import {profilePlan,validateProfile,importPreferences,profilePlacements} from './profile.ts'
 import { exportParts, type Conversation } from '../chat/chat.ts'
 import {locale} from '../ui/i18n.ts'
@@ -90,7 +91,7 @@ const io={
   fileBytes:async(file:File,start:number,end:number)=>new Uint8Array(await file.slice(start,end).arrayBuffer()),
   file:(parts:Blob[],name:string,type:string)=>new File(parts,name,{type}),
   blob:(parts:BlobPart[],type:string)=>new Blob(parts,{type}),
-  decodeBytes:(encoded:string)=>Uint8Array.from(atob(encoded),c=>c.charCodeAt(0)),
+  decodeBytes,
   markdown:(chat:Conversation)=>exportParts(chat,undefined,true),
   pretty:(data:unknown)=>JSON.stringify(data,null,2),
   modelLabel:(model:string)=>resolveModel(model)?.label??model,

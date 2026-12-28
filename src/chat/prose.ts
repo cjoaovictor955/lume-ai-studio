@@ -82,6 +82,37 @@ export function streamTable(text:string,views:DocumentViews,previous?:StreamTabl
   return {text,header,columns,rows,views,words:used+plan.length,stableWords}
 }
 
+type StreamItems={
+  text:string,marker:number,units:number,words:number,items:ReactNode[],content:ReactNode
+}
+
+// A sealed list item includes LF, a quote includes two LFs. Revalidate the
+// entire prefix even on a version switch and always reparse the open item.
+export function streamItems(text:string,previous?:StreamItems):StreamItems|undefined{
+  if(text.length<512 || text.length>131072 || !/^(?:[-+*>]|1[.)]) /.test(text))return
+  const prior=previous?.units && text.startsWith(previous.text.slice(0,previous.units))?previous:undefined
+  const start=prior?.units??0,used=prior?.words??0
+  const tail=text.slice(start)
+  if(text[0]!=='>' && tail.includes('\n\n'))return // Mixed content or loose list.
+  const plan=logic().stream_items(tail,prior?.marker??0)
+  if(!plan || used+plan.length-3>8192*3)return
+  const marker=plan[plan.length-3],units=start+plan[plan.length-2],words=used+plan[plan.length-1]
+  // Top-level nodes alternate with LF. Discard the separator and open item.
+  const items=prior?prior.items.slice(0,prior.units===prior.text.length?undefined:-2):[]
+  if(plan.length>3){
+    // Detach new slices so each retained item cannot pin a full old reply.
+    const source=start && tail.length>1?[tail[0],tail.slice(1)].join(''):tail
+    const added=renderPlan(source,plan.subarray(0,-3),undefined,Math.ceil(items.length/2))
+    for(const item of added){
+      if(items.length)items.push('\n')
+      items.push(item)
+    }
+  }
+  const token=String.fromCharCode(marker)
+  const content=token==='>'?items:createElement(token==='.' || token===')'?'ol':'ul',null,'\n',items,'\n')
+  return {text,marker,units,words,items,content}
+}
+
 function renderPlan(text:string,plan:Uint32Array,views?:DocumentViews,firstRow?:number){
   // The plan is immutable and self-contained. Traverse siblings once, with
   // inter-block whitespace matching the existing renderer.
@@ -114,7 +145,7 @@ function renderPlan(text:string,plan:Uint32Array,views?:DocumentViews,firstRow?:
       const children=leaf?text.slice(words[i+1],limit):read(words,i+3,limit,list?'list':'inline')
       const cell=kind===Prose.HeadingCell || kind===Prose.Cell
       const textAlign=cell?alignments[words[i+1]]:undefined
-      const key=firstRow!==undefined && kind===Prose.Row ? firstRow+nodes.length : i
+      const key=firstRow!==undefined && begin===0 ? firstRow+nodes.length : i
       nodes.push(createElement(tags[kind],textAlign?{key,style:{textAlign}}:{key},children))
       i=leaf?i+3:limit
     }

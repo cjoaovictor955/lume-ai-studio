@@ -1,3 +1,4 @@
+import {decodeBase64} from '../platform/base64.ts'
 import {voiceActions,type Action} from '../vcs/automation.ts'
 import {reply} from '../chat/chat.ts'
 import {isRecord} from '../../server/transport.ts'
@@ -59,7 +60,7 @@ export async function voiceImage(file:Attachment,bytes:number){
   const url='data:'+file.mime+';base64,'+file.data
   if(!file.mime.startsWith('image/'))throw Error('image')
   if(url.length<=bytes)return url
-  const bitmap=await createImageBitmap(new Blob([Uint8Array.from(atob(file.data),c=>c.charCodeAt(0))],{type:file.mime}))
+  const bitmap=await createImageBitmap(new Blob([decodeBase64(file.data)],{type:file.mime}))
   const canvas=document.createElement('canvas')
   try{
     const ctx=canvas.getContext('2d')

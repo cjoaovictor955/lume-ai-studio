@@ -31,6 +31,25 @@ pub extern "C" fn capacity() -> usize {
     LIMIT
 }
 
+// ORDER holds the two relevant columns of the substring filters. Compact
+// matching indices in place: the output cursor never overtakes the read cursor.
+#[unsafe(no_mangle)]
+pub extern "C" fn candidates(count: usize, tail: u32, head: u32) -> i32 {
+    if count > LIMIT / 2 || tail >= 32 || head >= 32 {
+        return -1;
+    }
+    let mut used = 0;
+    for i in 0..count {
+        let a = ORDER[i].load(Relaxed);
+        let b = ORDER[count + i].load(Relaxed);
+        if (a >> tail) & (b >> head) & 1 != 0 {
+            ORDER[used].store(i as u32, Relaxed);
+            used += 1;
+        }
+    }
+    used as i32
+}
+
 // The caller copies the scores before run() reuses OUTPUT and ORDER. Keep
 // web-only points separate: the current provider is resolved by the caller.
 #[unsafe(no_mangle)]

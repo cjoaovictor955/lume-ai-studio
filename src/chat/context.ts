@@ -1,4 +1,4 @@
-import {scoreTerms,selectedItems,selectWindow} from './selection.ts'
+import {candidateIndices,scoreTerms,selectedItems,selectWindow} from './selection.ts'
 import {rankByScore,termFilter,termSlot} from '../platform/native.ts'
 import type { Message, Settings } from '../../shared/types.ts'
 import { getModel, resolveModel, withModel, type Model } from '../../shared/models.ts'
@@ -76,12 +76,23 @@ function textLimit(tokens: number, bytes: number) {
 
 // Only cache the current query's term masks per immutable history. Never cache
 // permission to use a web hit: the provider and recall setting can change.
-const matches=new WeakMap<Turn[],Map<string,Uint8Array>>()
-function rank(turns: Turn[], text: string, settings: Settings) {
+type Ranking={masks:Map<string,Uint8Array>,order?:Uint32Array}
+function filterColumns(turns:Turn[]){
+  // A missing filter must never rule out an exact match.
+  const columns=new Uint32Array(64*turns.length).fill(0xffffffff)
+  for(let i=0;i<turns.length;i++){
+    const bits=rankingText(turns[i]).filter
+    if(bits)for(let j=0;j<64;j++)columns[j*turns.length+i]=bits[j]
+  }
+  return columns
+}
+function rank(turns: Turn[], history:HistorySize, text: string, settings: Settings) {
   const terms = [...new Set(fold(text.slice(0, 2000)).match(/[\p{L}\d_.-]{3,}[\p{L}\d_]/gu))].slice(0, 20)
-  const previous=matches.get(turns)
+  const known=history.ranking
+  const previous=known?.masks
   const current=new Map<string,Uint8Array>()
   const missing=terms.filter(term=>!previous?.has(term))
+  if(known?.order && !missing.length && known.masks.size===terms.length)return known.order
   for(const term of terms)current.set(term,previous?.get(term)??new Uint8Array(turns.length))
   const fresh=missing.map(term=>{
     // Extending a word cannot create a match where its prefix was absent.
@@ -95,24 +106,49 @@ function rank(turns: Turn[], text: string, settings: Settings) {
     return {term,mask:current.get(term)!,slot:termSlot(term),head,prefix}
   })
   const buildFilters=turns.length>=128 && fresh.length>=8
-  if(fresh.length)for(let i=0;i<turns.length;i++){
-    if(fresh.length===1 && fresh[0].prefix && !fresh[0].prefix[i])continue
-    const data=rankingText(turns[i])
-    const {keywords,web}=data
-    if(!data.filter && buildFilters && keywords.length>=256)data.filter=termFilter(keywords)
-    const bits=data.filter
+  // Transpose only on a subsequent query over the same immutable history.
+  // Appending a turn can still reuse individual filters without a full rebuild.
+  if(history.indexable && fresh.length){
+    const columns=history.columns??=filterColumns(turns)
     for(const {term,mask,slot,head,prefix} of fresh){
-      if(prefix && !prefix[i])continue
-      const possible=!bits || ((slot===undefined || (bits[slot>>>5] & (1<<(slot&31)))) &&
-        (head===undefined || (bits[head>>>5] & (1<<(head&31)))))
-      if(possible && keywords.includes(term))mask[i]=1
-      else if(web && web.includes(term))mask[i]=2
+      const indices=slot===undefined?undefined:candidateIndices(columns,slot,head)
+      for(let j=0;j<(indices?.length??turns.length);j++){
+        const i=indices?.[j]??j
+        if(prefix && !prefix[i])continue
+        const {keywords,web}=rankingText(turns[i])
+        if(keywords.includes(term))mask[i]=1
+        else if(web && web.includes(term))mask[i]=2
+      }
     }
+  }else if(fresh.length){
+    let filtered=0
+    for(let i=0;i<turns.length;i++){
+      if(fresh.length===1 && fresh[0].prefix && !fresh[0].prefix[i])continue
+      const data=rankingText(turns[i])
+      const {keywords,web}=data
+      // Include web text even when recall is off. Verify permissions after
+      // matching, independently of the cached filter.
+      if(!data.filter && buildFilters && keywords.length>=256)
+        data.filter=termFilter(web?keywords+' '+web:keywords)
+      const bits=data.filter
+      if(bits)filtered++
+      for(const {term,mask,slot,head,prefix} of fresh){
+        if(prefix && !prefix[i])continue
+        if(bits && ((slot!==undefined && !(bits[slot>>>5] & (1<<(slot&31)))) ||
+          (head!==undefined && !(bits[head>>>5] & (1<<(head&31))))))continue
+        if(keywords.includes(term))mask[i]=1
+        else if(web && web.includes(term))mask[i]=2
+      }
+    }
+    // Limit the secondary index to 8 MiB and skip sparse histories.
+    history.indexable=turns.length>=128 && turns.length<=32768 && filtered*2>=turns.length
   }
-  matches.set(turns,current)
   const scores=scoreTerms(turns.length,[...current.values()],settings.recallWeb===false?undefined:
     i=>resolveModel(turns[i].answer.model)?.provider===settings.provider)
-  return rankByScore(scores)
+  const order=rankByScore(scores)
+  // Only an order independent of provider and recall policy is reusable.
+  history.ranking={masks:current,order:history.research.length?undefined:order}
+  return order
 }
 
 function excerpts(turns: Turn[], history:HistorySize, order: Iterable<number>, selected: Uint8Array, limit: number) {
@@ -154,7 +190,7 @@ function excerpts(turns: Turn[], history:HistorySize, order: Iterable<number>, s
     if(remaining>=0)lines.set(i,line)
     parts.push(line.text)
     limit -= cost
-    if (limit < 80) break
+    if (limit < 80 || limit < history.minAnswer) break
   }
   history.lines=lines
   return parts.length ? {text:header+parts.join('\n')+footer,chars,bytes} : {text:'',chars:0,bytes:0}
@@ -211,27 +247,35 @@ function partialNotice(omitted: number) {
 
 // Editing creates new turn objects and arrays. Keystrokes only change the current prompt.
 type ExcerptLine={text:string,chars:number,bytes:number}
-type HistorySize={cost:number,bytes:number,research:number[],metrics?:Float64Array,excerptWeights?:Float64Array,lines?:Map<number,ExcerptLine>}
+type HistorySize={
+  cost:number,bytes:number,research:number[],minAnswer:number,metrics?:Float64Array
+  excerptWeights?:Float64Array,lines?:Map<number,ExcerptLine>
+  ranking?:Ranking,indexable?:boolean,columns?:Uint32Array
+}
 const totals=new WeakMap<Turn[],HistorySize>()
 function selectionMetrics(turns:Turn[],history:HistorySize){
   if(history.metrics?.length!==turns.length*3){
     const metrics=new Float64Array(turns.length*3)
     for(let i=0;i<turns.length;i++){
       const {cost,bytes}=stats(turns[i])
+      // Answers longer than 420 units yield a 403-unit excerpt. JSON and
+      // Unicode weights can only increase this history-wide lower bound.
+      history.minAnswer=Math.min(history.minAnswer,turns[i].answer.text.length)
       metrics[i*3]=cost
       metrics[i*3+1]=bytes
     }
     history.metrics=metrics
   }
   // Pins can change independently of the measured message bodies.
-  for(let i=0;i<turns.length;i++)history.metrics[i*3+2]=turns[i].pinned?1:0
-  return history.metrics
+  const metrics=history.metrics
+  for(let i=0;i<turns.length;i++)metrics[i*3+2]=turns[i].pinned?1:0
+  return metrics
 }
 
 function historySize(turns:Turn[]):HistorySize {
   const cached=totals.get(turns)
   if(cached) return cached
-  const result={cost:0,bytes:0,research:[] as number[]}
+  const result={cost:0,bytes:0,research:[] as number[],minAnswer:403}
   for(let index=0;index<turns.length;index++){
     const turn=turns[index]
     const size=stats(turn)
@@ -322,7 +366,7 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
     const byteLimit=maxBytes-notice.bytes
     // Even an empty pair costs eight tokens. If none can fit, both modes
     // keep only mandatory pins and there is no room for an excerpt header.
-    const order=s.compact && tokens+8<=available && bytes<=byteLimit?rank(turns,prompt.text,s):undefined
+    const order=s.compact && tokens+8<=available && bytes<=byteLimit?rank(turns,history,prompt.text,s):undefined
     const window=selectWindow(selectionMetrics(turns,history),{tokens,bytes,budget,available,byteLimit,full},order)
     tokens=window.tokens
     bytes=window.bytes

@@ -365,6 +365,7 @@ pub struct VersionGroups {
     graph: Groups,
     summaries: Vec<(u32, u16)>,
     components: navigation::Components,
+    pinned: std::cell::OnceCell<Vec<u32>>,
 }
 
 impl VersionGroups {
@@ -401,6 +402,28 @@ impl VersionGroups {
         let starred = self.summaries[meta].1 as usize & STARRED != 0;
         ([i as u32, meta as u32, u32::from(branch)], starred)
     }
+    // Both lists are in source order. Keep only the pinned subset in
+    // addition to visible, and only for snapshots used by the sidebar.
+    fn pins(&self) -> &[u32] {
+        self.pinned.get_or_init(|| {
+            self.graph
+                .visible
+                .iter()
+                .copied()
+                .filter(|&i| self.sidebar_row(i as usize).1)
+                .collect()
+        })
+    }
+    fn rank(&self, index: usize, starred: bool) -> u32 {
+        let pins = self.pins();
+        let preceding = pins.partition_point(|&i| i < index as u32);
+        if starred {
+            preceding as u32
+        } else {
+            let all = self.graph.visible.partition_point(|&i| i < index as u32);
+            (pins.len() + all - preceding) as u32
+        }
+    }
     fn row(&self, i: usize) -> JsValue {
         if i == NONE {
             JsValue::UNDEFINED
@@ -412,6 +435,45 @@ impl VersionGroups {
 
 #[wasm_bindgen]
 impl VersionGroups {
+    // A first row outside any thread owns its title and can move only
+    // between the start of the favorites and the start of ordinary rows.
+    // Navigation ignores links without a thread. Reject ambiguous legacy IDs.
+    pub fn sidebar_patch(&self, next: &JsValue, active: &JsValue) -> Option<Vec<u32>> {
+        let &(first, flags) = self.summaries.first()?;
+        let organized = get(next, "organizedAt");
+        if self.graph.duplicates
+            || flags as usize & SUMMARY == 0
+            || self.graph.group(first as usize).multiple
+            || get(&self.rows.get(0), "thread").is_truthy()
+            || get(next, "thread").is_truthy()
+            || get(next, "branch").as_bool().is_none()
+            || (!crate::nullish(&organized) && organized.as_f64().is_none())
+            || self.find(&get(next, "id")) != first as usize
+        {
+            return None;
+        }
+        let mut others = self.pins().len() as u32 - u32::from(flags as usize & STARRED != 0);
+        let id = self.find(active);
+        let selected = self.graph.by_id[id];
+        let head = self.graph.group(id).head;
+        if selected != NONE && selected != head {
+            others -= u32::from(self.sidebar_row(head).1);
+            others += u32::from(self.sidebar_row(selected).1);
+        }
+        let from = if flags as usize & STARRED != 0 {
+            0
+        } else {
+            others
+        };
+        let to = if get(next, "starred").is_truthy() {
+            0
+        } else {
+            others
+        };
+        let organized = organized.as_f64().is_some_and(|n| n > 0.);
+        Some(vec![from, to, u32::from(organized)])
+    }
+
     // Stable for the life of this snapshot, even across edits from a missing parent.
     pub fn navigation_group(&self, active: &JsValue) -> u32 {
         self.components.label(self.find(active))
@@ -432,16 +494,8 @@ impl VersionGroups {
         }
         let (_, was_starred) = self.sidebar_row(old);
         let ([index, meta, branch], starred) = self.sidebar_row(next);
-        let (mut from, mut to) = (0, 0);
-        for &row in &self.graph.visible {
-            let i = row as usize;
-            if i == old {
-                continue;
-            }
-            let (_, pinned) = self.sidebar_row(i);
-            from += u32::from((!pinned, i) < (!was_starred, old));
-            to += u32::from((!pinned, i) < (!starred, next));
-        }
+        let from = self.rank(old, was_starred);
+        let to = self.rank(next, starred) - u32::from((!was_starred, old) < (!starred, next));
         Some(vec![from, to, index, meta, branch])
     }
 
@@ -484,6 +538,10 @@ impl VersionGroups {
             let (row, starred) = self.sidebar_row(i);
             let out = if starred { &mut pinned } else { &mut rest };
             out.extend(row);
+        }
+        if override_row == NONE && !self.graph.duplicates {
+            self.pinned
+                .get_or_init(|| pinned.as_chunks::<3>().0.iter().map(|row| row[0]).collect());
         }
         if pinned.is_empty() {
             return rest;
@@ -539,6 +597,7 @@ pub fn version_groups(list: Array, slots: Map, data: &[f64], active: &JsValue) -
         graph,
         summaries,
         components,
+        pinned: std::cell::OnceCell::new(),
     }
 }
 

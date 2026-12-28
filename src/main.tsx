@@ -476,6 +476,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
   useScreenSize(setMobile,setDrawer)
   const [popup, setPopup] = useState<Popup>()
   const [panel, setPanel] = useState<Panel>()
+  const projectHistory=useMemo(()=>panel==='projects' ? versionGroups(list,chat.id).visible : [],[panel,list,chat.id])
   const panelRef=useRef(panel)
   useLayoutEffect(()=>{panelRef.current=panel},[panel])
   const [picture, setPicture] = useState<Attachment>()
@@ -1681,7 +1682,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
     </Suspense>}
     {(panel==='workshop'||panel==='projects') && <Suspense fallback={<Dialog heading={t('Oficina','Workshop','Taller')} close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       <Workshop rates={rates} projects={panel==='projects'?{
-        folders,history:versionGroups(list,chat.id).visible,visit,store:changeFolders,
+        folders,history:projectHistory,visit,store:changeFolders,
         start:(folder,settings,text)=>void visit({...conversation(settings),folder},undefined,false,true,text)
       }:undefined} suffix={suffix} chat={chat} draft={draft} access={access} close={close}
         prompt={{role:'user',text:composed,files}} ceiling={ceiling}

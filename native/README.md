@@ -73,6 +73,10 @@ ultrapassam os limites sinalizam erro ao chamador.
 
 ## Histórico, catálogo e Google Drive
 
+Em `logic/src/folders.rs`, cada pasta aponta para seu primeiro filho e para o próximo irmão. O histórico e os projetos percorrem cada descendente uma vez e filtram as conversas na ordem original. Um conjunto de posições visitadas interrompe ciclos de importações antigas. O índice existe apenas em memória.
+
+Em `logic/src/versions.rs`, cada agrupamento guarda as posições das conversas favoritas sob demanda. A troca de versão usa busca binária. Ao atualizar a primeira linha isolada, a lateral reaproveita a ordenação anterior. IDs repetidos e alterações de vínculo exigem nova projeção.
+
 O módulo `logic/src/titles.rs` escolhe o assunto localmente, considerando até 1.800 unidades UTF-16 por pergunta. A preparação de versões separa o nome manual do assunto automático. O índice local pode registrar `named` e `draftVisible` sem mudar o esquema. A restauração distingue um rascunho do texto parcial de uma resposta. A leitura de registros antigos verifica apenas os rascunhos candidatos, sem carregar o conteúdo dos anexos.
 
 O leitor e o editor comparam a revisão no mesmo banco local. Ao limpar o
@@ -163,8 +167,10 @@ aplica a máscara no texto inteiro antes de extrair a prévia.
   limita cada chamada a 131.072 unidades UTF-16 e só avança se o Rust
   confirmar um corte seguro. Fragmentos pequenos ganham armazenamento
   próprio para que o React não retenha versões inteiras da resposta.
-  Para tabelas
-  isoladas, `prose/stream.rs` processa a linha aberta e as linhas novas.
+  Listas simples e citações de uma linha reaproveitam itens completos.
+  O adaptador confere todo o prefixo e reprocessa o item aberto. Se o texto
+  mudar de estrutura ou ganhar um link, volta ao interpretador GFM.
+  Para tabelas isoladas, `prose/stream.rs` processa a linha aberta e as linhas novas.
   O cabeçalho, os alinhamentos e todo o prefixo são conferidos antes do
   reúso. Links interativos continuam na árvore GFM para preservar o foco.
 - Na 1.27, ao reabrir respostas com pelo menos cinco fragmentos, o React
@@ -218,6 +224,16 @@ e 0 para argumentos inválidos.
   Cada possível acerto exige verificação literal. A prévia guarda as máscaras
   de até 20 termos da consulta atual. Ao estender uma palavra, só precisa
   rever os turnos que continham o prefixo no texto ou nas pesquisas.
+- O filtro inclui os títulos e consultas anteriores. O planejador verifica
+  a permissão de reuso e o provedor a cada prévia. Sem pesquisas, pode
+  reutilizar a ordem enquanto o conjunto de termos permanecer igual.
+  Se pelo menos metade de 128 a 32.768 turnos tiver filtros, a próxima
+  busca com termos novos agrupa os filtros por coluna (até 8 MiB extras
+  por histórico). Em blocos de até 8.192 turnos, `candidates` em
+  `src/context.rs` recebe as duas colunas relevantes em `ORDER` e devolve
+  ali os índices a verificar. Turnos sem filtro continuam candidatos.
+  Ao editar a conversa, o planejador reaproveita filtros individuais
+  dos turnos preservados e recalcula a ordem.
 - Para compactar, `src/context.rs` soma os pontos de relevância em blocos
   de até 4.096 turnos. `score(n, termos)` recebe uma linha de bytes por termo
   em `MATCHES` (0 ausente, 1 literal, 2 só na pesquisa). Devolve em `OUTPUT`
@@ -267,20 +283,31 @@ e 0 para argumentos inválidos.
   ajuste nas fronteiras de pares substitutos. Consultas de até quatro termos
   em blocos ASCII usam a busca direta. O VCS mantém os quatro melhores
   trechos no texto original e verifica o arquivo inteiro mesmo após um acerto perfeito.
+  Recortes de PDF de 256 a 2.400 unidades UTF-16 com caracteres não ASCII
+  usam a mesma operação quando a consulta permite. A pontuação pode parar
+  assim que todos os termos possíveis forem encontrados como palavras
+  inteiras e o filtro tiver descartado a frase completa.
 - `src/text.rs` mede até 16.384 unidades UTF-16 por bloco sem dividir pares
   substitutos. `run(n)` escreve o peso em quartos de unidade e o orçamento em
   bytes. Para o planejamento do contexto, `messageSize` usa a mesma leitura
   do corpo para ambos. A estimativa de tokens mantém a regra anterior.
   `src/chat/textSize.ts` evita a cópia para textos curtos ou quando a amostra
   inicial indica que o caminho TypeScript é mais econômico.
-- `src/sync_codec.rs` codifica blocos de até 48 KiB em Base64. Em navegadores
-  sem `Uint8Array.toBase64`, o adaptador usa Rust em entradas a partir de
-  4 KiB e limpa a memória após a conversão. O WebCrypto continua responsável
+- `src/sync_codec.rs` converte blocos de até 48 KiB em 64 KiB de Base64 e
+  faz a operação inversa na leitura dos documentos do Drive. A partir de
+  4 KiB de entrada, o adaptador pode usar Rust e limpa os dois buffers mesmo se a
+  conversão falhar. As operações nativas `Uint8Array.toBase64` e
+  `Uint8Array.fromBase64` têm preferência quando disponíveis. Na leitura, `atob` mantém a compatibilidade com espaços,
+  preenchimento ausente e erros de formato. O WebCrypto continua responsável
   pelos hashes e pela criptografia opcional do Drive.
 - `src/media.rs` recebe até 12.288 amostras mono Float32 por chamada.
   `run(n, prefixo)` converte em PCM16 e produz Base64. O primeiro bloco reserva
   44 bytes em `HEADER` para o cabeçalho WAV. Os demais usam prefixo zero.
   A divisão em blocos completos preserva o preenchimento apenas no fim.
+  Para a prévia, `mix` acumula os canais em blocos de 6.144 amostras.
+  `energy` calcula até 512 médias quadráticas em f64 e o adaptador
+  aplica a raiz e arredonda. `motion` compara o RGB de duas grades
+  de 48 × 24 pixels. Os buffers são limpos após o processamento.
 
 Esses limites valem para os buffers internos. Nos VCS, a busca em textos a
 partir de 1 MiB roda em um worker descartável quando disponível. O leitor
@@ -350,6 +377,17 @@ Após editar cada fonte, inclua também o artefato regenerado no repositório.
 
 ## Medir
 
+Para comparar com uma cópia local da versão anterior, use o mesmo ambiente e indique a pasta que contém `src` e `native`, com os módulos compilados correspondentes. As medições usam dados sintéticos e incluem verificações dos resultados.
+
+```sh
+node native/folder-bench.mjs ../lume-anterior
+node native/sidebar-bench.mjs ../lume-anterior
+node native/stream-items-bench.mjs ../lume-anterior
+node native/pdf-passage-bench.mjs ../lume-anterior
+node native/context-bench.mjs ../lume-anterior
+node native/media-bench.mjs
+```
+
 Após `npm run build`, execute `node tests/browser/switch-bench.mjs dist 12,5000 24` com o Chrome instalado. Defina `LUME_MOBILE=1` para simular toques numa tela de 390 × 810. São quatro trocas de aquecimento antes de cada grupo de 24 medições. O teste confere a última mensagem, o chat selecionado e o editor. A coluna `dom` mede do clique à inserção do texto no documento e `second` inclui mais dois quadros de animação.
 
 Para comparar com uma cópia local confiável, execute `node native/search-bench.mjs <pasta-anterior>` para o índice e `node native/search-page-bench.mjs <pasta-anterior>` para a filtragem de IDs já encontrados. Ambos verificam a igualdade dos resultados em dados sintéticos.
@@ -379,6 +417,7 @@ node native/history-bench.mjs
 node native/ui-bench.mjs
 node native/branches-bench.mjs
 node native/sync-bench.mjs
+node native/sync-codec-bench.mjs
 node --expose-gc native/chat-bench.mjs
 ```
 
@@ -386,6 +425,12 @@ Para comparar histórico, árvore, sincronização e prévia, passe o caminho de
 uma cópia de confiança da versão 1.18.0 como último argumento. O catálogo
 usa fake-indexeddb. A sincronização mede o processamento local sem a rede.
 O teste do chat usa as coletas explícitas apenas nas medições de memória.
+
+O teste `sync-codec-bench.mjs` dispensa argumentos. Compara a decodificação
+original do Drive, um laço JavaScript com `atob` e o decodificador atual.
+Alterna a ordem das três versões, descarta três rodadas de aquecimento e
+confere cada byte. A mediana e o percentil 95 de 21 amostras incluem as
+cópias entre JavaScript e Wasm. A medição exclui rede, disco e WebCrypto.
 
 ### Medições da 1.21
 

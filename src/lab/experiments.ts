@@ -305,28 +305,4 @@ export function toggleVote(rows:Trial[],batch:number,alias:string,revealedThroug
   return rows.map(row=>row.batch===batch?{...row,vote:row===selected && !selected.vote}:row)
 }
 
-export {wav} from '../platform/media.ts'
-
-export function envelope(samples:Float32Array,size:number) {
-  const values:number[]=[]
-  for(let start=0;start<samples.length;start+=size) {
-    let sum=0
-    const end=Math.min(start+size,samples.length)
-    for(let i=start;i<end;i++)sum+=samples[i]*samples[i]
-    values.push(Math.round(Math.sqrt(sum/(end-start))*1000))
-  }
-  return values
-}
-export function movement(now:Uint8ClampedArray,before:Uint8ClampedArray) {
-  const lines:number[]=[]
-  let total=0
-  for(let y=0;y<24;y++){
-    let diff=0
-    for(let x=0;x<48;x++){
-      const i=(y*48+x)*4
-      for(let c=i;c<i+3;c++)diff+=Math.abs(now[c]-before[c])
-    }
-    lines.push(diff/(48*3*255));total+=lines[y]
-  }
-  return {lines,percent:total*100/24}
-}
+export {envelope,movement,wav} from '../platform/media.ts'

@@ -3,6 +3,7 @@ import {useEffect,useLayoutEffect,useRef,useState,type RefObject} from 'react'
 import {PickFiles} from '../vcs/Documents.tsx'
 import {envelope,movement,wav,type Mode,type Sample} from './experiments.ts'
 import type {Pattern} from './session.ts'
+import {monoPreview} from '../platform/media.ts'
 import {Switch} from '../ui/common.tsx'
 
 export type Capture=(signal:AbortSignal,live?:boolean)=>Promise<Sample>
@@ -66,12 +67,8 @@ function Sound({bridge,nativeAudio,title,onEdit}:Props) {
     const offset=Math.floor(start*buffer.sampleRate)
     const frames=Math.min(buffer.length-offset,seconds*buffer.sampleRate)
     if(frames<1)return
-    const mono=new Float32Array(frames)
-    for(let i=0;i<buffer.numberOfChannels;i++){
-      const channel=buffer.getChannelData(i)
-      for(let j=0;j<frames;j++)mono[j]+=channel[offset+j]/buffer.numberOfChannels
-    }
-    const bars=envelope(mono,Math.ceil(mono.length/180))
+    const channels=Array.from({length:buffer.numberOfChannels},(_,i)=>buffer.getChannelData(i).subarray(offset,offset+frames))
+    const {mono,bars}=monoPreview(channels)
     const ctx=plot.current.getContext('2d')!
     ctx.clearRect(0,0,720,120)
     const peak=Math.max(1,...bars)

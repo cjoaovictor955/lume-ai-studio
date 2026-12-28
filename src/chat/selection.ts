@@ -12,6 +12,35 @@ const load=lazyWasm(context)
 // copies to 8 MiB. Larger histories are processed in full by the JS path.
 const dynamicBytes=8*1024*1024
 
+// One column per 32 filter bits. Only the two columns touched by the
+// current term cross the bridge, independent of the total filter width.
+export function candidateIndices(columns:Uint32Array,slot:number,head=slot){
+  const count=columns.length/64
+  if(!Number.isInteger(count) || !Number.isInteger(slot) || slot<0 || slot>=2048 ||
+    !Number.isInteger(head) || head<0 || head>=2048)
+    throw new RangeError('Invalid context filter')
+  const wasm=load()
+  if(!wasm)return
+  const {capacity,memory,ORDER,candidates}=wasm
+  if(!(memory instanceof WebAssembly.Memory) || !(ORDER instanceof WebAssembly.Global) ||
+    typeof capacity!=='function' || typeof candidates!=='function')throw new TypeError('Invalid Lume context module')
+  const scratch=new Uint32Array(memory.buffer,Number(ORDER.value),capacity())
+  const block=scratch.length/2
+  const result=count>block?new Uint32Array(count):undefined
+  const a=count*(slot>>>5),b=count*(head>>>5)
+  let total=0
+  for(let start=0;start<count;start+=block){
+    const size=Math.min(block,count-start)
+    scratch.set(columns.subarray(a+start,a+start+size))
+    scratch.set(columns.subarray(b+start,b+start+size),size)
+    const hits=Number(candidates(size,slot&31,head&31))
+    if(hits<0)throw new RangeError('Invalid context filter block')
+    if(!result)return scratch.slice(0,hits)
+    for(let i=0;i<hits;i++)result[total++]=start+scratch[i]
+  }
+  return result?.subarray(0,total)??new Uint32Array()
+}
+
 // Keep the messages in JS. For long histories only the byte mask crosses
 // the bridge, in bounded batches even beyond the dynamic window limit.
 export function selectedItems<T>(items:readonly T[],mask:Uint8Array):T[]{

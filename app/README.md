@@ -2,12 +2,12 @@
 
 [↓ Windows x64 · EXE](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.exe) · [↓ Android · APK](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.apk) · [Abrir o site](https://cjoaovictor955.github.io/lume-ai-studio/)
 
-## Atualizar para a 1.29.0
+## Atualizar para a 1.30.0
 
-A versão estável 1.29.0 aprimora a busca local, mantém os títulos nas edições e identifica rascunhos com conteúdo. Para atualizar, abra **Conta e histórico → Verificar atualizações** ou use os downloads desta página. Aguarde o salvamento e exporte conversas importantes antes de atualizar.
+A versão estável 1.30.0 carrega as conversas de cada projeto em grupos de 40 e acelera a leitura de anexos e a análise de mídia. Para atualizar, abra **Conta e histórico → Verificar atualizações** ou use os downloads desta página. Aguarde o salvamento e exporte conversas importantes antes de atualizar.
 
 - **Windows** — Feche o Lume e substitua o executável. O perfil local continua no mesmo lugar. O executável não possui assinatura Authenticode.
-- **Android** — Abra o APK e confirme a atualização no instalador do sistema. O código 50 permite atualizar por cima da 1.28.0 (49) e de versões anteriores, mantendo o identificador e a assinatura. Evite desinstalar o aplicativo, pois isso pode apagar dados locais.
+- **Android** — Abra o APK e confirme a atualização no instalador do sistema. O código 51 permite atualizar por cima da 1.29.0 (50) e de versões anteriores, mantendo o identificador e a assinatura. Evite desinstalar o aplicativo, pois isso pode apagar dados locais.
 
 ## Alternar conversa no Windows
 
@@ -143,4 +143,4 @@ execute o aplicativo também em aparelho ou emulador.
 
 O teste integrado do Windows usa um perfil separado e verifica a conta, o rascunho e a busca local sem chamar modelos. O código zero indica sucesso. O APK é assinado em cada compilação usando uma identidade local criada na primeira execução, em `%LOCALAPPDATA%\LumeBuild`. A senha do arquivo PKCS12 fica protegida por DPAPI. Preserve a identidade fora do repositório e faça backup protegido para futuras versões. A proteção DPAPI depende do perfil do Windows. Para distribuir atualizações Android, mantenha a assinatura e aumente o versionCode e o versionName em `app/build.gradle`, atualize a versão em `src/platform/updates.ts` e publique a versão estável com a tag vX.Y.Z e os arquivos Lume.exe e Lume.apk.
 
-A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.29.0 · Licenças**.
+A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.30.0 · Licenças**.

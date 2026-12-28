@@ -3,6 +3,33 @@ import {test} from 'node:test'
 import {selectWindow,selectTypeScript} from '../../src/chat/selection.ts'
 import {context} from '../../native/modules.ts'
 
+test('Filtro em colunas combina as duas pontas do termo e preserva os índices entre blocos',async()=>{
+  const {candidates}=new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(context,'base64'))).exports
+  assert.ok(typeof candidates==='function')
+  assert.equal(candidates(8193,0,0),-1)
+  assert.equal(candidates(1,32,0),-1)
+  assert.equal(candidates(1,0,32),-1)
+  const path='../../src/chat/selection.ts?filter'
+  const {candidateIndices}:typeof import('../../src/chat/selection.ts')=await import(path)
+  assert.throws(()=>candidateIndices(new Uint32Array(65),0),RangeError)
+  for(const invalid of [-1,0.5,NaN,2048,4294967296]){
+    assert.throws(()=>candidateIndices(new Uint32Array(64),invalid),RangeError)
+    assert.throws(()=>candidateIndices(new Uint32Array(64),0,invalid),RangeError)
+  }
+  for(const n of [0,1,8191,8192,8193,24577]){
+    const columns=new Uint32Array(n*64)
+    for(let i=0;i<n;i++){
+      if(i%3===0)columns[i]=1
+      if(i%5===0)columns[n*63+i]=0x80000000
+    }
+    const both=candidateIndices(columns,2047,0)
+    const last=candidateIndices(columns,2047)
+    const expected=(step:number)=>Uint32Array.from({length:Math.ceil(n/step)},(_,i)=>i*step)
+    assert.deepEqual(both,expected(15))
+    assert.deepEqual(last,expected(5))
+  }
+})
+
 test('Materializa somente os turnos escolhidos em ordem e sem perder as bordas entre blocos',async()=>{
   const path='../../src/chat/selection.ts?positions'
   const {selectedItems}:typeof import('../../src/chat/selection.ts')=await import(path)
@@ -97,6 +124,7 @@ test('Com compilação bloqueada, a janela mantém a ordem e tenta ativar Rust a
   const blocked=t.mock.method(WebAssembly,'Module',function(){throw new WebAssembly.CompileError('bloqueado')})
   const path='../../src/chat/selection.ts?blocked'
   const fallback:typeof import('../../src/chat/selection.ts')=await import(path)
+  assert.equal(fallback.candidateIndices(new Uint32Array(64),7),undefined)
   assert.deepEqual([...fallback.scoreTerms(4,[Uint8Array.of(0,1,2,2),Uint8Array.of(1,1,0,1)],i=>i===2)],[1,2,1,1])
   assert.throws(()=>fallback.scoreTerms(1,[Uint8Array.of(3)]),RangeError)
   const sizes=Float64Array.from({length:900},(_,i)=>[10,50,0][i%3])

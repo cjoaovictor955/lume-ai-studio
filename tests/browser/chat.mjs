@@ -1119,6 +1119,50 @@ test('Organizar preserva a lista e exige confirmação separada para apagar uma 
   assert.equal(await history.getByRole('button',{name:/Outras versões/}).count(),0)
 })
 
+test('Projetos e histórico incluem subpastas e preservam a navegação depois de Mostrar mais',async t=>{
+  const {p,turn,button}=await setup(t,false,false,85)
+  await p.evaluate(async()=>{
+    localStorage.setItem('lume.folders.1',JSON.stringify([
+      {id:'root',name:'Ciência',project:{notes:'Notas',vcs:''}},
+      {id:'child',parent:'root',name:'Física'},
+      {id:'leaf',parent:'child',name:'Luz'}
+    ]))
+    const db=await new Promise((ok,fail)=>{
+      const req=indexedDB.open('lume-local')
+      req.onsuccess=()=>ok(req.result)
+      req.onerror=()=>fail(req.error)
+    })
+    const tx=db.transaction('chats','readwrite')
+    const store=tx.objectStore('chats')
+    const done=new Promise((ok,fail)=>{tx.oncomplete=ok;tx.onabort=()=>fail(tx.error)})
+    for(let i=1;i<=81;i++){
+      const request=store.get('sidebar-'+i)
+      request.onsuccess=()=>store.put({...request.result,folder:i===1?'root':i===2?'child':'leaf'})
+    }
+    await done
+    db.close()
+  })
+  await p.reload()
+  await turn(11).waitFor()
+  await button(p,'Projetos').click()
+  await p.locator('.office-empty').filter({hasText:'Ciência'}).click()
+  const list=p.locator('.project-list')
+  await list.locator('h3').filter({hasText:'81'}).waitFor()
+  assert.equal(await list.locator('button span').count(),40)
+  await button(list,'Mostrar mais').click()
+  await button(list,'Mostrar mais').click()
+  assert.equal(await list.locator('button span').count(),81)
+  await list.getByText('Conversa 81',{exact:true}).click()
+  await turn(11).waitFor({state:'detached'})
+  await p.keyboard.press('Control+k')
+  const library=p.locator('dialog.library')
+  await library.locator('.folder').filter({hasText:'Ciência'}).click()
+  await library.locator('.history-item').first().waitFor()
+  assert.equal(await library.locator('.history-item').count(),1)
+  await library.getByRole('searchbox').fill('"Conversa 81"')
+  await library.getByText('Conversa 81',{exact:true}).first().waitFor()
+})
+
 test('O histórico protege projetos sem conversas e permite organizar pastas comuns no celular',async t=>{
   const {p,turn,button}=await setup(t,true)
   await p.setViewportSize({width:320,height:670})

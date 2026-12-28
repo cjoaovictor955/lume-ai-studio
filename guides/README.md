@@ -76,6 +76,8 @@ Cada envio inclui o prompt, as mensagens selecionadas e os anexos correspondente
 
 ### Projetos longos
 
+Abra **Projetos** e escolha um projeto para ver as conversas dele e das subpastas. O total inclui a lista inteira. **Mostrar mais** traz as próximas 40 conversas. Para localizar um trecho, abra **Buscar conversas** e escolha a pasta desejada.
+
 O chat exibe páginas de 12 interações. Use **Anteriores** para consultar mensagens antigas e o alfinete para fixar uma pergunta, seus anexos e a resposta no contexto. A paginação não controla o envio. Clique no contador de tokens e em **Gerenciar contexto** para mudar de estratégia. Por padrão, o Lume pergunta antes de reduzir o histórico. É possível mudar o padrão em Configurações.
 
 A margem de entrada é estimada em 85% da janela ou menos se for preciso reservar mais tokens para a saída. O aplicativo também verifica o volume dos anexos. Se o provedor recusar o tamanho, o Lume preserva o rascunho e reduz a meta para 75% da estimativa recusada nessa conversa e modelo durante a sessão. Não há reenvio automático.

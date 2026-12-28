@@ -6,6 +6,43 @@ import {scanDocument} from '../../src/vcs/scan.ts'
 const encoder=new TextEncoder()
 const signal=new AbortController().signal
 
+test('Trechos curtos de PDF e finais de arquivo mantêm palavras, partes e frases em Rust',()=>{
+  const queries=['de da','café','café ação','ação taxa meta','aa aaaa','nota_2 a-b','pro pós']
+  const samples=['de da', '“café” e ação', 'cafe\u0301 de ação 🚀', 'ßcafé', 'aa-aa aaaaa', 'ação taxa',
+    'cafeteria ação', 'Aa AaAa', 'nota_2 a-b', 'pré-pro pós', 'ação metadados taxa','\u0301'.repeat(900)]
+  for(const query of queries)for(const wholeOnly of [false,true]){
+    const {rankBytes,rank}=passageRanker(query,wholeOnly)
+    assert.ok(rankBytes)
+    const reference=passageRanker(query,wholeOnly,false)
+    for(const sample of samples)for(const size of [0,256,2149,2150,2151,2350,2400]){
+      const text=sample.padStart(size)
+      const bytes=encoder.encode(text)
+      const expected=reference.rank(text)
+      const prefix=text.slice(0,2150).replace(/[\uD800-\uDBFF]$/,'')
+      assert.deepEqual(rankBytes(bytes),{score:expected,advance:encoder.encode(prefix).length},
+        query+' / '+sample+' / '+size)
+      assert.equal(rank(text),expected)
+    }
+    assert.equal(rankBytes(encoder.encode('東京')),undefined)
+    assert.equal(rankBytes(Uint8Array.of(0xc3)),undefined)
+  }
+})
+
+test('Não antecipa o resultado antes de completar parciais, desempatar frases ou passar por Unicode',()=>{
+  for(const wholeOnly of [false,true]){
+    const query='café ação meta'
+    const rank=passageRanker(query,wholeOnly)
+    const reference=passageRanker(query,wholeOnly,false)
+    for(const text of [
+      'café ação '.padEnd(2350),
+      'café ação '.padEnd(2300)+'metadados',
+      'café ação '.padEnd(2300)+'東京 meta',
+      'café ação '.padEnd(2300)+'quebra meta café de ação meta',
+      'café ação '.padEnd(2401)+'meta',
+    ])assert.equal(rank.rank(text),reference.rank(text))
+  }
+})
+
 test('A janela UTF-8 conserva os pontos, o avanço e o desempate por expressão',()=>{
   const pieces=['AÇÃO de café', 'transações café', 'co\u0301digo — nota “útil” 🎨', 'de da',
     'a- foo_bar --b', 'az zar', 'termo12 termo4 termo3', 'café ação', 'ação beta café']

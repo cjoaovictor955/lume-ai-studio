@@ -4,6 +4,7 @@ import {fold} from '../history/fold.ts'
 const common=new Set(('de da do das dos os as um em na no nas nos para por que qual quais como com '+
   'el la los las del en un una con es cual cuales the and of is in on to for how what are').split(' '))
 const words=(text:string)=>text.match(/[\p{L}\d_-]{2,}/gu)?.filter(word=>/[\p{L}\d]/u.test(word))??[]
+const encoder=new TextEncoder()
 
 export function termsFor(query:string){
   const all=[...new Set(words(fold(query.slice(0,2000))))]
@@ -18,14 +19,24 @@ export function passageRanker(query:string,wholeOnly=false,accelerate=true){
   const canAccelerate=accelerate && terms.every(term=>/^[a-z0-9_-]+$/.test(term))
   let dictionary:Uint8Array|undefined
   // Query terms take precedence if the entire query consists of common words.
-  const entries=()=>dictionary??=new TextEncoder().encode([...new Set([...terms,...common])].join(' ')+' ')
+  const entries=()=>dictionary??=encoder.encode([...new Set([...terms,...common])].join(' ')+' ')
   const rankBytes=canAccelerate && terms.length
     ? (bytes:Uint8Array)=>documentWindow(entries(),bytes,terms.length,wholeOnly)
     : undefined
+  let scratch:Uint8Array|undefined
   function rank(text:string){
     if(!terms.length)return 0
     const project=canAccelerate && text.length>=256 && /[^\x00-\x7f]/.test(text)
-    const projected=project?foldLatin(text,true):undefined
+    // PDF.js supplies strings. Score each complete window in one call, also
+    // after an unsupported Unicode window has ended byte streaming.
+    const completeWindow=project && text.length<=2400 && !!encoder.encodeInto
+    if(completeWindow && rankBytes){
+      scratch??=new Uint8Array(2400*3)
+      const {written}=encoder.encodeInto(text,scratch)
+      const result=rankBytes(scratch.subarray(0,written))
+      if(result)return result.score
+    }
+    const projected=project && !completeWindow?foldLatin(text,true):undefined
     const key=projected??fold(text)
     const matches=terms.filter(term=>key.includes(term))
     if(!matches.length)return 0

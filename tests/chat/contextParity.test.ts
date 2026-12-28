@@ -119,6 +119,26 @@ test('Compactação com filtros reutiliza termos sem confundir colisões, pesqui
   assert.equal(best(prompt.text),turns[5].prompt.text)
 })
 
+test('Índice de turnos preserva trechos curtos, pesquisas reativadas e edições do histórico',()=>{
+  const turns=Array.from({length:160},(_,i)=>turn(String(i),3500))
+  turns[4].answer.queries=['pedreira']
+  turns[5].answer.model='gemini-helium'
+  turns[5].answer.queries=['pedreira']
+  turns[6]=turn('orquídea',10)
+  const config={...settings,compact:true}
+  check(turns,{...config,recallWeb:false},{...draft,text:'ação cadastro caminho tijolo banco planta quatro cinco'},9400)
+  for(const [text,recallWeb] of [['pedreira',false],['pedreira',true],['orquídea pedreira',true],
+    ['orquídea',true],['pedreira',false]] as const){
+    const plan=check(turns,{...config,recallWeb},{...draft,text},9400)
+    const exact=prepare(structuredClone(turns),{...config,recallWeb},{...draft,text},9400)
+    assert.deepEqual(plan,exact)
+    if(text==='pedreira' && recallWeb)assert.equal(plan.messages[2].text,'4')
+  }
+  const edited=turns.with(4,turn('nova versão',3500))
+  const after=check(edited,config,{...draft,text:'pedreira'},9400)
+  assert(!after.messages.some(m=>m.text==='nova versão'))
+})
+
 test('Estender um termo pode trocar um acerto literal por pesquisa e apagar restaura os outros pares',()=>{
   const turns=Array.from({length:12},(_,i)=>turn(String(i),3500))
   turns[2].prompt.text='linha'

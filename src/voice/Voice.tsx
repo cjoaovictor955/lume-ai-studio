@@ -1,3 +1,4 @@
+import {decodeBase64} from '../platform/base64.ts'
 import {useEffect,useRef,useState} from 'react'
 import {Captions,Globe,CodeXml,SlidersHorizontal,BookOpen,Mic,MicOff,Square,Paperclip,Download} from 'lucide-react'
 import {audioMode,speechModels,voices,fileVoices,maxRecording,extensions,type AudioMode} from '../../shared/audio.ts'
@@ -23,7 +24,7 @@ function toBase64(file:File){
 }
 async function audioDuration(mp3:string,signal:AbortSignal){
   const player=new Audio()
-  const url=URL.createObjectURL(new Blob([Uint8Array.from(atob(mp3),c=>c.charCodeAt(0))],{type:'audio/mpeg'}))
+  const url=URL.createObjectURL(new Blob([decodeBase64(mp3)],{type:'audio/mpeg'}))
   try{
     return await new Promise<number>(resolve=>{
       const finish=()=>{clearTimeout(timer);resolve(Number.isFinite(player.duration)?player.duration:0)}
@@ -198,7 +199,7 @@ export default function Voice({animate,chat,suffix,save,charge,initial,initialFi
         if(seconds && Number.isFinite(seconds))usage=timed(seconds,true)
       }
       charge({model,usage,finishedAt:Date.now()})
-      if('mp3' in result)play(new Blob([Uint8Array.from(atob(result.mp3),c=>c.charCodeAt(0))],{type:'audio/mpeg'}))
+      if('mp3' in result)play(new Blob([decodeBase64(result.mp3)],{type:'audio/mpeg'}))
       else if('text' in result)show(result.text)
       stop()
     }catch(e){

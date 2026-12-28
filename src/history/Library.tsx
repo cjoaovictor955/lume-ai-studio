@@ -5,7 +5,8 @@ import { ChevronRight, Columns2, Ellipsis, Folder as FolderIcon, FolderPlus, Git
 import { Dialog, IconButton } from '../ui/common.tsx'
 import { opening, title, type Conversation, type HistoryEntry } from '../chat/chat.ts'
 import { useSearch } from './useSearch.ts'
-import { fold, folderPath, branchTree, versionGroups, type Folder, type Location, type Match, type SearchField } from './versions.ts'
+import { fold, branchTree, versionGroups, type Folder, type Location, type Match, type SearchField } from './versions.ts'
+import {folderIndex} from './folderIndex.ts'
 
 interface Navigation {
   select: (chat: HistoryEntry, target?: Location) => void
@@ -19,7 +20,7 @@ export function Tree({ active, list, select, compare, close, branch, loading }: 
   const [include,showVersions]=useState(false)
   const root=active.branch?.root??active.id
   const hasVersions=active.branch?.thread || list.some(c=>c.branch?.thread && c.branch.root===root)
-  const rows = loading ? [] : branchTree(active, list,include)
+  const rows = useMemo(()=>loading ? [] : branchTree(active,list,include),[active,list,include,loading])
   return <Dialog heading={t("Ramificações", "Branches", "Ramas")} close={close} className="tree">
     {loading ? <p role="status">{t('Carregando ramos…','Loading branches…','Cargando ramas…')}</p> :
       hasVersions && <div className="history-filter">
@@ -120,14 +121,11 @@ export function Library({ initialFavorites, active, list, loading, select, compa
   }
   const term = useDeferredValue(query.trim())
   const searching = !!query.trim() || fav
-  const current = folders.find(f => f.id === folder)
-  const sub = folders.filter(f => f.parent === folder)
-  const path = folderPath(folders, folder)
-  const inFolder = useMemo(() => {
-    if (!folder) return list
-    const ids = new Set(folders.filter(f => folderPath(folders, f.id).some(p => p.id === folder)).map(f => f.id))
-    return list.filter(c => c.folder && ids.has(c.folder))
-  }, [list, folders, folder])
+  const tree=useMemo(()=>folderIndex(folders),[folders])
+  const path=useMemo(()=>tree.path(folder),[tree,folder])
+  const current=path.at(-1)
+  const sub=useMemo(()=>folders.filter(f=>f.parent===folder),[folders,folder])
+  const inFolder=useMemo(()=>folder ? tree.inside(list,folder) : list,[list,tree,folder])
   const {visible,base,multiple}=useMemo(()=>versionGroups(list,active.id),[list,active.id])
   const heads=useMemo(()=>new Set(visible.map(row=>row.id)),[visible])
   const scope=useMemo(()=>inFolder.filter(c=>heads.has(c.id)!==versions),[inFolder,versions,heads])
@@ -144,7 +142,7 @@ export function Library({ initialFavorites, active, list, loading, select, compa
   useLayoutEffect(() => {
     if (hasResults) options.current?.children[index]?.scrollIntoView({block:'nearest'})
   }, [hasResults,index,term,field,recent,fav,versions])
-  const chats = folder ? scope.filter(c => c.folder === folder) : scope
+  const chats = useMemo(()=>folder ? scope.filter(c=>c.folder===folder) : scope,[folder,scope])
   const versionCount=versions ? scope.length : inFolder.length-scope.length
   function restart() {
     setFolderError(false); setCount(pageSize); setSelected(undefined)
@@ -272,7 +270,7 @@ export function Library({ initialFavorites, active, list, loading, select, compa
           const branch = !!base(c.id)?.branch
           const date = new Date(c.updated)
           const detail = versions ? c.branch?.kind ?? 'Original' : branch ? t('Ramo','Branch','Rama') : ''
-          const place = folder ? '' : folderPath(folders,c.folder).map(f => f.name).join(' / ')
+          const place = folder ? '' : tree.label(c.folder)
           const meta = [here && t('Atual','Current','Actual'), detail, date.toLocaleDateString(locale()),
             versions && date.toLocaleTimeString(locale()), place].filter(Boolean).join(' · ')
           const preview = !versions && opening(c)
@@ -295,7 +293,7 @@ export function Library({ initialFavorites, active, list, loading, select, compa
       }}>{t("Mostrar mais", "Show more", "Mostrar más")}</button>}
     </div>}
   </Dialog>
-  {editor && <LibraryEditor entry={editor.entry} current={current} folders={folders} changeFolders={changeFolders}
+  {editor && <LibraryEditor entry={editor.entry} current={current} folders={folders} tree={tree} changeFolders={changeFolders}
     update={update} remove={remove} shared={typeof editor.entry !== 'string' && multiple(editor.entry.id)}
     valid={()=>editor.revision===revision.current} close={()=>setEditor(undefined)}/>}
   </>
@@ -307,7 +305,8 @@ function folderFailure() {
 
 // Keep navigation mounted beneath the editor so cancel restores the same row,
 // keyboard focus and scroll position. Only submitting the form changes metadata.
-function LibraryEditor({entry,current,folders,changeFolders,update,remove,shared,valid,close}:{
+function LibraryEditor({entry,current,folders,tree,changeFolders,update,remove,shared,valid,close}:{
+  tree:ReturnType<typeof folderIndex>
   entry:EditTarget, current?:Folder, folders:Folder[], changeFolders:(next:Folder[])=>boolean
   update:(chat:HistoryEntry)=>void, remove:(chat:HistoryEntry)=>void, shared:boolean, valid:()=>boolean, close:()=>void
 }) {
@@ -363,7 +362,7 @@ function LibraryEditor({entry,current,folders,changeFolders,update,remove,shared
         <label className="field">{t('Mover para','Move to','Mover a')}<select value={dest} onChange={e=>setDest(e.target.value)}>
           <option value="">{t('Sem pasta','No folder','Sin carpeta')}</option>
           {dest && !folders.some(f=>f.id===dest) && <option disabled value={dest}>{t('Pasta indisponível','Unavailable folder','Carpeta no disponible')}</option>}
-          {folders.map(f=><option key={f.id} value={f.id}>{folderPath(folders,f.id).map(p=>p.name).join(' / ')}</option>)}
+          {folders.map(f=><option key={f.id} value={f.id}>{tree.label(f.id)}</option>)}
         </select></label>
         <button type="button" aria-pressed={starred} onClick={()=>setStarred(!starred)}>
           <Star size={16} fill={starred?'currentColor':'none'}/>{t('Favoritar conversa','Star chat','Marcar como favorita')}</button>

@@ -39,6 +39,14 @@ export class DriveClock {
     schedule(delay: number, hidden: boolean, now: number): string;
 }
 
+export class FolderIndex {
+    free(): void;
+    [Symbol.dispose](): void;
+    members(root: number, chats: Uint32Array | number[]): Uint32Array;
+    constructor(parents: Uint32Array | number[]);
+    path(slot: number): Uint32Array;
+}
+
 export class OutlineIndex {
     free(): void;
     [Symbol.dispose](): void;
@@ -92,6 +100,7 @@ export class VersionGroups {
     selection_changes_head(active: any): boolean;
     sidebar_indices(active: any): Uint32Array;
     sidebar_move(active: any): Uint32Array | undefined;
+    sidebar_patch(next: any, active: any): Uint32Array | undefined;
     visible_indices(): Uint32Array;
 }
 
@@ -251,6 +260,8 @@ export function splice_text(text: string, start: number, end: number, replacemen
 
 export function start_id(recent: Array<any>, pointer: any, groups: VersionGroups): any;
 
+export function stream_items(text: string, previous: number): Uint32Array | undefined;
+
 export function stream_table_rows(text: string, alignments: Uint32Array | number[]): Uint32Array | undefined;
 
 export function summarize_snapshot(state: any, host: any): any;
@@ -289,6 +300,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_catalogreader_free: (a: number, b: number) => void;
     readonly __wbg_driveclock_free: (a: number, b: number) => void;
+    readonly __wbg_folderindex_free: (a: number, b: number) => void;
     readonly __wbg_outlineindex_free: (a: number, b: number) => void;
     readonly __wbg_versiongroups_free: (a: number, b: number) => void;
     readonly __wbg_versionindex_free: (a: number, b: number) => void;
@@ -327,6 +339,9 @@ export interface InitOutput {
     readonly edit_answer: (a: any, b: any, c: number, d: any, e: number, f: any) => [number, number, number];
     readonly fold_chat: (a: any, b: any) => [number, number, number];
     readonly folder_path: (a: any, b: any) => any;
+    readonly folderindex_members: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly folderindex_new: (a: number, b: number) => number;
+    readonly folderindex_path: (a: number, b: number) => [number, number];
     readonly fork_chat: (a: any, b: any, c: number, d: any, e: number, f: number) => [number, number, number];
     readonly import_preferences: (a: any, b: number, c: number, d: any) => any;
     readonly indexable_query: (a: any) => number;
@@ -373,6 +388,7 @@ export interface InitOutput {
     readonly sorted_history: (a: any) => any;
     readonly splice_text: (a: any, b: number, c: number, d: any) => [number, number, number];
     readonly start_id: (a: any, b: any, c: number) => any;
+    readonly stream_items: (a: number, b: number, c: number) => [number, number];
     readonly stream_table_rows: (a: number, b: number, c: number, d: number) => [number, number];
     readonly summarize_snapshot: (a: any, b: any) => [number, number, number];
     readonly sync_documents: (a: any, b: any, c: any, d: any) => any;
@@ -399,6 +415,7 @@ export interface InitOutput {
     readonly versiongroups_selection_changes_head: (a: number, b: any) => number;
     readonly versiongroups_sidebar_indices: (a: number, b: any) => [number, number];
     readonly versiongroups_sidebar_move: (a: number, b: any) => [number, number];
+    readonly versiongroups_sidebar_patch: (a: number, b: any, c: any) => [number, number];
     readonly versiongroups_visible_indices: (a: number) => [number, number];
     readonly versionindex_at: (a: number, b: any, c: number, d: any) => any;
     readonly visitcache_candidate: (a: number, b: any) => any;
@@ -406,7 +423,7 @@ export interface InitOutput {
     readonly visitcache_remember: (a: number, b: any, c: any, d: any) => void;
     readonly visitcache_reuse: (a: number, b: any, c: any, d: any) => any;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__113: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__118: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

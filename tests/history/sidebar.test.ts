@@ -150,3 +150,52 @@ test('Seleção por índice equivale à reconstrução com ramos órfãos e IDs 
     }
   }
 })
+
+test('Salvar a primeira conversa isolada preserva as setas e recalcula favoritos e metadados',()=>{
+  const first=row('atual',10,{opening:'Pergunta',named:false})
+  const root=row('original',4,{starred:true})
+  const revision=row('edicao',3,{thread:root.id,automatic:true,branch:true,
+    link:{parent:root.id,at:0,index:0,side:'answer',created:3}})
+  let state=recentState([first,root,revision,row('fixado',2,{starred:true}),row('fim',1)])
+  const before=prepareSidebar(state.structure)
+  const navigation=before(root.id).groups.navigation(root.id)
+  assert.ok(navigation)
+  for(const update of [
+    {draft:true,draftVisible:true},{pending:true,updated:14},{starred:true,organizedAt:20,label:'Nome'},
+    {starred:false,organizedAt:21},{branch:true,parent:'outro'},{}
+  ]){
+    const next={...first,...update}
+    state=updateRecent(state,first.id,next)
+    const open=prepareSidebar(state.structure)
+    assert.equal(open(root.id),open(first.id))
+    for(const active of [root.id,revision.id,first.id,'ausente']){
+      const view=open(active,state.rows[0]),expected=versionGroups(state.rows,active)
+      assert.deepEqual(view.recent,sidebarRows(expected))
+      assert.equal(view.groups.metadata(first.id),expected.metadata(first.id))
+      assert.equal(view.groups.navigation(root.id),navigation)
+    }
+  }
+  assert.equal(before(root.id).recent.find(r=>r.id===first.id),first)
+  const changed={...revision,id:first.id,updated:15}
+  const moved=updateRecent(state,first.id,changed)
+  const view=prepareSidebar(moved.structure)(first.id)
+  assert.deepEqual(view.recent,sidebarRows(versionGroups(moved.rows,first.id)))
+  assert.equal(view.groups.multiple(root.id),true)
+  assert.deepEqual(view.groups.navigation(first.id)?.(first.id,0),versionIndex(moved.rows)(first.id,0))
+})
+
+test('Desafixar a primeira conversa respeita a revisão ativa e mantém a lista antiga',()=>{
+  const pinned=row('fixada',5,{starred:true,organizedAt:6})
+  const base=row('a',4)
+  const revision=row('b',3,{starred:true,thread:'a',branch:true,automatic:true,
+    link:{parent:'a',at:0,index:0,side:'answer',created:3}})
+  const state=recentState([pinned,base,revision,row('outra',1,{starred:true})])
+  const open=prepareSidebar(state.structure)
+  const next=updateRecent(state,pinned.id,{...pinned,starred:false,organizedAt:undefined})
+  const after=prepareSidebar(next.structure)
+  assert.deepEqual(after('b').recent.map(r=>r.id),['b','outra','fixada'])
+  assert.deepEqual(after('a').recent.map(r=>r.id),['outra','fixada','a'])
+  assert.equal(after('b').groups.metadata('fixada'),undefined)
+  assert.equal(open('a').groups.metadata('fixada'),pinned)
+  assert.equal(open('b').recent[0],pinned)
+})
