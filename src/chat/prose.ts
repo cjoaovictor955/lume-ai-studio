@@ -17,8 +17,17 @@ export type DocumentViews={
   code:(key:number,language:string,raw:string)=>ReactNode
 }
 
-export function prose(text:string,views?:DocumentViews):ReactNode[]|undefined{
+export function prose(text:string,views?:DocumentViews,defer=false):ReactNode[]|undefined{
   if(text.length>131072)return
+  if(views && defer){
+    const page=logic().page_plan(text)
+    if(!page)return
+    const wide=page[page.length-2],narrow=page[page.length-1]
+    const nodes=renderPlan(text,page.subarray(0,-2),views)
+    if(!wide)return nodes
+    const style={'--wide-lines':wide/10+'lh','--narrow-lines':narrow/10+'lh'}
+    return [createElement('div',{className:'reply-page',style,key:0},nodes)]
+  }
   const plan=views?logic().document_plan(text):logic().prose_plan(text)
   if(plan)return renderPlan(text,plan,views)
 }

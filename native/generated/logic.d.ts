@@ -170,6 +170,8 @@ export function organize_chat(request: any, row: any, chat: any, version: any, h
 
 export function organized_history(list: Array<any>, slots: number, data: Float64Array | number[]): Uint32Array;
 
+export function page_plan(text: string): Uint32Array | undefined;
+
 export function pane_bounds(part: string, width: number, height: number, stage_width: number, stage_height: number, rail: number, flags: number): any;
 
 export function pane_frame(current: number, target: number, elapsed_ms: number): number;
@@ -316,6 +318,7 @@ export interface InitOutput {
     readonly organized_history: (a: any, b: number, c: number, d: number) => [number, number];
     readonly outlineindex_find: (a: number, b: any, c: number, d: number) => [number, number];
     readonly outlineindex_new: (a: any, b: number) => number;
+    readonly page_plan: (a: number, b: number) => [number, number];
     readonly pane_bounds: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly pane_frame: (a: number, b: number, c: number) => number;
     readonly pane_key: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
@@ -373,7 +376,7 @@ export interface InitOutput {
     readonly versiongroups_visible_indices: (a: number) => [number, number];
     readonly versionindex_at: (a: number, b: any, c: number, d: any) => any;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__102: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__103: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

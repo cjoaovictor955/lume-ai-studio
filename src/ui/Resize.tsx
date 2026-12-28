@@ -29,6 +29,7 @@ export function Resize({part,suffix,preset,onReset}:Props){
     const stacked=matchMedia('(max-width:980px)')
     const drawer=matchMedia('(max-width:539px)')
     const css=part==='rail'?'--open-rail':'--resize-'+part
+    const sizeStyle=part==='editor'?editor.style:part==='chat'?stage.style:root.style
     const attr='data-sized-'+part
     const events=new AbortController()
     const options={signal:events.signal}
@@ -49,12 +50,12 @@ export function Resize({part,suffix,preset,onReset}:Props){
     function paint(size?:number){
       if(size===undefined){
         if(root.hasAttribute(attr)){
-          root.style.removeProperty(css)
+          sizeStyle.removeProperty(css)
           root.removeAttribute(attr)
         }
       }else{
         const value=within(size,limit)+'px'
-        if(root.style.getPropertyValue(css)!==value)root.style.setProperty(css,value)
+        if(sizeStyle.getPropertyValue(css)!==value)sizeStyle.setProperty(css,value)
         if(!root.hasAttribute(attr))root.setAttribute(attr,'')
       }
     }

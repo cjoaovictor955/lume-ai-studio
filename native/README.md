@@ -149,6 +149,16 @@ aplica a máscara no texto inteiro antes de extrair a prévia.
   isoladas, `prose/stream.rs` processa a linha aberta e as linhas novas.
   O cabeçalho, os alinhamentos e todo o prefixo são conferidos antes do
   reúso. Links interativos continuam na árvore GFM para preservar o foco.
+- Na 1.27, ao reabrir respostas com pelo menos cinco fragmentos, o React
+  pede `page_plan` para cada fragmento interno. Em `prose/layout.rs`, o Rust
+  percorre o plano validado uma vez e acrescenta duas estimativas em décimos
+  de linha, para tela larga e estreita. O adaptador remove essas duas
+  palavras antes de renderizar os elementos. Zero indica layout imediato.
+  O navegador mantém o texto completo e substitui a estimativa pela altura
+  real ao exibir cada trecho. A impressão, os navegadores sem os recursos
+  de CSS necessários e a geração em andamento usam o fluxo normal.
+  O primeiro e o último fragmentos permanecem no fluxo para estabilizar
+  a posição da leitura. Não se grava nenhuma medida no histórico.
 - `logic/src/updates.rs` valida versão, plataforma, URL, tamanho e formato
   do hash. A verificação dos bytes baixados continua nos aplicativos.
 - Na sincronização, o núcleo reaproveita cálculos de registros idênticos

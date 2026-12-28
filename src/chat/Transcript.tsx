@@ -277,13 +277,13 @@ function StreamingTable({text,language}:{text:string,language:string}){
   return <StreamRows.Provider value={table?.rows}>{content}</StreamRows.Provider>
 }
 
-export const Formatted = memo(function Formatted({text,stream,locale}:{text:string,locale:string,stream?:boolean}) {
+export const Formatted = memo(function Formatted({text,stream,locale,defer}:{text:string,locale:string,stream?:boolean,defer?:boolean}) {
   if(stream && text.startsWith('|'))return <StreamingTable text={text} language={locale}/>
   const fence=compactFence(text)
   if(!fence){
     // A partial marker can force a GFM fallback on the next frame. Keep
     // interactive links and code in the same tree to preserve their focus.
-    const nodes=prose(text,stream?undefined:views)
+    const nodes=prose(text,stream?undefined:views,defer)
     if(nodes)return nodes
   }
   return <Markdown remarkPlugins={fence ? [gfm,fence.restore] : plugins} skipHtml components={components}>
@@ -336,8 +336,11 @@ function LiveMarkdown({text,language,live}:{text:string,language:string,live:boo
   const content=useMemo(()=>{
     let start=0
     return blocks.map((block,i)=>{
+      // Keep both ends measurable when opening a chat or restoring its
+      // scroll position. Never reparent a running response on completion.
+      const defer=blocks.length>=5 && i>0 && i<blocks.length-1
       const node=stream?<StreamPart language={language} text={block} start={start} active={active} open={open}/>:
-        <Formatted locale={language} text={block}/>
+        <Formatted locale={language} text={block} defer={defer}/>
       start+=block.length+2
       return <Fragment key={i}>{i>0 && '\n'}{node}</Fragment>
     })

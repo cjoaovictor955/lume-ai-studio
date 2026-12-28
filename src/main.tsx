@@ -87,30 +87,37 @@ function preference(key: string) {
 const touchInput=touchComposer(navigator.userAgent,matchMedia('(pointer: coarse)').matches)
 const sizeByContent=CSS.supports('field-sizing','content')
 function resizeEditor(box: HTMLTextAreaElement) {
-  // The touch layout always uses the whole row. Native sizing also follows
-  // the virtual keyboard without zeroing the height on every input event.
+  // Touch always has its own row. Native sizing follows the virtual keyboard.
+  if(sizeByContent && touchInput)return
   const multiple = touchInput || box.value.includes('\n')
-  if(sizeByContent && (touchInput || !box.closest('[data-sized-editor]'))){
-    if(multiple || !box.value || !box.hasAttribute('data-expanded')){
-      if(box.style.height)box.style.removeProperty('height')
-      box.toggleAttribute('data-expanded',multiple)
-      return
-    }
+  const fixed = !!box.closest('[data-sized-editor]')
+  const expanded = box.hasAttribute('data-expanded')
+  if((sizeByContent || fixed) && (multiple || !box.value || (!expanded && !fixed))){
+    // A reset must not expose the height of a previous auto-sized draft.
+    if(box.style.height)box.style.removeProperty('height')
+    box.toggleAttribute('data-expanded',multiple)
+    return
   }
-  const top = box.scrollTop
   const height=box.clientHeight, content=box.scrollHeight
-  if(!multiple && !box.hasAttribute('data-expanded') && box.style.height &&
-    content<=height+1 && !box.closest('[data-sized-editor]'))return
+  // If even the full row wraps, testing the narrower row can only force
+  // another layout. Keep a capped fallback in sync with the content height.
+  if(expanded && content>height+1){
+    if(!sizeByContent && !fixed && box.style.height!==content+'px')box.style.height=content+'px'
+    return
+  }
+  if(sizeByContent && !fixed && content>parseFloat(getComputedStyle(box).minHeight)+1)return
+  if(!multiple && !expanded && box.style.height && content<=height+1 && !fixed)return
+  const top = box.scrollTop
   const bottom = top + height >= content - 2
   // Measure at the single-line width first so wrapping cannot oscillate between layouts.
-  box.setAttribute('data-measuring','')
+  if(fixed)box.setAttribute('data-measuring','')
   box.style.height = '0px'
   box.toggleAttribute('data-expanded', multiple)
   if (!multiple && box.value && box.scrollHeight > box.clientHeight + 1)
     box.setAttribute('data-expanded','')
-  if(sizeByContent)box.style.removeProperty('height')
+  if(sizeByContent || fixed)box.style.removeProperty('height')
   else box.style.height = box.scrollHeight + 'px'
-  box.removeAttribute('data-measuring')
+  if(fixed)box.removeAttribute('data-measuring')
   box.scrollTop = bottom && box.selectionEnd===box.value.length ? box.scrollHeight : top
 }
 const narrow = matchMedia('(max-width: 539px)')
@@ -275,14 +282,16 @@ function useKeyEvents(checkKeys:()=>void,keyCheck:React.RefObject<number>){
 function useEditorSize(textarea:React.RefObject<HTMLTextAreaElement|null>){
   useLayoutEffect(() => {
     const box = textarea.current
-    if (!box) return
+    if (!box || (touchInput && sizeByContent)) return
     const composer = box.parentElement!
-    let width = composer.clientWidth
+    let width:number|undefined
     let pending=0
     const observer = new ResizeObserver(entries=>{
-      if (width !== composer.clientWidth) {
-        width = composer.clientWidth
-        resizeEditor(box)
+      const parent=entries.find(e=>e.target===composer)
+      if(parent){
+        const previous=width
+        width=parent.contentRect.width
+        if(previous!==undefined && previous!==width)resizeEditor(box)
       }
       // Only ask for a new row when a native-sized single line actually
       // wraps. A later shrink is measured at the narrow width by resizeEditor.
@@ -1466,7 +1475,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
               </details>
               <IconButton label={t('Remover citação','Remove quote','Quitar cita')} onClick={()=>{setCitation('');textarea.current?.focus()}}><X size={16}/></IconButton>
             </div>}
-            <textarea ref={textarea} rows={1} value={draft} enterKeyHint={touchInput?'enter':undefined} aria-label={t('Mensagem','Message','Mensaje')}
+            <textarea ref={textarea} rows={1} data-expanded={touchInput?'':undefined} value={draft} enterKeyHint={touchInput?'enter':undefined} aria-label={t('Mensagem','Message','Mensaje')}
               placeholder={live ? t('Escreva a próxima mensagem…','Write the next message…','Escribe el siguiente mensaje…') : reading ? t('Lendo arquivos…','Reading files…','Leyendo archivos…') : model.picture ? files.length?t('Descreva a edição…','Describe the edit…','Describe la edición…'):t('Descreva a imagem…','Describe the image…','Describe la imagen…'):look.placeholder==='Mensagem…'?t('Mensagem…','Message…','Mensaje…'):look.placeholder}
               onChange={e => setDraft(e.target.value)}
               onPaste={e => {

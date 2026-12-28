@@ -1,4 +1,9 @@
 /* Each dimension is local to this device. Clearing it exposes the theme again. */
+/* Pass the stage width only to the log and both width constraints. In older
+   WebViews without @property the variable still inherits normally. */
+@property --resize-chat { syntax:"<length>";inherits:false;initial-value:0px }
+.app[data-sized-chat] .stage > .log,
+.app[data-sized-chat] .stage .limit { --resize-chat:inherit }
 .app[data-sized-chat] main .stage .limit {
   width:min(var(--resize-chat),calc(100% - 24px))
 }

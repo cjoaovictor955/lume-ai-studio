@@ -195,6 +195,7 @@ pub fn document_plan(text: &str) -> Option<Vec<u32>> {
 }
 
 mod document;
+mod layout;
 mod stream;
 
 fn plan(text: &str, document: bool) -> Option<Vec<u32>> {

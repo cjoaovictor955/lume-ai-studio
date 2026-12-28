@@ -15,7 +15,7 @@ let browser
 before(async()=>{browser=await chromium.launch({channel:process.env.LUME_CHROMIUM||'chrome'})})
 after(async()=>{await browser?.close()})
 
-async function setup(t,mobile=false,unavailable=false,extraChats=0,initialAnswer){
+async function setup(t,mobile=false,unavailable=false,extraChats=0,initialAnswer,alternative){
   const context=await browser.newContext({
     viewport:mobile?{width:390,height:810}:{width:1360,height:860},
     hasTouch:mobile,isMobile:mobile,reducedMotion:'reduce',locale:'pt-BR',serviceWorkers:'block'
@@ -49,7 +49,7 @@ async function setup(t,mobile=false,unavailable=false,extraChats=0,initialAnswer
     answer:{...newAnswer(settings.model),text:i===0?code:'Resposta '+i}}))
   if(initialAnswer)chat.turns[11].answer.text=initialAnswer
   await p.goto(base+'seed')
-  await p.evaluate(async ({chat,extraChats})=>{
+  await p.evaluate(async ({chat,extraChats,alternative})=>{
     const db=await new Promise((resolve,reject)=>{
       const r=indexedDB.open('lume-local',2)
       r.onupgradeneeded=()=>{
@@ -63,6 +63,15 @@ async function setup(t,mobile=false,unavailable=false,extraChats=0,initialAnswer
     const done=new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)})
     tx.objectStore('chats').put(chat)
     tx.objectStore('recent').put({id:chat.id,label:chat.name,updated:chat.updated,version:crypto.randomUUID()})
+    if(alternative){
+      const parent=chat.id,id='other-answer',created=chat.updated+1
+      const child=structuredClone(chat)
+      child.turns[11].answer.text=alternative
+      const branch={parent,thread:parent,root:parent,at:11,change:'answer',kind:'Nova resposta',created}
+      tx.objectStore('chats').put({...child,id,branch,updated:created})
+      tx.objectStore('recent').put({id,label:chat.name,parent,thread:parent,branch:true,automatic:true,
+        link:{parent,at:11,index:11,side:'answer',created},updated:created,version:crypto.randomUUID()})
+    }
     for(let i=1;i<=extraChats;i++){
       const id='sidebar-'+i,name='Conversa '+i,updated=chat.updated-i
       tx.objectStore('chats').put({...chat,id,name,updated,turns:[chat.turns[1]]})
@@ -72,7 +81,7 @@ async function setup(t,mobile=false,unavailable=false,extraChats=0,initialAnswer
     sessionStorage.setItem('lume.active.1',chat.id)
     await done
     db.close()
-  },{chat,extraChats})
+  },{chat,extraChats,alternative})
   await p.goto(base)
   if(unavailable){
     await p.getByRole('alert').filter({hasText:'WebAssembly'}).waitFor()
@@ -190,6 +199,107 @@ for(const table of [false,true])test('O link mantém o foco durante a formataç�
   }
   await finish(table?' |':'.')
   assert(await anchor.evaluate(el=>el===document.activeElement))
+})
+
+test('O editor preserva a largura e o cursor em texto longo e encolhe ao apagar',async t=>{
+  const {input,frames}=await setup(t)
+  const text='rascunho longo '.repeat(200)
+  const compact=await input.evaluate(el=>el.clientHeight)
+  await input.fill(text)
+  await frames()
+  assert(await input.evaluate(el=>el.hasAttribute('data-expanded') && el.scrollHeight>el.clientHeight))
+  await input.evaluate(el=>{
+    let count=0
+    const observer=new MutationObserver(entries=>count+=entries.length)
+    observer.observe(el,{attributes:true,attributeFilter:['data-expanded','style']})
+    window.finishResizeProbe=()=>{observer.disconnect();return count}
+  })
+  await input.pressSequentially('teste')
+  await frames()
+  assert.equal(await input.inputValue(),text+'teste')
+  const state=await input.evaluate(el=>({
+    changes:window.finishResizeProbe(),
+    atEnd:el.selectionEnd===el.value.length,
+    visible:el.scrollHeight-el.scrollTop-el.clientHeight<parseFloat(getComputedStyle(el).lineHeight)/2
+  }))
+  assert.deepEqual(state,{changes:0,atEnd:true,visible:true})
+  await input.fill('curto')
+  await frames()
+  assert.equal(await input.evaluate(el=>el.clientHeight),compact)
+  assert.equal(await input.getAttribute('data-expanded'),null)
+})
+
+for(const mobile of [false,true])test('Trechos distantes da resposta longa preservam foco e seleção no '+(mobile?'celular':'PC'),async t=>{
+  const text=Array.from({length:300},(_,i)=>
+    '## Parte '+i+'\n\n> **Objetivo** do projeto.\n\n- Primeira etapa\n- Segunda etapa\n\nVeja [fonte '+i+'](https://example.org/docs).'
+  ).join('\n\n')
+  const {turn,frames}=await setup(t,mobile,false,0,text,text+'\n\n'+text)
+  const answer=turn(11).locator('.markdown')
+  await frames()
+  const pages=answer.locator('.reply-page')
+  assert(await pages.count()>4)
+  assert.equal(await answer.locator('a').count(),300)
+  assert.equal(await answer.locator('h2').last().textContent(),'Parte 299')
+  const distance=()=>answer.evaluate(el=>{
+    const log=el.closest('.log')
+    return log.scrollHeight-log.scrollTop-log.clientHeight
+  })
+  assert(await distance()<=2,'histórico aberto no fim da resposta')
+  const arrows=turn(11).locator('.answer-foot .version-arrows')
+  for(const next of [true,false]){
+    await arrows.locator('button').nth(next?1:0).click()
+    await answer.locator('a').nth(300).waitFor({state:next?'attached':'detached'})
+    await frames()
+    assert.equal(await answer.locator('a').count(),next?600:300)
+    assert(await arrows.evaluate(el=>el===document.activeElement))
+    assert(await distance()<=2,'setas visíveis depois da troca de versão')
+  }
+  const page=pages.nth(2)
+  assert.equal(await page.evaluate(el=>getComputedStyle(el).contentVisibility),'auto')
+  const link=page.locator('a').last()
+  assert(await link.evaluate(el=>!el.checkVisibility({contentVisibilityAuto:true})))
+  await link.focus()
+  await frames()
+  assert(await link.evaluate(el=>el===document.activeElement && el.checkVisibility({contentVisibilityAuto:true})))
+  const selection=await page.evaluate(el=>{
+    const range=document.createRange()
+    range.setStartBefore(el.querySelector('a'))
+    range.setEndAfter(el.nextElementSibling.querySelector('a'))
+    const selection=getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+    return selection.toString()
+  })
+  assert(selection.includes('Primeira etapa') && selection.includes('Segunda etapa'))
+})
+
+test('O fim da resposta não segue a geração quando o leitor voltou ao texto anterior',async t=>{
+  const {p,send,turn,finish,frames}=await setup(t)
+  await send(1,true,'Texto inicial. '.repeat(700))
+  const log=p.locator('.log')
+  await log.evaluate(el=>{el.scrollTop=250})
+  await frames()
+  const top=()=>log.evaluate(el=>el.scrollTop)
+  const before=await top()
+  assert(before>0)
+  await p.evaluate(()=>window.appendReply('\n\n'+('Mais texto. '.repeat(800))+'fim parcial'))
+  await turn(12).locator('.markdown').getByText('fim parcial',{exact:false}).waitFor({state:'attached'})
+  await frames()
+  assert.equal(await top(),before)
+  await finish('\n\nConclusão.')
+  assert.equal(await top(),before)
+})
+
+test('Uma resposta gigante antes do último turno não desloca a conversa na recarga',async t=>{
+  const text=('## Etapa\n\n> '+'Dados do teste. '.repeat(140).trim()+'\n\n').repeat(40).trim()
+  const {p,turn,send,frames}=await setup(t,false,false,0,text)
+  await send(1)
+  await p.reload()
+  await turn(12).locator('.markdown').waitFor()
+  await frames()
+  assert.equal(await turn(11).locator('blockquote').count(),40)
+  const gap=await p.locator('.log').evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight)
+  assert(gap<=2,'distância ao fim após recarregar = '+gap)
 })
 
 test('Reabrir a conversa inicial recupera o texto gigante e mantém cada rascunho no chat correto',async t=>{
@@ -635,4 +745,43 @@ for(const target of ['leitor','seleção','teclado'])test('No 25º turno o chat 
     assert(selected.length>60)
     assert.equal(await p.evaluate(()=>getSelection().toString()),selected)
   }
+})
+
+test('Redimensionar mantém a conversa alinhada sem propagar medidas às mensagens',async t=>{
+  const {p,turn,frames}=await setup(t)
+  await p.evaluate(()=>localStorage.setItem('lume.appearance.1',JSON.stringify({handles:true})))
+  const chat=p.locator('[data-resize=chat]')
+  const editor=p.locator('[data-resize=editor]')
+  const dimensions=()=>p.evaluate(()=>[
+    document.querySelector('.log .limit').offsetWidth,
+    document.querySelector('.compose-area').offsetWidth,
+    document.querySelector('.composer textarea').offsetHeight
+  ])
+  const inherited=()=>turn(11).locator('.markdown').evaluate(el=>{
+    const style=getComputedStyle(el)
+    return ['--resize-chat','--resize-editor'].map(name=>style.getPropertyValue(name))
+  })
+  await p.reload()
+  await turn(11).waitFor()
+  const original=await dimensions()
+  const before=await inherited()
+  await chat.press('ArrowLeft')
+  await editor.press('ArrowUp')
+  const resized=[original[1]-10,original[1]-10,original[2]+10]
+  assert.deepEqual(await dimensions(),resized)
+  assert.deepEqual(await inherited(),before)
+  await p.reload()
+  await turn(11).waitFor()
+  assert.deepEqual(await dimensions(),resized)
+  await p.setViewportSize({width:390,height:840})
+  await frames()
+  const small=await dimensions()
+  assert.equal(small[0],small[1])
+  assert(small[0]<=390)
+  await p.setViewportSize({width:1360,height:860})
+  await frames()
+  assert.deepEqual(await dimensions(),resized)
+  await chat.press('Enter')
+  await editor.press('Enter')
+  assert.deepEqual(await dimensions(),original)
 })
