@@ -1,3 +1,4 @@
+import {TextArea} from '../ui/PanelGrip.tsx'
 import {useEffect,useRef,useState} from 'react'
 import {FolderOpen} from 'lucide-react'
 import {t} from '../ui/i18n.ts'
@@ -25,7 +26,7 @@ function Output({command,result,attach,disabled}:{command:string,result:ActionRe
   return <details>
     <summary>{t('Revisar saída para anexar','Review output to attach','Revisar salida para adjuntar')}</summary>
     <label>{t('Remova segredos antes de incluir a saída nos trechos da equipe.','Remove secrets before attaching output to team excerpts.','Quita los secretos antes de adjuntar la salida a los fragmentos del equipo.')}
-      <textarea rows={6} value={text} spellCheck={false} onChange={e=>{edit(e.target.value);mark(false)}}/>
+      <TextArea slot="ProjectActions1" rows={6} value={text} spellCheck={false} onChange={e=>{edit(e.target.value);mark(false)}}/>
     </label>
     {text.length>24576&&<small role="alert">{t('Reduza o trecho para até 24.576 caracteres.','Shorten the excerpt to 24,576 characters.','Reduce el fragmento a 24.576 caracteres.')}</small>}
     <button type="button" disabled={disabled||!text.trim()||text.length>24576} onClick={()=>{

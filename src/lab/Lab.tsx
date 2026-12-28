@@ -1,3 +1,4 @@
+import {TextArea} from '../ui/PanelGrip.tsx'
 import {t,locale} from '../ui/i18n.ts'
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {AudioLines,ChevronDown,FlaskConical,Image,Play,RefreshCw,Square,Text,Video} from 'lucide-react'
@@ -216,10 +217,10 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
         </div>}
         {mode!=='Texto' && <LabMedia mode={mode} title={title} drawing={pattern} level={level} bridge={capture} key={mode} onEdit={clearFailure}
           nativeAudio={targets.every(k=>{const m=resolveModel(k);return !!m && acceptsWav(m)})}/>}
-        <label className="field">{t('Tarefa','Task','Tarea')}<textarea value={taskText} rows={mode==='Texto'?6:3} placeholder={t('Escreva o que quer testar…','Describe what you want to test…','Escribe lo que quieres probar…')} onChange={e=>{const taskText=e.target.value;setDraft(old=>({...old,taskText}))}}/></label>
+        <label className="field">{t('Tarefa','Task','Tarea')}<TextArea slot="Lab1" value={taskText} rows={mode==='Texto'?6:3} placeholder={t('Escreva o que quer testar…','Describe what you want to test…','Escribe lo que quieres probar…')} onChange={e=>{const taskText=e.target.value;setDraft(old=>({...old,taskText}))}}/></label>
         {mode==='Texto' && <small>{taskText.length.toLocaleString(locale())} {t('caracteres · ≈','characters · ≈','caracteres · ≈')} {tokens.toLocaleString(locale())} tokens</small>}
         <details><summary>{t('Gabarito local','Local answer key','Solución local')} {auto?t('· automático','· automatic','· automática'):expected?t('· ativo','· active','· activa'):generated?t('· desativado','· off','· desactivada'):''}</summary>
-          <label className="field">{t('Resposta esperada','Expected answer','Respuesta esperada')}<textarea rows={2} placeholder={t('Opcional','Optional','Opcional')} value={manual??expected??''} onChange={e=>keyIn(e.target.value)}/></label>
+          <label className="field">{t('Resposta esperada','Expected answer','Respuesta esperada')}<TextArea slot="Lab2" rows={2} placeholder={t('Opcional','Optional','Opcional')} value={manual??expected??''} onChange={e=>keyIn(e.target.value)}/></label>
           {generated && task===original.text && <button type="button" className="lab-key" onClick={()=>keyIn(auto?'':undefined)}>
             {auto?t('Desativar gabarito','Disable grading','Desactivar solución'):t('Restaurar gabarito automático','Restore automatic key','Restaurar solución automática')}
           </button>}

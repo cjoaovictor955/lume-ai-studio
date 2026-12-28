@@ -1,3 +1,4 @@
+import {TextArea} from '../ui/PanelGrip.tsx'
 import {t,locale} from '../ui/i18n.ts'
 import {ask} from '../ui/interface.ts'
 import {useEffect,useState,useMemo,useRef} from 'react'
@@ -228,7 +229,7 @@ export default function Workshop(p:Props) {
                 })
               }}>{wide?<Minimize2 size={16}/>:<Maximize2 size={16}/>}</IconButton>
           </div>
-          <textarea ref={instructions} id="vcs-instructions" dir="auto" rows={7} data-wide={wide}
+          <TextArea slot="Workshop1" ref={instructions} id="vcs-instructions" dir="auto" rows={7} data-wide={wide}
             value={s.system} onChange={e=>change({system:e.target.value})}/>
           <div className="row">
             <small>{number(s.system.length)} {t('caracteres','characters','caracteres')}</small>
@@ -241,7 +242,7 @@ export default function Workshop(p:Props) {
         <details>
           <summary>{t('Iniciadores de conversa','Conversation starters','Iniciadores de conversación')}</summary>
           <label className="field">{t('Uma sugestão por linha','One suggestion per line','Una sugerencia por línea')}
-            <textarea rows={3} placeholder={t('Resuma {{rascunho}}','Summarize {{rascunho}}','Resume {{rascunho}}')}
+            <TextArea slot="Workshop2" rows={3} placeholder={t('Resuma {{rascunho}}','Summarize {{rascunho}}','Resume {{rascunho}}')}
               value={agent.starters?.join('\n')??''} onChange={e=>update({starters:e.target.value.split('\n')})}/>
           </label>
           <small>{t('Use {{rascunho}} para inserir o texto da caixa de mensagem.','Use {{rascunho}} to insert the text in the message box.','Usa {{rascunho}} para insertar el texto del cuadro de mensaje.')}</small>
@@ -468,7 +469,7 @@ function Bench({suffix,chat,tab,target,draft,insert,attach}:Props & {tab:Tab,tar
       <PickFiles label={t('Importar ','Import ','Importar ')+tab} accept={tab==='Skills'?'.md,.txt':'.json'} more={tab==='Skills'?t('Markdown ou texto','Markdown or text','Markdown o texto'):t('Manifesto JSON','JSON manifest','Manifiesto JSON')} add={files=>void run(async()=>loadEditor((await readFile(files[0])).data))}/>
       <div className="vcs-choices">{preset.map(([name,...steps])=><button key={name} aria-label={t('Modelo de ','Template for ','Plantilla de ')+name}
         onClick={()=>void loadEditor(tab==='Skills'?name+'\n'+steps[0]:JSON.stringify({name,steps},null,2))}>{name}</button>)}</div>
-      <textarea rows={4} aria-label={tab} value={manifest} onChange={e=>edit(e.target.value)}/>
+      <TextArea slot="Workshop3" rows={4} aria-label={tab} value={manifest} onChange={e=>edit(e.target.value)}/>
       <div className="row">
       <button disabled={busy||!manifest.trim()} onClick={()=>run(async()=>show(tab==='Skills'?useTemplate(manifest,draft):tool(manifest,draft).output))}>{t('Testar no rascunho','Try on draft','Probar con borrador')}</button>
       <button className="primary" disabled={busy||!manifest.trim()} onClick={()=>run(async()=>{
@@ -509,7 +510,7 @@ function Bench({suffix,chat,tab,target,draft,insert,attach}:Props & {tab:Tab,tar
             localStorage.setItem(permissionKey(serverKey),JSON.stringify(next))
             grant(next)
           })}/>:<small>{target?t('A execução automática exige uma ferramenta declarada somente leitura.','Automatic execution requires a tool declared as read-only.','La ejecución automática requiere una herramienta declarada de solo lectura.'):t('Selecione um VCS para configurar o uso automático.','Select a VCS to configure automatic use.','Selecciona un VCS para configurar el uso automático.')}</small>}
-        <label className="field">{t('Argumentos JSON','JSON arguments','Argumentos JSON')}<textarea value={args} rows={4} onChange={e=>write(e.target.value)}/></label>
+        <label className="field">{t('Argumentos JSON','JSON arguments','Argumentos JSON')}<TextArea slot="Workshop4" value={args} rows={4} onChange={e=>write(e.target.value)}/></label>
         <button disabled={busy} onClick={()=>run(async()=>{
           if(await ask(t('Executar '+selected.name+' em '+url+' com estes argumentos?\n','Run '+selected.name+' at '+url+' with these arguments?\n','¿Ejecutar '+selected.name+' en '+url+' con estos argumentos?\n')+args,t('Executar','Run','Ejecutar'),t('Confirmar chamada MCP','Confirm MCP call','Confirmar llamada MCP'))) show(await client.call(selected.name,args))
         })}>{t('Executar ferramenta','Run tool','Ejecutar herramienta')}</button>
@@ -518,7 +519,7 @@ function Bench({suffix,chat,tab,target,draft,insert,attach}:Props & {tab:Tab,tar
     {busy && <small role="status">{t('Processando…','Processing…','Procesando…')}</small>}
     {error && <p role="alert">{error}</p>}
     {out!=='' && <>
-      <label className="field">{t('Resultado editável','Editable result','Resultado editable')}<textarea rows={9} value={out} onChange={e=>show(e.target.value)}/></label>
+      <label className="field">{t('Resultado editável','Editable result','Resultado editable')}<TextArea slot="Workshop5" rows={9} value={out} onChange={e=>show(e.target.value)}/></label>
       <div className="row">
         <button onClick={()=>{
           const link=document.createElement('a')

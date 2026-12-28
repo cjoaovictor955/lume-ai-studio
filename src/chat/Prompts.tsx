@@ -1,3 +1,4 @@
+import {TextArea} from '../ui/PanelGrip.tsx'
 import {t} from '../ui/i18n.ts'
 import {ask} from '../ui/interface.ts'
 import { useMemo, useState } from 'react'
@@ -63,7 +64,7 @@ export function Prompts({ suffix, draft, insert, close, suggestions=[] }: {
       <form onSubmit={e=>{e.preventDefault(); persist()}}>
         <label className="field">{t('Nome', 'Name', 'Nombre')}<input data-focus required value={editor.title} placeholder={t('Ex. Revisão de código', 'E.g. Code review', 'Ej. Revisión de código')}
           onChange={e=>{confirm(false); edit({...editor,title:e.target.value})}}/></label>
-        <label className="field">{t('Texto', 'Text', 'Texto')}<textarea rows={7} required value={editor.text}
+        <label className="field">{t('Texto', 'Text', 'Texto')}<TextArea slot="Prompts1" rows={7} required value={editor.text}
           onChange={e=>{confirm(false); edit({...editor,text:e.target.value})}}/></label>
         <small>{t('Use', 'Use', 'Usa')} <code>{'{{rascunho}}'}</code> {t('onde quiser encaixar a mensagem atual. Sem esse campo, o prompt entra no fim do rascunho.', 'where you want to insert the current message. Without this field, the prompt is appended to the draft.', 'donde quieras insertar el mensaje actual. Sin este campo, el prompt se añade al final del borrador.')}</small>
         <FieldHelp/>

@@ -1,3 +1,4 @@
+import {TextArea} from '../ui/PanelGrip.tsx'
 import { locale, t } from '../ui/i18n.ts'
 import { lazy, memo, Suspense, useEffect, useRef, useState } from 'react'
 import { ArrowLeftRight, ArrowUpLeft, ChevronLeft, ChevronRight, Sparkles, X } from 'lucide-react'
@@ -71,7 +72,7 @@ export function Revision({ chat, target, close, submit, apply, connected }: {
   return <Dialog heading={user ? t("Editar mensagem", "Edit message", "Editar mensaje") : t("Editar resposta", "Edit response", "Editar respuesta")} className="revision" close={close}>
     <p>{user ? t("A nova versão não inclui a resposta antiga nem as mensagens seguintes.", "The new version excludes the old response and all subsequent messages.", "La nueva versión excluye la respuesta anterior y los mensajes posteriores.") :
       t("Salve uma nova versão da resposta ou envie o texto como pergunta sem histórico. O original será preservado.", "Save a new version of the response or send the text as a question without history. The original will be preserved.", "Guarda una nueva versión de la respuesta o envía el texto como pregunta sin historial. Se conservará el original.")}</p>
-    <textarea data-focus ref={box} value={text} aria-label={user ? t("Sua mensagem", "Your message", "Tu mensaje") : t("Texto da resposta", "Response text", "Texto de la respuesta")} readOnly={busy || !!proposal}
+    <TextArea slot="Revision1" data-focus ref={box} value={text} aria-label={user ? t("Sua mensagem", "Your message", "Tu mensaje") : t("Texto da resposta", "Response text", "Texto de la respuesta")} readOnly={busy || !!proposal}
       onChange={e => { setText(e.target.value); setRange([0,0]); setError('') }}
       onSelect={e => { if (!busy && !proposal) setRange([e.currentTarget.selectionStart,e.currentTarget.selectionEnd]) }}/>
     <Files files={original.files}/>

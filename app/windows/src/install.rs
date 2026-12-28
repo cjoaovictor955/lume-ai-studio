@@ -1,4 +1,5 @@
 //! Per-user Windows launcher. Never open or change the WebView data directory.
+mod update;
 use std::{
     env,
     ffi::{OsStr, OsString},
@@ -191,14 +192,27 @@ fn run(arg: &str) -> io::Result<Option<i32>> {
     let dest = directory.join("Lume.exe");
     let installed =
         source == dest || (dest.try_exists()? && source.canonicalize()? == dest.canonicalize()?);
+    if arg == "--finish-update" {
+        return update::finish(&source, &dest).map(|_| Some(0));
+    }
+    if installed && let Some(id) = arg.strip_prefix("--updated=").and_then(|s| s.parse().ok()) {
+        update::cleanup(&source, id);
+    }
     if installed && arg != "--setup" && arg != "--install" {
         return Ok(None);
     }
     let action = if arg == "--install" {
         7
     } else {
+        let mode = if !dest.try_exists()? {
+            0
+        } else if version(&dest) < version(&source) {
+            1
+        } else {
+            2
+        };
         // SAFETY: the path remains live throughout the native dialog.
-        unsafe { lume_setup(wide(&dest).as_ptr(), i32::from(dest.try_exists()?), 0) }
+        unsafe { lume_setup(wide(&directory).as_ptr(), mode, 0) }
     };
     match action {
         0 => return Ok(Some(0)),
@@ -253,9 +267,21 @@ pub fn start(arg: &str) -> Option<i32> {
 
 // Exercise the packaged PE and real shell links in an isolated directory.
 fn smoke(source: &Path) -> io::Result<()> {
-    for (mode, expected) in [(1, 7), (2, 6), (3, 1), (4, 0)] {
+    for (mode, expected) in [(1, 7), (2, 6), (3, 1), (4, 0), (5, 4)] {
         // SAFETY: the modal test consumes the path before returning.
-        let choice = unsafe { lume_setup(wide(source).as_ptr(), i32::from(mode == 2), mode) };
+        let choice = unsafe {
+            lume_setup(
+                wide(source).as_ptr(),
+                if mode == 2 {
+                    2
+                } else if mode == 5 {
+                    1
+                } else {
+                    0
+                },
+                mode,
+            )
+        };
         if choice != expected {
             return Err(io::Error::other("Falha nos controles de instalação."));
         }
@@ -265,6 +291,7 @@ fn smoke(source: &Path) -> io::Result<()> {
     let dest = root.join(r"app\Lume.exe");
     let link = root.join("Lume.lnk");
     let result = (|| {
+        update::smoke(source, &root)?;
         install(source, &dest)?;
         install(source, &dest)?;
         shortcut(&root, &dest)?;

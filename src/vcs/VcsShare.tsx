@@ -1,3 +1,4 @@
+import {TextArea} from '../ui/PanelGrip.tsx'
 import {useState} from 'react'
 import {Copy,Download,FileUp,Share2} from 'lucide-react'
 import {Dialog,IconButton} from '../ui/common.tsx'
@@ -40,7 +41,7 @@ function Preview({value,edit}:{value:Blueprint,edit?:(system:string)=>void}) {
       </div>}
     </div>
     <label className="field">{t('Instruções','Instructions','Instrucciones')}
-      <textarea dir="auto" readOnly={!edit} spellCheck={false} rows={6}
+      <TextArea slot="VcsShare1" dir="auto" readOnly={!edit} spellCheck={false} rows={6}
         placeholder={t('Sem instruções','No instructions','Sin instrucciones')}
         value={value.system} onChange={event=>edit?.(event.currentTarget.value)}/>
     </label>
@@ -116,7 +117,7 @@ function ImportDialog({create,close}:{create:Create,close:()=>void}) {
         }}/>
       </label>
       <label className="field">{t('Ou cole o JSON','Or paste JSON','O pega el JSON')}
-        <textarea rows={4} spellCheck={false} disabled={busy} value={text} onChange={event=>{fail('');paste(event.currentTarget.value)}}/>
+        <TextArea slot="VcsShare2" rows={4} spellCheck={false} disabled={busy} value={text} onChange={event=>{fail('');paste(event.currentTarget.value)}}/>
       </label>
       {error && <p role="alert">{error}</p>}
       <div className="buttons"><button type="button" className="primary" disabled={busy || !text.trim()} onClick={()=>void read(text)}>

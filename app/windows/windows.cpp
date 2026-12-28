@@ -2,6 +2,8 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <dwmapi.h>
+#include <algorithm>
+#include "download.hpp"
 #include <chrono>
 #include <future>
 #include <memory>
@@ -46,6 +48,14 @@ HWND window;
 bool testing;
 bool generating=false,closeAfterSave=false;
 int result = 1;
+
+extern "C" int lume_upgrade(const char*,size_t,HWND,int) noexcept;
+extern "C" void lume_cancel_upgrade() noexcept;
+std::future<int> upgradeTask;
+std::wstring updateId;
+void updateState(const std::wstring& state){
+    if(web&&!updateId.empty())web->PostWebMessageAsString((updateId+state).c_str());
+}
 
 constexpr UINT oauthMessage=WM_APP+1;
 constexpr UINT switchMessage=WM_APP+2;
@@ -356,6 +366,16 @@ LRESULT CALLBACK dispatch(HWND h,UINT msg,WPARAM w,LPARAM l) {
         return 0;
     }
     switch(msg) {
+    case WM_APP+5:
+        if(upgradeTask.valid())updateState(L"progress:"+std::to_wstring(w));
+        return 0;
+    case WM_APP+6:
+        if(upgradeTask.valid()){
+            const int code=upgradeTask.get();
+            updateState(code==1?L"ready":code==2?L"portable":L"failed");
+            updateId.clear();
+        }
+        return 0;
     case folderMessage:
         project.pick();
         return 0;
@@ -416,6 +436,7 @@ LRESULT CALLBACK dispatch(HWND h,UINT msg,WPARAM w,LPARAM l) {
         }
         return 0;
     case WM_DESTROY:
+        lume_cancel_upgrade();
         project.loaded=false;
         project.folder.clear();
         if (controller) controller->Close();
@@ -525,6 +546,33 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
                 if(!trusted || FAILED(e->TryGetWebMessageAsString(&raw)) || !raw) return S_OK;
                 ShellString value(raw,CoTaskMemFree);
                 const std::wstring_view text(value.get());
+                if(text.starts_with(L"upgrade:")){
+                    if(testing||text.size()>154||text.size()<52||text[44]!=L':')return S_OK;
+                    const auto prefix=std::wstring(text.substr(0,45));
+                    const auto action=text.substr(45);
+                    const bool apply=action.starts_with(L"install:");
+                    if(!apply&&!action.starts_with(L"prepare:"))return S_OK;
+                    auto payload=utf8(action.substr(8));
+                    if(upgradeTask.valid() || (apply&&(project.busy()||generating||authorizing||closeAfterSave))){
+                        web->PostWebMessageAsString((prefix+L"failed").c_str());
+                        return S_OK;
+                    }
+                    updateId=prefix;
+                    if(apply){
+                        if(lume_upgrade(payload.data(),payload.size(),window,1)){
+                            result=0;
+                            PostMessageW(window,WM_CLOSE,0,0);
+                        }else updateState(L"failed");
+                        updateId.clear();
+                    }else try{
+                        upgradeTask=std::async(std::launch::async,[payload,h=window]{
+                            auto code=lume_upgrade(payload.data(),payload.size(),h,0);
+                            PostMessageW(h,WM_APP+6,0,0);
+                            return code;
+                        });
+                    }catch(...){updateState(L"failed");updateId.clear();}
+                    return S_OK;
+                }
                 if(text.starts_with(L"pc:")){
                     project.receive(text,e);
                     return S_OK;

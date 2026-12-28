@@ -1,3 +1,4 @@
+import {ResizeEnabled} from './ui/PanelGrip.tsx'
 import {topic} from './chat/topic.ts'
 import {withVoice} from './voice/voiceHistory.ts'
 import {applyAssistant} from './chat/vcsSession.ts'
@@ -1397,9 +1398,9 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
   const closeSide = () => setDrawer(false)
   const theme = () => { setLight(!light); remember('theme', light ? 'dark' : 'light') }
 
-  return <div inert={busy || locked} aria-busy={openingChat || undefined} style={themeStyle(look)} data-stats={look.stats} data-bubbles={look.bubbles}
+  return <ResizeEnabled value={look.handles}><div inert={busy || locked} aria-busy={openingChat || undefined} style={themeStyle(look)} data-stats={look.stats} data-bubbles={look.bubbles}
     data-swipes={look.swipes} {...swipeHandlers}
-    data-drawer={drawer} data-tools={look.tools} data-motion={animate} data-dense={look.dense} className={'app' + (light ? ' light' : '') + (side || mobile ? ' expanded' : '') + (reference ? ' split' : '')}
+    data-drawer={drawer} data-tools={look.tools} data-motion={animate} data-handles={look.handles} data-dense={look.dense} className={'app' + (light ? ' light' : '') + (side || mobile ? ' expanded' : '') + (reference ? ' split' : '')}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (space==='chat' && !panel && !blocked) setDrag(true) } }}
     onDrop={e => { e.preventDefault(); setDrag(false); if (space==='chat' && !panel) void attach([...e.dataTransfer.files]) }}>
     {mobile && <button inert={!drawer} className="shade" aria-label={t('Recolher menu','Close menu','Cerrar menú')} onClick={closeSide}/>}
@@ -1769,7 +1770,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
     </Suspense>
     </PanelBoundary>}
     <span className="sr" role="status">{responseStatus}</span>
-  </div>
+  </div></ResizeEnabled>
 }
 
 document.documentElement.lang=locale()

@@ -2,12 +2,16 @@
 
 [↓ Windows x64 · EXE](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.exe) · [↓ Android · APK](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.apk) · [Abrir o site](https://cjoaovictor955.github.io/lume-ai-studio/)
 
-## Atualizar para a 1.32.0
+## Atualizar para a 1.33.0
 
-A versão 1.32.0 sincroniza Work e Code pelo Drive e permite revisar e autorizar ações locais a cada solicitação no Windows. [Uso e limites das ações](../guides/work-code.md#ações-locais-no-windows). O Android recebe a mesma versão para manter os dois downloads no canal estável. Para atualizar, abra **Conta e histórico → Verificar atualizações** ou use os downloads desta página. Aguarde o salvamento e exporte conversas importantes antes de atualizar.
+Aguarde o salvamento antes de atualizar. Mantenha o aplicativo instalado para preservar o perfil local. Abra **Conta e histórico → Verificar atualizações** ou use os downloads acima.
 
-- **Windows** — Feche o Lume, execute o novo download e escolha **Instalar e abrir** ou **Aplicar e abrir**. O perfil local continua no mesmo lugar. O executável não possui assinatura Authenticode.
-- **Android** — Abra o APK e confirme a atualização no instalador do sistema. O código 54 permite atualizar por cima da 1.31.0 (53) e de versões anteriores, mantendo o identificador e a assinatura. Evite desinstalar o aplicativo, pois isso pode apagar dados locais.
+- **Windows** — Vindo da 1.32.0 ou anterior, feche o Lume e abra o EXE novo uma vez. Escolha **Atualizar e abrir**. O instalador preserva os atalhos e separa instalação, atualização e reparo. O executável não possui assinatura Authenticode.
+- **Android** — Confirme a instalação pelo Android. A versão 1.33.0 (55) atualiza a 1.32.0 (54) com o mesmo pacote e a mesma assinatura.
+
+## Ajustar tamanhos
+
+Arraste as alças com o mouse ou o dedo. No teclado, use as setas e pressione Enter para restaurar. Um toque duplo também restaura o tamanho. Os ajustes ficam neste dispositivo. No celular, Work e Code alternam entre painéis e mantêm a alça do pedido. Use **Personalizar → Ajustar tamanhos por arraste** para mostrar ou ocultar as alças. No instalador, arraste o canto inferior direito ou as bordas.
 
 ## Instalar no Windows
 
@@ -65,7 +69,7 @@ Desde a 1.9.0 os apps verificam o GitHub Releases ao abrir e aproximadamente a c
 - No site, a consulta lê apenas o arquivo de versão do próprio Lume. Se a tela inicial estiver vazia e sem interação, a página pode carregar a nova versão automaticamente. Durante o uso, escolha **Atualizar site** quando terminar o que está fazendo. Aguarde o salvamento e saia de chats temporários antes de atualizar.
 
 - O Android baixa a atualização no cache em redes sem franquia. Em redes tarifadas, o download depende de um toque. O app confere o SHA-256 do GitHub, o pacote, a versão e o certificado local antes de oferecer a instalação. Confirme pelo instalador do sistema. O Android pode pedir autorização para instalar a partir do Lume. Você também pode baixar a atualização manualmente na página de versões.
-- No Windows, o aviso oferece o link do executável oficial. Execute o download para aplicar a atualização. O instalador confere a cópia antes de substituir a versão instalada.
+- A partir da versão 1.33.0 instalada no Windows, use **Baixar** e depois **Reiniciar e atualizar**. O aplicativo consulta a versão estável oficial, confere tamanho, SHA-256 e versão do produto, abre o instalador verificado, fecha a janela e reabre após a troca. A sessão portátil oferece o download manual. Se houver outra instância aberta, encerre-a antes de tentar novamente.
 
 ## Conectar os dois aparelhos
 
@@ -155,4 +159,4 @@ execute o aplicativo também em aparelho ou emulador.
 
 O teste integrado do Windows usa um perfil separado e verifica a conta, o rascunho e a busca local sem chamar modelos. O código zero indica sucesso. O APK é assinado em cada compilação usando uma identidade local criada na primeira execução, em `%LOCALAPPDATA%\LumeBuild`. A senha do arquivo PKCS12 fica protegida por DPAPI. Preserve a identidade fora do repositório e faça backup protegido para futuras versões. A proteção DPAPI depende do perfil do Windows. Para distribuir atualizações Android, mantenha a assinatura e aumente o versionCode e o versionName em `app/build.gradle`, atualize a versão em `src/platform/updates.ts` e publique a versão estável com a tag vX.Y.Z e os arquivos Lume.exe e Lume.apk.
 
-A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.32.0 · Licenças**.
+A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.33.0 · Licenças**.

@@ -163,6 +163,7 @@ public final class Main extends Activity {
             if (!isDestroyed() && HOME.equals(view.getUrl()))
                 view.evaluateJavascript("window.dispatchEvent(new CustomEvent('lume-update',{detail:"+JSONObject.quote(status)+"}))",null);
         });
+        if(state!=null)updater.restoreRequest(state.getString("lume.pending.install"));
         // Size the WebView itself. Chromium does not include View padding in its CSS viewport.
         FrameLayout frame=new FrameLayout(this);
         frame.setBackgroundColor(0xff000000);
@@ -267,6 +268,10 @@ public final class Main extends Activity {
             }
         });
         if(!resume)view.loadUrl(HOME);
+    }
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if(updater!=null)state.putString("lume.pending.install",updater.pendingRequest());
     }
     @Override protected void onActivityResult(int code,int status,Intent data) {
         super.onActivityResult(code,status,data);

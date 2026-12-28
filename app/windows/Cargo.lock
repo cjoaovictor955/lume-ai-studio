@@ -2516,12 +2516,13 @@ dependencies = [
 
 [[package]]
 name = "lume-windows"
-version = "1.32.0"
+version = "1.33.0"
 dependencies = [
  "gpui",
  "gpui_platform",
  "serde",
  "serde_json",
+ "sha2",
  "unicode-normalization",
  "windows-sys 0.61.2",
 ]

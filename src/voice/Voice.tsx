@@ -1,3 +1,4 @@
+import {TextArea} from '../ui/PanelGrip.tsx'
 import {decodeBase64} from '../platform/base64.ts'
 import {useEffect,useRef,useState} from 'react'
 import {Captions,Globe,CodeXml,SlidersHorizontal,BookOpen,Mic,MicOff,Square,Paperclip,Download} from 'lucide-react'
@@ -217,7 +218,7 @@ export default function Voice({animate,chat,suffix,save,charge,initial,initialFi
       {(speech||talk&&!live) && <label className="field">{t('Voz','Voice','Voz')}<select value={voice} disabled={busy} onChange={e=>speak(e.target.value)}>{(speech?fileVoices:voices).map(v=><option key={v}>{v}</option>)}</select></label>}
     </div>
   const instructions=<label className="field">{talk?t('Instruções opcionais','Optional instructions','Instrucciones opcionales'):speech?t('Texto para narrar','Text to speak','Texto para narrar'):t('Pergunta sobre o áudio','Question about audio','Pregunta sobre el audio')}
-      <textarea rows={talk?2:4} disabled={busy} maxLength={speech?4096:undefined} value={text} onChange={e=>write({...prompts,[mode]:e.target.value})}/></label>
+      <TextArea slot="Voice1" rows={talk?2:4} disabled={busy} maxLength={speech?4096:undefined} value={text} onChange={e=>write({...prompts,[mode]:e.target.value})}/></label>
   return <Dialog className={'workshop voice'+(talk?' voice-live':'')+(talk&&busy?' in-call':'')} heading={t('Áudio e voz','Audio & voice','Audio y voz')} close={()=>{stop();close()}}>
     {!(talk&&busy) && <><div className="work-tabs voice-tabs">{(Object.keys(labels) as AudioMode[]).map(key=><button key={key} disabled={busy} aria-pressed={mode===key}
       onClick={()=>{if(mode===key)return;expand(false);notify('');choose(key);select(speechModels[key][0]);speak(key==='speech'?'alloy':'marin');fail('');show('');play(undefined)}}>{labels[key]}</button>)}</div>
@@ -267,7 +268,7 @@ export default function Voice({animate,chat,suffix,save,charge,initial,initialFi
     {!(talk&&busy) && <small className="voice-note">{t('Uso cobrado pela OpenAI.','Billed by OpenAI.','Uso facturado por OpenAI.')} {(talk||speech) && !dictation && t('Voz gerada por IA.','AI-generated voice.','Voz generada por IA.')} {live && !dictation && t('A inicialização pode cobrar 15 s.','Startup may bill 15 seconds.','El inicio puede facturar 15 s.')}</small>}
     {speech && <small>{t('Modelos de fala antigos. A OpenAI prevê encerrar estes modelos em 06/01/2027.','Legacy speech models. OpenAI plans to retire them on January 6, 2027.','Modelos de voz antiguos. OpenAI prevé retirarlos el 06/01/2027.')}</small>}
     {error && <small role="alert">{error}</small>}
-    {talk && busy && (subtitles||dictation) && <textarea className="voice-cc" aria-label={t('Resultado','Result','Resultado')} ref={captions} rows={4} value={output} readOnly/>}
+    {talk && busy && (subtitles||dictation) && <TextArea slot="Voice2" className="voice-cc" aria-label={t('Resultado','Result','Resultado')} ref={captions} rows={4} value={output} readOnly/>}
     {busy?<div className="row voice-controls">{!talk && <span className="space" role="status">{statuses[status]}</span>}
       {talk && !dictation && <button aria-pressed={subtitles} onClick={()=>display(!subtitles)}><Captions size={20}/>{t('Legendas','Captions','Subtítulos')}</button>}
       {status==='talking' && <button aria-pressed={muted} onClick={()=>{stream.current?.getAudioTracks().forEach(track=>track.enabled=muted);mute(!muted)}}>
@@ -277,7 +278,7 @@ export default function Voice({animate,chat,suffix,save,charge,initial,initialFi
       <button className="primary" disabled={speech?!text.trim():!talk&&(!file||invalid||mode==='analyze'&&!text.trim())} onClick={()=>void run()}>
         {dictation?t('Iniciar ditado','Start dictation','Iniciar dictado'):talk?t('Iniciar conversa','Start conversation','Iniciar conversación'):mode==='analyze'?t('Analisar áudio','Analyze audio','Analizar audio'):mode==='transcribe'?t('Transcrever áudio','Transcribe audio','Transcribir audio'):t('Gerar MP3','Generate MP3','Generar MP3')}</button>}
     {outputUrl && speech && <><audio controls src={outputUrl}/><a href={outputUrl} download="Lume.mp3"><Download size={16}/> MP3</a></>}
-    {output && !(talk&&busy) && <><textarea ref={captions} aria-label={t('Resultado','Result','Resultado')} rows={5} readOnly={busy||talk&&!dictation} value={output} onChange={e=>show(e.target.value)}/>
+    {output && !(talk&&busy) && <><TextArea slot="Voice3" ref={captions} aria-label={t('Resultado','Result','Resultado')} rows={5} readOnly={busy||talk&&!dictation} value={output} onChange={e=>show(e.target.value)}/>
       {(!talk||dictation) && <button disabled={busy} onClick={()=>insert(output)}>{t('Adicionar ao rascunho','Add to draft','Añadir al borrador')}</button>}</>}
   </Dialog>
 }

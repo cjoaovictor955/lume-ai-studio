@@ -274,6 +274,8 @@ Copyright 2024 The AccessKit Authors. All rights reserved.
   Copyright (c) 2016 Philipp Oppermann
 - bitflags 2.13.2
   Copyright (c) 2014 The Rust Project Developers
+- block-buffer 0.12.3
+  Copyright (c) 2018-2025 The RustCrypto Project Developers
 - byteorder 1.5.1
   Copyright (c) 2015 Andrew Gallant
 - byteorder-lite 0.1.0
@@ -285,6 +287,10 @@ Copyright 2024 The AccessKit Authors. All rights reserved.
 - color_quant 1.1.0
   Copyright (c) 2016 PistonDevelopers
 - concurrent-queue 2.5.0
+- const-oid 0.10.3
+  Copyright (c) 2020-2026 The RustCrypto Project Developers
+- cpufeatures 0.3.2
+  Copyright (c) 2020-2026 The RustCrypto Project Developers
 - crc32fast 1.5.6
   Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors
 - crossbeam-deque 0.8.8
@@ -293,10 +299,15 @@ Copyright 2024 The AccessKit Authors. All rights reserved.
   Copyright (c) 2019 The Crossbeam Project Developers
 - crossbeam-utils 0.8.23
   Copyright (c) 2019 The Crossbeam Project Developers
+- crypto-common 0.2.2
+  Copyright (c) 2021-2026 RustCrypto Developers
 - data-url 0.3.2
   Copyright (c) 2013-2025 The rust-url developers
 - derive_more 2.1.1
   Copyright (c) 2016 Jelte Fennema
+- digest 0.11.3
+  Copyright (c) 2017-2025 RustCrypto Developers
+  Copyright (c) 2017 Artyom Pavlov
 - dyn-clone 1.0.20
 - either 1.19.0
   Copyright (c) 2015
@@ -368,6 +379,8 @@ Copyright 2024 The AccessKit Authors. All rights reserved.
   Copyright (c) 2017 http-rs authors
 - http-body 1.1.0
   Copyright (c) 2019-2026 Sean McArthur & Hyper Contributors
+- hybrid-array 0.4.16
+  Copyright (c) 2022-2026 The RustCrypto Project Developers
 - idna 1.1.0
   Copyright (c) 2013-2025 The rust-url developers
 - idna_adapter 1.2.2
@@ -485,6 +498,11 @@ Copyright 2024 The AccessKit Authors. All rights reserved.
 - serde_json 1.0.157
 - serde_urlencoded 0.7.1
   Copyright (c) 2016 Anthony Ramine
+- sha2 0.11.3
+  Copyright (c) 2016-2026 The RustCrypto Project Developers
+  Copyright (c) 2016 Artyom Pavlov
+  Copyright (c) 2009-2013 Mozilla Foundation
+  Copyright (c) 2006-2009 Graydon Hoare
 - simd-adler32 0.3.10
   Copyright (c) [2021] [Marvin Countryman]
 - simplecss 0.2.2
@@ -522,6 +540,8 @@ Copyright 2024 The AccessKit Authors. All rights reserved.
 - tinyvec 1.13.3
 - ttf-parser 0.25.1
   Copyright (c) 2018 Yevhenii Reizner
+- typenum 1.20.1
+  Copyright (c) 2014 Paho Lurie-Gregg
 - unicode-bidi 0.3.18
   Copyright (c) 2015 The Rust Project Developers
 - unicode-normalization 0.1.26

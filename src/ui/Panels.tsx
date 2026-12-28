@@ -1,3 +1,4 @@
+import {TextArea} from '../ui/PanelGrip.tsx'
 import {specialMode,specialModels} from '../../shared/special.ts'
 import {priceFormatter} from '../usage/modelPrice.ts'
 import {inputByModel,type ModelContext} from '../chat/context.ts'
@@ -96,7 +97,7 @@ export function SystemPanel({ settings, apply, close }: Modal & {
       ? t('Este modelo de imagem recebe as instruções no início do pedido, sem um campo separado.', 'This image model receives the instructions at the start of the prompt, without a separate field.', 'Este modelo de imagen recibe las instrucciones al inicio de la petición, sin un campo separado.')
       : t('As instruções valem a partir do próximo envio nesta conversa. O modelo e o provedor podem impor restrições.', 'Instructions apply from the next message in this chat. The model and provider may impose restrictions.', 'Las instrucciones se aplican desde el próximo mensaje de este chat. El modelo y el proveedor pueden imponer restricciones.')}</p>
     <div className="system-route"><span>{model.label}</span>{field && <code>{field}</code>}</div>
-    <textarea data-focus aria-label={t('Instruções do sistema', 'System instructions', 'Instrucciones del sistema')} placeholder={t('Ex.: Responda em português, explique as decisões e inclua exemplos práticos.', 'E.g. Reply in English, explain your decisions and include practical examples.', 'Ej. Responde en español, explica tus decisiones e incluye ejemplos prácticos.')}
+    <TextArea slot="Panels1" data-focus aria-label={t('Instruções do sistema', 'System instructions', 'Instrucciones del sistema')} placeholder={t('Ex.: Responda em português, explique as decisões e inclua exemplos práticos.', 'E.g. Reply in English, explain your decisions and include practical examples.', 'Ej. Responde en español, explica tus decisiones e incluye ejemplos prácticos.')}
       value={text} onChange={e => setText(e.target.value)} onKeyDown={e=>{
         if ((e.ctrlKey || e.metaKey) && e.key==='Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); commit() }
       }}/>

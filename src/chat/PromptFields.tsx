@@ -1,3 +1,4 @@
+import {TextArea} from '../ui/PanelGrip.tsx'
 import {useState} from 'react'
 import {createPortal} from 'react-dom'
 import {Dialog} from '../ui/common.tsx'
@@ -37,7 +38,7 @@ function Fields({form,draft,close,insert}:{form:PromptForm,draft:string,close:()
         return <label className="field" key={name}>{name}
           {options.length ? <select {...props}><option value="" disabled>{t('Escolher…','Choose…','Elegir…')}</option>
             {options.map(option=><option key={option} value={option}>{option}</option>)}
-          </select>:<textarea {...props} dir="auto" rows={2}/>}
+          </select>:<TextArea slot="PromptFields1" {...props} dir="auto" rows={2}/>}
         </label>
       })}
       <div><small>{t('Prévia · só vai para o rascunho','Preview · inserts into draft only','Vista previa · solo se inserta en el borrador')}</small>

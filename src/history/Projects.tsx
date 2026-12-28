@@ -1,3 +1,4 @@
+import {TextArea} from '../ui/PanelGrip.tsx'
 import {useMemo,useState} from 'react'
 import {ChevronLeft,ChevronRight,FolderKanban,MessageSquare,Plus,Settings2} from 'lucide-react'
 import {getModel} from '../../shared/models.ts'
@@ -147,7 +148,7 @@ function ProjectNotes({value,save,start}:{value:string,save:(text:string)=>boole
   const text=draft??value
   return <details><summary>{t('Notas do projeto','Project notes','Notas del proyecto')}</summary>
     <small>{t('Só entram no chat quando você as leva para o rascunho.','Notes only enter a chat when you add them to the draft.','Las notas solo entran en el chat cuando las añades al borrador.')}</small>
-    <textarea rows={4} value={text} aria-label={t('Notas','Notes','Notas')} onChange={e=>edit(e.target.value)}/>
+    <TextArea slot="Projects1" rows={4} value={text} aria-label={t('Notas','Notes','Notas')} onChange={e=>edit(e.target.value)}/>
     <div className="row">
       <button disabled={text===value} onClick={()=>{if(save(text))edit(undefined)}}>{t('Salvar notas','Save notes','Guardar notas')}</button>
       {start && <button disabled={!text.trim()||text!==value} onClick={()=>start(text)}>{t('Novo chat com as notas','New chat with notes','Nuevo chat con notas')}</button>}

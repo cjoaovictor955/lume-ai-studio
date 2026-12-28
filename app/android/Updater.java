@@ -32,6 +32,9 @@ final class Updater {
         apk=new File(app.getCacheDir(),"updates/Lume.apk");
     }
 
+    String pendingRequest(){return pending;}
+    void restoreRequest(String saved){pending=saved;}
+
     boolean start(String request) {
         if(busy || request==null || !request.matches("(prepare|install):[0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5}:[0-9a-f]{64}")) return false;
         String[] fields=request.split(":");
@@ -96,11 +99,17 @@ final class Updater {
                 if(status!=200 || connection.getContentLengthLong()>MAX_BYTES) throw new IOException();
                 try(InputStream in=connection.getInputStream(); OutputStream out=new FileOutputStream(tmp)) {
                     byte[] buffer=new byte[65536];
-                    int size=0;
+                    long total=connection.getContentLengthLong();
+                    int size=0,last=0;
                     for(int n;(n=in.read(buffer))!=-1;) {
                         size+=n;
                         if(size>MAX_BYTES || SystemClock.elapsedRealtime()>deadline) throw new IOException();
                         out.write(buffer,0,n);
+                        int percent=total>0?(int)(100L*size/total):0;
+                        if(percent>=last+2 && percent<100){
+                            last=percent;
+                            app.runOnUiThread(()->{if(busy)report.accept("progress:"+percent);});
+                        }
                     }
                 }
                 if(!matches(tmp,expected) || !tmp.renameTo(apk)) throw new IOException();
@@ -122,6 +131,7 @@ final class Updater {
         try {
             if(!app.getPackageManager().canRequestPackageInstalls()) {
                 pending=request;
+                report.accept("permission");
                 app.startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:"+app.getPackageName())),4);
                 return;

@@ -1,3 +1,4 @@
+import {TextArea} from '../ui/PanelGrip.tsx'
 import { useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { Play, Plus, Square } from 'lucide-react'
 import type { Settings } from '../../shared/types.ts'
@@ -29,7 +30,7 @@ export function Guide({system, apply, pending}: {system: string, apply: (text: s
     <div className="duo">
       {(Object.keys(labels) as (keyof GuideFields)[]).map(key =>
         <label className="field" key={key}>{labels[key]}
-          <textarea rows={2} value={fields[key] ?? ''} placeholder={hints[key]}
+          <TextArea slot="VcsTools1" rows={2} value={fields[key] ?? ''} placeholder={hints[key]}
             onChange={e => set({...fields, [key]: e.target.value})}/>
         </label>)}
     </div>
@@ -179,7 +180,7 @@ export function Preview({settings, access, starters, suffix, active = true}: {
         onClick={() => fill.prepare(value)}>{templateLabel(value,t('rascunho','draft','borrador'))}</button>)}
     </div>}
     <label className="field">{t('Pergunta de teste', 'Test question', 'Pregunta de prueba')}
-      <textarea rows={3} value={prompt} readOnly={running} onChange={e => write(e.target.value)}/>
+      <TextArea slot="VcsTools2" rows={3} value={prompt} readOnly={running} onChange={e => write(e.target.value)}/>
     </label>
     <details>
       <summary>{expected ? t('Gabarito ativo', 'Answer key enabled', 'Respuesta esperada activa')
@@ -187,7 +188,7 @@ export function Preview({settings, access, starters, suffix, active = true}: {
       <label className="field">{t('A comparação local distingue espaços e maiúsculas. O modelo não recebe o gabarito.',
         'Local comparison checks spaces and case. The answer key stays private.',
         'La comparación local distingue espacios y mayúsculas. El modelo no recibe la respuesta esperada.')}
-        <textarea rows={2} value={expected} readOnly={running} onChange={e => expect(e.target.value)}/>
+        <TextArea slot="VcsTools3" rows={2} value={expected} readOnly={running} onChange={e => expect(e.target.value)}/>
       </label>
     </details>
     <div className="row vcs-control">

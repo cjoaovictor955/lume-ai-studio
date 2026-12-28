@@ -1,3 +1,4 @@
+import {TextArea,PanelGrip} from '../ui/PanelGrip.tsx'
 import {useEffect,useRef,useState} from 'react'
 import {ArrowUp,ArrowDown,Braces,CheckCheck,History,Library,Plus,Users,Play,Square,SlidersHorizontal,X} from 'lucide-react'
 import {engines,resolveModel} from '../../shared/models.ts'
@@ -171,6 +172,7 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
   }
   return <div className="desk-body" data-open={show}>
     <div className="desk-side" inert={busy}>
+      <PanelGrip kind="sidebar" slot={mode+suffix}/>
       <nav aria-label={t('Painéis','Panels','Paneles')}>
         {tabs.map(([value,Icon,label])=><button key={value} aria-pressed={tab===value} onClick={()=>go(value)}><Icon size={17}/>{label}</button>)}
       </nav>
@@ -234,7 +236,7 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
         {members.length===1&&<button disabled={busy} className="desk-template" onClick={template}>
           <Users size={15}/>{code?t('Montar trio de desenvolvimento','Build a development trio','Crear trío de desarrollo'):t('Montar equipe de análise','Build an analysis team','Crear equipo de análisis')}</button>}
         <div className="desk-request">
-          <textarea ref={form} aria-label={t('Pedido','Request','Solicitud')} value={task} disabled={busy} rows={5}
+          <TextArea slot="Workspace1" ref={form} aria-label={t('Pedido','Request','Solicitud')} value={task} disabled={busy} rows={5}
             placeholder={code?t('Descreva a mudança e inclua os trechos relevantes…','Describe the change and include relevant excerpts…','Describe el cambio e incluye fragmentos relevantes…'):t('Descreva a entrega, o público e os critérios…','Describe the deliverable, audience and criteria…','Describe la entrega, el público y los criterios…')}
             onChange={e=>change({...data,task:e.target.value})}/>
           <div inert={busy}>

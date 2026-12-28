@@ -1,3 +1,4 @@
+import {PanelGrip} from './PanelGrip.tsx'
 import { t } from './i18n.ts'
 import { Component, useId, useLayoutEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { FileText, Server, X } from 'lucide-react'
@@ -39,6 +40,7 @@ export function Dialog({ heading, close, children, className = '' }: {
     onClick={event => { if (event.target === ref.current) close() }}>
     <div className="dialog-body">
       <div className="row dialog-title"><h2 id={title}>{heading}</h2>
+        <PanelGrip kind="window" slot={className||"default"}/>
         <IconButton label={t("Fechar", "Close", "Cerrar")} onClick={close}><X /></IconButton></div>
       {children}
     </div>

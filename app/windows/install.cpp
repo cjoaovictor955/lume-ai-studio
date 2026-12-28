@@ -8,27 +8,150 @@
 using Microsoft::WRL::ComPtr;
 void lumeDarkFrame(HWND hwnd) noexcept;
 
+#include <commctrl.h>
+#include <array>
+#include <algorithm>
+
 namespace {
-constexpr COLORREF surface = RGB(22,22,24);
+constexpr COLORREF surface=RGB(22,22,24), ink=RGB(245,245,250), blue=RGB(169,196,255);
 struct Setup {
     const wchar_t* path;
-    bool update;
-    int test;
+    int mode, test;
     HFONT heading{};
     HBRUSH background{};
+    SIZE minimum{};
+    std::array<RECT,10> boxes{};
+    HICON icon{};
+    UINT dpi{};
 };
+constexpr int ids[]={119,110,115,116,111,112,113,114,IDCANCEL,IDOK};
+
+bool custom(){
+    HIGHCONTRASTW hc{sizeof(HIGHCONTRASTW)};
+    return SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0) && !(hc.dwFlags&HCF_HIGHCONTRASTON);
+}
+void roundBox(HDC dc,RECT r,int radius,COLORREF color){
+    auto pen=SelectObject(dc,GetStockObject(NULL_PEN));
+    auto brush=SelectObject(dc,GetStockObject(DC_BRUSH));
+    SetDCBrushColor(dc,color);
+    RoundRect(dc,r.left,r.top,r.right,r.bottom,radius,radius);
+    SelectObject(dc,brush); SelectObject(dc,pen);
+}
+// Subclass only the painting. Windows retains checkbox semantics, tab order,
+// default-button handling, keyboard activation and high-contrast rendering.
+LRESULT CALLBACK paintButton(HWND h,UINT msg,WPARAM w,LPARAM l,UINT_PTR id,DWORD_PTR){
+    if(msg==WM_NCDESTROY)RemoveWindowSubclass(h,paintButton,id);
+    if(msg!=WM_PAINT && msg!=WM_PRINTCLIENT){
+        auto result=DefSubclassProc(h,msg,w,l);
+        if(msg==BM_SETCHECK||msg==BM_SETSTATE||msg==WM_SETFOCUS||msg==WM_KILLFOCUS||
+           msg==WM_MOUSELEAVE||msg==WM_UPDATEUISTATE)InvalidateRect(h,nullptr,FALSE);
+        return result;
+    }
+    if(!custom())return DefSubclassProc(h,msg,w,l);
+    PAINTSTRUCT ps{};
+    const auto dc=msg==WM_PAINT?BeginPaint(h,&ps):reinterpret_cast<HDC>(w);
+    if(!dc)return 0;
+    const int saved=SaveDC(dc);
+    RECT r{};GetClientRect(h,&r);
+    const auto unit=[h](int n){return MulDiv(n,GetDpiForWindow(h),96);};
+    SetDCBrushColor(dc,surface);
+    FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    auto state=SendMessageW(h,BM_GETSTATE,0,0);
+    const bool check=id==112||id==113, down=state&BST_PUSHED,hot=state&BST_HOT;
+    const int radius=unit(19);
+    const auto accent=down?RGB(132,165,232):hot?RGB(195,215,255):blue;
+    if(!check){
+        roundBox(dc,r,radius,id==IDOK?accent:down?RGB(54,54,61):hot?RGB(47,47,53):id==114?surface:RGB(36,36,41));
+    }else{
+        int n=unit(17),y=(r.bottom-n)/2;
+        RECT box{unit(2),y,unit(2)+n,y+n};
+        const bool on=state&BST_CHECKED;
+        roundBox(dc,box,unit(8),on?accent:hot?ink:RGB(132,134,148));
+        if(on){
+            auto pen=CreatePen(PS_SOLID,unit(2),surface);
+            auto prev=SelectObject(dc,pen);
+            MoveToEx(dc,unit(6),y+unit(8),nullptr);
+            LineTo(dc,unit(9),y+unit(11));LineTo(dc,unit(15),y+unit(5));
+            SelectObject(dc,prev);DeleteObject(pen);
+        }else{
+            InflateRect(&box,-unit(1),-unit(1));roundBox(dc,box,unit(6),surface);
+        }
+    }
+    wchar_t label[96]{};GetWindowTextW(h,label,96);
+    SelectObject(dc,reinterpret_cast<HFONT>(SendMessageW(h,WM_GETFONT,0,0)));
+    SetBkMode(dc,TRANSPARENT);SetTextColor(dc,id==IDOK?RGB(13,24,45):id==114?blue:ink);
+    RECT text=r;
+    if(check)text.left+=unit(29);
+    DrawTextW(dc,label,-1,&text,DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|(check?DT_LEFT:DT_CENTER));
+    if(GetFocus()==h && !(SendMessageW(h,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS)){
+        if(check){
+            SIZE size{};
+            if(GetTextExtentPoint32W(dc,label,static_cast<int>(wcslen(label)),&size))
+                r.right=std::min(r.right,text.left+size.cx+unit(6));
+        }
+        InflateRect(&r,-unit(2),-unit(2));
+        auto oldPen=SelectObject(dc,GetStockObject(DC_PEN));
+        auto oldBrush=SelectObject(dc,GetStockObject(NULL_BRUSH));
+        SetDCPenColor(dc,id==IDOK?RGB(44,70,123):blue);
+        RoundRect(dc,r.left,r.top,r.right,r.bottom,unit(15),unit(15));
+        SelectObject(dc,oldBrush);SelectObject(dc,oldPen);
+    }
+    RestoreDC(dc,saved);
+    if(msg==WM_PAINT)EndPaint(h,&ps);
+    return 0;
+}
+
+void layout(HWND h,Setup& setup){
+    RECT rect{};GetWindowRect(h,&rect);
+    const int dx=rect.right-rect.left-setup.minimum.cx,dy=rect.bottom-rect.top-setup.minimum.cy;
+    for(size_t i=0;i<setup.boxes.size();++i){
+        auto r=setup.boxes[i];
+        if(i>=7)OffsetRect(&r,i==7?0:dx,dy);
+        else if(i>0)r.right+=dx;
+        MoveWindow(GetDlgItem(h,ids[i]),r.left,r.top,r.right-r.left,r.bottom-r.top,TRUE);
+    }
+    InvalidateRect(h,nullptr,TRUE);
+}
 
 INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_INITDIALOG) {
         auto* setup = reinterpret_cast<Setup*>(l);
         SetWindowLongPtrW(hwnd, DWLP_USER, l);
+        setup->dpi=GetDpiForWindow(hwnd);
         lumeDarkFrame(hwnd);
-        SetDlgItemTextW(hwnd, 111, setup->path);
-        if (setup->update) {
-            SetDlgItemTextW(hwnd, 110, L"Atualizar ou reparar o Lume");
-            SetDlgItemTextW(hwnd, IDOK, L"Aplicar e abrir");
+        SetDlgItemTextW(hwnd,111,setup->path);
+        const bool upgrade=setup->mode==1;
+        if(upgrade){
+            SetDlgItemTextW(hwnd,110,L"Atualizar o Lume");
+            SetDlgItemTextW(hwnd,116,L"Suas conversas, ajustes e atalhos serão mantidos.");
+            SetDlgItemTextW(hwnd,111,L"Feche a versão anterior antes de continuar.");
+            SetDlgItemTextW(hwnd,IDOK,L"Atualizar e abrir");
+            SetDlgItemTextW(hwnd,IDCANCEL,L"Depois");
+        }else if(setup->mode==2){
+            SetDlgItemTextW(hwnd,110,L"Reparar o Lume");
+            SetDlgItemTextW(hwnd,116,L"Confira a pasta e os atalhos desejados");
+            SetDlgItemTextW(hwnd,IDOK,L"Reparar e abrir");
         }
-        for (auto id : {112,113}) CheckDlgButton(hwnd, id, BST_CHECKED);
+        for(auto id:{112,113}){
+            if(upgrade)ShowWindow(GetDlgItem(hwnd,id),SW_HIDE);
+            else CheckDlgButton(hwnd,id,BST_CHECKED);
+        }
+        RECT frame{};GetWindowRect(hwnd,&frame);
+        RECT reduce{0,0,0,upgrade?42:0};MapDialogRect(hwnd,&reduce);
+        const auto iconSize=MulDiv(42,GetDpiForWindow(hwnd),96);
+        setup->icon=static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(101),IMAGE_ICON,iconSize,iconSize,0));
+        if(setup->icon)SendDlgItemMessageW(hwnd,119,STM_SETICON,reinterpret_cast<WPARAM>(setup->icon),0);
+        for(size_t i=0;i<setup->boxes.size();++i){
+            HWND child=GetDlgItem(hwnd,ids[i]);
+            auto& r=setup->boxes[i];
+            GetWindowRect(child,&r);
+            MapWindowPoints(nullptr,hwnd,reinterpret_cast<POINT*>(&r),2);
+            if(i>=7)OffsetRect(&r,0,-reduce.bottom);
+            if(i>=5)SetWindowSubclass(child,paintButton,ids[i],0);
+        }
+        setup->minimum={frame.right-frame.left,frame.bottom-frame.top-reduce.bottom};
+        if(upgrade)SetWindowPos(hwnd,nullptr,frame.left,frame.top+reduce.bottom/2,setup->minimum.cx,setup->minimum.cy,SWP_NOZORDER);
+        layout(hwnd,*setup);
         LOGFONTW font{};
         const auto base = reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
         if (GetObjectW(base, sizeof(font), &font)) {
@@ -47,10 +170,66 @@ INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
                 return TRUE;
             }
             if (setup->test == 2) CheckDlgButton(hwnd,112,BST_UNCHECKED);
+            if (setup->test == 5){
+                RECT before{},after{};
+                GetWindowRect(GetDlgItem(hwnd,IDOK),&before);
+                SetWindowPos(hwnd,nullptr,0,0,setup->minimum.cx+120,setup->minimum.cy+50,SWP_NOMOVE|SWP_NOZORDER);
+                GetWindowRect(GetDlgItem(hwnd,IDOK),&after);
+                if(after.left-before.left!=120 || after.top-before.top!=50 ||
+                   (GetWindowLongPtrW(GetDlgItem(hwnd,112),GWL_STYLE)&WS_VISIBLE)){
+                    EndDialog(hwnd,-1);
+                    return TRUE;
+                }
+            }
             const int button = setup->test==3 ? 114 : setup->test==4 ? IDCANCEL : IDOK;
             SendMessageW(hwnd, WM_COMMAND, button, 0);
+            return TRUE;
         }
-        return TRUE;
+        SetFocus(GetDlgItem(hwnd,IDOK));
+        return FALSE;
+    }
+    auto* active=reinterpret_cast<Setup*>(GetWindowLongPtrW(hwnd,DWLP_USER));
+    if(active&&active->minimum.cx){
+        if(msg==WM_GETMINMAXINFO){
+            reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize={active->minimum.cx,active->minimum.cy};
+            return TRUE;
+        }
+        if(msg==WM_DPICHANGED && active->dpi && LOWORD(w)){
+            const auto scaled=[&](LONG n){return MulDiv(n,LOWORD(w),active->dpi);};
+            for(auto& r:active->boxes)r={scaled(r.left),scaled(r.top),scaled(r.right),scaled(r.bottom)};
+            active->minimum={scaled(active->minimum.cx),scaled(active->minimum.cy)};
+            active->dpi=LOWORD(w);
+        }
+        if(msg==WM_SIZE && w!=SIZE_MINIMIZED)layout(hwnd,*active);
+        const int grip=MulDiv(19,active->dpi,96);
+        if(msg==WM_NCHITTEST){
+            RECT client{};GetClientRect(hwnd,&client);
+            POINT p{static_cast<short>(LOWORD(l)),static_cast<short>(HIWORD(l))};
+            ScreenToClient(hwnd,&p);
+            if(PtInRect(&client,p)&&p.x>=client.right-grip && p.y>=client.bottom-grip){
+                SetWindowLongPtrW(hwnd,DWLP_MSGRESULT,HTBOTTOMRIGHT);
+                return TRUE;
+            }
+        }
+        if(msg==WM_ERASEBKGND && active->background && custom()){
+            auto dc=reinterpret_cast<HDC>(w);
+            RECT client{};GetClientRect(hwnd,&client);
+            FillRect(dc,&client,active->background);
+            const int pad=active->boxes[4].left;
+            RECT line{pad,active->boxes[3].top-grip,client.right-pad,active->boxes[3].top-grip+1};
+            auto prior=SetDCBrushColor(dc,RGB(50,50,56));
+            FillRect(dc,&line,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+            SetDCBrushColor(dc,prior);
+            auto pen=CreatePen(PS_SOLID,1,RGB(135,135,145));
+            auto old=SelectObject(dc,pen);
+            for(int i=1;i<=3;i++){
+                MoveToEx(dc,client.right-4-i*grip/4,client.bottom-4,nullptr);
+                LineTo(dc,client.right-4,client.bottom-4-i*grip/4);
+            }
+            SelectObject(dc,old);DeleteObject(pen);
+            SetWindowLongPtrW(hwnd,DWLP_MSGRESULT,1);
+            return TRUE;
+        }
     }
     if (msg == WM_SETTINGCHANGE) {
         lumeDarkFrame(hwnd);
@@ -65,7 +244,7 @@ INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         const auto dc = reinterpret_cast<HDC>(w);
         const auto id = GetDlgCtrlID(reinterpret_cast<HWND>(l));
         SetBkColor(dc, surface);
-        SetTextColor(dc, id==111 ? RGB(170,193,255) : id==115 ? RGB(193,193,202) : RGB(250,250,250));
+        SetTextColor(dc, id==111 || id==115 ? RGB(184,186,199) : ink);
         return reinterpret_cast<INT_PTR>(setup->background);
     }
     if (msg == WM_CLOSE) { EndDialog(hwnd, 0); return TRUE; }
@@ -86,10 +265,11 @@ INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
 // Return 0 for cancel, 1 for portable, 4 + the shortcut mask for install.
 extern "C" int lume_setup(const wchar_t* path, int update, int test) noexcept {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    Setup setup{path,update!=0,test};
+    Setup setup{path,update,test};
     setup.background = CreateSolidBrush(surface);
     const auto choice = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(102),
         nullptr, dialog, reinterpret_cast<LPARAM>(&setup));
+    if (setup.icon) DestroyIcon(setup.icon);
     if (setup.heading) DeleteObject(setup.heading);
     if (setup.background) DeleteObject(setup.background);
     return static_cast<int>(choice);

@@ -1,3 +1,4 @@
+import {TextArea} from '../ui/PanelGrip.tsx'
 import {useState} from 'react'
 import {ChevronDown,Settings2,Library,LockKeyhole} from 'lucide-react'
 import {engines,getModel,outputLimit,withModel,type Model} from '../../shared/models.ts'
@@ -59,7 +60,7 @@ export function AgentPanel({value,others,update,agents,access,rates,skills,works
     {active&&<small>{active.docs.length} {t('documentos','documents','documentos')} · {active.skills?.length??0} Skills · {active.plugins?.length??0} plugins
       {active.automate&&' · '+t('Ações automáticas','Automatic actions','Acciones automáticas')}</small>}
     <label>{t('Função nesta equipe','Role in this team','Función en este equipo')}
-      <textarea rows={3} value={value.mission} onChange={e=>edit({mission:e.target.value})}/></label>
+      <TextArea slot="AgentPanel1" rows={3} value={value.mission} onChange={e=>edit({mission:e.target.value})}/></label>
     <button className="desk-selection" onClick={skills}><Library size={16}/>Skills {t('e Habilidades','and abilities','y habilidades')} · {value.skills.length}</button>
     <label>{t('Modelo','Model','Modelo')}
       <button type="button" className="desk-selection" disabled={locked} onClick={()=>{error('');choose(true)}}>
@@ -86,7 +87,7 @@ export function AgentPanel({value,others,update,agents,access,rates,skills,works
     {model.web&&(!active||active.settings.web)&&<Switch title={t('Pesquisa web','Web search','Búsqueda web')} on={s.web} change={web=>change({web})}/>}
     {model.code&&(!active||active.settings.code)&&<Switch title={t('Código do provedor','Provider code execution','Código del proveedor')} on={s.code} change={code=>change({code})}/>}
     <label>{t('Prompt do sistema','System prompt','Prompt del sistema')}{active&&' · VCS'}
-      <textarea readOnly={!!active} rows={5} value={s.system} onChange={e=>change({system:e.target.value})}/></label>
+      <TextArea slot="AgentPanel2" readOnly={!!active} rows={5} value={s.system} onChange={e=>change({system:e.target.value})}/></label>
     {active&&<small>{t('Edite o prompt e as permissões na Oficina.','Edit permissions and prompt in Workshop.','Edita el prompt y permisos en el Taller.')}</small>}
   </div>
 }

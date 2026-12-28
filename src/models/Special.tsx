@@ -1,3 +1,4 @@
+import {TextArea} from '../ui/PanelGrip.tsx'
 import {useState,useEffect,useRef} from 'react'
 import {Dialog} from '../ui/common.tsx'
 import {specialMode,specialModels,type SpecialResult,type SpecialRequest} from '../../shared/special.ts'
@@ -49,9 +50,9 @@ export default function Special({initial,ready,keys,charge,close}:{initial:strin
       <select aria-label={t('Modelo','Model','Modelo')} disabled={busy} value={model} onChange={e=>select(e.target.value)}>
         {specialModels.filter(id=>specialMode(id)===specialMode(model)).map(id=><option key={id}>{id}</option>)}
       </select>
-      <label className="field">{t('Texto','Text','Texto')}<textarea rows={4} required={!mod||!file} name="text" maxLength={60000} disabled={busy}/></label>
+      <label className="field">{t('Texto','Text','Texto')}<TextArea slot="Special1" rows={4} required={!mod||!file} name="text" maxLength={60000} disabled={busy}/></label>
       {mod?<label className="field">{t('Imagem opcional','Optional image','Imagen opcional')}<input type="file" disabled={busy} accept="image/png,image/jpeg,image/webp" onChange={e=>attach(e.target.files?.[0])}/></label>:<>
-        <label className="field">{t('Comparar com outro texto','Compare with another text','Comparar con otro texto')}<textarea rows={3} name="second" maxLength={60000} disabled={busy}/></label>
+        <label className="field">{t('Comparar com outro texto','Compare with another text','Comparar con otro texto')}<TextArea slot="Special2" rows={3} name="second" maxLength={60000} disabled={busy}/></label>
         {model.startsWith('text-embedding-3-') && <label className="field">{t('Dimensões','Dimensions','Dimensiones')}<input name="dimensions" type="number" min="1" max={model.endsWith('large')?3072:1536} placeholder="Auto" disabled={busy}/></label>}
       </>}
       <small>{t('Somente o conteúdo acima vai para a OpenAI.','Only the content above goes to OpenAI.','Solo se envía el contenido de arriba a OpenAI.')}</small>
@@ -62,7 +63,7 @@ export default function Special({initial,ready,keys,charge,close}:{initial:strin
     {result && ('flagged' in result?<><strong>{result.flagged?t('Conteúdo sinalizado','Flagged','Contenido marcado'):t('Sem sinalização','Not flagged','Sin alertas')}</strong>
       {result.scores.map(([name,n])=><div key={name} className="row"><span className="space">{name}</span><meter value={n}/>{(n*100).toFixed(2)}%</div>)}</>:<>
         {result.similarity!==undefined && <strong>{t('Similaridade de cosseno','Cosine similarity','Similitud del coseno')} · {result.similarity.toFixed(5)}</strong>}
-        <textarea readOnly rows={3} aria-label="JSON" value={JSON.stringify(result.vector)}/>
+        <TextArea slot="Special3" readOnly rows={3} aria-label="JSON" value={JSON.stringify(result.vector)}/>
         <a download="embedding.json" href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify(result.vector))}>{result.vector.length} · JSON ↓</a>
       </>)}
   </Dialog>

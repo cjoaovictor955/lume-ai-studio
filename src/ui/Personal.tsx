@@ -36,7 +36,7 @@ const ranges={
   gap:[()=>t('Espaço entre mensagens', 'Message spacing', 'Espacio entre mensajes'),4,64,2],
 } as const
 export const original={title:'Como posso ajudar?',placeholder:'Mensagem…',font:fonts[0],size:16,width:690,fluid:true,radius:22,leading:1.65,gap:28,
-  wave:true,motion:true,swipes:true,handles:false,quick:true,stats:true,bubbles:true,tools:false,dense:false,palette:{} as Record<string,string>}
+  wave:true,motion:true,swipes:true,handles:true,quick:true,stats:true,bubbles:true,tools:false,dense:false,palette:{} as Record<string,string>}
 export type Look=typeof original
 export function appearance(raw:string|null) {
   const result={...original,palette:{} as Record<string,string>}

@@ -1,3 +1,4 @@
+import {TextArea} from '../ui/PanelGrip.tsx'
 import {t} from '../ui/i18n.ts'
 import {ask} from '../ui/interface.ts'
 import {useRef,useState,useEffect} from 'react'
@@ -126,7 +127,7 @@ export function Studio({images,current,access,apply,close,defaultId,favorite,mas
           <label className="field">{t('Passos', 'Steps', 'Pasos')}<input type="number" min="1" max="150" placeholder="Auto" value={options.steps??''} onChange={e=>update({steps:e.target.value?+e.target.value:undefined})}/></label>
         </div>
         <label className="field">{t('Intensidade na edição ·', 'Edit strength ·', 'Intensidad de edición ·')} {Math.round((options.strength??.55)*100)}%<input type="range" min={0} max={1} step={.01} value={options.strength??.55} onChange={e=>update({strength:+e.target.value})}/></label>
-        <label className="field">{t('Prompt negativo', 'Negative prompt', 'Prompt negativo')}<textarea placeholder={t('O que evitar', 'What to avoid', 'Qué evitar')} value={options.negative??''} onChange={e=>update({negative:e.target.value})}/></label></>:<>
+        <label className="field">{t('Prompt negativo', 'Negative prompt', 'Prompt negativo')}<TextArea slot="Studio1" placeholder={t('O que evitar', 'What to avoid', 'Qué evitar')} value={options.negative??''} onChange={e=>update({negative:e.target.value})}/></label></>:<>
         {model.provider==='openai' && <label className="field">{t('Imagens por pedido','Images per request','Imágenes por solicitud')}
           <select value={options.variants??1} onChange={e=>update({variants:+e.target.value})}>{[1,2,3,4].map(n=><option key={n}>{n}</option>)}</select>
           {(options.variants??1)>1 && <small>{t('Cada imagem pode gerar cobrança.','Each image can incur a charge.','Cada imagen puede tener coste.')}</small>}

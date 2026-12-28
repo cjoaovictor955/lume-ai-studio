@@ -1,3 +1,4 @@
+import {TextArea} from '../ui/PanelGrip.tsx'
 import {useId,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {ArrowUpRight,AudioLines,Blocks,FolderKanban,Download,FilePenLine,FlaskConical,GitBranch,ImagePlus,KeyRound,ListTree,Palette,ReceiptText,Search,Server,Settings2,TextQuote,type LucideIcon} from 'lucide-react'
 import {Dialog} from './common.tsx'
@@ -101,7 +102,7 @@ export function Commands({suffix,hasTurns,native,open,insert,close,starters}:{
 export function WritingRoom({value,change,close}:{value:string,change:(value:string)=>void,close:()=>void}){
   const label=t('Mensagem','Message','Mensaje')
   return <Dialog heading={t('Editar rascunho','Edit draft','Editar borrador')} className="writing-room" close={close}>
-    <textarea data-focus value={value} aria-label={label} placeholder={label+'…'} onChange={e=>change(e.target.value)}/>
+    <TextArea slot="Commands1" data-focus value={value} aria-label={label} placeholder={label+'…'} onChange={e=>change(e.target.value)}/>
     <div className="buttons">
       <small>{t('Enter quebra a linha','Enter adds a line','Intro añade una línea')}</small>
       <button className="primary" onClick={close}>{t('Voltar ao chat','Back to chat','Volver al chat')}</button>

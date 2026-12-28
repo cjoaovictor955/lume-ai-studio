@@ -10,8 +10,8 @@
 .desk-projects { flex:1;justify-content:center }
 .desk-projects select { max-width:340px }
 .desk-bar :is(.desk-projects,.desk-actions) button,.desk-line>button:not(.primary) { padding:0 9px;color:var(--soft) }
-.desk-body { flex:1;min-height:0;display:grid;grid-template-columns:clamp(345px,33vw,540px) minmax(0,1fr) }
-.desk-side { display:flex;flex-direction:column;background:var(--rail);border-right:1px solid var(--border);min-height:0;min-width:0 }
+.desk-body { flex:1;min-height:0;display:grid;grid-template-columns:clamp(294px,var(--team-width,clamp(345px,33vw,540px)),calc(100% - 396px)) minmax(0,1fr) }
+.desk-side { position:relative;display:flex;flex-direction:column;background:var(--rail);border-right:1px solid var(--border);min-height:0;min-width:0 }
 .desk-side>nav { display:flex;gap:2px;justify-content:space-between;margin:10px 12px;flex:none }
 .desk-side>nav button { min-width:0;flex:1;gap:5px;flex-direction:column;font-size:11px;color:var(--soft);padding:8px 1px }
 .desk-side>nav button[aria-pressed=true] { color:var(--accent) }
