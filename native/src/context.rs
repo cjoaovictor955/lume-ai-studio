@@ -87,6 +87,23 @@ pub extern "C" fn run(count: usize, compact: u32) -> bool {
     true
 }
 
+// The selection mask is also needed by excerpt ranking. Once that pass
+// finishes we can reuse the score buffers for chronological turn indices.
+#[unsafe(no_mangle)]
+pub extern "C" fn positions(count: usize) -> i32 {
+    if count > LIMIT {
+        return -1;
+    }
+    let mut used = 0;
+    for (i, flag) in OUTPUT[..count].iter().enumerate() {
+        if flag.load(Relaxed) != 0 {
+            ORDER[used].store(i as u32, Relaxed);
+            used += 1;
+        }
+    }
+    used as i32
+}
+
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
     core::arch::wasm32::unreachable()

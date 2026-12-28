@@ -88,7 +88,9 @@ impl Cycle {
             if !nullish(&prev) {
                 let rows = JSON::parse(&string(&prev))?;
                 if !rows.is_object() || Object::keys(rows.unchecked_ref::<Object>()).length() > 0 {
-                    return Err(err("O perfil privado foi removido do Drive. As preferências locais foram mantidas."));
+                    return Err(err(
+                        "O perfil privado foi removido do Drive. As preferências locais foram mantidas.",
+                    ));
                 }
             }
             obj(&[])
@@ -174,10 +176,12 @@ impl Cycle {
             }
         }
         let account = &self.d.account;
-        if (truth(account, "exports") || get(account, "jsonCopies") == true)
-            && self.d.exports(&self.plan, &self.reader).await.is_err()
-        {
-            warning.push_str(" Histórico sincronizado. Cópias pendentes. Confira as permissões e se a pasta Lume é privada.")
+        let mut json_writes = None;
+        if truth(account, "exports") || get(account, "jsonCopies") == true {
+            match self.d.exports(&self.plan, &self.reader).await {
+                Ok(written) => json_writes = written,
+                Err(_) => warning.push_str(" Histórico sincronizado. Cópias pendentes. Confira as permissões e se a pasta Lume é privada."),
+            }
         }
         // A post-write probe must read back the new server versions.
         if self.store.is_truthy() && !wrote && warning.is_empty() {
@@ -193,6 +197,7 @@ impl Cycle {
             ("changes", changes),
             ("copies", get(&self.plan, "copies")),
             ("warning", warning.into()),
+            ("jsonWrites", json_writes.into()),
             ("count", arr(&self.plan, "chats").length().into()),
             ("code", self.code),
         ]))

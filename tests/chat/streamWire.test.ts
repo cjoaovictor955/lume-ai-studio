@@ -50,6 +50,39 @@ test('SSE e NDJSON preservam caracteres e delimitadores com cortes em qualquer b
   }
 })
 
+test('Blocos densos preservam ordem, escapes, metadados e valores de cada delta', async t => {
+  const items = Array.from({length:1024}, (_, i) => {
+    const type = i%2 ? 'summary' : 'text'
+    const delta = ['ação 🌍', '', '"\\\t\n', 'a\u0000b', '\u2028\u2029', '\ud800'][i%6] + i
+    return i%7 ? {type,delta} : {type,delta,index:i}
+  })
+  const lines = items.map(item => JSON.stringify(item))
+  const responses = [
+    response(encoder.encode(lines.map(line => 'data: '+line+'\r\n\r\n').join('')+'data: [DONE]\n\n')),
+    response(encoder.encode(lines.join('\n')+'\n{"type":"done"}\n')),
+  ]
+  t.mock.method(globalThis, 'fetch', async () => responses.shift())
+  for (const upstream of [true,false]) {
+    const received = []
+    for await (const event of upstream ? sse() : local()) received.push(event)
+    assert.deepEqual(received, upstream ? items : [...items,{type:'done'}])
+  }
+})
+
+test('Deltas malformados no mesmo bloco falham depois do último evento válido', async t => {
+  const valid = '{"type":"text","delta":"ok"}'
+  const responses: Response[] = []
+  t.mock.method(globalThis, 'fetch', async () => responses.shift())
+  for (const value of ['a\u0000b','a\tb','a"b','a\\qb']) {
+    const bad = '{"type":"text","delta":"'+value+'"}'
+    responses.push(new Response('data: '+valid+'\n\ndata: '+bad+'\n\n'), new Response(valid+'\n'+bad+'\n'))
+    for (const stream of [sse(),local()]) {
+      assert.deepEqual(await stream.next(), {done:false,value:{type:'text',delta:'ok'}})
+      await assert.rejects(stream.next(), /inválida ou incompleta/)
+    }
+  }
+})
+
 test('Linhas longas fragmentadas mantêm o texto até o último byte em ambos os transportes', async t => {
   const item = {type:'text', delta:'abc🌍'.repeat(32768)}
   const json = JSON.stringify(item)

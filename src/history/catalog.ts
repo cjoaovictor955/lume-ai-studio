@@ -1,10 +1,35 @@
 import {logic} from '../platform/logic.ts'
-import type {HistoryEntry,ListedMessage} from '../chat/chat.ts'
+import type {Conversation,HistoryEntry,ListedMessage} from '../chat/chat.ts'
 import type {Recent} from './workspace.ts'
 
 type Cached={version:string,entry:HistoryEntry,size:number}
 export type Catalog=Map<string,Cached>
 type Result={entries:HistoryEntry[],next:Catalog,versions:Map<string,string>}
+
+// Local I/O hint only. Never serialize a chat just to estimate its size,
+// or walk unbounded tool results and generated images during a save.
+export function smallChat(chat:Conversation){
+  if(!chat.settings || !Array.isArray(chat.turns) || chat.turns.length>64)return false
+  let remaining=128*1024
+  function fits(value:unknown,depth:number):boolean{
+    remaining-=32
+    if(typeof value==='string')remaining-=value.length
+    if(remaining<0 || depth>10)return false
+    if(!value || typeof value!=='object')return true
+    if(Array.isArray(value)){
+      if(value.length*32>remaining)return false
+      for(const item of value)if(!fits(item,depth+1))return false
+      return true
+    }
+    if(Object.getPrototypeOf(value)!==Object.prototype)return false
+    for(const key in value){
+      remaining-=key.length
+      if(!fits((value as Record<string,unknown>)[key],depth+1))return false
+    }
+    return true
+  }
+  return fits(chat,0)
+}
 
 // Used for both raw and cached turns. Read only listed fields, never file data,
 // provider metadata, tool output or summaries.
@@ -102,9 +127,30 @@ export function readCatalog(tx:IDBTransaction,previous:Catalog):()=>Result{
     tx.addEventListener('abort',discard,{once:true})
     finish=()=>reader.finish()
     const width=reader.parallelism()
+    // With an empty cache every key is a miss. Group only consecutive
+    // small bodies. An orphaned or legacy row must be read individually.
+    const rows=index.result
+    let pages:Uint8Array|undefined
+    if(!previous.size && typeof IDBKeyRange!=='undefined'){
+      const small=new Uint8Array(keys.result.length)
+      for(let i=0;i<small.length;i++)small[i]=Number(rows[i]?.smallChat===true && rows[i].id===keys.result[i])
+      pages=logic().catalog_pages(small)
+    }
     function read(){
       const at=reader.request()
       if(at<0)return
+      const count=pages?.[at]??1
+      if(count>1){
+        for(let i=1;i<count;i++)if(reader.request()!==at+i)throw Error('Histórico incompleto.')
+        const request=chats.getAll(IDBKeyRange.lowerBound(keys.result[at]),count)
+        request.onsuccess=guarded(()=>{
+          const batch=request.result
+          if(batch.length!==count)throw Error('Histórico incompleto.')
+          for(let i=0;i<count;i++)reader.receive(at+i,batch[i])
+          read()
+        })
+        return
+      }
       const request=chats.get(keys.result[at])
       request.onsuccess=guarded(()=>{
         reader.receive(at,request.result)

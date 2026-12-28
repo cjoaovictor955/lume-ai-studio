@@ -1,4 +1,4 @@
-import {IDBFactory} from 'fake-indexeddb'
+import {IDBFactory,IDBKeyRange} from 'fake-indexeddb'
 import {strict as assert} from 'node:assert'
 import {resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -10,6 +10,7 @@ import {empty,openWorkspace} from '../src/history/workspace.ts'
 const reference=process.argv.slice(2).find(arg=>arg!=='--cold')
 const prior=reference && await import(pathToFileURL(resolve(reference,'src/history/workspace.ts')).href)
 globalThis.indexedDB=new IDBFactory()
+globalThis.IDBKeyRange=IDBKeyRange
 const cold=process.argv.includes('--cold')
 const fail=()=>assert.fail('blocked')
 console.log(process.version,process.platform,cpus()[0].model,cold?'cold':'warm','fake-indexeddb, 3 warmups + 20 samples, p50/p95 ms')

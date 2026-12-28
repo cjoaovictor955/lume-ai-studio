@@ -1,4 +1,4 @@
-import {readCatalog,type Catalog} from './catalog.ts'
+import {readCatalog,smallChat,type Catalog} from './catalog.ts'
 import type { Attachment, Settings } from '../../shared/types.ts'
 import {joinDraft} from '../chat/drafts.ts'
 import {organizedHistory,versionSnapshot} from './versions.ts'
@@ -8,7 +8,7 @@ import {t} from '../ui/i18n.ts'
 import { conversation, restoreSettings, storedSettings, opening, title, type Conversation, type HistoryEntry } from '../chat/chat.ts'
 
 export type Snapshot = { edit?:{id:string,text:string,partial?:string}, citation?:string, chat: Conversation, text: string, files: Attachment[], partial?: string, pending: boolean }
-export type Recent = { organizedAt?:number, opening?:string, topicVersion?:number, starred?:boolean, id: string, updated: number, label: string, branch: boolean, parent?:string, thread?:string|null, automatic?:boolean, link?:Link|null, draft: boolean, pending: boolean }
+export type Recent = { organizedAt?:number, opening?:string, topicVersion?:number, starred?:boolean, id: string, updated: number, label: string, branch: boolean, parent?:string, thread?:string|null, automatic?:boolean, link?:Link|null, configuredOnly?:boolean, draft: boolean, pending: boolean }
 export const empty = (chat: Conversation): Snapshot => ({ chat, text:'', files:[], pending:false })
 const host={
   opening,title,restoreSettings,storedSettings,joinDraft,
@@ -372,7 +372,7 @@ export class Workspace {
     const parts=draftParts(state)
     queue.entries.set(version,parts)
     this.saving.set(id,queue)
-    return this.write(id,'editor',(tx,_,mark)=>{
+    return this.write(id,'editor',(tx,current,mark)=>{
       const drafts=tx.objectStore('drafts')
       const chats=tx.objectStore('chats')
       const recent=tx.objectStore('recent')
@@ -383,6 +383,7 @@ export class Workspace {
       // A queued predecessor can abort before its failure callback runs.
       // Only omit unchanged values if that exact write actually committed.
       const confirmed=expected?this.versions.get(id)===expected:!retry
+      let small=(current.result as (Recent & {smallChat?:boolean})|undefined)?.smallChat
       logic().save_snapshot(state,confirmed?previous:undefined,version,host,{
         edit:(value:Snapshot['edit'])=>persist([id,'edit'],value),
         recover(parent:string){
@@ -391,8 +392,8 @@ export class Workspace {
           pending.onsuccess=()=>{if(pending.result?.id===id)drafts.delete(key)}
         },
         blank(value:unknown){chats.delete(id);recent.delete(id);drafts.put(value,id);mark(version)},
-        chat:(value:Conversation)=>chats.put(value),
-        recent:(value:Recent)=>recent.put(value),
+        chat:(value:Conversation)=>{small=smallChat(value);chats.put(value)},
+        recent:(value:Recent)=>recent.put(small?{...value,smallChat:true}:value),
         draft:(value:unknown)=>persist(id,value),
         files:(value:Attachment[]|undefined)=>persist([id,'files'],value)
       })

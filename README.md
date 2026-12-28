@@ -24,13 +24,15 @@ Português (Brasil) · English · Español
 
 [Notas da versão](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Verificar SHA-256](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/SHA256SUMS.txt) · [Instalação e atualizações](app/README.md)
 
-## Novidades da 1.27.0
+## Novidades da 1.28.0
 
-Ao reabrir uma conversa, o Lume mostra o fim da última resposta e mantém as setas à vista quando você alterna entre versões longas. Durante a geração, você controla a rolagem.
+Trocar de conversa ou recarregar o site não abre o login do Google. Se a sessão expirar e não houver uma autorização válida em outra aba, use **Minha conta → Reconectar com Google**.
 
-O núcleo em Rust estima o espaço dos trechos distantes de respostas longas. O navegador pode adiar a diagramação desses trechos sem remover texto, links ou títulos. Digitar em rascunhos longos e ajustar a largura da conversa também exige menos recálculos. O formato do histórico continua igual.
+Para recuperar uma cópia de texto baixada do Drive, escolha **Abrir conversa JSON** no painel da conta. Confira a prévia e confirme para criar outra conversa. O original permanece intacto.
 
-[Atualizar o aplicativo](app/README.md#atualizar-para-a-1270) · [Como funciona a interface](native/README.md#interface-e-integração-com-os-aplicativos)
+O núcleo em Rust agrupa leituras de conversas pequenas e encontra os turnos selecionados em históricos extensos. A prévia reutiliza medições dos trechos durante a digitação. O formato do histórico permanece igual.
+
+[Atualizar o aplicativo](app/README.md#atualizar-para-a-1280) · [Como funciona a interface](native/README.md#interface-e-integração-com-os-aplicativos)
 
 ## Primeiros passos
 
@@ -79,17 +81,17 @@ Esta contagem local usa os bytes dos arquivos de código no índice Git, agrupad
 <!-- languages:start -->
 | Linguagem | Bytes | Participação |
 | --- | ---: | ---: |
-| TypeScript | 1.539.196 | 71,84% |
-| Rust | 299.681 | 13,99% |
-| CSS | 143.253 | 6,69% |
-| JavaScript | 109.757 | 5,12% |
-| Java | 23.873 | 1,11% |
-| C++ | 20.781 | 0,97% |
-| PowerShell | 4.435 | 0,21% |
+| TypeScript | 1.567.071 | 71,67% |
+| Rust | 302.411 | 13,83% |
+| CSS | 143.013 | 6,54% |
+| JavaScript | 123.319 | 5,64% |
+| Java | 23.873 | 1,09% |
+| C++ | 20.781 | 0,95% |
+| PowerShell | 4.435 | 0,20% |
 | Batch | 795 | 0,04% |
 | HTML | 613 | 0,03% |
 | C | 230 | 0,01% |
-| **Total** | **2.142.614** | **100%** |
+| **Total** | **2.186.541** | **100%** |
 <!-- languages:end -->
 
 Na raiz do projeto, crie a pasta `.cache` se necessário e compile o contador com `rustc --edition 2021 scripts/languages.rs --out-dir .cache`. Após preparar o código para o commit, use `./.cache/languages --write` para atualizar a tabela ou `./.cache/languages --check` para conferi-la. O comando `./.cache/languages --compare HEAD` compara a última revisão com o índice Git. Para comparar duas revisões, use `./.cache/languages --compare HEAD~1 HEAD`.

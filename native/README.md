@@ -81,6 +81,9 @@ O código em `logic/src/` tem quatro partes principais.
 - `workspace.rs` e `catalog.rs` decidem o que salvar, quando rejeitar revisões
   antigas, como recompor rascunhos e quais prévias manter. A lista editável
   tem objetos independentes do cache. Não há mudança de versão do IndexedDB.
+  Após um salvamento local, o índice pode indicar conversas pequenas.
+  Na primeira listagem, Rust agrupa até oito delas por leitura. Sem essa
+  indicação ou em conversas grandes, a leitura continua individual.
 - `versions.rs` e `versions/` tratam ramos manuais, versões, navegação,
   edições, ordenação e consultas. A árvore usa índices dinâmicos.
 - `merge.rs` e `merge/` validam os registros, comparam revisões e planejam
@@ -215,9 +218,11 @@ e 0 para argumentos inválidos.
   ficam no aplicativo. Acima de 16.384 turnos, a compactação usa a mesma
   rotina de `src/window.rs` via `logic/src/selection.rs`, com até 8 MiB
   para métricas, ordem e máscara. Acima desse orçamento e para rolagem
-  extensa o seletor TypeScript evita a cópia. A prévia e o envio usam o mesmo planejador. O histórico
-  guarda apenas o peso de cada trecho JSON medido, por índice, para pular
-  os que excedem o espaço restante na próxima prévia.
+  extensa o seletor TypeScript evita a cópia. A prévia e o envio usam o mesmo planejador. A partir de
+  1.024 turnos, Rust extrai os índices ativos da máscara em blocos de até
+  16.384 posições. O histórico guarda os pesos por índice e até 32.768
+  unidades UTF-16 de linhas da prévia anterior. A cada edição, os limites
+  e a ordem de relevância voltam a ser verificados.
 - `src/usage.rs` soma entrada, saída, cache e raciocínio para sessões de
   pelo menos 32 turnos. `run(n, reiniciar)` recebe blocos de até 1.024
   requisições. A continuação preserva o turno em andamento e os indicadores
@@ -329,6 +334,8 @@ git diff -- native/modules.ts native/generated
 Após editar cada fonte, inclua também o artefato regenerado no repositório.
 
 ## Medir
+
+Use `node native/memory-bench.mjs <pasta-anterior>` para comparar heap, memória residente e Wasm após a coleta de lixo em processos isolados. Os valores se sobrepõem e não medem picos transitórios.
 
 Rode `node native/bench.mjs` com WebAssembly habilitado. O script compara os
 cálculos originais com as funções atuais, incluindo as cópias de memória.

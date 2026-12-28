@@ -3,6 +3,25 @@ import {test} from 'node:test'
 import {selectWindow,selectTypeScript} from '../../src/chat/selection.ts'
 import {context} from '../../native/modules.ts'
 
+test('Materializa somente os turnos escolhidos em ordem e sem perder as bordas entre blocos',async()=>{
+  const path='../../src/chat/selection.ts?positions'
+  const {selectedItems}:typeof import('../../src/chat/selection.ts')=await import(path)
+  const {positions}=new WebAssembly.Instance(new WebAssembly.Module(Buffer.from(context,'base64'))).exports
+  assert.ok(typeof positions==='function')
+  assert.equal(positions(16385),-1)
+  for(const n of [0,5,1023,1024,16383,16384,16385,50000]){
+    const items=Array.from({length:n},(_,i)=>({i}))
+    const mask=new Uint8Array(n)
+    for(const fill of [1,0,7]){
+      for(let i=0;i<n;i++) mask[i]=Number(fill!==0 && (i%fill===0 || i%16384===0 || i===n-1))
+      const result=selectedItems(items,mask)
+      const expected=items.filter((_,i)=>mask[i])
+      assert.equal(result.length,expected.length)
+      assert(result.every((item,i)=>item===expected[i]))
+    }
+  }
+})
+
 test('Pontuação em blocos preserva acertos literais e consulta o provedor só para acertos web',async()=>{
   const path='../../src/chat/selection.ts?scoring'
   const {scoreTerms}:typeof import('../../src/chat/selection.ts')=await import(path)

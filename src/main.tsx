@@ -49,7 +49,7 @@ import { remoteChanged, sync, watchDrive, type Account } from './account/sync.ts
 import { unlock } from './account/vault.ts'
 import { Wave } from './ui/Wave.tsx'
 import '@fontsource-variable/inter'
-import { WorkspaceConflict, empty, openWorkspace, pointTo, summarize, type Recent, type RestoredParts, type Snapshot, type Workspace } from './history/workspace.ts'
+import { WorkspaceConflict, activeId, empty, openWorkspace, pointTo, summarize, type Recent, type RestoredParts, type Snapshot, type Workspace } from './history/workspace.ts'
 import {loadConnections,profiles} from './models/connections.ts'
 import './styles/style.css'
 import './styles/resume.css'
@@ -74,7 +74,8 @@ const Prompts=lazy(()=>import('./chat/Prompts.tsx').then(m=>({default:m.Prompts}
 const Studio=lazy(()=>import('./models/Studio.tsx').then(m=>({default:m.Studio})))
 const MaskEditor=lazy(()=>import('./media/MaskEditor.tsx').then(m=>({default:m.MaskEditor})))
 
-const Exchange = lazy(() => import('./chat/Transcript.tsx'))
+const loadTranscript = () => import('./chat/Transcript.tsx')
+const Exchange = lazy(loadTranscript)
 const nativeApp = location.origin === 'https://lume.invalid'
 type Panel = 'manage' | 'voice' | 'voiceKeys' | 'recovery' | 'commands' | 'write' | 'costs' | 'lab' | 'references' | 'projects' | 'workshop' | 'personal' | 'download' | 'prompts' | 'picture' | 'outline' | 'studio'|'image'|'mask'|'account' | 'revision' | 'tree' | 'limit' | 'export' | 'keys' | 'system' | 'settings' | 'history'
 type Popup = 'tools' | 'models' | 'context'
@@ -157,7 +158,10 @@ const RecentButton=memo(function RecentButton({row,blocked,active,visit,manage,p
   row:Recent,active:boolean,observe:React.RefCallback<HTMLDivElement>
 }){
   const preview=row.opening && row.opening!==row.label?row.opening:''
-  return <div className="chat-link" ref={observe} data-chat={row.id}><button disabled={blocked} aria-current={active} data-hint={preview?row.label+' · '+preview:row.label} onClick={()=>visit(row)}>
+  const draft=!active && row.draft && !row.configuredOnly ? t('Rascunho','Draft','Borrador') : ''
+  const hint=(draft ? draft+' · ' : '')+row.label+(preview?' · '+preview:'')
+  return <div className="chat-link" ref={observe} data-chat={row.id}><button disabled={blocked} aria-current={active} data-hint={hint} onClick={()=>visit(row)}>
+    {draft && <SquarePen size={14} color="var(--accent)" role="img" aria-label={draft} aria-hidden={false}/>}
     {row.branch && <GitBranch size={14} aria-label={t('Ramo','Branch','Rama')}/>}
     {row.starred && <Star size={13} fill="currentColor"/>}<span>{row.label}{previews && preview && <small>{preview}</small>}</span>
   </button>
@@ -314,20 +318,20 @@ function useEditorSize(textarea:React.RefObject<HTMLTextAreaElement|null>){
 function useDriveEvents(account:Account|undefined,
   renewal:React.RefObject<ReturnType<typeof driveSession>|undefined>,
   watcher:React.RefObject<ReturnType<typeof watchDrive>|undefined>,
-  running:React.RefObject<boolean>,panelRef:React.RefObject<Panel|undefined>,
   refreshRef:React.RefObject<(probe?:boolean)=>Promise<void>>,
   setSyncIssue:(value:boolean)=>void,syncProblem:(message:string)=>void){
   useEffect(()=>{
     if (!account) return
     if(account.web){
       renewal.current=driveSession(account,()=>{setSyncIssue(false);void refreshRef.current()},
-        ()=>syncProblem(t('O Google pediu confirmação. Abra Conta para reconectar.','Google needs confirmation. Reconnect in Account.','Google pide confirmación. Vuelve a conectar en Cuenta.')),
-        ()=>running.current || panelRef.current==='account')
+        ()=>syncProblem(t('Sincronização pausada. Em Minha conta, clique em “Reconectar com Google”.',
+          'Sync paused. Select “Reconnect with Google” in My account.',
+          'Sincronización en pausa. En Mi cuenta, pulsa “Volver a conectar con Google”.')))
     }
     const drive=watchDrive(probe=>void refreshRef.current(probe))
     watcher.current=drive
     return ()=>{renewal.current?.dispose();renewal.current=undefined;drive.dispose();watcher.current=undefined}
-  },[account,renewal,watcher,running,panelRef,refreshRef,setSyncIssue,syncProblem])
+  },[account,renewal,watcher,refreshRef,setSyncIssue,syncProblem])
 }
 
 function App({ boot }: { boot: ReturnType<typeof startup> }) {
@@ -1216,6 +1220,9 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       }
       setSyncIssue(!!result.warning)
       setSyncState(result.warning || t('Sincronizado às ','Synced at ','Sincronizado a las ') + new Date().toLocaleTimeString(locale()) +
+        (result.jsonWrites==null ? '' : result.jsonWrites===0
+          ? t(' · JSON em dia',' · JSON up to date',' · JSON al día')
+          : t(' · Arquivos JSON atualizados',' · JSON files updated',' · Archivos JSON actualizados')+' ('+result.jsonWrites+')') +
         (result.copies ? t(' · Outra versão preservada',' · Another version preserved',' · Otra versión conservada') : ''))
     } catch(error) {
       setMoving(false)
@@ -1231,7 +1238,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       if(mode==='sync' || !document.hidden) void refreshRef.current(mode==='probe')
     }
   },[syncing,live,reading,writing,moving,failed,chat.temporary,panel,syncBlocked])
-  useDriveEvents(account,renewal,watcher,running,panelRef,refreshRef,setSyncIssue,useHandler(syncProblem))
+  useDriveEvents(account,renewal,watcher,refreshRef,setSyncIssue,useHandler(syncProblem))
   useEffect(()=>{if(syncTick)watcher.current?.schedule()},[syncTick])
 
   const blocked = !!live || reading || moving
@@ -1298,6 +1305,24 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       else if(zone==='answer' && !citation && !model.picture)quote(turn.answer.text)
     }
   })
+  async function openCopy(copy:{title:string,turns:{prompt:string,answer:string}[]}) {
+    if (!db || blocked || running.current || pendingWrite.current || failed || chat.temporary || panelRef.current!=='account')
+      throw Error(t('Aguarde o salvamento e tente de novo.','Wait for saving to finish and try again.','Espera a que se guarde y vuelve a intentar.'))
+    // Only import text. A copy cannot supply IDs, model settings, VCS or tool grants.
+    const value=conversation(chatDefaults(defaults))
+    value.name=(t('Cópia','Copy','Copia')+(copy.title ? ' · '+copy.title : '')).slice(0,180).replace(/[\uD800-\uDBFF]$/,'')
+    value.turns=copy.turns.map(({prompt,answer})=>({
+      prompt:{role:'user',text:prompt}, answer:{...newAnswer(''),text:answer},
+    }))
+    const state=empty(value)
+    setMoving(true)
+    try {
+      await db.save(state)
+      setRecentState(old=>updateRecent(old,value.id,summarize(state)))
+      if (account) tick(n=>n+1)
+      if (panelRef.current==='account') switchChat(state)
+    } finally { setMoving(false) }
+  }
   const newChat = () => void visit(conversation(defaults),undefined,false,true)
   const activeTools = once || s.pro || s.web || s.code || s.image || !['auto', 'none'].includes(s.effort)
   const openAccount = () => {
@@ -1426,7 +1451,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
                   <button disabled={blocked || !page} onClick={() => { pendingEnd.current = false; setJump(undefined); setPage(page-1) }}>{t('Recentes','Recent','Recientes')}</button>
                 </div>}
                 {visible.map((turn, i) =>
-                  <Exchange locale={language} frame={live?.initial===turn?live.frame:undefined} average={live?.initial===turn?live.average:undefined} justCompleted={turn===completedTurn && shown?.slot!==firstIndex+i} turn={shown?.slot===firstIndex+i?shown.turn:turn}
+                  <Exchange locale={language} tools={look.tools} frame={live?.initial===turn?live.frame:undefined} average={live?.initial===turn?live.average:undefined} justCompleted={turn===completedTurn && shown?.slot!==firstIndex+i} turn={shown?.slot===firstIndex+i?shown.turn:turn}
                     openVariant={shown?.slot===firstIndex+i?openVariant:undefined} busy={rowsBlocked} quote={quote} preview={previewImage} start={live?.initial === turn ? live.start : undefined} reuse={reuse} key={(shown?.slot===firstIndex+i?shown.to.id:live?.revision?.id??chat.id) + '-' + (firstIndex+i)}
                     turnIndex={firstIndex+i} choices={steps[i]} selectVersion={selectVersion}
                     jump={jump && history[jump.index] === turn ? jump : undefined}
@@ -1615,7 +1640,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
     {panel === 'limit' && <ContextPanel chat={chat} reason={reason} tokens={preview.tokens}
       budget={preview.budget} apply={value => { configure(value); setError('') }} onExport={() => open('export')} close={close}/>}
     {panel === 'export' && <ExportPanel chat={chat} close={close}/>}
-    {panel === 'account' && db && <AccountPanel summary={syncSummary} issue={syncIssue} db={db} account={account} close={close} refresh={()=>void refresh()} syncing={syncing} status={syncState}/>}
+    {panel === 'account' && db && <AccountPanel openCopy={openCopy} summary={syncSummary} issue={syncIssue} db={db} account={account} close={close} refresh={()=>void refresh()} syncing={syncing} status={syncState}/>}
       {panel==='mask' && files[maskIndex] && <MaskEditor file={files[maskIndex]} close={close}
         apply={file=>{
           setFiles(old=>old.map((f,i)=>i===maskIndex?file:f))
@@ -1648,6 +1673,9 @@ document.documentElement.lang=locale()
 const root = createRoot(document.getElementById('root')!)
 let defaults = readDefaults()
 async function start() {
+  // Fetch the renderer while restoring a previous chat. A new workspace
+  // stays lazy, and a failed prefetch still goes through the normal loader.
+  if(activeId())void loadTranscript().catch(()=>console.warn('Não foi possível pré-carregar a conversa.'))
   // Never present an empty replacement workspace if the history engine is blocked.
   try { await prepareLogic() } catch {
     root.render(<div className="restore-warning" role="alert">{t(

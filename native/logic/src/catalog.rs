@@ -5,6 +5,48 @@ use js_sys::Map;
 const MAX_SIZE: u64 = 4 * 1024 * 1024;
 const MAX_ENTRIES: u32 = 4096;
 
+// Keys arrive in IndexedDB order. Only combine adjacent small records so
+// getAll cannot accidentally include an older chat or a large attachment.
+// Zero denotes a continuation, never a request for an unbounded page.
+const PAGE_LIMIT: usize = 8;
+
+#[wasm_bindgen]
+pub fn catalog_pages(small: &[u8]) -> Vec<u8> {
+    let mut pages = vec![0; small.len()];
+    let mut start = 0;
+    while start < small.len() {
+        let count = small[start..]
+            .iter()
+            .take(PAGE_LIMIT)
+            .take_while(|&&flag| flag == 1)
+            .count()
+            .max(1);
+        pages[start] = count as u8;
+        start += count;
+    }
+    pages
+}
+
+#[test]
+fn pages_cover_every_key_once_and_isolate_unknown_sizes() {
+    for mask in 0..4096 {
+        let flags: [u8; 12] = std::array::from_fn(|i| ((mask >> i) & 1) as u8);
+        let pages = catalog_pages(&flags);
+        let mut i = 0;
+        while i < flags.len() {
+            let n = pages[i] as usize;
+            assert!((1..=PAGE_LIMIT).contains(&n));
+            assert!(n == 1 || flags[i..i + n].iter().all(|&v| v == 1));
+            assert!(pages[i + 1..i + n].iter().all(|&v| v == 0));
+            i += n;
+        }
+        assert_eq!(i, flags.len());
+    }
+    assert!(catalog_pages(&[]).is_empty());
+    assert_eq!(catalog_pages(&[1, 1, 2, 1, 0]), [2, 0, 1, 1, 1]);
+    assert_eq!(catalog_pages(&[1; 9]), [8, 0, 0, 0, 0, 0, 0, 0, 1]);
+}
+
 // Direct property access avoids transferring a string key through Reflect
 // for every field of every cache record.
 macro_rules! fields {

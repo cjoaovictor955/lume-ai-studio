@@ -1,4 +1,5 @@
 import {webLogin} from './googleWeb.ts'
+import {t} from '../ui/i18n.ts'
 
 type Client = { client_id:string, client_secret:string }
 export type Session = {token:string, expires:number, web?:boolean, client?:Client, refresh?:string}
@@ -45,16 +46,30 @@ export async function renew(session:Session) {
     await exchange(session.client,{grant_type:'refresh_token',refresh_token:session.refresh}):await android(false)
   Object.assign(session,fresh)
 }
+export async function readDesktopClient(file?:File):Promise<Client> {
+  if(!file) throw Error(t('Selecione o JSON OAuth para computador.', 'Select the desktop OAuth JSON.', 'Selecciona el JSON OAuth de escritorio.'))
+  if(file.size>32768) throw Error(t('O JSON OAuth excede 32 KiB.', 'The OAuth JSON exceeds 32 KiB.', 'El JSON OAuth supera los 32 KiB.'))
+  let text:string
+  try {
+    text=(await file.text()).trim()
+  } catch { throw Error(t('Não foi possível ler o arquivo. Selecione-o novamente.', 'Could not read the file. Select it again.', 'No se pudo leer el archivo. Vuelve a seleccionarlo.')) }
+  if(!text) throw Error(t('O arquivo está vazio.', 'The file is empty.', 'El archivo está vacío.'))
+  let data:unknown
+  try { data=JSON.parse(text) }
+  catch { throw Error(t('JSON OAuth inválido. Baixe o arquivo novamente.', 'Invalid OAuth JSON. Download the file again.', 'JSON OAuth inválido. Descarga el archivo de nuevo.')) }
+  const config=data && typeof data==='object' && 'installed' in data ? data.installed : null
+  if(!config || typeof config!=='object' || Array.isArray(config))
+    throw Error(t('Use o JSON OAuth de aplicativo para computador do Google Cloud.', 'Use the desktop app OAuth JSON from Google Cloud.', 'Usa el JSON OAuth de aplicación de escritorio de Google Cloud.'))
+  if(!('client_id' in config) || typeof config.client_id!=='string' || !/^[\w-]{5,150}\.apps\.googleusercontent\.com$/.test(config.client_id))
+    throw Error(t('ID do cliente OAuth ausente ou inválido.', 'Missing or invalid OAuth client ID.', 'ID de cliente OAuth ausente o no válido.'))
+  if(!('client_secret' in config) || typeof config.client_secret!=='string' || !config.client_secret || /\s/.test(config.client_secret))
+    throw Error(t('Segredo do cliente OAuth ausente ou inválido.', 'Missing or invalid OAuth client secret.', 'Secreto de cliente OAuth ausente o no válido.'))
+  return {client_id:config.client_id,client_secret:config.client_secret}
+}
 export async function login(file?:File):Promise<Session> {
   const host=bridge()
   if(!host) return location.origin==='https://lume.invalid'?android(true):webLogin()
-  let config
-  try {
-    if(file && file.size<=32768) config=JSON.parse(await file.text()).installed
-  } catch { throw Error('JSON OAuth inválido.') }
-  if(!/^[\w-]{5,150}\.apps\.googleusercontent\.com$/.test(config?.client_id) || typeof config?.client_secret!=='string' || !config.client_secret)
-    throw Error('Selecione o JSON OAuth de aplicativo para computador do Google Cloud.')
-  const client:Client={client_id:config.client_id,client_secret:config.client_secret}
+  const client=await readDesktopClient(file)
   const state=encode(crypto.getRandomValues(new Uint8Array(32)))
   const verifier=encode(crypto.getRandomValues(new Uint8Array(32)))
   const challenge=encode(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))))

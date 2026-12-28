@@ -16,6 +16,18 @@ function messages(count=2){
 }
 const index=(...chats:Conversation[])=>versionIndex(chats.map(c=>summarize(empty(c))!))
 
+test('Salvar só configurações não equivale a uma mensagem pendente',()=>{
+  const chat=messages(0)
+  chat.settings.system='Instruções'
+  const state=empty(chat)
+  assert.equal(summarize(state)?.configuredOnly,true)
+  for(const draft of [{text:'Hoje'},{citation:'Trecho'},{partial:'Parcial'}]){
+    const row=summarize({...state,...draft})
+    assert.equal(row?.draft,true)
+    assert.ok(!row?.configuredOnly)
+  }
+})
+
 test('Agrupa edições e regenerações em ordem de criação sem incluir VCS ou ramos manuais',()=>{
   const a=messages()
   const b=editAnswer(a,0,'Ajuste',false)

@@ -2,12 +2,12 @@
 
 [↓ Windows x64 · EXE](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.exe) · [↓ Android · APK](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.apk) · [Abrir o site](https://cjoaovictor955.github.io/lume-ai-studio/)
 
-## Atualizar para a 1.27.0
+## Atualizar para a 1.28.0
 
-A versão estável 1.27.0 reduz o trabalho de layout ao abrir respostas longas, digitar e redimensionar a conversa. Para atualizar, abra **Conta e histórico → Verificar atualizações** ou use os downloads desta página. Aguarde o salvamento e exporte conversas importantes antes de atualizar.
+A versão estável 1.28.0 acelera a leitura de históricos com muitas conversas pequenas e permite abrir cópias JSON. Para atualizar, abra **Conta e histórico → Verificar atualizações** ou use os downloads desta página. Aguarde o salvamento e exporte conversas importantes antes de atualizar.
 
 - **Windows** — Feche o Lume e substitua o executável. O perfil local continua no mesmo lugar. O executável não possui assinatura Authenticode.
-- **Android** — Abra o APK e confirme a atualização no instalador do sistema. O código 48 permite atualizar por cima da 1.26.0 (47) e de versões anteriores, mantendo o identificador e a assinatura. Evite desinstalar o aplicativo, pois isso pode apagar dados locais.
+- **Android** — Abra o APK e confirme a atualização no instalador do sistema. O código 49 permite atualizar por cima da 1.27.0 (48) e de versões anteriores, mantendo o identificador e a assinatura. Evite desinstalar o aplicativo, pois isso pode apagar dados locais.
 
 ## Alternar conversa no Windows
 
@@ -71,12 +71,12 @@ Desde a 1.9.0 os apps verificam o GitHub Releases ao abrir e aproximadamente a c
 ### Usar a conta
 
 1. Abra **Entrar com Google** no topo da tela ou **Entrar** ao lado do ícone do Google no celular. No Windows, escolha o JSON de computador. No Android, mantenha o Google Play Services atualizado.
-2. Clique em **Continuar com Google**. O Android usa o Play Services e as contas do aparelho. No Windows, o navegador padrão solicita autorização e retorna ao Lume em uma porta temporária de 127.0.0.1 com PKCE. Autorize as permissões do Drive com a mesma conta em todos os dispositivos. No site, o Lume tenta renovar a autorização no próximo clique ou toque e valida a identidade antes de sincronizar. Se o navegador bloquear a janela ou o Google exigir confirmação, use **Reconectar com Google**. O Lume não pede a senha do Gmail.
+2. Clique em **Continuar com Google**. O Android usa o Play Services e as contas do aparelho. No Windows, o navegador padrão solicita autorização e retorna ao Lume em uma porta temporária de 127.0.0.1 com PKCE. Autorize as permissões do Drive com a mesma conta em todos os dispositivos. No site, o Lume reaproveita a sessão válida e confere a identidade antes de sincronizar. Se a sincronização ficar pausada por falta de autorização, clique em **Minha conta → Reconectar com Google**. O Lume não pede a senha do Gmail.
 3. Para incluir conversas locais existentes, marque **Incluir dados deste aparelho** ao conectar. Se já entrou, use **Minha conta → Trazer chats anteriores ao login**. Confirme no aparelho onde as conversas foram criadas. O perfil sem login fica separado e os rascunhos permanecem no aparelho.
 4. O Lume sincroniza ao abrir, ao recuperar a conexão e após salvar alterações. Ao voltar ao app e a cada 15 segundos em primeiro plano, consulta as versões do histórico e do perfil no Drive. Se você estiver editando ou aguardando uma resposta, a consulta pendente será retomada quando terminar. Com uma base confirmada e sem mudanças, evita transferir os arquivos completos. Ao ocultar o app, tenta antecipar o envio pendente. Se o sistema suspender o app antes de concluir, abra-o novamente com internet. Use **Minha conta → Sincronizar** para atualizar imediatamente e confira o horário antes de trocar de aparelho. No Windows e no Android, o Lume tenta renovar o acesso. No site ou quando o Google exigir autorização, use **Reconectar com Google**.
 5. Na configuração padrão, **Meu Drive → Lume** contém um arquivo Markdown legível por conversa, com perguntas e respostas. Abra a pasta por **Minha conta → Abrir pasta Lume**. Para baixar, use o menu do Drive. A cópia não inclui anexos, registros de ferramentas, raciocínio separado nem prompt do sistema. Qualquer informação escrita no corpo da mensagem faz parte do texto.
 
-Em **Minha conta**, você pode ativar **Cópias JSON no Drive** para salvar as mesmas mensagens de texto em um arquivo JSON por conversa. As opções de JSON e Markdown são independentes por aparelho. Ambas criam arquivos legíveis mesmo com senha extra no histórico privado. Os arquivos gerados são independentes, continuam no Drive após excluir o chat e podem ser recriados enquanto a opção estiver ligada. As edições feitas no Drive não voltam ao chat. Se o app detectar um arquivo editado, mantém esse arquivo e cria uma nova cópia. Mantenha a pasta privada. Para personalizar o que será exportado, use a exportação manual do chat.
+Em **Minha conta**, você pode ativar **Cópias JSON no Drive** para salvar as mesmas mensagens de texto em um arquivo JSON por conversa. As opções de JSON e Markdown são independentes por aparelho. Ambas criam arquivos legíveis mesmo com senha extra no histórico privado. Os arquivos gerados são independentes, continuam no Drive após excluir o chat e podem ser recriados enquanto a opção estiver ligada. As edições feitas no Drive não voltam automaticamente ao chat. Para recuperar uma conversa, baixe o JSON da pasta Lume e escolha **Abrir conversa JSON** no painel da conta. Confira o título e o número de interações antes de abrir. O Lume cria uma conversa independente no perfil atual com o texto das mensagens. Confira se confia no conteúdo antes de continuar a conversa. Esse botão não usa o JSON OAuth de configuração do Windows. Se o app detectar um arquivo editado, mantém esse arquivo e cria uma nova cópia. Mantenha a pasta privada. Para personalizar o que será exportado, use a exportação manual do chat.
 
 ### Privacidade
 
@@ -143,4 +143,4 @@ execute o aplicativo também em aparelho ou emulador.
 
 O teste integrado do Windows usa um perfil separado e verifica a conta, o rascunho e a busca local sem chamar modelos. O código zero indica sucesso. O APK é assinado em cada compilação usando uma identidade local criada na primeira execução, em `%LOCALAPPDATA%\LumeBuild`. A senha do arquivo PKCS12 fica protegida por DPAPI. Preserve a identidade fora do repositório e faça backup protegido para futuras versões. A proteção DPAPI depende do perfil do Windows. Para distribuir atualizações Android, mantenha a assinatura e aumente o versionCode e o versionName em `app/build.gradle`, atualize a versão em `src/platform/updates.ts` e publique a versão estável com a tag vX.Y.Z e os arquivos Lume.exe e Lume.apk.
 
-A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.27.0 · Licenças**.
+A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.28.0 · Licenças**.

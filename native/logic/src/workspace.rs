@@ -64,11 +64,11 @@ pub fn summarize_snapshot(state: &JsValue, host: &JsValue) -> Result<JsValue, Js
     let settings = get(&chat, "settings");
     let has_turns = any(&chat, "turns");
     let configured = !has_turns && (flag(&settings, "system") || flag(&settings, "vcs"));
-    let draft = configured
-        || flag(state, "text")
+    let composed = flag(state, "text")
         || flag(state, "citation")
         || any(state, "files")
         || flag(state, "partial");
+    let draft = configured || composed;
     let branch = flag(&chat, "branch");
     let expenses = any(&chat, "expenses");
     if flag(&chat, "temporary") || !(draft || branch || expenses || has_turns) {
@@ -87,6 +87,11 @@ pub fn summarize_snapshot(state: &JsValue, host: &JsValue) -> Result<JsValue, Js
         branch_fields(&row, &chat);
     }
     put(&row, "draft", draft);
+    // An empty chat with a system prompt also needs local draft storage.
+    // Do not present it as an unsent message in the sidebar.
+    if configured && !composed {
+        put(&row, "configuredOnly", true);
+    }
     put(&row, "opening", call(host, "opening", &[&chat])?);
     put(&row, "topicVersion", 2);
     let label = if has_turns || flag(&chat, "name") {
@@ -138,6 +143,7 @@ pub fn recent_change(first: &JsValue, next: &JsValue) -> RecentChange {
         "organizedAt",
         "starred",
         "draft",
+        "configuredOnly",
         "pending",
         "branch",
         "thread",
@@ -318,6 +324,9 @@ pub fn cloud_row(
         return Err(err("Conversa remota inválida."));
     }
     put(&row, "draft", flag(before, "draft"));
+    if flag(before, "configuredOnly") {
+        put(&row, "configuredOnly", true);
+    }
     put(&row, "pending", flag(before, "pending"));
     put(&row, "version", version);
     Ok(row)

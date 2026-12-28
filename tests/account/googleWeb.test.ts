@@ -1,40 +1,95 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { resumeGoogle, site, webLogin, webEnabled, loadGoogle } from '../../src/account/googleWeb.ts'
+import { site, webLogin, webEnabled, loadGoogle } from '../../src/account/googleWeb.ts'
+import { driveSession } from '../../src/account/driveSession.ts'
 import { IDBFactory } from 'fake-indexeddb'
 import {persist,rotateLogin,unlock} from '../../src/account/vault.ts'
 import { login, renew } from '../../src/account/oauth.ts'
 
-test('Renovação web usa a conta fixada e agrupa cliques sem recorrer à seleção de conta',async t=>{
-  let calls=0
-  browser(t,c=>{
-    calls++
-    assert.equal(c.prompt,'none')
-    assert.equal(c.login_hint,'fixture@example.org')
-    c.callback(grant)
-  })
-  const account={id:'42',email:'fixture@example.org',token:'expired',web:true,expires:0}
-  const [a,b]=await Promise.all([resumeGoogle(account),resumeGoogle(account)])
-  assert.equal(a.token,grant.access_token)
-  assert.equal(a,b)
-  assert.equal(account.token,'expired')
-  assert.equal(calls,1)
-})
 const privateScope='https://www.googleapis.com/auth/drive.appdata'
 const fileScope='https://www.googleapis.com/auth/drive.file'
 const grant={token_type:'Bearer',access_token:'test-fixture',expires_in:'3600',scope:privateScope+' '+fileScope}
 type Config={
-  login_hint?:string,client_id:string,scope:string,include_granted_scopes:boolean,prompt:string
+  client_id:string,scope:string,include_granted_scopes:boolean,prompt:string
   callback:(data:unknown)=>void,error_callback:(error:{type:string})=>void
 }
 function browser(t:TestContext,respond:(c:Config)=>void) {
   const url=new URL(site)
-  const win={google:{accounts:{oauth2:{initTokenClient:(c:Config)=>({requestAccessToken:()=>respond(c)})}}}}
+  const win=Object.assign(new EventTarget(),{google:{accounts:{oauth2:{initTokenClient:(c:Config)=>({requestAccessToken:()=>respond(c)})}}}})
   Object.defineProperty(globalThis,'window',{value:win,configurable:true})
   Object.defineProperty(globalThis,'location',{value:url,configurable:true})
   t.after(()=>{Reflect.deleteProperty(globalThis,'location');Reflect.deleteProperty(globalThis,'window')})
   return url
 }
+function webSession(t:TestContext) {
+  const popup=t.mock.fn((c:Config)=>c.callback(grant))
+  t.after(()=>session.dispose())
+  browser(t,popup)
+  const page=Object.assign(new EventTarget(),{hidden:true})
+  class Key extends Event {key='Enter';repeat=false}
+  Object.defineProperties(globalThis,{
+    indexedDB:{value:new IDBFactory(),configurable:true},document:{value:page,configurable:true},
+    KeyboardEvent:{value:Key,configurable:true}
+  })
+  Object.defineProperty(navigator,'onLine',{value:true,configurable:true})
+  const account={id:'42',email:'fixture@example.org',token:'expired',web:true,expires:0,pass:''}
+  const ready=t.mock.fn(),required=t.mock.fn()
+  const session=driveSession(account,ready,required)
+  page.hidden=false
+  t.after(()=>{
+    for(const key of ['document','indexedDB','KeyboardEvent'])Reflect.deleteProperty(globalThis,key)
+    Reflect.deleteProperty(navigator,'onLine')
+  })
+  return {account,session,popup,ready,required}
+}
+test('Reabrir o site, clicar em chats e pressionar Enter não iniciam OAuth com a sessão expirada',async t=>{
+  const {account,session,popup,ready,required}=webSession(t)
+  const network=t.mock.method(globalThis,'fetch',async()=>{throw Error('Rede inesperada')})
+  await persist('history-sync',JSON.stringify(account))
+  await session.restore()
+  for(const event of [new Event('click'),new KeyboardEvent('keydown'),new Event('click')]){
+    window.dispatchEvent(Object.defineProperty(event,'isTrusted',{value:true}))
+  }
+  assert.equal(popup.mock.callCount(),0)
+  assert.equal(required.mock.callCount(),1)
+  assert.equal(ready.mock.callCount(),0)
+  assert.equal(network.mock.callCount(),0)
+  assert.equal(account.token,'expired')
+})
+test('Aba reutiliza uma sessão válida da mesma conta uma única vez após conferir a identidade',async t=>{
+  const {account,session,popup,ready,required}=webSession(t)
+  const network=t.mock.method(globalThis,'fetch',async (url:string,init:RequestInit)=>{
+    assert.match(url,/\/about\?fields=user/)
+    assert.equal(new Headers(init.headers).get('Authorization'),'Bearer newer')
+    return Response.json({user:{permissionId:'42',emailAddress:account.email}})
+  })
+  const newer={...account,token:'newer',expires:Date.now()+60000}
+  await persist('history-sync',JSON.stringify(newer))
+  await Promise.all([session.restore(),session.restore()])
+  await session.restore()
+  assert.deepEqual(account,newer)
+  assert.equal(ready.mock.callCount(),1)
+  assert.equal(required.mock.callCount(),0)
+  assert.equal(network.mock.callCount(),1)
+  assert.equal(popup.mock.callCount(),0)
+})
+test('Uma conta diferente, uma credencial rejeitada ou uma sessão removida não reiniciam a sincronização',async t=>{
+  const {account,session,popup,ready,required}=webSession(t)
+  const newer={...account,token:'newer',expires:Date.now()+60000}
+  const network=t.mock.method(globalThis,'fetch',async()=>{
+    await persist('history-sync')
+    return Response.json({user:{permissionId:'42'}})
+  })
+  for(const cached of [{...newer,id:'43'},{...newer,token:account.token},newer]){
+    await persist('history-sync',JSON.stringify(cached))
+    await session.restore()
+  }
+  assert.equal(network.mock.callCount(),1)
+  assert.equal(ready.mock.callCount(),0)
+  assert.ok(required.mock.callCount()>0)
+  assert.equal(popup.mock.callCount(),0)
+  assert.equal(account.token,'expired')
+})
 test('Google web limita a origem, a pasta e as permissões. A sessão expirada exige um gesto.',async t=>{
   let requests=0
   const url=browser(t,c=>{
@@ -87,11 +142,9 @@ test('Renovação atrasada não restaura login removido nem substitui outra cont
   assert.equal(await rotateLogin('b','c'),false)
   assert.equal(await unlock('history-sync'),undefined)
 })
-test('Falha de autorização sem consentimento não tenta outro login',async t=>{
+test('Falha na autorização explícita não tenta outro login',async t=>{
   let attempts=0
   browser(t,c=>{attempts++;c.callback({error:'interaction_required'})})
-  const a={web:true,email:'fixture@example.org',token:'fixture',expires:0,id:'42'}
-  await assert.rejects(resumeGoogle(a),/permissões/)
-  assert.equal(a.expires,0)
+  await assert.rejects(login(),/permissões/)
   assert.equal(attempts,1)
 })

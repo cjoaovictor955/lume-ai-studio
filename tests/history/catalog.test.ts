@@ -1,8 +1,8 @@
 import {test} from 'node:test'
 import {logic} from '../../src/platform/logic.ts'
-import {copyEntry,projectTurns} from '../../src/history/catalog.ts'
+import {copyEntry,projectTurns,smallChat} from '../../src/history/catalog.ts'
 import assert from 'node:assert/strict'
-import {IDBFactory,IDBObjectStore} from 'fake-indexeddb'
+import {IDBFactory,IDBObjectStore,IDBKeyRange} from 'fake-indexeddb'
 import {getModel,withModel} from '../../shared/models.ts'
 import {conversation,newAnswer} from '../../src/chat/chat.ts'
 import {empty,openWorkspace,WorkspaceConflict} from '../../src/history/workspace.ts'
@@ -96,6 +96,7 @@ test('Revisões e rótulos seguem cada chave mesmo quando o índice está fora d
 
 async function setup(){
   Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true})
+  Object.defineProperty(globalThis,'IDBKeyRange',{value:IDBKeyRange,configurable:true})
   const open=()=>openWorkspace(()=>assert.fail('blocked'),'.test')
   const chat=conversation({...withModel(getModel()),system:'Instrução interna'})
   chat.turns.push({
@@ -106,6 +107,59 @@ async function setup(){
   await a.save(empty(chat))
   return {a,b,chat}
 }
+
+test('A primeira lista lê páginas limitadas sem repetir conversas nem reter anexos',async t=>{
+  const {a,chat}=await setup()
+  const ids=[chat.id]
+  for(let i=0;i<10;i++){
+    const item=conversation(chat.settings)
+    item.turns=chat.turns
+    ids.push(item.id)
+    await a.save(empty(item))
+  }
+  const pages=t.mock.method(IDBObjectStore.prototype,'getAll')
+  const singles=t.mock.method(IDBObjectStore.prototype,'get')
+  const list=await a.list()
+  assert.deepEqual(list.map(c=>c.id).sort(),ids.sort())
+  assert.doesNotMatch(JSON.stringify(list),/privado/)
+  const chatPages=()=>pages.mock.calls.filter(call=>call.this instanceof IDBObjectStore && call.this.name==='chats')
+  const reads=chatPages()
+  assert.deepEqual(reads.map(call=>call.result!.result.length),[8,3])
+  assert.deepEqual(reads.map(call=>call.arguments[1]),[8,3])
+  assert.equal(singles.mock.calls.length,0)
+  assert.deepEqual(await a.list(),list)
+  assert.equal(chatPages().length,2)
+  assert.equal(singles.mock.calls.length,0)
+})
+
+test('Campos grandes e conversas antigas não entram em lotes de leitura',async t=>{
+  const {a,b,chat}=await setup()
+  const large='x'.repeat(1024*1024)
+  const item=chat.turns[0]
+  assert.equal(smallChat({...chat,settings:{...chat.settings,system:large}}),false)
+  assert.equal(smallChat({...chat,turns:[{...item,answer:{...item.answer,activities:[large]}}]}),false)
+  const ids=[]
+  for(const id of ['a','b','c','d','e','f','g','h']){
+    const value=structuredClone(chat)
+    value.id=id
+    if(id==='c')value.turns[0].prompt.files![0].data=large
+    await a.save(empty(value))
+    ids.push(id)
+  }
+  const db=await openTestDatabase()
+  const tx=db.transaction('recent','readwrite')
+  tx.objectStore('recent').put({id:'f',label:'Antiga',updated:123})
+  await new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error)})
+  db.close()
+  const singles=t.mock.method(IDBObjectStore.prototype,'get')
+  const list=await b.list()
+  assert.deepEqual(list.map(c=>c.id).sort(),[chat.id,...ids].sort())
+  const reads=singles.mock.calls.map(call=>call.arguments[0])
+  assert.ok(reads.includes('c'))
+  assert.ok(reads.includes('f'))
+  assert.equal(JSON.stringify(list).includes(large),false)
+  assert.equal((await b.read('c'))!.chat.turns[0].prompt.files![0].data.length,large.length)
+})
 
 test('Biblioteca relê somente revisões alteradas e isola rótulos, arquivos e edições de outra aba',async t=>{
   const {a,b,chat}=await setup()

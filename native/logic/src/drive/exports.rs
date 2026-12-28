@@ -120,7 +120,8 @@ impl Drive {
         digests: &JsValue,
         reader: &JsValue,
         cache: &JsValue,
-    ) -> Result<(), JsValue> {
+    ) -> Result<u32, JsValue> {
+        let mut written = 0;
         let json = fmt == "json";
         let mime = if json {
             "application/json"
@@ -214,11 +215,16 @@ impl Drive {
             let opts = obj(&[("method", method.into()), ("body", body)]);
             self.request(&format!("{UPLOAD}{path}?uploadType=multipart"), &opts)
                 .await?;
+            written += 1;
         }
         put(cache, fmt, next);
-        Ok(())
+        Ok(written)
     }
-    pub(super) async fn exports(&self, plan: &JsValue, reader: &JsValue) -> Result<(), JsValue> {
+    pub(super) async fn exports(
+        &self,
+        plan: &JsValue,
+        reader: &JsValue,
+    ) -> Result<Option<u32>, JsValue> {
         let folders = self
             .list(&format!(
                 "mimeType='{FOLDER}' and appProperties has {{ key='lume' and value='exports-v1' }}"
@@ -244,7 +250,7 @@ impl Drive {
             _ => {
                 return Err(err(
                     "Há mais de uma pasta Lume. Verifique as cópias no Drive.",
-                ))
+                ));
             }
         };
         let folder = checked_id(&file)?;
@@ -259,23 +265,26 @@ impl Drive {
         }
         let rows = recent_first(&arr(plan, "chats"));
         let mut failed = false;
+        let mut json_writes = None;
         for (fmt, active) in [
             ("json", get(&self.account, "jsonCopies") == true),
             ("md", truth(&self.account, "exports")),
         ] {
-            if active
-                && self
+            if active {
+                match self
                     .export_format(fmt, &folder, &rows, &get(plan, "next"), reader, &cache)
                     .await
-                    .is_err()
-            {
-                failed = true
+                {
+                    Ok(count) if fmt == "json" => json_writes = Some(count),
+                    Ok(_) => {}
+                    Err(_) => failed = true,
+                }
             }
         }
         if failed {
             Err(err("Exportação pendente."))
         } else {
-            Ok(())
+            Ok(json_writes)
         }
     }
 }

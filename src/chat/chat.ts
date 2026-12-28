@@ -366,6 +366,10 @@ export async function keys(provider?: Provider, key?: string, remember = false):
   return result
 }
 
+// server/api.ts writes these two frequent events with JSON.stringify. Only
+// accept complete, unescaped strings here. All other lines use JSON.parse.
+const plainDelta = /^\{"type":"(text|summary)","delta":"([^"\\\x00-\x1f]*)"\}$/
+
 export async function* reply(request: ChatRequest, signal: AbortSignal): AsyncGenerator<ChatEvent> {
   if (request.provider==='studio') {
     const timeout = AbortSignal.timeout(900000)
@@ -407,7 +411,8 @@ export async function* reply(request: ChatRequest, signal: AbortSignal): AsyncGe
         signal.throwIfAborted()
         if (!line.trim()) continue
         let event:ChatEvent
-        try { event = JSON.parse(line) }
+        const match = line.length <= 1024 && plainDelta.exec(line)
+        try { event = match ? {type:match[1],delta:match[2]} : JSON.parse(line) }
         catch { throw new Error(t('O servidor enviou uma resposta inválida ou incompleta.','The server returned an incomplete or invalid response.','El servidor envió una respuesta incompleta o no válida.')) }
         if (!event || typeof event.type !== 'string') throw new Error(t('Evento do servidor inválido.','Invalid server event.','Evento del servidor no válido.'))
         yield event

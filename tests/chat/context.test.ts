@@ -117,6 +117,22 @@ function sample(n: number): Turn[] {
   }))
 }
 
+test('Trechos reaproveitados respeitam o teto, a nova pergunta, os fixados e o histórico editado',()=>{
+  const settings={...config,compact:true}
+  const turns=sample(120)
+  for(const [i,turn] of turns.entries())turn.prompt.text+=' 東京 linha '+i+' "\n'
+  for(const [i,ceiling] of [31000,31000,7000,61000,31000].entries()){
+    const draft={role:'user' as const,text:i<2?'linha':'SQLite '+i}
+    turns[9].pinned=i===2
+    const plan=previewContext(turns,settings,draft,ceiling)
+    assert.deepEqual(plan,previewContext(structuredClone(turns),settings,draft,ceiling))
+    assert.equal(prepare(turns,settings,draft,ceiling).prompt.text,plan.prompt.text)
+    if(i===0)assert.match(plan.prompt.text,/Trechos parciais/)
+  }
+  const edited=turns.map(turn=>({...turn,prompt:{...turn.prompt,text:'Outra pergunta'}}))
+  assert.doesNotMatch(prepare(edited,settings,prompt,31000).prompt.text,/東京 linha/)
+})
+
 test('Paginação não altera o contexto nem perde interações nas bordas', () => {
   const all = sample(25)
   const pages = [2, 1, 0].flatMap(p => visibleTurns(all, p))

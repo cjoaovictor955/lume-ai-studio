@@ -116,6 +116,8 @@ export function can_export(id: any, version: any, row: any, chat: any): boolean;
  */
 export function catalog_hits(facts: Uint8Array | number[]): Uint8Array | undefined;
 
+export function catalog_pages(small: Uint8Array | number[]): Uint8Array;
+
 export function cloud_action(before: any, current: any, chat: any): string;
 
 export function cloud_row(chat: any, before: any, version: any, host: any): any;
@@ -279,6 +281,7 @@ export interface InitOutput {
     readonly branch_tree: (a: any, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
     readonly can_export: (a: any, b: any, c: any, d: any) => number;
     readonly catalog_hits: (a: number, b: number) => [number, number];
+    readonly catalog_pages: (a: number, b: number) => [number, number];
     readonly catalogreader_finish: (a: number) => [number, number, number];
     readonly catalogreader_new: (a: any, b: any, c: any, d: any, e: any) => number;
     readonly catalogreader_parallelism: (a: number) => number;
@@ -376,7 +379,7 @@ export interface InitOutput {
     readonly versiongroups_visible_indices: (a: number) => [number, number];
     readonly versionindex_at: (a: number, b: any, c: number, d: any) => any;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__103: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__104: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

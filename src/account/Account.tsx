@@ -6,14 +6,16 @@ import google from '@lobehub/icons-static-svg/icons/google-color.svg'
 import { Dialog } from '../ui/common.tsx'
 import { openWorkspace, type Workspace } from '../history/workspace.ts'
 import { connect, copyLocalHistory, type Account } from './sync.ts'
-import { desktop, login } from './oauth.ts'
+import { desktop, login, readDesktopClient } from './oauth.ts'
 import { loadGoogle, site, webEnabled } from './googleWeb.ts'
 import {importPreferences} from './profile.ts'
 import { version } from '../platform/updates.ts'
 import { pages } from '../chat/chat.ts'
-import { persist } from './vault.ts'
+import { persist, rotateLogin, unlock } from './vault.ts'
+import { JsonCopy } from './JsonCopy.tsx'
 
-export function AccountPanel({account,db,close,refresh,status,syncing,summary,issue}:{
+export function AccountPanel({account,db,close,refresh,status,syncing,summary,issue,openCopy}:{
+  openCopy:React.ComponentProps<typeof JsonCopy>['open']
   summary?:{count:number,code:string},issue:boolean
   account?:Account,db:Workspace,close:()=>void,refresh:()=>void,status:string,syncing:boolean
 }) {
@@ -31,6 +33,20 @@ export function AccountPanel({account,db,close,refresh,status,syncing,summary,is
     return ()=>{active=false}
   },[web,retry])
   const [licenses,setLicenses]=useState('')
+  const [fileStatus,setFileStatus]=useState('')
+  async function checkConfig(input:HTMLInputElement) {
+    const file=input.files?.[0]
+    if(!file) return setFileStatus('')
+    setFileStatus(t('Lendo JSON…','Reading JSON…','Leyendo JSON…'))
+    try {
+      await readDesktopClient(file)
+      if(input.files?.[0]===file) setFileStatus(t('Formato válido. Clique em “Continuar com Google”.','Valid format. Click “Continue with Google”.','Formato válido. Pulsa “Continuar con Google”.'))
+    } catch(error) {
+      if(input.files?.[0]!==file) return
+      input.value=''
+      setFileStatus(error instanceof Error && error.constructor===Error ? error.message : t('Falha ao ler o JSON.','Could not read JSON.','No se pudo leer el JSON.'))
+    }
+  }
   const [busy,setBusy]=useState(false)
   const [extra,setExtra]=useState(false)
   const [exportsOn,setExportsOn]=useState(account?.exports ?? true)
@@ -45,9 +61,16 @@ export function AccountPanel({account,db,close,refresh,status,syncing,summary,is
       // pinned so a different Google selection cannot replace this workspace.
       const config=desktop() && account.client
         ? new File([JSON.stringify({installed:account.client})],'oauth.json') : undefined
-      const session=await login(config)
-      const profile=await connect({...account,...session})
-      await persist('history-sync',JSON.stringify(profile))
+      // Start the popup during this click and snapshot the web login before it returns.
+      const [session,saved]=await Promise.all([login(config),account.web?unlock('history-sync'):undefined])
+      const changed=t('A conta mudou em outra aba. Recarregue a página.',
+        'The account changed in another tab. Reload this page.','La cuenta cambió en otra pestaña. Vuelve a cargar la página.')
+      const cached:Account|undefined=saved && JSON.parse(saved)
+      if(account.web && (!cached?.web || !account.id || cached.id!==account.id))throw Error(changed)
+      const profile=await connect({...cached??account,...session})
+      if(account.web){
+        if(!saved || !await rotateLogin(saved,JSON.stringify(profile)))throw Error(changed)
+      }else await persist('history-sync',JSON.stringify(profile))
       Object.assign(account,profile)
       refresh()
     } catch(error) {
@@ -143,7 +166,8 @@ export function AccountPanel({account,db,close,refresh,status,syncing,summary,is
       </div>
       {desktop() && <label className="field">{t("Configuração do Windows", "Windows setup", "Configuración de Windows")}
         <small>{t("Selecione o arquivo JSON do cliente para computador na primeira conexão.", "Select the desktop client JSON file the first time you connect.", "Selecciona el archivo JSON del cliente de escritorio al conectarte por primera vez.")}</small>
-        <input name="config" type="file" accept=".json" required/></label>}
+        <input name="config" type="file" accept=".json" required disabled={busy} aria-describedby="oauth-file-status" onChange={e=>void checkConfig(e.currentTarget)}/>
+        <small id="oauth-file-status" role="status">{fileStatus}</small></label>}
       <button className="google-login" disabled={busy || provider!=='ready'}><img src={google} alt="" width="19" height="19"/>
         {busy?t("Conectando…", "Connecting…", "Conectando…"):provider==='loading'?t("Preparando o Google…", "Preparing Google sign-in…", "Preparando el acceso con Google…"):t("Continuar com Google", "Continue with Google", "Continuar con Google")}</button>
       <label className="row drive-choice"><FolderOpen size={18}/><span>{t("Salvar cópias no Drive", "Save copies to Drive", "Guardar copias en Drive")}<small>{t("Uma conversa por arquivo Markdown", "One chat per Markdown file", "Una conversación por archivo Markdown")}</small></span>
@@ -167,6 +191,10 @@ export function AccountPanel({account,db,close,refresh,status,syncing,summary,is
     </form>}
     {provider==='failed' && <button onClick={()=>{setMessage('');tryAgain(n=>n+1)}}>{t("Tentar carregar o Google novamente", "Try loading Google again", "Volver a intentar cargar Google")}</button>}
     {message && <p className="error" role="alert">{message}</p>}
+    <JsonCopy disabled={busy || syncing} open={async copy=>{
+      setBusy(true)
+      try { await openCopy(copy) } finally { setBusy(false) }
+    }}/>
     {(native || pages) && <button className="check-version" disabled={busy} onClick={()=>{close(); window.dispatchEvent(new Event('lume-check'))}}>{t("Verificar atualizações", "Check for updates", "Buscar actualizaciones")}</button>}
     <details onToggle={e=>{
       if(e.currentTarget.open && !licenses) void fetch('./licenses.txt').then(r=>r.text()).then(setLicenses)

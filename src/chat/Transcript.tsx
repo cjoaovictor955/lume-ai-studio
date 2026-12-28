@@ -224,6 +224,7 @@ function Activity({ a, start, average, justCompleted }: { a: Answer, start?: num
 }
 
 function Stats({ a }: { a:Answer }) {
+  if(!a.model && !a.finishedAt && !a.elapsed)return <small>{t('Texto importado','Imported text','Texto importado')}</small>
   const first = a.firstTextMs
   return <details className="activity stats">
     <summary data-hint={t("Detalhes da resposta", "Response details", "Detalles de la respuesta")}>
@@ -364,7 +365,8 @@ function VersionArrows({step,select,question=false}:{step:Step,select?:(to:Versi
   </span>
 }
 
-export default memo(function Exchange({ turn:initial, frame, start, busy, average, justCompleted, act, pin, jump, reuse, preview, quote, choices, selectVersion, turnIndex, openVariant }: {
+export default memo(function Exchange({ turn:initial, frame, start, busy, average, justCompleted, act, pin, jump, reuse, preview, quote, choices, selectVersion, turnIndex, openVariant, tools }: {
+  tools?:boolean
   busy?:boolean
   frame?:StreamFrame
   average?:Average
@@ -386,6 +388,7 @@ export default memo(function Exchange({ turn:initial, frame, start, busy, averag
   const parts=useMemo(()=>splitCitation(prompt.text,turn.quoteSize),[prompt.text,turn.quoteSize])
   const [fresh]=useState(start!==undefined || justCompleted)
   const [more,expand]=useState(false)
+  const showExtra=tools || more
   const ref = useRef<HTMLElement>(null)
   useEffect(() => {
     if (!jump) return
@@ -437,22 +440,20 @@ export default memo(function Exchange({ turn:initial, frame, start, busy, averag
       {a.warnings.map((s, i) => <p className="warning" key={i}>{s}</p>)}
       {start === undefined && <div className="answer-foot">
         <div className={'actions'+(more?' show-more':'')} onKeyDown={e=>{
-          if(e.key==='Escape' && more){e.currentTarget.querySelector<HTMLButtonElement>('.action-toggle')?.focus();expand(false)}
+          if(e.key==='Escape' && more && !tools){e.currentTarget.querySelector<HTMLButtonElement>('.action-toggle')?.focus();expand(false)}
         }}>
         {a.text && <CopyText value={a.text}/>}
         {choices?.answer && <VersionArrows step={choices.answer} select={select}/>}
         {act && <IconButton disabled={busy} label={t("Gerar novamente em nova versão", "Regenerate in a new version", "Regenerar en una nueva versión")} onClick={() => act(turn,'retry')}><RotateCcw size={15}/></IconButton>}
-        <IconButton className="action-toggle" label={more?t("Recolher ações", "Collapse actions", "Contraer acciones"):t("Mais ações da resposta", "More response actions", "Más acciones de la respuesta")} aria-expanded={more} onClick={()=>expand(!more)}><Ellipsis size={18}/></IconButton>
-        <span className="extra-actions">
-        {a.text && quote && <IconButton disabled={busy} label={t("Citar resposta", "Quote response", "Citar respuesta")} onClick={()=>{expand(false);quote(a.text)}}><TextQuote size={16}/></IconButton>}
-        {pin && <IconButton disabled={busy} label={turn.pinned ? t("Desafixar do contexto", "Unpin from context", "Desfijar del contexto") : t("Fixar no contexto", "Pin to context", "Fijar en el contexto")} aria-pressed={!!turn.pinned}
+        {!tools && <IconButton className="action-toggle" label={more?t("Recolher ações", "Collapse actions", "Contraer acciones"):t("Mais ações da resposta", "More response actions", "Más acciones de la respuesta")} aria-expanded={more} onClick={()=>expand(!more)}><Ellipsis size={18}/></IconButton>}
+        {showExtra && a.text && quote && <IconButton disabled={busy} label={t("Citar resposta", "Quote response", "Citar respuesta")} onClick={()=>{expand(false);quote(a.text)}}><TextQuote size={16}/></IconButton>}
+        {pin && (showExtra || turn.pinned) && <IconButton disabled={busy} label={turn.pinned ? t("Desafixar do contexto", "Unpin from context", "Desfijar del contexto") : t("Fixar no contexto", "Pin to context", "Fijar en el contexto")} aria-pressed={!!turn.pinned}
           onClick={() => pin(turn)}><Pin size={16} fill={turn.pinned ? 'currentColor' : 'none'}/></IconButton>}
-        {act && <>
-          {favorite(false)}
+        {act && (showExtra || turn.favoriteAnswer) && favorite(false)}
+        {act && showExtra && <>
           <IconButton disabled={busy} label={t("Editar resposta ou regenerar trecho", "Edit response or regenerate a passage", "Editar respuesta o regenerar un fragmento")} onClick={() => act(turn,'editAnswer')}><Pencil size={15}/></IconButton>
           <IconButton disabled={busy} label={t("Ramificar daqui", "Branch from here", "Crear rama desde aquí")} onClick={() => act(turn,'fork')}><GitBranch size={16}/></IconButton>
         </>}
-        </span>
         </div>
         {turn.edited ? <small>{t("Resposta editada", "Edited response", "Respuesta editada")}{a.finishedAt && ' · ' + stamp(a.finishedAt)}</small> : turn.voiceSession?<small>{t('Voz','Voice','Voz')} · {modelTitle(a.model)}{a.finishedAt && ' · '+stamp(a.finishedAt)}</small>:<Stats a={a}/>}
       </div>}

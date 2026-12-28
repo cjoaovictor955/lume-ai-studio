@@ -700,7 +700,8 @@ test('JSON por chat é atualizado entre dispositivos sem substituir Markdown, ar
   original.chat.settings.system='restrita'
   original.chat.turns[0].answer.summary='privado'
   await pc.save(original)
-  await sync(pc,account)
+  assert.equal((await sync(pc,account)).jsonWrites,1)
+  assert.equal((await sync(pc,account)).jsonWrites,0)
   assert.equal(remote.exports.size,2)
   const [id,file]=[...remote.exports].find(([,f])=>f.mime==='application/json')!
   assert.deepEqual(JSON.parse(file.text).messages,[

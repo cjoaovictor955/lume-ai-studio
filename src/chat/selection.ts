@@ -12,6 +12,30 @@ const load=lazyWasm(context)
 // copies to 8 MiB. Larger histories are processed in full by the JS path.
 const dynamicBytes=8*1024*1024
 
+// Keep the messages in JS. For long histories only the byte mask crosses
+// the bridge, in bounded batches even beyond the dynamic window limit.
+export function selectedItems<T>(items:readonly T[],mask:Uint8Array):T[]{
+  if(items.length!==mask.length)throw new RangeError('Invalid context mask')
+  const wasm=mask.length>=1024 && load()
+  if(!wasm)return items.filter((_,i)=>mask[i])
+  const {memory,capacity,positions,OUTPUT,ORDER}=wasm
+  if(!(memory instanceof WebAssembly.Memory) || !(OUTPUT instanceof WebAssembly.Global) ||
+    !(ORDER instanceof WebAssembly.Global) || typeof capacity!=='function' || typeof positions!=='function')
+    throw new TypeError('Invalid Lume context module')
+  const size=Number(capacity())
+  const input=new Uint8Array(memory.buffer,Number(OUTPUT.value),size)
+  const indices=new Uint32Array(memory.buffer,Number(ORDER.value),size)
+  const kept:T[]=[]
+  for(let start=0;start<mask.length;start+=size){
+    const block=mask.subarray(start,start+size)
+    input.set(block)
+    const count=Number(positions(block.length))
+    if(count<0)throw new RangeError('Invalid context block')
+    for(let i=0;i<count;i++)kept.push(items[start+indices[i]])
+  }
+  return kept
+}
+
 // Term masks contain 0 (absent), 1 (literal) or 2 (web only). Resolve
 // permissions once per matching turn, never cache them across previews.
 export function scoreTerms(count:number,masks:Uint8Array[],allowWeb?:(i:number)=>boolean) {

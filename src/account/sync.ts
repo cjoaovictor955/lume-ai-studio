@@ -54,7 +54,7 @@ function multipart(metadata:object,content:Blob) {
 
 type StoragePair=Pick<Storage,'getItem'|'setItem'>
 type Updates=Map<string,Conversation|undefined>
-type Synced={profileChanged:boolean,changes:Updates,copies:number,warning:string,count:number,code:string}
+type Synced={profileChanged:boolean,changes:Updates,copies:number,jsonWrites?:number,warning:string,count:number,code:string}
 
 async function checksum(bytes:Uint8Array<ArrayBuffer>) {
   return base64(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)))
