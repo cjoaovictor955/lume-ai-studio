@@ -54,6 +54,18 @@ export class OutlineIndex {
     constructor(source: any, count: number);
 }
 
+export class ProjectIndex {
+    free(): void;
+    [Symbol.dispose](): void;
+    accepts(path: string, size: number): boolean;
+    insert(path: string, text: string): string;
+    constructor();
+    /**
+     * Pairs of zero-based file ID and first one-based hit line. Zero means path only.
+     */
+    search(query: string): Uint32Array;
+}
+
 export enum Prose {
     Text = 0,
     Bold = 1,
@@ -84,6 +96,27 @@ export enum RecentChange {
     Same = 0,
     DraftLabel = 1,
     Rebuild = 2,
+}
+
+export class TeamPlan {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Number of adjacent tasks that can be dispatched from this cursor.
+     */
+    batch(step: number, parallel: number): number;
+    /**
+     * Claim immediately before network I/O, never refund a partial stream.
+     */
+    claim(): boolean;
+    count(): number;
+    member(step: number): number;
+    /**
+     * Parallel, relay, or reviewers followed by the first agent as editor.
+     */
+    constructor(size: number, mode: number, rounds: number, cap: number);
+    sources(step: number): Uint32Array;
+    used(): number;
 }
 
 export class VersionGroups {
@@ -254,6 +287,8 @@ export function shared_history(chats: Array<any>): Array<any>;
 
 export function site_newer(latest: any, current: string): boolean;
 
+export function skill_catalog(query: string, kind: string): Array<any>;
+
 export function sorted_history(rows: Array<any>): Array<any>;
 
 export function splice_text(text: string, start: number, end: number, replacement: string): string;
@@ -269,6 +304,10 @@ export function summarize_snapshot(state: any, host: any): any;
 export function sync_documents(host: any, account: any, store: any, rows: any): Promise<number>;
 
 export function sync_drive(host: any, db: any, account: any, store: any, receive: any): Promise<any>;
+
+export function team_prompt(task: string, mission: string, notes: string, sources: string, reviews: string, editor: boolean, lang: string): string;
+
+export function team_room(context: number, window: number, output: number, limit: number): number;
 
 export function transcript_range(count: number, page: number, size: number, anchor?: number | null): Uint32Array;
 
@@ -302,6 +341,8 @@ export interface InitOutput {
     readonly __wbg_driveclock_free: (a: number, b: number) => void;
     readonly __wbg_folderindex_free: (a: number, b: number) => void;
     readonly __wbg_outlineindex_free: (a: number, b: number) => void;
+    readonly __wbg_projectindex_free: (a: number, b: number) => void;
+    readonly __wbg_teamplan_free: (a: number, b: number) => void;
     readonly __wbg_versiongroups_free: (a: number, b: number) => void;
     readonly __wbg_versionindex_free: (a: number, b: number) => void;
     readonly __wbg_visitcache_free: (a: number, b: number) => void;
@@ -365,6 +406,10 @@ export interface InitOutput {
     readonly preview_turn: (a: any, b: any, c: any) => any;
     readonly profile_placements: (a: any, b: any, c: any, d: any) => any;
     readonly profile_plan: (a: any, b: number, c: number, d: any, e: any, f: any, g: any) => any;
+    readonly projectindex_accepts: (a: number, b: number, c: number, d: number) => number;
+    readonly projectindex_insert: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly projectindex_new: () => number;
+    readonly projectindex_search: (a: number, b: number, c: number) => [number, number];
     readonly prose_plan: (a: number, b: number) => [number, number];
     readonly ranked_hits: (a: any, b: any, c: any, d: any, e: any, f: number, g: number) => [number, number, number];
     readonly read_revision: (a: any, b: any, c: any, d: any, e: any) => any;
@@ -385,6 +430,7 @@ export interface InitOutput {
     readonly shared_chat: (a: any) => [number, number, number];
     readonly shared_history: (a: any) => any;
     readonly site_newer: (a: any, b: number, c: number) => [number, number, number];
+    readonly skill_catalog: (a: any, b: number, c: number) => any;
     readonly sorted_history: (a: any) => any;
     readonly splice_text: (a: any, b: number, c: number, d: any) => [number, number, number];
     readonly start_id: (a: any, b: any, c: number) => any;
@@ -393,6 +439,15 @@ export interface InitOutput {
     readonly summarize_snapshot: (a: any, b: any) => [number, number, number];
     readonly sync_documents: (a: any, b: any, c: any, d: any) => any;
     readonly sync_drive: (a: any, b: any, c: any, d: any, e: any) => any;
+    readonly team_prompt: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number];
+    readonly team_room: (a: number, b: number, c: number, d: number) => number;
+    readonly teamplan_batch: (a: number, b: number, c: number) => number;
+    readonly teamplan_claim: (a: number) => number;
+    readonly teamplan_count: (a: number) => number;
+    readonly teamplan_member: (a: number, b: number) => number;
+    readonly teamplan_new: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly teamplan_sources: (a: number, b: number) => [number, number];
+    readonly teamplan_used: (a: number) => number;
     readonly transcript_range: (a: number, b: number, c: number, d: number) => [number, number];
     readonly unicode_fold: (a: any) => any;
     readonly unpack_history: (a: any, b: any) => any;
@@ -423,7 +478,7 @@ export interface InitOutput {
     readonly visitcache_remember: (a: number, b: any, c: any, d: any) => void;
     readonly visitcache_reuse: (a: number, b: any, c: any, d: any) => any;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__118: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__132: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

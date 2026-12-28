@@ -2,6 +2,8 @@
 
 [Início](../README.md) · [Uso](README.md) · [Recursos](recursos.md) · [Desenvolvimento](desenvolvimento.md)
 
+[Configurar o cache, montar uma equipe e trabalhar com arquivos em Work e Code](work-code.md)
+
 ## Escolher um provedor
 
 O desenvolvimento do Lume prioriza os **modelos da OpenAI**. Incluímos Anthropic, Google, Groq, OpenRouter e DeepSeek para facilitar testes e comparações e dar a você liberdade para usar outro modelo no dia a dia.

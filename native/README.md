@@ -1,5 +1,7 @@
 # WebAssembly no Lume
 
+Em [Work e Code](../guides/work-code.md), `logic/src/team.rs` organiza as dependências entre agentes, reserva a saída na janela de contexto, monta a mensagem de trabalho e contabiliza chamadas, inclusive após ferramentas. `logic/src/code_project.rs` filtra e indexa os arquivos locais. `logic/src/skill_library.rs` mantém o catálogo inicial. O navegador chama esses módulos via WebAssembly. A ponte em `src/studio` cuida da interface, dos provedores e do armazenamento local. No Windows, `app/windows/windows.cpp` recebe apenas os dois contadores de progresso.
+
 O build usual do Vite usa `modules.ts`, `generated/logic.wasm` e `search.wasm`
 versionados. Só exige as ferramentas JavaScript do projeto. A política de conteúdo do site permite
 `'wasm-unsafe-eval'` em `script-src`.

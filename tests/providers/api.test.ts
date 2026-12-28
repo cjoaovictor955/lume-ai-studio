@@ -3,6 +3,7 @@ import { EventEmitter, once } from 'node:events'
 import { createServer } from 'node:http'
 import { test, type TestContext } from 'node:test'
 import { createApi } from '../../server/api.ts'
+import { openai } from '../../server/providers/openai.ts'
 import type { Adapter, ChatRequest } from '../../shared/types.ts'
 
 const chat: ChatRequest = {
@@ -90,12 +91,50 @@ test('API rejeita origem externa, cabeçalho incorreto e entrada inválida antes
     { model: 'inventado' }, { provider: '__proto__' }, { messages: [] },
     { messages: [{ role: 'system', text: 'inválido' }] }, { code: 'false' }, { maxTokens: -2 },
     { provider: 'gemini', model: 'gemini-4-neon', web: true },
+    { provider: 'deepseek', model:'@deepseek:deepseek-flash', effort:'none', topP:0.5 },
+    { promptCache: {provider:'openai', mode:'explicit', ttl:'12h'} },
+    { promptCache: {provider:'openai', retention:'24h'} },
+    { promptCache: {provider:'openai', key:'value', extra:'leak'} },
+    { promptCache: {provider:'anthropic', mode:'automatic', ttl:'5m'} },
+    { model:'gpt-6.2-sol', promptCache:{provider:'openai', mode:'explicit', ttl:'24h'} },
+    { provider:'gemini', model:'@gemini:gemini-3.8-flash', system:'Leia', promptCache:{provider:'gemini',id:'123'} },
     withFile({ toString: null }, 'QQ=='), withFile('image/png', '____'),
   ]) {
     const response = await request('POST', 'chat', { ...chat, ...overrides }, cookie)
     assert.equal(response.status, 400, JSON.stringify(overrides))
   }
   assert.equal(calls, 0)
+})
+
+test('API aplica cache explícito na Responses, transmite deltas e preserva a medição do provedor',async t=>{
+  const {request,connect}=await serve(t,openai)
+  const cookie=await connect()
+  const local=globalThis.fetch
+  const usage={input_tokens:1600,input_tokens_details:{cached_tokens:1300},output_tokens:4}
+  const chunks=[
+    {type:'response.output_text.delta',item_id:'a',delta:'Bom '},
+    {type:'response.output_text.delta',item_id:'a',delta:'dia!'},
+    {type:'response.completed',response:{usage,output_text:'Bom dia!'}},
+  ]
+  const calls:string[]=[]
+  t.mock.method(globalThis,'fetch',async (url:string,init:RequestInit)=>{
+    if(url.startsWith('http://127.0.0.1:'))return local(url,init)
+    assert.equal(url,'https://api.openai.com/v1/responses')
+    calls.push(String(init.body))
+    return new Response(chunks.map(chunk=>'data: '+JSON.stringify(chunk)+'\n\n').join(''),{
+      headers:{'content-type':'text/event-stream'}
+    })
+  })
+  const input={...chat,model:'gpt-6.2-sol',system:'Texto '.repeat(1300),promptCache:{provider:'openai',mode:'explicit',ttl:'30m',key:'suite'}}
+  const stream=await events(await request('POST','chat',input,cookie))
+  assert.equal(calls.length,1)
+  const body=JSON.parse(calls[0])
+  assert.deepEqual(body.prompt_cache_options,{mode:'explicit',ttl:'30m'})
+  assert.equal(body.prompt_cache_key,'suite')
+  assert.equal(body.input[0].content[0].prompt_cache_breakpoint.mode,'explicit')
+  assert.deepEqual(stream.filter(e=>e.type==='text').map(e=>e.delta),['Bom ','dia!'])
+  assert.equal(stream.find(e=>e.type==='usage')?.cached,1300)
+  assert.equal(stream.at(-1)?.type,'done')
 })
 
 test('API separa sessões simultâneas e transmite os eventos na ordem do provedor', async t => {

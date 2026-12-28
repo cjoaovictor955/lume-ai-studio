@@ -229,6 +229,73 @@ export class OutlineIndex {
 }
 if (Symbol.dispose) OutlineIndex.prototype[Symbol.dispose] = OutlineIndex.prototype.free;
 
+export class ProjectIndex {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ProjectIndexFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_projectindex_free(ptr, 0);
+    }
+    /**
+     * @param {string} path
+     * @param {number} size
+     * @returns {boolean}
+     */
+    accepts(path, size) {
+        const val2 = +size;
+        const ptr0 = passStringToWasm0(path, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.projectindex_accepts(this.__wbg_ptr, ptr0, len0, val2);
+        return ret !== 0;
+    }
+    /**
+     * @param {string} path
+     * @param {string} text
+     * @returns {string}
+     */
+    insert(path, text) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(path, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.projectindex_insert(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        var v3 = getCachedStringFromWasm0(ret[0], ret[1]);
+        if (ret[0] !== 0) { wasm.__wbindgen_free(ret[0], ret[1], 1); }
+        return v3;
+    }
+    constructor() {
+        const ret = wasm.projectindex_new();
+        this.__wbg_ptr = ret;
+        ProjectIndexFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Pairs of zero-based file ID and first one-based hit line. Zero means path only.
+     * @param {string} query
+     * @returns {Uint32Array}
+     */
+    search(query) {
+        const ptr0 = passStringToWasm0(query, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.projectindex_search(this.__wbg_ptr, ptr0, len0);
+        var v2 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v2;
+    }
+}
+if (Symbol.dispose) ProjectIndex.prototype[Symbol.dispose] = ProjectIndex.prototype.free;
+
 /**
  * @enum {0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22}
  */
@@ -266,6 +333,86 @@ export const RecentChange = Object.freeze({
     DraftLabel: 1, "1": "DraftLabel",
     Rebuild: 2, "2": "Rebuild",
 });
+
+export class TeamPlan {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        TeamPlanFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_teamplan_free(ptr, 0);
+    }
+    /**
+     * Number of adjacent tasks that can be dispatched from this cursor.
+     * @param {number} step
+     * @param {number} parallel
+     * @returns {number}
+     */
+    batch(step, parallel) {
+        const ret = wasm.teamplan_batch(this.__wbg_ptr, step, parallel);
+        return ret >>> 0;
+    }
+    /**
+     * Claim immediately before network I/O, never refund a partial stream.
+     * @returns {boolean}
+     */
+    claim() {
+        const ret = wasm.teamplan_claim(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @returns {number}
+     */
+    count() {
+        const ret = wasm.teamplan_count(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @param {number} step
+     * @returns {number}
+     */
+    member(step) {
+        const ret = wasm.teamplan_member(this.__wbg_ptr, step);
+        return ret >>> 0;
+    }
+    /**
+     * Parallel, relay, or reviewers followed by the first agent as editor.
+     * @param {number} size
+     * @param {number} mode
+     * @param {number} rounds
+     * @param {number} cap
+     */
+    constructor(size, mode, rounds, cap) {
+        const ret = wasm.teamplan_new(size, mode, rounds, cap);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        this.__wbg_ptr = ret[0];
+        TeamPlanFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * @param {number} step
+     * @returns {Uint32Array}
+     */
+    sources(step) {
+        const ret = wasm.teamplan_sources(this.__wbg_ptr, step);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * @returns {number}
+     */
+    used() {
+        const ret = wasm.teamplan_used(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+}
+if (Symbol.dispose) TeamPlan.prototype[Symbol.dispose] = TeamPlan.prototype.free;
 
 export class VersionGroups {
     static __wrap(ptr) {
@@ -1419,6 +1566,18 @@ export function site_newer(latest, current) {
 }
 
 /**
+ * @param {string} query
+ * @param {string} kind
+ * @returns {Array<any>}
+ */
+export function skill_catalog(query, kind) {
+    const ptr0 = passStringToWasm0(kind, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.skill_catalog(query, ptr0, len0);
+    return ret;
+}
+
+/**
  * @param {Array<any>} rows
  * @returns {Array<any>}
  */
@@ -1534,6 +1693,59 @@ export function sync_documents(host, account, store, rows) {
 export function sync_drive(host, db, account, store, receive) {
     const ret = wasm.sync_drive(host, db, account, store, receive);
     return ret;
+}
+
+/**
+ * @param {string} task
+ * @param {string} mission
+ * @param {string} notes
+ * @param {string} sources
+ * @param {string} reviews
+ * @param {boolean} editor
+ * @param {string} lang
+ * @returns {string}
+ */
+export function team_prompt(task, mission, notes, sources, reviews, editor, lang) {
+    const val7 = +editor;
+    let ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5;
+    try {
+        ptr0 = passStringToWasm0(task, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passStringToWasm0(mission, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len1 = WASM_VECTOR_LEN;
+        ptr2 = passStringToWasm0(notes, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len2 = WASM_VECTOR_LEN;
+        ptr3 = passStringToWasm0(sources, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len3 = WASM_VECTOR_LEN;
+        ptr4 = passStringToWasm0(reviews, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len4 = WASM_VECTOR_LEN;
+        ptr5 = passStringToWasm0(lang, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len5 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr5) { wasm.__wbindgen_free(ptr5, len5 * 1, 1); }
+        if (ptr4) { wasm.__wbindgen_free(ptr4, len4 * 1, 1); }
+        if (ptr3) { wasm.__wbindgen_free(ptr3, len3 * 1, 1); }
+        if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.team_prompt(ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, val7, ptr5, len5);
+    var v8 = getCachedStringFromWasm0(ret[0], ret[1]);
+    if (ret[0] !== 0) { wasm.__wbindgen_free(ret[0], ret[1], 1); }
+    return v8;
+}
+
+/**
+ * @param {number} context
+ * @param {number} window
+ * @param {number} output
+ * @param {number} limit
+ * @returns {number}
+ */
+export function team_room(context, window, output, limit) {
+    const ret = wasm.team_room(context, window, output, limit);
+    return ret >>> 0;
 }
 
 /**
@@ -1953,6 +2165,11 @@ function __wbg_get_imports() {
             const ret = arg0.includes(arg1);
             return ret;
         },
+        __wbg_includes_df4ca2a2fd701734: function(arg0, arg1, arg2, arg3) {
+            var v0 = getCachedStringFromWasm0(arg1, arg2);
+            const ret = arg0.includes(v0, arg3);
+            return ret;
+        },
         __wbg_includes_ff30558a33ab492e: function(arg0, arg1, arg2) {
             const ret = arg0.includes(arg1, arg2);
             return ret;
@@ -2109,7 +2326,7 @@ function __wbg_get_imports() {
                     const a = state0.a;
                     state0.a = 0;
                     try {
-                        return wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__118(a, state0.b, arg0, arg1);
+                        return wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__132(a, state0.b, arg0, arg1);
                     } finally {
                         state0.a = a;
                     }
@@ -2440,8 +2657,8 @@ function wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6
     wasm.wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_(arg0, arg1, arg2, arg3);
 }
 
-function wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__118(arg0, arg1, arg2, arg3) {
-    wasm.wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__118(arg0, arg1, arg2, arg3);
+function wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__132(arg0, arg1, arg2, arg3) {
+    wasm.wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__132(arg0, arg1, arg2, arg3);
 }
 
 const CatalogReaderFinalization = (typeof FinalizationRegistry === 'undefined')
@@ -2456,6 +2673,12 @@ const FolderIndexFinalization = (typeof FinalizationRegistry === 'undefined')
 const OutlineIndexFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_outlineindex_free(ptr, 1));
+const ProjectIndexFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_projectindex_free(ptr, 1));
+const TeamPlanFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_teamplan_free(ptr, 1));
 const VersionGroupsFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_versiongroups_free(ptr, 1));

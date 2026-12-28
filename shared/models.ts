@@ -1,4 +1,5 @@
 import type { Effort, Provider, Settings, Engine, ImageOptions } from './types.ts'
+import { acceptsCachedContent, validPromptCache } from './promptCache.ts'
 
 export interface Model {
   catalogPrice?: {input:number,output:number}
@@ -214,8 +215,13 @@ export function getModel(id?: string) {
 }
 
 export function sampling(model:Model, effort:Effort) {
+  const adjustable = !model.picture && (['openrouter','studio','groq'].includes(model.provider) ||
+    (model.temperature && effort==='none'))
+  // With thinking off, DeepSeek Flash fixes top_p at 1 even if given another value.
+  // https://api-docs.deepseek.com/api/create-chat-completion
   return {
-    adjustable: !model.picture && (['openrouter','studio','groq'].includes(model.provider) || (model.temperature && effort==='none')),
+    adjustable,
+    topP: adjustable && !(model.provider==='deepseek' && model.apiId==='deepseek-flash'),
     repetition: model.provider==='openrouter' && !model.picture,
   }
 }
@@ -233,9 +239,13 @@ export function outputLimit(model:Model) {
 
 export function withModel(model: Model, initial?: Settings): Settings {
   const effort = initial && model.efforts.includes(initial.effort) ? initial.effort : 'auto'
+  const limits = sampling(model,effort)
   const maxTokens=initial?.maxTokens && Math.min(initial.maxTokens,model.maxOutput)
   return {
     model: model.id, provider: model.provider, effort,
+    ...(initial?.model === model.id && initial.provider === model.provider &&
+      validPromptCache(model, initial.promptCache) &&
+      (model.provider !== 'gemini' || acceptsCachedContent(initial)) && { promptCache:initial.promptCache }),
     ...(initial?.pro===true && initial.model===model.id && supportsPro(model) && {pro:true}),
     system: initial?.system ?? '',
     ...(initial?.compact ? { compact: true } : initial?.rolling ? { rolling: true } : {}),
@@ -249,8 +259,8 @@ export function withModel(model: Model, initial?: Settings): Settings {
     web: model.web && !!initial?.web,
     maxTokens: initial?.model!==model.id && maxTokens!==undefined && maxTokens>outputLimit(model) ? undefined : maxTokens,
     ...(initial?.vcs && {vcs:initial.vcs}),
-    temperature: sampling(model,effort).adjustable ? initial?.temperature : undefined,
-    ...(sampling(model,effort).adjustable && initial?.topP!==undefined && {topP:initial.topP}),
-    ...(sampling(model,effort).repetition && initial?.repetition!==undefined && {repetition:initial.repetition}),
+    temperature: limits.adjustable ? initial?.temperature : undefined,
+    ...(limits.topP && initial?.topP!==undefined && {topP:initial.topP}),
+    ...(limits.repetition && initial?.repetition!==undefined && {repetition:initial.repetition}),
   }
 }

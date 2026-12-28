@@ -1,0 +1,83 @@
+# Trabalhar com agentes no Work e no Code
+
+[Início](../README.md) · [Uso do Lume](README.md) · [Projetos e habilidades](recursos.md#projetos-e-habilidades)
+
+Na barra lateral do Chat, escolha **Work** para organizar tarefas e comparar propostas ou **Code** para examinar arquivos e pedir uma mudança de código. Os dois modos permitem montar equipes, consultar arquivos e usar Skills. Cada modo tem seu próprio pedido, equipe e histórico, mesmo dentro do mesmo projeto.
+
+## Primeira execução
+
+1. Escolha um **Projeto ativo**, crie um em **Novo projeto** ou use **Sem projeto**. Um projeto pode fornecer notas e um assistente configurado na Oficina VCS.
+2. Escreva no campo **Pedido** o resultado esperado e como avaliá-lo. Em **Tarefas**, clique no texto de um item para acrescentá-lo ao pedido. A caixa de seleção serve para acompanhar o que já foi feito.
+3. Abra o cartão do agente. Confira o modelo, a conexão, a função e as permissões. Para experimentar com uma chamada, comece com um agente, uma rodada e teto de uma chamada, sem ações automáticas.
+4. Se precisar, inclua trechos em **Arquivos** e marque **Incluir notas do projeto**. Expanda os trechos junto ao pedido e confira o conteúdo.
+5. Clique em **Executar**. Antes de confirmar, revise os destinos, os VCS, a quantidade de trechos e o teto de chamadas. **Todos os agentes recebem o pedido, os trechos incluídos e as notas marcadas.** Uma resposta pode levar informações de um provedor a outro.
+
+**Exemplo no Work.** Inclua os trechos de duas propostas e peça “Compare o prazo e as entregas das duas opções. Para cada diferença, indique o arquivo de origem. Liste as informações que faltam para decidir”. Com um só agente, **Montar equipe de análise** adiciona pesquisa e contraponto. O primeiro agente recebe as duas análises e prepara a síntese.
+
+**Exemplo no Code.** Inclua uma função e o teste correspondente. Peça “Explique por que a lista vazia falha. Proponha um patch mínimo e um teste de regressão”. **Montar trio de desenvolvimento** organiza planejamento, implementação e revisão em sequência. O resultado é uma proposta para você conferir e testar no projeto. O explorador do Lume apenas lê os arquivos selecionados. **Código do provedor** executa código no ambiente do serviço, sem acesso direto à pasta aberta.
+
+## Escolher arquivos e linhas
+
+Em **Arquivos**, use **Abrir pasta** ou selecione arquivos individuais. Se o navegador não oferecer seleção de pastas, use os arquivos individuais. A busca local procura no caminho e no conteúdo, ignora maiúsculas e minúsculas e aponta a primeira linha encontrada por arquivo.
+
+Por padrão, o intervalo inclui **o arquivo inteiro**. Para diminuir o envio, clique no número da primeira linha e depois em outra com **Shift** pressionado, ou preencha **Linha inicial** e **Linha final**. Clique em **Incluir trecho no contexto**. O trecho leva o nome ou caminho relativo, a linguagem e as linhas escolhidas.
+
+- O explorador aceita texto UTF-8 em formatos reconhecidos, como código, Markdown, TXT e JSON. Os limites são 512 arquivos, 1 MiB por arquivo e 12 MiB de texto no conjunto.
+- Arquivos ocultos, algumas pastas de dependências, saídas de compilação e possíveis credenciais podem ser ignorados. Revise os trechos manualmente, inclusive caminhos e comentários. Os filtros podem deixar passar dados privados.
+- Os trechos são cópias. Abrir outra pasta ou fechar o explorador mantém os trechos já anexados ao pedido. Use **Remover trecho** junto ao pedido para excluí-los. Se o arquivo mudar no disco, abra-o novamente e substitua o trecho antigo.
+
+## Configurar a equipe e as permissões
+
+Em **Agentes**, escolha o agente ativo, defina sua função e use as setas para mudar a ordem. É possível usar de **1 a 8 agentes**, inclusive com modelos ou provedores diferentes. Cada VCS pode ser vinculado a um único agente da equipe. Vários agentes podem trabalhar sem VCS.
+
+Com VCS, edite o prompt do sistema, documentos, ações e permissões na [Oficina](recursos.md#oficina-e-personalização). Para usar **Pesquisa web** ou **Código do provedor** com um VCS, o modelo precisa oferecer o recurso e tanto o VCS quanto o agente precisam habilitá-lo. Um VCS com consulta automática pode acrescentar documentos próprios ao pedido daquele agente. Ações autorizadas podem consultar Skills, plugins ou serviços MCP e exigir novas chamadas ao modelo. Se o VCS ou o modelo ficar indisponível, revise o vínculo e a conexão antes de executar.
+
+Em **Skills**, confira o **Agente ativo**. O catálogo em português reúne 24 Skills com procedimentos completos e 24 Habilidades para ações pontuais. Pesquise por nome, tema ou instrução. Abra o título para ler o texto ou baixar o arquivo `SKILL.md`.
+
+1. **Instalar** salva o item na biblioteca da Oficina VCS do perfil.
+2. **Selecionar** inclui suas instruções no pedido daquele agente. Remova a seleção pelo **×** para manter o item instalado sem incluí-lo diretamente no próximo pedido.
+3. Consulte **Instaladas** e **Personalizadas** para reutilizar itens da Oficina. Se o VCS também oferece uma Skill como ação automática, controle essa permissão na Oficina.
+
+## Planejar rodadas e custos
+
+Abra o resumo de etapas abaixo do pedido para ajustar o **Fluxo**. A ordem dos cartões determina quem recebe cada resposta.
+
+| Fluxo | O que o próximo agente recebe |
+| --- | --- |
+| **Em paralelo** | Na primeira rodada, cada agente trabalha de forma independente. Nas seguintes, todos recebem as respostas da rodada anterior. |
+| **Em sequência** | Cada agente recebe a resposta imediatamente anterior. Na rodada seguinte, o primeiro recebe a resposta do último. |
+| **Com síntese** | Os demais agentes respondem primeiro. O primeiro cartão consolida as respostas. Na rodada seguinte, os demais recebem a síntese anterior. |
+
+Escolha de **1 a 4 rodadas**. **Em simultâneo** limita a quantidade de agentes ativos a **1–4** nos fluxos que permitem paralelismo. Reduzir esse valor diminui a concorrência, mas preserva a quantidade de etapas planejadas.
+
+**Etapas = agentes × rodadas.** Três agentes em duas rodadas geram seis etapas. Com **Teto de chamadas** igual a oito, sobram duas chamadas para continuações de ferramentas se cada etapa usar uma chamada inicial. O orçamento é compartilhado e pode acabar antes da última etapa. O teto precisa cobrir pelo menos as etapas planejadas e pode chegar a 96.
+
+O teto limita chamadas ao modelo. O custo também depende dos tokens, do modelo e dos serviços utilizados. Uma chamada interrompida pode gerar cobrança. **Parar** cancela o trabalho em andamento e impede novas etapas. Mantenha a janela aberta até a conclusão.
+
+A **Janela de contexto** inclui entrada e saída. Com janela de 8.000 tokens e **Saída máxima** de 2.000, restam até 6.000 para instruções, pedido, anexos, respostas anteriores e ferramentas. O Lume estima o tamanho e verifica novamente antes do envio. Uma rodada posterior pode exceder a janela mesmo que a primeira caiba. Nesse caso, reduza os trechos, as rodadas ou a reserva de saída, ou aumente a janela dentro do limite do modelo.
+
+### Cache de prompt
+
+O cache do provedor pode reaproveitar o início repetido de pedidos. Configure-o por agente em **Cache de prompt** quando o modelo oferecer essa opção. A duração escolhida não garante reaproveitamento. Gravações e armazenamento podem ter custos próprios.
+
+- **OpenAI.** As opções exibidas pelo Lume variam por modelo. A chave de cache opcional é um identificador estável. Evite credenciais e dados pessoais. Consulte as [diferenças entre modelos da OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching#summary-of-model-differences).
+- **Anthropic.** O seletor oferece modo automático ou explícito, com 5 minutos ou 1 hora. Consulte o [guia de cache do Claude](https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
+- **Gemini.** Quando houver campo para um cache existente, use somente um identificador confiável do mesmo projeto e modelo. O conteúdo remoto pode incluir arquivos e instruções. O Lume remove essa referência ao usar VCS, prompt do sistema ou código do provedor. Consulte o [guia de cache do Gemini](https://aistudio.google.com/docs/caching?generate-content=true).
+
+No modo explícito da OpenAI ou Anthropic, o Lume marca o fim das instruções do sistema. Sem elas, marca a primeira mensagem, incluindo anexos. Confira os dados antes de optar por esse modo.
+
+## Ler, salvar e recuperar resultados
+
+Em **Execução**, confira cada etapa e abra **Atividade** para ver consultas, avisos e falhas. **Dependência incompleta** indica que faltou uma resposta concluída para continuar. Quando o provedor informa uso, o cartão mostra entrada, cache e saída. O símbolo **≈** indica que faltaram medições de chamadas. Confira também avisos de uso parcial.
+
+Use **Copiar** para uma resposta ou **Novo chat** para levá-la ao rascunho de outra conversa. O botão **.md** baixa um relatório com pedido, respostas, etapas e atividades. Revise o conteúdo antes de compartilhar. Esse arquivo não restaura a configuração da equipe.
+
+| Dados | Onde ficam |
+| --- | --- |
+| Pedido, lista de tarefas, configuração da equipe e últimas 20 execuções | No IndexedDB local, separados por perfil, projeto e modo. Esses registros ficam fora da sincronização do Drive. |
+| Arquivos abertos, índice de busca e trechos anexados | Na memória da tela. Ao trocar de projeto ou modo, recarregar ou fechar, será preciso selecioná-los novamente. As respostas salvas podem reproduzir trechos. |
+| Projetos, notas, VCS e biblioteca de Skills | Seguem as regras do perfil e podem ser sincronizados com o Drive. Veja [Projetos e habilidades](recursos.md#projetos-e-habilidades). |
+
+No **Windows**, o aplicativo usa o perfil local do WebView2 e pode mostrar o progresso na barra de tarefas. No **site publicado**, o navegador chama os provedores diretamente e guarda os dados no perfil da origem do site. O aplicativo e o site têm armazenamentos separados. Limpar os dados locais pode apagar pedidos e relatórios. Exporte o que quiser conservar antes disso.
+
+Se outra aba salvar o mesmo espaço primeiro, o Lume avisa sobre o conflito e preserva a versão já gravada. Copie as alterações pendentes e baixe os resultados antes de sair ou recarregar. Reabra o projeto em uma só aba e reaplique o que faltar.

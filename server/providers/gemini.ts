@@ -1,6 +1,6 @@
 import { resolveModel } from '../../shared/models.ts'
 import type { Adapter, Attachment } from '../../shared/types.ts'
-import { cacheRead, isRecord, PublicError, streamJSON } from '../transport.ts'
+import { cacheRead, isRecord, PublicError, requestCache, streamJSON } from '../transport.ts'
 
 // Unknown catalog models can reject thinkingConfig. Only opt in on chat models
 // with default thinking documented at https://ai.google.dev/gemini-api/docs/thinking#thinking-levels
@@ -24,7 +24,9 @@ export const gemini: Adapter = async function* (request, key, signal) {
   const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/'
   const apiId = resolveModel(request.model)?.apiId ?? request.model
   const url = endpoint + encodeURIComponent(apiId) + ':streamGenerateContent?alt=sse'
+  const cache = requestCache(request)
   const body = {
+    cachedContent:cache?.provider === 'gemini' ? 'cachedContents/' + cache.id : undefined,
     systemInstruction: request.system ? { parts: [{ text: request.system }] } : undefined,
     contents: request.messages.map(({ role, text, files },i) => ({
       role: role === 'assistant' ? 'model' : 'user',

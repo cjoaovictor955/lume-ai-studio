@@ -2,8 +2,10 @@ import {t,locale} from '../ui/i18n.ts'
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {AudioLines,ChevronDown,FlaskConical,Image,Play,RefreshCw,Square,Text,Video} from 'lucide-react'
 import {Dialog,Switch} from '../ui/common.tsx'
-import {estimate,modelTitle,type Keys} from '../chat/chat.ts'
-import {resolveModel,acceptsWav,models} from '../../shared/models.ts'
+import {estimate,modelTitle,reply,type Keys} from '../chat/chat.ts'
+import {PromptCache} from '../chat/cache.tsx'
+import type {PromptCacheSettings} from '../../shared/promptCache.ts'
+import {resolveModel,acceptsWav,models,withModel} from '../../shared/models.ts'
 import {profiles} from '../models/connections.ts'
 import {answerKey,exerciseLabel,exercises,comparisons,gradeTrial,resultsByModel,supportsVision,toggleVote,trialCosts,trialReport,type Grading,type Mode,type Trial} from './experiments.ts'
 import {LabDrafts,makeRound,newDraft,resultList,runRound,type ResultView,type Round} from './session.ts'
@@ -36,6 +38,12 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
   const task=useMemo(()=>taskText.trim(),[taskText])
   const tokens=useMemo(()=>estimate(task),[task])
   const [id,select]=useState(initial),[other,compare]=useState('')
+  const [cacheByModel,setCacheByModel]=useState<Record<string,PromptCacheSettings|undefined>>({})
+  function cacheControls(id:string) {
+    const model=resolveModel(id)
+    return model && <PromptCache settings={{...withModel(model),promptCache:cacheByModel[id]}}
+      change={({promptCache})=>setCacheByModel(old=>({...old,[id]:promptCache}))}/>
+  }
   const [running,state]=useState(''),[count,repeat]=useState(1),[live,follow]=useState(false)
   const [error,fail]=useState('')
   const preview=useRef<HTMLPreElement>(null)
@@ -168,7 +176,8 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
           sending=cases?{...pending,taskIndex:index}:pending
           state(++sent+'/'+total+' · '+(alias?t('Resposta ','Response ','Respuesta ')+alias:modelTitle(key)))
         }
-        for await(const result of runRound(round,signal,started,progress)){
+        for await(const result of runRound(round,signal,started,progress,(request,signal)=>
+          reply({...request,promptCache:cacheByModel[request.model]},signal))){
           sending=undefined
           save(old=>[result,...old])
           resetStream()
@@ -223,10 +232,12 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
           <label className="field">{t('Modelo','Model','Modelo')}<select value={id} onChange={e=>{select(e.target.value);if(other===e.target.value)compare('')}}>
             {!choices.includes(id) && <option value={id} disabled>{t('Modelo indisponível','Model unavailable','Modelo no disponible')}</option>}
             {options}</select></label>
+          {cacheControls(id)}
           <label className="field">{t('Comparar com','Compare with','Comparar con')}<select value={other} onChange={e=>compare(e.target.value)}>
             <option value="">{t('Sem comparação','No comparison','Sin comparación')}</option>
             {options.filter((_,i)=>choices[i]!==id)}
           </select></label>
+          {other && cacheControls(other)}
           {other && <Switch title={t('Comparação às cegas','Blind comparison','Comparación a ciegas')} text={t('A e B são sorteados a cada rodada. Vote antes de revelar os modelos.','A and B are randomized each round. Vote before revealing the models.','A y B se sortean en cada ronda. Vota antes de revelar los modelos.')} on={blind} change={next=>{clearFailure();hide(next)}}/>}
           <label className="field">{video?t('Sequências','Sequences','Secuencias'):t('Repetições','Repetitions','Repeticiones')}<select value={count} onChange={e=>repeat(+e.target.value)}>
             {[1,2,3,5,10].map(n=><option key={n} value={n}>{n}</option>)}

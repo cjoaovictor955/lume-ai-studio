@@ -5,12 +5,13 @@ import {longThreshold,type Overrides} from '../usage/pricing.ts'
 import {audioMode,speechModels} from '../../shared/audio.ts'
 import {AudioLines} from 'lucide-react'
 import {LanguagePicker} from './LanguagePicker.tsx'
+import {PromptCache} from '../chat/cache.tsx'
 import {locale, t} from './i18n.ts'
 import {ask} from './interface.ts'
 import {profiles} from '../models/connections.ts'
 import { memo, useEffect, useMemo, useState } from 'react'
 import { Server, ChevronLeft, ChevronRight, RefreshCw, Brain, Check, FileDown, Image, Infinity as InfinityIcon, Minimize2, ExternalLink, KeyRound, Search, Star } from 'lucide-react'
-import { catalogModel, catalogWithFavorite, supportsPro, rememberModels, effortLabels, getModel, models, outputLimit, engines as providers, withModel, type Model } from '../../shared/models.ts'
+import { catalogModel, catalogWithFavorite, supportsPro, rememberModels, effortLabels, getModel, models, outputLimit, engines as providers, sampling, withModel, type Model } from '../../shared/models.ts'
 import type { Effort, Provider, Settings } from '../../shared/types.ts'
 import { download, exportFields, exportParts, plainOptions, modelTitle, type ExportOptions, keys, number, pages, type Conversation, type Keys } from '../chat/chat.ts'
 import { Dialog, IconButton, Logo, Switch } from './common.tsx'
@@ -78,10 +79,13 @@ export function SystemPanel({ settings, apply, close }: Modal & {
 }) {
   const [text, setText] = useState(settings.system)
   const model = getModel(settings.model)
-  const field = model.picture ? '' : model.provider==='openai' ? 'instructions' :
+  const field = model.picture ? '' : model.provider==='openai' ?
+    (settings.promptCache?.provider==='openai' && settings.promptCache.mode==='explicit' ? 'role: developer' : 'instructions') :
     model.provider==='gemini' ? 'systemInstruction' : model.provider==='anthropic' ? 'system' : 'role: system'
   function commit() {
-    apply({ ...settings, system: text.trim() ? text : '' })
+    const next = { ...settings, system: text.trim() ? text : '' }
+    if (next.system && next.promptCache?.provider === 'gemini') delete next.promptCache
+    apply(next)
     close()
   }
   async function dismiss() {
@@ -121,7 +125,7 @@ type ModelListProps={
   rates:Overrides
   voice?:(id?:string)=>void
   studio?:()=>void, images?:()=>void
-  current: Model, defaultId: string, select: (v: Model) => void, setDefault: (v: Model) => void, access: Keys
+  current: Model, defaultId: string, select: (v: Model) => void, setDefault?: (v: Model) => void, access: Keys
 }
 
 const cleanModel = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -148,7 +152,7 @@ const ModelEntry=memo(function ModelEntry({voice,select,setDefault,brand,active,
       <PriceBadge {...price}/>
       <small>{route ? mode==='embed'?'Embeddings':mode==='moderate'?t('Moderação','Moderation','Moderación'):mode==='realtime'?'Realtime':t('Áudio','Audio','Audio') : m.unavailable ? t('Fora do chat', 'Unavailable in chat', 'No disponible en el chat') : m.picture ? t('Imagem', 'Image', 'Imagen') : m.estimated ? '—' : number(m.context)}</small>{active && <Check size={15}/>}
     </button>
-    {!m.unavailable && <IconButton label={favorite ? modelTitle(m.id) + t(' é o padrão', ' is the default', ' es el predeterminado') : t('Definir ', 'Set ', 'Establecer ') + modelTitle(m.id) + t(' como padrão', ' as default', ' como predeterminado')}
+    {!m.unavailable && setDefault && <IconButton label={favorite ? modelTitle(m.id) + t(' é o padrão', ' is the default', ' es el predeterminado') : t('Definir ', 'Set ', 'Establecer ') + modelTitle(m.id) + t(' como padrão', ' as default', ' como predeterminado')}
       aria-pressed={favorite} onClick={() => setDefault(m)}>
       <Star size={16} fill={favorite ? 'currentColor' : 'none'}/>
     </IconButton>}
@@ -359,6 +363,30 @@ export function ContextPanel({ chat, apply, close, reason, tokens, budget, onExp
   </Dialog>
 }
 
+export function SamplingFields({model,settings:s,change}:{
+  model:Model,settings:Settings,change:(patch:Partial<Settings>)=>void
+}) {
+  if(model.picture) return null
+  const limits=sampling(model,s.effort)
+  if(!limits.adjustable) return <small className="footnote">{model.temperature && model.efforts.includes('none')
+    ? t('Desative o raciocínio para ajustar a temperatura.','Turn off reasoning to adjust temperature.','Desactiva el razonamiento para ajustar la temperatura.')
+    : t('Temperatura e Top-P indisponíveis nesta integração.','Temperature and Top-P are unavailable in this integration.','Temperatura y Top-P no disponibles en esta integración.')}</small>
+  return <>
+    {([
+      ['temperature',t('Temperatura','Temperature','Temperatura'),0,2,true],
+      ['topP','Top-P',0.01,1,limits.topP],
+      ['repetition',t('Penalidade de repetição','Repetition penalty','Penalización por repetición'),0.01,2,limits.repetition],
+    ] as const).map(([name,label,min,max,available])=>available && <label className="field" key={name}>{label}
+      <input type="number" min={min} max={max} step="0.01" placeholder={t('Automático','Automatic','Automático')}
+        value={s[name]??''} onChange={e=>change({[name]:e.target.value===''?undefined:e.target.valueAsNumber})}/>
+    </label>)}
+    {!limits.topP && <small>{t('O DeepSeek Flash fixa Top-P em 1 sem raciocínio.',
+      'DeepSeek Flash fixes Top-P at 1 with reasoning off.','DeepSeek Flash fija Top-P en 1 sin razonamiento.')}</small>}
+    {(model.provider==='studio'||model.provider==='openrouter') && <small>{t('O servidor escolhido pode ignorar ajustes incompatíveis.',
+      'The selected server may ignore unsupported settings.','El servidor seleccionado puede ignorar ajustes no compatibles.')}</small>}
+  </>
+}
+
 export function SettingsPanel({ access, rates, context, value, apply, save, close, defaults, openKeys, touchInput, enter, setEnter }: Modal & {
   context:ModelContext
   rates:Overrides
@@ -396,10 +424,8 @@ export function SettingsPanel({ access, rates, context, value, apply, save, clos
             value={s.maxTokens ?? ''} onChange={e => change({ maxTokens: e.target.value ? Number(e.target.value) : undefined })}/>
         </label>
       </div>
-      {model.temperature && s.effort === 'none' && <label className="field">{t('Temperatura (0 a 2)', 'Temperature (0 to 2)', 'Temperatura (0 a 2)')}
-        <input type="number" min="0" max="2" step="0.01" placeholder={t('Automático', 'Automatic', 'Automático')} value={s.temperature ?? ''}
-          onChange={e => change({ temperature: e.target.value ? Number(e.target.value) : undefined })}/>
-      </label>}
+      <SamplingFields model={model} settings={s} change={change}/>
+      <PromptCache settings={s} change={change} chatOnly/>
       <h3>{t('Ferramentas', 'Tools', 'Herramientas')}</h3>
       <Switch title={t('Pesquisar na web', 'Search the web', 'Buscar en la web')} text={model.web ? t('O modelo pode consultar fontes externas.', 'The model can consult external sources.', 'El modelo puede consultar fuentes externas.') : t('Indisponível nesta integração.', 'Unavailable in this integration.', 'No disponible en esta integración.')}
         on={s.web} change={web => change({ web })} disabled={!model.web}/>

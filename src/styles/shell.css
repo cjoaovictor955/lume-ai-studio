@@ -168,3 +168,12 @@
 @media (max-height:330px) {
   .app:not([data-sized-editor]) .composer[data-touch=true] textarea[data-expanded] { max-height:48px }
 }
+
+.lume-modes { display:flex;align-items:center;flex:none;gap:2px;padding:3px;border:1px solid var(--border);background:var(--field);border-radius:13px }
+.lume-modes button { white-space:nowrap;min-height:32px;color:var(--soft);font-size:13px;flex:1;padding:0 13px }
+.lume-modes button[aria-pressed=true] { background:var(--touch);color:var(--ink);font-weight:600 }
+.expanded .rail>.lume-modes { width:100% }
+.rail>.lume-modes button { padding:0 4px }
+.app:not(.expanded) .rail>.lume-modes { flex-direction:column;padding:2px }
+.app:not(.expanded) .rail>.lume-modes button { width:42px;font-size:11px }
+.app:not(.expanded) .rail>.lume-modes+.new { margin-top:0 }

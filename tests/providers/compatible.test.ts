@@ -182,6 +182,16 @@ test('DeepSeek só envia temperatura sem raciocínio e preserva o padrão autom�
   }
 })
 
+test('DeepSeek com raciocínio desligado envia Top-P no Pro e omite o valor ignorado no Flash',async t=>{
+  const fetch=t.mock.method(globalThis,'fetch',async()=>sse(answer,stop))
+  for(const model of ['@deepseek:deepseek-flash','@deepseek:deepseek-v4-pro']){
+    await collect(deepseek({...seek,model,effort:'none',topP:0.5,temperature:0},other,signal))
+    const body=JSON.parse(String(fetch.mock.calls.at(-1)?.arguments[1]?.body))
+    assert.equal(body.temperature,0)
+    assert.equal(body.top_p,model.endsWith('flash')?undefined:0.5)
+  }
+})
+
 test('Ferramentas, anexos binários e modelos de outro provedor são recusados antes do envio', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => sse(answer, stop))
   for (const [adapter, request] of [[openrouter, router], [deepseek, seek]] as const) {

@@ -27,6 +27,57 @@ int result = 1;
 
 constexpr UINT oauthMessage=WM_APP+1;
 constexpr UINT switchMessage=WM_APP+2;
+constexpr auto teamPrefix=L"team:progress:"sv;
+
+// Only the window's STA touches these values. Explorer may recreate its button
+// while a team is running, so retain the counters, not a stale COM interface.
+struct TeamProgress {
+    UINT created=0;
+    bool ready=false;
+    unsigned completed=0,total=0;
+
+    void paint(HWND h) const {
+        if(!ready || testing)return;
+        ComPtr<ITaskbarList3> taskbar;
+        if(FAILED(CoCreateInstance(__uuidof(TaskbarList),nullptr,CLSCTX_INPROC_SERVER,
+                                   IID_PPV_ARGS(&taskbar))) || FAILED(taskbar->HrInit()))return;
+        // The first agent may run for a while before any step finishes.
+        const auto hr=completed==total ? taskbar->SetProgressState(h,TBPF_NOPROGRESS) :
+            !completed ? taskbar->SetProgressState(h,TBPF_INDETERMINATE) :
+            taskbar->SetProgressValue(h,completed,total);
+        if(FAILED(hr))OutputDebugStringW(L"Lume: taskbar progress unavailable.\n");
+    }
+
+    void receive(std::wstring_view payload) {
+        if(payload.size()>13)return;
+        const auto sep=payload.find(L':');
+        if(sep==payload.npos)return;
+        auto parse=[](std::wstring_view field,unsigned& value){
+            if(field.empty() || field.size()>6 || (field.size()>1 && field.front()==L'0'))return false;
+            value=0;
+            for(auto c:field) {
+                if(c<L'0' || c>L'9')return false;
+                value=value*10+static_cast<unsigned>(c-L'0');
+            }
+            return true;
+        };
+        unsigned done=0,count=0;
+        if(!parse(payload.substr(0,sep),done) || !parse(payload.substr(sep+1),count) || done>count)return;
+        update(done,count);
+    }
+
+    void update(unsigned done,unsigned count) {
+        if(done==completed && count==total)return;
+        completed=done;
+        total=count;
+        paint(window);
+        if(count && done==count && !testing && GetForegroundWindow()!=window){
+            FLASHWINFO flash{sizeof(FLASHWINFO),window,FLASHW_TRAY,3,0};
+            FlashWindowEx(&flash);
+        }
+    }
+} teamProgress;
+
 // Only the COM thread touches the active request or posts into WebView2.
 std::wstring switchRequest;
 
@@ -131,6 +182,11 @@ void resize() {
     if (controller && GetClientRect(window,&bounds)) controller->put_Bounds(bounds);
 }
 LRESULT CALLBACK dispatch(HWND h,UINT msg,WPARAM w,LPARAM l) {
+    if(teamProgress.created && msg==teamProgress.created){
+        teamProgress.ready=true;
+        if(teamProgress.completed<teamProgress.total)teamProgress.paint(h);
+        return 0;
+    }
     switch(msg) {
     case switchMessage: {
         if(web && !switchRequest.empty()){
@@ -248,7 +304,11 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
     CHECK(web->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>(
         [env](auto*,auto* e){return serve(env.Get(),e);}).Get(),&token));
     CHECK(web->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
-        [](auto*,auto* e){return e->put_Cancel(uri(e)!=home);}).Get(),&token));
+        [](auto*,auto* e){
+            const bool allowed=uri(e)==home;
+            if(allowed)teamProgress.update(0,0);
+            return e->put_Cancel(!allowed);
+        }).Get(),&token));
     CHECK(web->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>(
         [](auto*,auto* e){
             auto url=uri(e);
@@ -268,6 +328,10 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
                 std::wstring msg(raw);
                 CoTaskMemFree(raw);
                 if(msg.starts_with(L"switcher:")){switchHistory(std::move(msg));return S_OK;}
+                if(msg.starts_with(teamPrefix)){
+                    teamProgress.receive(std::wstring_view(msg).substr(teamPrefix.size()));
+                    return S_OK;
+                }
                 if(msg==L"reply:start"){
                     generating=true;
                     SetTimer(window,2,20*60*1000,nullptr);
@@ -361,6 +425,7 @@ extern "C" int lume_main(int selfTest) {
     wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     wc.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(101));
     if(!RegisterClassW(&wc)) return 1;
+    teamProgress.created=RegisterWindowMessageW(L"TaskbarButtonCreated");
     window=CreateWindowW(wc.lpszClassName,L"Lume · AI Studio",WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT,CW_USEDEFAULT,1120,760,nullptr,nullptr,instance,nullptr);
     if(!window) return 1;

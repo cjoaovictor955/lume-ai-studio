@@ -146,6 +146,100 @@ async function setup(t,mobile=false,unavailable=false,extraChats=0,initialAnswer
   return {p,turn,input,button,frames,send,finish,open,stillReading,loads:()=>loads}
 }
 
+test('Amostragem do chat acompanha o modelo e o raciocínio sem reaproveitar ajustes incompatíveis', async t=>{
+  const {p,button}=await setup(t)
+  const dialog=p.locator('dialog.settings')
+  const input=name=>dialog.getByRole('spinbutton',{name,exact:true})
+  const choose=async id=>{
+    await dialog.locator('button.brand-option').click()
+    await p.getByRole('searchbox',{name:'Buscar modelo'}).fill(id)
+    await p.locator('.model-entry button[data-hint="'+id+'"]').click()
+    await dialog.waitFor()
+  }
+  await button(p,'Configurações').click()
+  await dialog.getByText(/Temperatura e Top-P indisponíveis/).waitFor()
+  await choose('openrouter/free')
+  for(const [label,value] of [['Temperatura','0'],['Top-P','0.5'],['Penalidade de repetição','1.12']]){
+    const field=input(label)
+    await field.fill(value)
+    assert.equal(await field.inputValue(),value)
+    assert.equal(await field.evaluate(el=>el.checkValidity()),true)
+  }
+  await choose('llama-3.1-8b-instant')
+  assert.equal(await input('Penalidade de repetição').count(),0)
+  assert.equal(await input('Top-P').inputValue(),'0.5')
+  await choose('deepseek-flash')
+  assert.equal(await input('Temperatura').count(),0)
+  await dialog.getByRole('slider',{name:'Raciocínio'}).press('ArrowRight')
+  await input('Temperatura').waitFor()
+  assert.equal(await input('Top-P').count(),0)
+  await dialog.getByText(/fixa Top-P em 1/).waitFor()
+  await choose('deepseek-v4-pro')
+  assert.equal(await input('Top-P').inputValue(),'')
+})
+
+test('Cache de prompt no laboratório segue cada modelo da comparação',async t=>{
+  const {p,button}=await setup(t)
+  await button(p,'Modo Teste').click()
+  const dialog=p.locator('dialog.lab')
+  await dialog.getByRole('combobox',{name:'Comparar com'}).selectOption('gpt-5.4')
+  const modes=dialog.getByRole('combobox',{name:'Cache de prompt'})
+  await modes.first().selectOption({label:'Explícito · 30 min'})
+  await modes.last().selectOption({label:'Até 24 h'})
+  await p.evaluate(()=>{
+    window.policies=[]
+    window.reply='Teste'
+    const send=window.fetch
+    window.fetch=(url,init)=>{
+      if(url==='/api/chat'){
+        const {model,promptCache}=JSON.parse(init.body)
+        window.policies.push({model,promptCache})
+      }
+      return send(url,init)
+    }
+  })
+  await button(dialog,'Executar teste').click()
+  await p.waitForFunction(()=>window.policies.length===2)
+  assert.deepEqual(await p.evaluate(()=>window.policies),[
+    {model:'gpt-5.6-sol',promptCache:{provider:'openai',mode:'explicit',ttl:'30m'}},
+    {model:'gpt-5.4',promptCache:{provider:'openai',retention:'24h'}},
+  ])
+})
+
+test('Cache de prompt explícito chega ao envio, sobrevive ao F5 e permite voltar ao padrão', async t=>{
+  const {p,button,send,finish,turn}=await setup(t)
+  const dialog=p.locator('dialog.settings')
+  const mode=dialog.getByRole('combobox',{name:'Cache de prompt'})
+  const key=dialog.getByRole('textbox',{name:/Chave de cache opcional/})
+  const apply=()=>button(dialog,'Aplicar').click()
+  const open=()=>button(p,'Configurações').click()
+  await open()
+  await mode.selectOption({label:'Explícito · 12 h'})
+  await key.fill('grupo_1')
+  await apply()
+  await p.evaluate(()=>{
+    const send=window.fetch
+    window.fetch=(url,init)=>{
+      if(url==='/api/chat') window.lastPolicy=JSON.parse(init.body).promptCache
+      return send(url,init)
+    }
+  })
+  await send(1,true)
+  assert.deepEqual(await p.evaluate(()=>window.lastPolicy),{provider:'openai',mode:'explicit',ttl:'12h',key:'grupo_1'})
+  await finish(' fim')
+  await p.reload()
+  await turn(12).waitFor()
+  await open()
+  assert.equal(await key.inputValue(),'grupo_1')
+  assert.equal(await mode.locator('option:checked').textContent(),'Explícito · 12 h')
+  await key.fill('')
+  await mode.selectOption({label:'Padrão do provedor'})
+  await apply()
+  await open()
+  assert.equal(await key.inputValue(),'')
+  assert.equal(await mode.locator('option:checked').textContent(),'Padrão do provedor')
+})
+
 for(const [platform,ext,mobile] of [['Android 15','apk',true],['Windows NT 10.0','exe',false],['iPhone',null,true]]){
   test('Baixar Lume na lateral · '+platform,async t=>{
     const {p,button}=await setup(t,mobile,false,0,undefined,undefined,'Mozilla/5.0 ('+platform+')')
@@ -1207,4 +1301,178 @@ test('O histórico protege projetos sem conversas e permite organizar pastas com
   const folders=await p.evaluate(()=>JSON.parse(localStorage.getItem('lume.folders.1')))
   assert.deepEqual(folders[0],project)
   assert.equal(folders[1].parent,project.id)
+})
+
+async function openStudio(t,mode,mobile=false){
+  const {p,input,button,turn}=await setup(t,mobile)
+  const draft='Rascunho reservado ao chat'
+  await input.fill(draft)
+  await p.evaluate(()=>{
+    // Keep setup's streaming transport so aborts reach the real reader.
+    const send=window.fetch
+    window.teamRequests=[]
+    window.fetch=(url,init)=>{
+      if(url==='/api/chat'){
+        window.teamRequests.push(JSON.parse(init.body))
+        window.reply='Retorno da etapa '+window.teamRequests.length
+        init.signal.addEventListener('abort',()=>{window.teamAborted=true},{once:true})
+      }
+      return send(url,init)
+    }
+  })
+  const desk=p.locator('.desk-shell')
+  const enter=async()=>{
+    if(mobile)await p.locator('.menu-btn').tap()
+    await button(p.locator('.rail .lume-modes'),mode).click()
+    await desk.locator('.desk-request').waitFor()
+  }
+  const leave=async()=>{
+    await button(desk.locator('.lume-modes'),'Chat').click()
+    await desk.waitFor({state:'detached'})
+    await turn(11).waitFor()
+    assert.equal(await input.inputValue(),draft)
+    assert.equal(await turn(12).count(),0)
+  }
+  await enter()
+  const request=desk.locator('.desk-request')
+  const question=p.locator('dialog.lume-question')
+  const calls=()=>p.evaluate(()=>window.teamRequests)
+  return {p,desk,button,enter,leave,request,question,calls}
+}
+
+test('Work · duas rodadas usam o cache e a Skill de cada agente, preservam histórico e permitem parar',async t=>{
+  const {p,desk,button,enter,leave,request,question,calls}=await openStudio(t,'Work')
+  const panels=desk.locator('.desk-side nav')
+  const task='Propor um teste de integração'
+  await desk.getByRole('textbox',{name:'Nova tarefa'}).fill(task)
+  await button(desk,'Adicionar tarefa').click()
+  await button(desk,task).click()
+  assert.equal(await request.getByRole('textbox',{name:'Pedido'}).inputValue(),task)
+  await button(panels,'Skills').click()
+  const library=desk.locator('.skill-library')
+  await library.getByRole('searchbox').fill('Teste de regressão')
+  await button(library,'Instalar · Teste de regressão').click()
+  await button(library,'Selecionar · Teste de regressão').click()
+  await button(library,'Desmarcar Teste de regressão').waitFor()
+  await button(panels,'Agentes').click()
+  async function configure(model,cache){
+    await desk.locator('.desk-fields label .desk-selection').click()
+    const picker=p.getByRole('dialog',{name:'Modelo do agente'})
+    await picker.getByRole('searchbox',{name:'Buscar modelo'}).fill(model)
+    await picker.locator('.model-entry button[data-hint="'+model+'"]').click()
+    await desk.getByRole('combobox',{name:'Cache de prompt'}).selectOption({label:cache})
+  }
+  await configure('gpt-5.6-sol','Explícito · 30 min')
+  await button(desk,'Adicionar agente').click()
+  await configure('gpt-5.4','Até 24 h')
+  await request.locator('.desk-budget summary').click()
+  await request.getByRole('combobox',{name:'Fluxo'}).selectOption({label:'Em sequência'})
+  await request.getByRole('spinbutton',{name:'Rodadas'}).fill('2')
+  await button(request,'Executar').click()
+  await question.getByText('Confirmar envio').waitFor()
+  assert.match(await question.innerText(),/Agente 2/)
+  await button(question,'Cancelar').click()
+  await button(request,'Executar').waitFor()
+  assert.deepEqual(await calls(),[])
+  await button(request,'Executar').click()
+  await button(question,'Executar').click()
+  const report=desk.locator('.desk-report')
+  await report.getByText('4/4 · 4 chamadas').waitFor()
+  assert.equal(await report.locator('[data-status="done"]').count(),4)
+  const sent=await calls()
+  assert.equal(sent.length,4)
+  for(const [i,call] of sent.entries()){
+    assert.equal(call.model,i%2?'gpt-5.4':'gpt-5.6-sol')
+    assert.deepEqual(call.promptCache,i%2?{provider:'openai',retention:'24h'}:{provider:'openai',mode:'explicit',ttl:'30m'})
+    const text=call.messages.at(-1).text
+    assert.ok(text.includes(task))
+    assert.equal(text.includes('Teste de regressão'),i%2===0)
+    if(i)assert.ok(text.includes('Retorno da etapa '+i))
+    assert.ok(!text.includes('Rascunho reservado ao chat'))
+  }
+  await p.evaluate(()=>{window.hold=true})
+  await request.getByRole('textbox',{name:'Pedido'}).fill('Execução interrompida')
+  await button(request,'Executar').click()
+  await button(question,'Executar').click()
+  await p.waitForFunction(()=>window.teamRequests.length===5)
+  assert.ok(await button(desk.locator('.lume-modes'),'Chat').isDisabled())
+  await button(request,'Parar').click()
+  await report.locator('[data-status="cancelled"]').nth(3).waitFor()
+  assert.equal(await p.evaluate(()=>window.teamAborted),true)
+  assert.equal((await calls()).length,5)
+  await leave()
+  await enter()
+  await button(panels,'Histórico').click()
+  const runs=desk.locator('.desk-board button')
+  assert.equal(await runs.count(),2)
+  await runs.filter({hasText:task}).click()
+  await report.getByText('Retorno da etapa 4').waitFor()
+  assert.equal(await report.locator('[data-status="done"]').count(),4)
+  assert.equal((await calls()).length,5)
+})
+
+test('Code · no celular só o trecho escolhido chega ao modelo e o rascunho do Chat permanece',async t=>{
+  const {desk,button,enter,leave,request,question,calls}=await openStudio(t,'Code',true)
+  const explorer=desk.locator('.xp')
+  await button(request,'Arquivos').tap()
+  const source=(name,text)=>({name,mimeType:'text/plain',buffer:Buffer.from(text)})
+  await explorer.locator('input[type=file]:not([webkitdirectory])').setInputFiles([
+    source('teste.ts','const inicioPrivado = 1\r\nconst escolhido = 2\r\nconst fimPrivado = 3'),
+    source('outro.ts','const foraDoPedido = 4'),
+    source('config.ts','const apiKey = "exemplo"')
+  ])
+  await explorer.locator('.xp-list button').nth(1).waitFor()
+  assert.equal(await explorer.locator('.xp-list button').count(),2)
+  await explorer.getByRole('searchbox').fill('escolhido')
+  await explorer.locator('[data-hit=true]').filter({hasText:'escolhido'}).waitFor()
+  await button(explorer,'Selecionar linha 2').tap()
+  await button(explorer,'Incluir trecho no contexto').tap()
+  assert.ok(await explorer.evaluate(el=>el.scrollWidth<=el.clientWidth))
+  await desk.getByRole('button',{name:/Trechos na tarefa · 1/}).tap()
+  const selection=request.locator('details:not(.desk-budget)')
+  await selection.locator('summary').tap()
+  assert.match(await selection.innerText(),/teste\.ts.*L2–2/)
+  await request.getByRole('textbox',{name:'Pedido'}).fill('Explique esta linha')
+  await button(request,'Executar').tap()
+  await question.getByText('Confirmar envio').waitFor()
+  assert.deepEqual(await calls(),[])
+  await button(question,'Executar').tap()
+  await desk.locator('.desk-report [data-status="done"]').waitFor()
+  const sent=await calls()
+  assert.equal(sent.length,1)
+  assert.match(sent[0].messages.at(-1).text,/const escolhido = 2/)
+  assert.doesNotMatch(JSON.stringify(sent),/inicioPrivado|fimPrivado|foraDoPedido|apiKey|Rascunho reservado/)
+  await leave()
+  await enter()
+  assert.equal(await request.getByRole('textbox',{name:'Pedido'}).inputValue(),'Explique esta linha')
+  assert.equal(await request.locator('details:not(.desk-budget)').count(),0)
+  await button(request,'Arquivos').tap()
+  assert.equal(await explorer.locator('.xp-preview').count(),0)
+  assert.equal((await calls()).length,1)
+})
+
+test('Work · alterna projetos e abre o resultado como rascunho sem alterar o chat de origem',async t=>{
+  const {p,desk,button,request,question,calls}=await openStudio(t,'Work')
+  const project=desk.getByRole('combobox',{name:'Projeto ativo'})
+  const draft=request.getByRole('textbox',{name:'Pedido'})
+  await draft.fill('Pedido avulso')
+  await button(desk,'Novo projeto').click()
+  const dialog=p.getByRole('dialog',{name:'Novo projeto'})
+  await dialog.getByRole('textbox').fill('Entrega local')
+  await button(dialog,'Criar').click()
+  await p.waitForFunction(()=>document.querySelector('.desk-intro')?.textContent.includes('Entrega local'))
+  assert.equal(await draft.inputValue(),'')
+  await draft.fill('Pedido do projeto')
+  await project.selectOption({label:'Sem projeto'})
+  await p.waitForFunction(()=>document.querySelector('.desk-request textarea')?.value==='Pedido avulso')
+  await button(request,'Executar').click()
+  await button(question,'Executar').click()
+  await button(desk,'Novo chat').click()
+  await desk.waitFor({state:'detached'})
+  assert.equal(await p.locator('.composer textarea').inputValue(),'Retorno da etapa 1')
+  assert.equal((await calls()).length,1)
+  await button(p.locator('.rail .lume-modes'),'Work').click()
+  await project.selectOption({label:'Entrega local'})
+  await p.waitForFunction(()=>document.querySelector('.desk-request textarea')?.value==='Pedido do projeto')
+  assert.equal((await calls()).length,1)
 })

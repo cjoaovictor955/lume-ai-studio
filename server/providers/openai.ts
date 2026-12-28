@@ -1,7 +1,7 @@
 import {imageEstimate,measured} from '../../shared/media.ts'
 import { acceptsWav, resolveModel, supportsPro } from '../../shared/models.ts'
 import type { Adapter, Attachment, ChatEvent, ChatRequest, Message } from '../../shared/types.ts'
-import { cacheRead, isRecord, PublicError, streamJSON, upstreamError } from '../transport.ts'
+import { cacheRead, isRecord, PublicError, requestCache, streamJSON, upstreamError } from '../transport.ts'
 
 type InputPart =
   | { type: 'input_text', text: string }
@@ -11,7 +11,7 @@ type InputPart =
 
 type InputMessage =
   | { role: 'assistant', content: string }
-  | { role: 'user', content: InputPart[] }
+  | { role: 'user'|'developer', content: (InputPart & { prompt_cache_breakpoint?: { mode:'explicit' } })[] }
 
 function attachment(file: Attachment): InputPart {
   if (file.mime === 'text/plain') return { type: 'input_text', text: `Arquivo ${file.name}\n${file.data}` }
@@ -55,6 +55,18 @@ function requestBody(request: ChatRequest) {
       throw new PublicError('Modelo incompatível com áudio.')
     last.content.unshift({type:'input_audio',audio_url:'data:audio/wav;base64,'+request.audioWav})
   }
+  const cache = requestCache(request)
+  const policy = cache?.provider === 'openai' ? cache : undefined
+  const explicit = policy?.mode === 'explicit'
+  if (explicit) {
+    // Top-level instructions cannot be marked. Keep the instruction role and
+    // literal content, without sending a second copy after the input.
+    if (system) entries.unshift({role:'developer',content:[{type:'input_text',text:system}]})
+    const first = entries[0]
+    const block = first?.role !== 'assistant' && first?.content.at(-1)
+    if (!block) throw new PublicError('Não há conteúdo para marcar no cache de prompt.')
+    block.prompt_cache_breakpoint = {mode:'explicit'}
+  }
   const tools = []
   for(const fn of request.capabilities??[])tools.push({type:'function',name:fn.name,description:fn.description,parameters:fn.parameters,strict:false})
   const include = []
@@ -69,7 +81,9 @@ function requestBody(request: ChatRequest) {
   if (image) tools.push({ type: 'image_generation', output_format: 'png' })
 
   return {
-    model: apiId, input: entries, instructions: system || undefined, stream: !/^(?:gpt-5(?:\.\d+)?-pro|o[13]-pro)$/.test(base), store: false,
+    model: apiId, input: entries, instructions: explicit ? undefined : system || undefined, stream: !/^(?:gpt-5(?:\.\d+)?-pro|o[13]-pro)$/.test(base), store: false,
+    prompt_cache_key:policy?.key, prompt_cache_retention:policy?.retention,
+    prompt_cache_options:policy?.mode ? {mode:policy.mode,ttl:policy.ttl} : undefined,
     tools, include, max_output_tokens: maxTokens,
     max_tool_calls: tools.length ? request.toolLimit : undefined,
     top_p: effort==='none' ? request.topP : undefined,

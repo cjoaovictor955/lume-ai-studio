@@ -160,6 +160,8 @@ export function conversation(settings: Settings, temporary = false): Conversatio
 }
 // A VCS can also grant access to documents and tools. Keep it scoped to its chat.
 export function chatDefaults({vcs: _vcs, ...settings}:Settings):Settings {
+  // An existing Gemini cache can include documents and system instructions.
+  if (settings.promptCache?.provider === 'gemini') delete settings.promptCache
   return {...settings,system:''}
 }
 export type ListedMessage = { text: string, files?: Pick<Attachment,'name'>[] }

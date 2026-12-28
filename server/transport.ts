@@ -1,4 +1,20 @@
+import { resolveModel } from '../shared/models.ts'
+import { acceptsCachedContent, validPromptCache } from '../shared/promptCache.ts'
+import type { ChatRequest } from '../shared/types.ts'
+
 export class PublicError extends Error {}
+
+// The static site calls these adapters directly without the Node API validator.
+export function requestCache(request: ChatRequest) {
+  const cache = request.promptCache
+  if (cache === undefined) return
+  const model = resolveModel(request.model)
+  if (!model || model.provider !== request.provider || !validPromptCache(model, cache) ||
+    (cache.provider === 'gemini' && !acceptsCachedContent(request))) {
+    throw new PublicError('Confira o cache de prompt nas configurações do modelo.')
+  }
+  return cache
+}
 
 // Cache reads are part of total input. Missing telemetry is not a zero hit count.
 export function cacheRead(value:unknown,input:number):{cached?:number} {

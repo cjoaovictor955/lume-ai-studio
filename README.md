@@ -24,15 +24,14 @@ Português (Brasil) · English · Español
 
 [Notas da versão](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Verificar SHA-256](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/SHA256SUMS.txt) · [Instalação e atualizações](app/README.md)
 
-## Novidades da 1.30.1
+## Novidades da 1.31.0
 
-No Windows, abra **Lume.exe** e escolha **Instalar e abrir** para criar atalhos na Área de Trabalho e no menu Iniciar. Também é possível **Usar sem instalar**. [Instalação e reparo](app/README.md#instalar-no-windows)
+- **Chat** mantém a conversa, o histórico e os rascunhos ao mudar de modo. Em **Configurações**, ajuste o cache de prompt e a amostragem que o modelo oferece.
+- **Work** reúne projetos, tarefas e equipes. Cada agente pode ter um modelo, um VCS e um conjunto de Skills. Configure o fluxo, revise os destinos e limite as chamadas antes de executar.
+- **Code** permite pesquisar pastas locais, incluir só as linhas escolhidas e montar um trio para planejar, propor e revisar mudanças. O explorador é somente leitura.
+- A biblioteca reúne **24 Skills e 24 Habilidades** para consultar, instalar e baixar. As equipes e seus últimos 20 relatórios ficam no dispositivo, por projeto e modo.
 
-Ao abrir **Projetos**, você vê o total de conversas de todas as subpastas. As primeiras 40 aparecem de imediato. Use **Mostrar mais** para avançar ou **Ctrl + K** para buscar uma conversa diretamente.
-
-O Lume reaproveita trechos de listas e citações enquanto a resposta chega. O núcleo em Rust também acelera a atualização da lateral, a seleção de contexto em históricos longos e a consulta a documentos do VCS. A leitura de anexos do Drive mantém o formato usado nas versões anteriores.
-
-[Atualizar o aplicativo](app/README.md#atualizar-para-a-1301) · [Comparativo com a versão 1.29.0](guides/desempenho-1.30.md) · [Medições e testes](native/README.md#medir)
+[Guia de Work, Code e cache](guides/work-code.md) · [Atualizar o aplicativo](app/README.md#atualizar-para-a-1310) · [Medições e testes](native/README.md#medir)
 
 ## Primeiros passos
 
@@ -81,17 +80,17 @@ Esta contagem local usa os bytes dos arquivos de código no índice Git, agrupad
 <!-- languages:start -->
 | Linguagem | Bytes | Participação |
 | --- | ---: | ---: |
-| TypeScript | 1.648.582 | 69,64% |
-| Rust | 352.556 | 14,89% |
-| JavaScript | 161.215 | 6,81% |
-| CSS | 148.334 | 6,27% |
-| C++ | 26.688 | 1,13% |
-| Java | 23.873 | 1,01% |
-| PowerShell | 4.435 | 0,19% |
-| Batch | 871 | 0,04% |
-| HTML | 613 | 0,03% |
+| TypeScript | 1.765.905 | 69,32% |
+| Rust | 385.989 | 15,15% |
+| JavaScript | 173.994 | 6,83% |
+| CSS | 162.154 | 6,37% |
+| C++ | 29.348 | 1,15% |
+| Java | 23.873 | 0,94% |
+| PowerShell | 4.435 | 0,17% |
+| Batch | 871 | 0,03% |
+| HTML | 613 | 0,02% |
 | C | 230 | 0,01% |
-| **Total** | **2.367.397** | **100%** |
+| **Total** | **2.547.412** | **100%** |
 <!-- languages:end -->
 
 Na raiz do projeto, crie a pasta `.cache` se necessário e compile o contador com `rustc --edition 2021 scripts/languages.rs --out-dir .cache`. Após preparar o código para o commit, use `./.cache/languages --write` para atualizar a tabela ou `./.cache/languages --check` para conferi-la. O comando `./.cache/languages --compare HEAD` compara a última revisão com o índice Git. Para comparar duas revisões, use `./.cache/languages --compare HEAD~1 HEAD`.

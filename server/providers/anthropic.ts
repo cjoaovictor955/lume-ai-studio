@@ -1,6 +1,6 @@
 import { resolveModel } from '../../shared/models.ts'
 import type { Adapter, Attachment, ChatEvent } from '../../shared/types.ts'
-import { cacheRead, isRecord, PublicError, streamJSON } from '../transport.ts'
+import { cacheRead, isRecord, PublicError, requestCache, streamJSON } from '../transport.ts'
 
 // Enabling adaptive thinking on older models can change cost. Only opt in where
 // it is the default: https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration
@@ -84,18 +84,27 @@ export const anthropic: Adapter = async function* (request, key, signal) {
   for(const fn of request.capabilities??[]) tools.push({name:fn.name,description:fn.description,input_schema:fn.parameters})
   if (request.web) tools.push({ type: 'web_search_20250305', name: 'web_search', max_uses: 5 })
   if (request.code) tools.push({ type: 'code_execution_20250825', name: 'code_execution' })
+  const cache = requestCache(request)
+  const control = cache?.provider === 'anthropic' ? {type:'ephemeral',ttl:cache.ttl} : undefined
+  const explicit = cache?.provider === 'anthropic' && cache.mode === 'explicit'
+  const messages = request.messages.map(({role,text,files}) => ({
+    role, content:[...(files ?? []).map(blockForFile), ...(text ? [{type:'text',text}] : [])],
+  }))
+  if (explicit && !request.system) {
+    const block = messages[0]?.content.at(-1)
+    if (!block) throw new PublicError('Não há conteúdo para marcar no cache de prompt.')
+    Object.assign(block, {cache_control:control})
+  }
   const body = {
     model: apiId,
     stream: true,
-    system: request.system || undefined,
+    cache_control:explicit ? undefined : control,
+    system:explicit && request.system ? [{type:'text',text:request.system,cache_control:control}] : request.system || undefined,
     max_tokens: request.maxTokens ?? Math.min(16384, model?.maxOutput ?? 16384),
     thinking: adaptiveByDefault.has(apiId) ? { type: 'adaptive', display: 'summarized' } : undefined,
     output_config: request.effort === 'auto' ? undefined : { effort: request.effort },
     tools: tools.length ? tools : undefined,
-    messages: request.messages.map(({ role, text, files }) => ({
-      role,
-      content: [...(files ?? []).map(blockForFile), ...(text ? [{ type: 'text', text }] : [])],
-    })),
+    messages,
   }
   const headers = { 'x-api-key': key, 'anthropic-version': '2026-10-21',
     ...(typeof window !== 'undefined' && { 'anthropic-dangerous-direct-browser-access': 'true' }) }

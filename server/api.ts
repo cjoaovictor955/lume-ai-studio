@@ -4,7 +4,8 @@ import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http
 import type { Adapter, ChatRequest, Message, Provider } from '../shared/types.ts'
 import {queryBalance,supported} from './providers/balance.ts'
 import { catalog } from '../shared/catalog.ts'
-import { resolveModel, acceptsWav, supportsPro, providers, type Model } from '../shared/models.ts'
+import { acceptsCachedContent, validPromptCache } from '../shared/promptCache.ts'
+import { resolveModel, acceptsWav, sampling, supportsPro, providers, type Model } from '../shared/models.ts'
 import { isRecord, PublicError } from './transport.ts'
 import {runSpecial,validSpecial} from './providers/special.ts'
 import {runAudio,validAudio} from './providers/audio.ts'
@@ -40,7 +41,11 @@ function validChat(input: unknown, list: Map<string,Model>): input is ChatReques
   if (!isRecord(input)) return false
   const model = typeof input.model === 'string' && list.get(input.model) || resolveModel(input.model)
   if (model?.provider !== input.provider || model?.unavailable) return false
-  if (!model || typeof input.system !== 'string' || !model.efforts.some(level => level === input.effort)) return false
+  const effort = model?.efforts.find(level => level === input.effort)
+  if (!model || typeof input.system !== 'string' || !effort) return false
+  if (input.promptCache !== undefined && (!validPromptCache(model, input.promptCache) ||
+    (model.provider === 'gemini' && !acceptsCachedContent({system:input.system, code:input.code,
+      vcs:input.vcs, capabilities:input.capabilities, lab:input.lab})))) return false
   if (input.pro!==undefined && (typeof input.pro!=='boolean' || (input.pro && !supportsPro(model)))) return false
   for (const flag of ['code', 'web', 'image'] as const) {
     if (typeof input[flag] !== 'boolean' || (input[flag] && !model[flag])) return false
@@ -54,16 +59,16 @@ function validChat(input: unknown, list: Map<string,Model>): input is ChatReques
     typeof c.name!=='string'||!/^lume_[a-z]+_\d+$/.test(c.name)||typeof c.description!=='string'||
     !isRecord(c.parameters)||c.parameters.type!=='object')))return false
   const { maxTokens, temperature, messages,topP,repetition } = input
-  const adjustable=model.provider==='groq' || model.provider==='openrouter' || (model.temperature && input.effort==='none')
-  if(topP!==undefined && (!adjustable || model.picture || typeof topP!=='number' || !(topP>0 && topP<=1))) return false
-  if(repetition!==undefined && (model.provider!=='openrouter' || model.picture || typeof repetition!=='number' || !(repetition>0 && repetition<=2))) return false
+  const limits=sampling(model,effort)
+  if(topP!==undefined && (!limits.topP || typeof topP!=='number' || !(topP>0 && topP<=1))) return false
+  if(repetition!==undefined && (!limits.repetition || typeof repetition!=='number' || !(repetition>0 && repetition<=2))) return false
   if (input.memory !== undefined && (model.provider !== 'openai' ||
     !['1g','4g','16g','64g'].some(v => input.memory === v))) return false
   if (input.toolLimit !== undefined && (model.provider !== 'openai' || typeof input.toolLimit !== 'number' ||
     !Number.isInteger(input.toolLimit) || input.toolLimit < 1 || input.toolLimit > 100)) return false
   if (maxTokens !== undefined && (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) ||
     maxTokens < 16 || maxTokens > model.maxOutput)) return false
-  if (temperature !== undefined && (!adjustable || model.picture ||
+  if (temperature !== undefined && (!limits.adjustable ||
     typeof temperature !== 'number' || !(temperature >= 0 && temperature <= 2))) return false
   return Array.isArray(messages) && messages.length % 2 === 1 && messages.every(message)
 }

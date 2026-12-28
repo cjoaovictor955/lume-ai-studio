@@ -1,0 +1,35 @@
+.xp { container-type:inline-size; display:flex; flex-direction:column; min-width:0; gap:8px; font-size:13px; color:var(--body) }
+.xp small { color:var(--muted); font-size:12px; line-height:1.45 }
+.xp [role=alert] { color:var(--warning) }
+.xp svg { width:16px; height:16px; flex:none }
+.xp :is(button,input) { font-size:inherit; min-width:0 }
+.xp :is(.xp-actions,.xp-file,.xp-range,.xp-search,.xp-paging) { display:flex; align-items:center; gap:7px; min-width:0 }
+.xp-actions,.xp-range { flex-wrap:wrap }
+.xp .xp-actions>button { gap:6px; padding:0 9px; border:1px solid var(--border); border-radius:10px }
+.xp .xp-actions>button:first-child,.xp .xp-add { color:var(--accent); background:var(--tint); border-color:transparent }
+.xp .xp-actions>button.icon { margin-inline-start:auto; border:none; padding:0; width:32px }
+.xp-search,.xp-range input { border-radius:9px; color:var(--soft); background:var(--field); border:1px solid var(--border); padding:7px 10px }
+.xp-search input { flex:1; padding:0; min-height:21px; color:var(--ink) }
+.xp-search:focus-within { border-color:var(--accent) }
+.xp .xp-search input:focus-visible { outline:none }
+.xp-body,.xp-preview,.xp-list { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; align-content:start; min-width:0 }
+.xp-list { gap:2px; overflow:auto; max-height:clamp(96px,19dvh,180px); overscroll-behavior:contain }
+.xp-list button { min-height:32px; padding:5px 8px; text-align:start; justify-content:flex-start; font-size:12px }
+.xp-list button svg { opacity:.82 }
+.xp-file strong,.xp-list button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; font-weight:480 }
+.xp-file strong { font-weight:570; color:var(--ink) }
+.xp-list button:focus-visible,.xp pre button:focus-visible { outline-offset:-2px }
+.xp .xp-preview pre { position:relative; margin:0; max-height:clamp(145px,30dvh,390px); min-height:84px; overflow:auto; tab-size:2; white-space:pre; background:var(--field); border:1px solid var(--border); border-radius:10px; font:12px/23px Consolas,monospace; letter-spacing:0; padding-block:5px; overscroll-behavior:contain }
+.xp pre>span { display:block; min-width:100%; width:max-content; padding-right:14px }
+.xp pre>span[data-hit=true] { background:var(--hover); color:var(--accent) }
+.xp pre>span[data-selected=true] { background:var(--tint) }
+.xp pre button { display:inline-block; min-height:23px; padding:0 9px 0 5px; height:23px; margin-right:9px; width:8ch; font:inherit; text-align:right; user-select:none; color:var(--muted); border-radius:0; border-right:1px solid var(--border) }
+.xp-paging { justify-content:center; font-size:12px; color:var(--muted) }
+.xp .xp-paging .icon { min-height:28px; width:28px; height:28px }
+.xp-range { color:var(--soft); font-size:12px }
+.xp-range input { flex:1 1 56px; width:0; max-width:100px; padding:6px 5px; font-variant-numeric:tabular-nums }
+.xp .xp-range button { padding:0 5px; min-height:32px }
+@container (min-width:560px) {
+  .xp-body { grid-template-columns:minmax(0,34%) minmax(0,1fr); gap:14px }
+  .xp-list { max-height:clamp(280px,50dvh,540px) }
+}

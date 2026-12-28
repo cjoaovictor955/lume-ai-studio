@@ -1,0 +1,33 @@
+.skill-library {display:grid;grid-template-columns:minmax(0,1fr);gap:9px;min-width:0;font-size:13px;container-type:inline-size;color:var(--body)}
+.skill-library :is(.sl-heading,.sl-search,.sl-row,.sl-filters,.sl-selection) {display:flex;align-items:center;gap:7px}
+.sl-heading {color:var(--ink)}
+.sl-heading strong {font-weight:580;font-size:14px}
+.sl-heading small {margin-left:auto;text-align:right}
+.sl-heading svg,.sl-preview>svg:first-child {color:var(--accent)}
+.sl-search {border:1px solid var(--outline);background:var(--field);border-radius:10px;padding-inline:10px;color:var(--muted)}
+.sl-search:focus-within {border-color:var(--accent)}
+.skill-library .sl-search input {border:0;outline:none;box-shadow:none;min-width:0;flex:1;color:var(--ink);padding:0;background:none;height:36px;font-size:13px}
+.skill-library :is(.sl-filters,.sl-selection) {flex-wrap:wrap;gap:4px}
+.skill-library button {font-size:12px;gap:5px;padding:0 9px;min-height:32px;border-radius:8px}
+.skill-library .sl-filters button {color:var(--soft)}
+.skill-library .sl-filters button[aria-pressed=true],.skill-library .sl-selection button {color:var(--accent);background:var(--tint)}
+.sl-selection button {max-width:100%}
+.sl-selection span,.sl-preview>span>span {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sl-scroll {overflow:auto;max-height:min(44dvh,410px);padding:4px;scroll-padding-block:5px}
+.sl-item {border-top:1px solid var(--border);padding-block:4px}
+.skill-library .sl-preview {flex:1;min-width:0;text-align:left;justify-content:start;gap:10px;min-height:54px;padding:6px 8px;font-size:13px;color:var(--ink)}
+.sl-preview>span {flex:1;min-width:0}
+.sl-preview small {margin-top:2px;font-size:11.5px}
+.sl-preview>svg:last-child {color:var(--muted)}
+.sl-preview[aria-expanded=true]>svg:last-child {transform:rotate(180deg)}
+.skill-library .sl-action {border:1px solid var(--outline);color:var(--accent);flex-shrink:0}
+.sl-detail {display:grid;gap:7px;justify-items:start;margin:2px 0 7px;padding:12px;border-radius:10px;background:var(--field)}
+.sl-detail p {white-space:pre-wrap;line-height:1.55;overflow-wrap:anywhere;max-height:14em;overflow:auto;max-width:100%}
+.sl-detail button {color:var(--accent)}
+.skill-library [role=alert] {color:var(--warning)}
+@container (max-width:400px) {
+  .skill-library .sl-preview {gap:6px;padding-inline:2px}
+  .sl-preview>svg:first-child {display:none}
+  .skill-library .sl-preview>span>span {white-space:normal;overflow-wrap:anywhere}
+  .skill-library .sl-action {padding-inline:7px}
+}

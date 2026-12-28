@@ -4,11 +4,12 @@ import {useEffect,useState,useMemo,useRef} from 'react'
 import {Documents,PickFiles} from './Documents.tsx'
 import {permission,permissionKey,readOnly,actionBounds} from './automation.ts'
 import {Blocks,FolderOpen,BookOpen,Plug,Network,PanelsTopLeft,Plus,Copy,Pencil,Trash2,ChevronRight,FileText,Maximize2,Minimize2,SquarePen,Undo2} from 'lucide-react'
-import {getModel, outputLimit, sampling, withModel, engines} from '../../shared/models.ts'
+import {getModel, outputLimit, withModel, engines} from '../../shared/models.ts'
 import type {Message,Settings} from '../../shared/types.ts'
 import {Preflight} from './Preflight.tsx'
 import {Dialog,IconButton,Switch} from '../ui/common.tsx'
-import {EffortSlider,ModelList,ProMode} from '../ui/Panels.tsx'
+import {EffortSlider,ModelList,ProMode,SamplingFields} from '../ui/Panels.tsx'
+import {PromptCache} from '../chat/cache.tsx'
 import {profiles} from '../models/connections.ts'
 import {estimate,number,readFile,restoreSettings,storedSettings,type Keys,type Conversation} from '../chat/chat.ts'
 import {artifacts,connectMcp,documentFile,list,replace,tool,type Extension,type Doc} from './extensions.ts'
@@ -133,7 +134,6 @@ export default function Workshop(p:Props) {
     const sections=[t('Perfil','Profile','Perfil'),t('Modelo','Model','Modelo'),tabLabel('Documentos'),t('Ações','Actions','Acciones'),t('Testar','Test','Probar')]
     const agent=edit
     const s=agent.settings, model=getModel(s.model)
-    const caps=sampling(model,s.effort)
     const update=(patch:Partial<Agent>)=>select({...agent,...patch})
     const change=(patch:Partial<Settings>)=>update({settings:withModel(model,{...s,...patch})})
     const old=agents.find(a=>a.id===agent.id)
@@ -256,15 +256,16 @@ export default function Workshop(p:Props) {
         <section data-step="1" hidden={section!==1}>
         <button type="button" className="brand-option" onClick={()=>choose(true)}>{engines[s.provider]} · {model.label}<ChevronRight size={16}/></button>
         <ProMode model={model} settings={s} change={change}/>
+        <PromptCache settings={s} change={change}/>
         <EffortSlider model={model} value={s.effort} change={effort=>change({effort})}/>
         {model.efforts.length>1 && <Switch title={t('Travar raciocínio','Lock reasoning','Bloquear razonamiento')} on={agent.locked} change={locked=>update({locked})}/>}
         <details open><summary>{t('Geração','Generation','Generación')}</summary>
           <div className="duo">
-          {([['maxTokens',t('Tokens de saída','Output tokens','Tokens de salida'),16,outputLimit(model),1,true],['temperature',t('Temperatura','Temperature','Temperatura'),0,2,0.01,caps.adjustable],
-            ['topP','Top-P',0.01,1,0.01,caps.adjustable],['repetition',t('Penalidade de repetição','Repetition penalty','Penalización por repetición'),0.01,2,0.01,caps.repetition]] as const)
-            .map(([k,name,min,max,step,visible])=>visible && <label className="field" key={k}>{name}
-              <input type="number" min={min} max={max} step={step} placeholder={t('Automático','Automatic','Automático')} value={s[k]??''}
-                onChange={e=>change({[k]:e.target.value?Number(e.target.value):undefined})}/></label>)}
+          <label className="field">{t('Tokens de saída','Output tokens','Tokens de salida')}
+            <input type="number" min={16} max={outputLimit(model)} step={1} placeholder={t('Automático','Automatic','Automático')}
+              value={s.maxTokens??''} onChange={e=>change({maxTokens:e.target.value===''?undefined:e.target.valueAsNumber})}/>
+          </label>
+          <SamplingFields model={model} settings={s} change={change}/>
           <label className="field">{t('Contexto','Context','Contexto')}<select value={s.compact?'compact':s.rolling?'rolling':'ask'}
             onChange={e=>change({compact:e.target.value==='compact',rolling:e.target.value==='rolling'})}>
             <option value="ask">{t('Perguntar','Ask','Preguntar')}</option><option value="rolling">{t('Rolagem infinita','Infinite scrolling','Desplazamiento infinito')}</option><option value="compact">{t('Compactar','Compact','Compactar')}</option></select></label>

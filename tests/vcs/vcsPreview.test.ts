@@ -131,6 +131,20 @@ test('Janela local reserva a saída configurada antes de testar e não exige cha
   } finally {forgetStudio(model.id)}
 })
 
+test('Prévia usa cache válido do VCS e restringe Top-P por modelo',()=>{
+  const gpt=withModel(getModel('gpt-6.2-sol'))
+  const promptCache={provider:'openai',mode:'explicit',ttl:'30m'} as const
+  const enabled={...access,openai:true,deepseek:true}
+  assert.deepEqual(previewPlan({...gpt,promptCache},enabled,'Olá').request?.promptCache,promptCache)
+  const flash=getModel('@deepseek:deepseek-flash')
+  const pro=getModel('@deepseek:deepseek-v4-pro')
+  const s={...withModel(flash),effort:'none' as const,temperature:0,topP:0.5}
+  assert.equal(previewPlan(s,enabled,'Olá').request,undefined)
+  assert.equal(withModel(flash,s).topP,undefined)
+  assert.equal(previewPlan(withModel(flash,s),enabled,'Olá').request?.temperature,0)
+  assert.equal(previewPlan(withModel(pro,s),enabled,'Olá').request?.topP,0.5)
+})
+
 test('Cancelar ou receber resposta incompleta, vazia ou com ferramenta nunca conclui a prévia', async () => {
   const run=(events:ChatEvent[],control?:AbortController)=>testInstructions(settings,access,'olá',control?.signal??signal,
     ()=>control?.abort(),async function*(){yield* events})

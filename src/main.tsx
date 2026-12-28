@@ -63,6 +63,7 @@ import {Commands,WritingRoom} from './ui/Commands.tsx'
 import './styles/shell.css'
 import {ask,bindHints,touchComposer,sendOnEnter} from './ui/interface.ts'
 import {appearance,themeStyle,Personal,motionMode,type MotionMode} from './ui/Personal.tsx'
+const StudioSpace=lazy(()=>import('./studio/StudioSpace.tsx'))
 const Lab=lazy(()=>import('./lab/Lab.tsx'))
 const References=lazy(()=>import('./vcs/References.tsx'))
 import {specialMode} from '../shared/special.ts'
@@ -490,6 +491,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
   }
   useScreenSize(setMobile,setDrawer)
   const [popup, setPopup] = useState<Popup>()
+  const [space,setSpace]=useState<'chat'|'work'|'code'>('chat')
   const [panel, setPanel] = useState<Panel>()
   const projectHistory=useMemo(()=>panel==='projects' ? versionGroups(list,chat.id).visible : [],[panel,list,chat.id])
   const panelRef=useRef(panel)
@@ -737,7 +739,8 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
   }
   function toggle(value: Popup) { setPopup(p => p === value ? undefined : value) }
   function close() { setVoiceFile(undefined);manage(undefined);setPanel(undefined); setOnlyStars(false); setList([]); setListReady(false) }
-  function switchChat(state: Snapshot, location?: Location, swapping = false) {
+  function switchChat(state: Snapshot, location?: Location, swapping = false, background=false) {
+    if(!background)setSpace('chat')
     navigation.current++
     showVariant(undefined)
     const value = state.chat
@@ -793,7 +796,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
     if (direct) {
       if (leavingTemp && value.temporary) {setTemporary([]);tempDrafts.current.clear()}
       switchChat(tempDrafts.current.get(value.id) ?? empty(value),location,swapping)
-      if(fresh && (value.folder || value.settings.vcs)) {
+      if(fresh && (initialDraft || value.folder || value.settings.vcs)) {
         // A new assistant or project chat should survive a reload before typing.
         setChat({...value})
         setDraft(initialDraft)
@@ -889,7 +892,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
   useLayoutEffect(() => {
     switcher?.update({
       account: suffix, active: chat.id, recent, metadata: groups.metadata, language,
-      blocked: !!live || reading || moving || !!panel,
+      blocked: space!=='chat' || !!live || reading || moving || !!panel,
       available: () => !document.hidden && !controller.current && !document.querySelector('dialog[open]'),
       visit: visitRecent, fallback: () => open('history')
     })
@@ -1131,7 +1134,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       if (!(e.target instanceof Element && e.target.closest('[data-popup]'))) setPopup(undefined)
     }
     const keyboard = (e: KeyboardEvent) => {
-      if (panel || moving || e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return
+      if (space!=='chat' || panel || moving || e.defaultPrevented || e.isComposing || document.querySelector('dialog[open]')) return
       if (e.key === 'Escape') {
         if (popup) document.querySelector<HTMLButtonElement>('[data-popup] > button[aria-expanded="true"]')?.focus()
         setPopup(undefined); setDrawer(false)
@@ -1157,7 +1160,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       document.removeEventListener('focusin', outside)
       document.removeEventListener('keydown', keyboard)
     }
-  }, [panel, popup, live !== undefined, reading, moving, switcher, chat.id])
+  }, [space, panel, popup, live !== undefined, reading, moving, switcher, chat.id])
   useEditorSize(textarea)
   useLayoutEffect(()=>{
     if (textarea.current) resizeEditor(textarea.current)
@@ -1232,7 +1235,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
           setRecent(fresh)
           if (changes.has(chat.id)) {
             const value = changes.get(chat.id)
-            if (!value) switchChat(empty(conversation(defaults)))
+            if (!value) switchChat(empty(conversation(defaults)),undefined,false,true)
             else {
               // Refresh the local revision before the next edit.
               setMoving(true)
@@ -1338,7 +1341,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
   }
   const selectVersion=useHandler(goVersion)
   const swipeHandlers=useSwipes({
-    enabled:look.swipes && !panel && !popup && !moving, mobile, drawer, chatId:chat.id,
+    enabled:space==='chat' && look.swipes && !panel && !popup && !moving, mobile, drawer, chatId:chat.id,
     onSwipe:(zone,direction,index)=>{
       if(zone==='drawer'){setDrawer(false);return}
       if(zone==='menu'){setDrawer(true);return}
@@ -1389,13 +1392,19 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
   return <div inert={busy || locked} aria-busy={openingChat || undefined} style={themeStyle(look)} data-stats={look.stats} data-bubbles={look.bubbles}
     data-swipes={look.swipes} {...swipeHandlers}
     data-drawer={drawer} data-tools={look.tools} data-motion={animate} data-dense={look.dense} className={'app' + (light ? ' light' : '') + (side || mobile ? ' expanded' : '') + (reference ? ' split' : '')}
-    onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!panel && !blocked) setDrag(true) } }}
-    onDrop={e => { e.preventDefault(); setDrag(false); if (!panel) void attach([...e.dataTransfer.files]) }}>
+    onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (space==='chat' && !panel && !blocked) setDrag(true) } }}
+    onDrop={e => { e.preventDefault(); setDrag(false); if (space==='chat' && !panel) void attach([...e.dataTransfer.files]) }}>
     {mobile && <button inert={!drawer} className="shade" aria-label={t('Recolher menu','Close menu','Cerrar menú')} onClick={closeSide}/>}
-    <aside inert={mobile && !drawer} className="rail" aria-label={t('Barra lateral','Sidebar','Barra lateral')}>
+    <aside inert={space!=='chat' || (mobile && !drawer)} className="rail" aria-label={t('Barra lateral','Sidebar','Barra lateral')}>
       <IconButton className="rail-toggle" label={side ? t('Recolher barra lateral','Collapse sidebar','Contraer barra lateral') : t('Expandir barra lateral','Expand sidebar','Expandir barra lateral')} aria-expanded={side} onClick={toggleSide}>
         <span><img src="./lume.svg" alt="" width="24" height="24"/>Lume</span>{side ? <PanelLeft/> : <Menu/>}
       </IconButton>
+      <nav className="lume-modes" aria-label={t('Modo','Mode','Modo')}>
+        {side&&<button aria-pressed="true" onClick={()=>setDrawer(false)}>Chat</button>}
+        {(['work','code'] as const).map(item=><button key={item} disabled={blocked} onClick={()=>{
+          setDrawer(false);setPopup(undefined);setSpace(item)
+        }}>{item==='work'?'Work':'Code'}</button>)}
+      </nav>
       <IconButton className="new" disabled={blocked} label={t('Nova conversa','New chat','Nuevo chat')} onClick={newChat}><Plus/><span>{t('Nova conversa','New chat','Nuevo chat')}</span></IconButton>
       <IconButton label={t('Histórico (Ctrl + K)','History (Ctrl + K)','Historial (Ctrl + K)')} disabled={blocked} onClick={() => open('history')}><Search/><span>{t('Buscar conversas','Search chats','Buscar chats')}</span><kbd>Ctrl K</kbd></IconButton>
       <IconButton label={t('Projetos','Projects','Proyectos')} disabled={blocked} onClick={()=>open('projects')}><FolderKanban/><span>{t('Projetos','Projects','Proyectos')}</span></IconButton>
@@ -1456,7 +1465,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       </div>
     </aside>
     {look.handles && mobile && <Resize part="rail" suffix={suffix}/>}
-    <main inert={drawer}>
+    <main inert={space!=='chat' || drawer}>
       {look.handles && side && !mobile && <Resize part="rail" suffix={suffix}/>}
       {reference && <Resize key={reference.id} part="comparison" suffix={suffix}/>}
       <header>
@@ -1488,7 +1497,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
             <><img alt="" src={google} width="16" height="16"/><span>{t('Entrar','Sign in','Acceder')}<span className="long-login">{t(' com Google',' with Google',' con Google')}</span></span></>}
         </button>
       </header>
-      {(pages || nativeApp) && <Updates web={!nativeApp} disabled={blocked || writing || failed || syncing || chat.temporary || !!panel}
+      {(pages || nativeApp) && <Updates web={!nativeApp} disabled={space!=='chat' || blocked || writing || failed || syncing || chat.temporary || !!panel}
         idle={blank && !composed && !files.length && !partial && !s.vcs && !s.system && !reference && !popup && !drawer && !drag}/>}
       {s.vcs && <button className="vcs-active" disabled={blocked} onClick={()=>open('workshop')}><Blocks size={14}/><span>{s.vcs.name}</span></button>}
       {chat.temporary && <div className="temporary"><MessageCircleDashed size={15}/>{t(' Temporária · sem histórico',' Temporary · no history',' Temporal · sin historial')}</div>}
@@ -1606,6 +1615,13 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
         </div>
       </div>
     </main>
+    {space!=='chat'&&<PanelBoundary close={()=>setSpace('chat')}>
+      <Suspense fallback={<Dialog heading="Lume" close={()=>setSpace('chat')}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
+        <StudioSpace key={space+suffix} mode={space} onMode={setSpace} suffix={suffix} defaults={defaults} folders={folders} store={changeFolders}
+          access={access} rates={rates} keys={()=>open('keys')} workshop={()=>open('workshop')} projects={()=>open('projects')}
+          continueChat={(text,folder)=>void visit({...conversation(chatDefaults(defaults)),folder},undefined,false,true,text)}/>
+      </Suspense>
+    </PanelBoundary>}
     {reference && <Reference key={reference.id} chat={reference} close={() => compare(undefined)} disabled={blocked}
       swap={() => void visit(reference,undefined,true)}
       take={text => { setDraft(old => old ? old + '\n\n' + text : text); textarea.current?.focus() }}/>}
@@ -1702,13 +1718,14 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       }:undefined} suffix={suffix} chat={chat} draft={draft} access={access} close={close}
         prompt={{role:'user',text:composed,files}} ceiling={ceiling}
         start={settings=>void visit(conversation(settings,!!chat.temporary),undefined,false,true)}
-        insert={text=>{setDraft(text);close();focusEnd()}} attach={input=>{close();void attach(input)}}
+        insert={text=>{setSpace('chat');setDraft(text);close();focusEnd()}} attach={input=>{setSpace('chat');close();void attach(input)}}
         apply={async value=>{
           if(value.provider!==s.provider || (value.provider==='studio' && value.model!==s.model)) {
             const dest=value.provider==='studio'?profiles().find(m=>m.id===value.model)?.base:providers[value.provider]
             if(!await ask(t('O próximo envio incluirá o histórico e anexos para ','The next message will send history and attachments to ','El próximo envío incluirá el historial y los archivos adjuntos para ')+dest+t('. Continuar?','. Continue?','. ¿Continuar?'))) return
           }
           // Applying a VCS is a settings change. Only the explicit branch command forks a conversation.
+          setSpace('chat')
           save(applyAssistant(chat,value))
           close()
         }}/>

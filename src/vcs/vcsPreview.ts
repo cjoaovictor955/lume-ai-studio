@@ -1,4 +1,5 @@
 import { resolveModel, sampling, supportsPro } from '../../shared/models.ts'
+import { validPromptCache } from '../../shared/promptCache.ts'
 import type { ChatRequest, Settings } from '../../shared/types.ts'
 import { applyEvent, estimate, newAnswer, reply, usageTable, type Answer, type Keys } from '../chat/chat.ts'
 import { conversationCost, costLabel, incomplete, overrides } from '../usage/pricing.ts'
@@ -33,12 +34,13 @@ export function previewPlan(s: Settings, access: Keys, text: string) {
   if (model.provider !== 'studio' && !access[model.provider])
     return { input, error: t('Configure a chave deste provedor para testar.', 'Set up this provider’s key to test.', 'Configura la clave del proveedor para probar.') }
 
-  const { effort, maxTokens, temperature, topP, repetition } = s
+  const { effort, maxTokens, temperature, topP, repetition, promptCache } = s
   const limits = sampling(model, effort)
   if (!model.efforts.includes(effort) ||
       (maxTokens !== undefined && (!Number.isSafeInteger(maxTokens) || maxTokens < 16 || maxTokens > model.maxOutput)) ||
       (temperature !== undefined && (!limits.adjustable || !Number.isFinite(temperature) || temperature < 0 || temperature > 2)) ||
-      (topP !== undefined && (!limits.adjustable || !Number.isFinite(topP) || topP <= 0 || topP > 1)) ||
+      (topP !== undefined && (!limits.topP || !Number.isFinite(topP) || topP <= 0 || topP > 1)) ||
+      (promptCache !== undefined && (model.provider === 'gemini' || !validPromptCache(model,promptCache))) ||
       (repetition !== undefined && (!limits.repetition || !Number.isFinite(repetition) || repetition <= 0 || repetition > 2)))
     return { input, error: t('Confira os parâmetros na aba Modelo.', 'Check the settings in the Model tab.', 'Revisa los parámetros en la pestaña Modelo.') }
   if (input + Math.max(1,outputReserve(s)) > model.context)
@@ -49,6 +51,7 @@ export function previewPlan(s: Settings, access: Keys, text: string) {
   const request: ChatRequest = {
     model: model.id, provider: model.provider, system: s.system,
     effort, maxTokens, temperature, topP, repetition,
+    ...(promptCache && {promptCache}),
     ...(s.pro===true && supportsPro(model) && {pro:true}),
     web: false, image: false, code: false, messages: [{ role: 'user', text }],
   }

@@ -21,6 +21,7 @@ export type Effort = 'auto' | 'none' | 'low' | 'medium' | 'high' | 'xhigh' | 'ma
 
 export interface Settings {
   provider: Engine
+  promptCache?: import('./promptCache.ts').PromptCacheSettings
   picture?: ImageOptions
   model: string
   system: string

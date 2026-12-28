@@ -1,4 +1,4 @@
-import { isModelId, providers, resolveModel } from '../../shared/models.ts'
+import { isModelId, providers, resolveModel, sampling } from '../../shared/models.ts'
 import type { Adapter, ChatEvent, ChatRequest, Message } from '../../shared/types.ts'
 import { cacheRead, isRecord, PublicError, streamJSON } from '../transport.ts'
 
@@ -171,7 +171,7 @@ export function chatCompletions(provider: Provider, options: (request: ChatReque
       model, stream: true,
       messages: request.system ? [{ role: 'system', content: request.system }, ...messages] : messages,
       tools:request.capabilities?.map(fn=>({type:'function',function:fn})),
-      top_p:request.topP,
+      top_p:sampling(selected,request.effort).topP ? request.topP : undefined,
       temperature:request.temperature,
       ...(provider==='openrouter' && {repetition_penalty:request.repetition}),
       ...options(request, model),
