@@ -1,4 +1,4 @@
-import{Dt as e,E as t,F as n,O as r,Qt as i,Yt as a,cr as o,dt as s,gt as c,j as l,lt as u,mt as d,q as f,w as p,wt as m}from"./index-Drzvjouv.js";import{t as h}from"./pencil-BmyG-_rM.js";var g=i(),_=d(),v=()=>[{id:`revise`,title:o(`Revisar texto`,`Revise text`,`Revisar texto`),text:o(`Revise o texto a seguir. Preserve meu tom e o sentido original. Explique só as mudanças que afetam o sentido.
+import{Dt as e,E as t,F as n,O as r,Qt as i,Yt as a,cr as o,dt as s,gt as c,j as l,lt as u,mt as d,q as f,w as p,wt as m}from"./index-BL4Cv0ZA.js";import{t as h}from"./pencil-6ulErTZ6.js";var g=i(),_=d(),v=()=>[{id:`revise`,title:o(`Revisar texto`,`Revise text`,`Revisar texto`),text:o(`Revise o texto a seguir. Preserve meu tom e o sentido original. Explique só as mudanças que afetam o sentido.
 
 {{rascunho}}`,`Revise the following text. Preserve my tone and the original meaning. Explain only changes that affect the meaning.
 

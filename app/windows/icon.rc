@@ -1,1 +1,44 @@
+#pragma code_page(65001)
+#include <windows.h>
 101 ICON "app/windows/lume.ico"
+
+1 VERSIONINFO
+ FILEVERSION LUME_PARTS
+ PRODUCTVERSION LUME_PARTS
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "FileDescription", "Lume AI Studio"
+      VALUE "ProductName", "Lume AI Studio"
+      VALUE "OriginalFilename", "Lume.exe"
+      VALUE "FileVersion", "LUME_VERSION"
+      VALUE "ProductVersion", "LUME_VERSION"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END
+
+102 DIALOGEX 0,0,322,188
+STYLE DS_SETFONT | DS_CENTER | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Lume para Windows"
+FONT 10,"Segoe UI"
+BEGIN
+  ICON 101,-1,15,14,24,24
+  LTEXT "Instalar o Lume",110,50,10,250,19
+  LTEXT "Windows x64    ·    Versão LUME_VERSION",-1,51,31,250,13
+  LTEXT "Instalação apenas para sua conta do Windows",-1,15,57,292,12
+  LTEXT "",111,15,71,292,15,SS_PATHELLIPSIS | SS_NOPREFIX
+  CONTROL "Criar atalho na Área de Trabalho",112,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,15,94,292,14
+  CONTROL "Adicionar ao menu Iniciar",113,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,15,114,292,14
+  CONTROL "",-1,"Static",SS_ETCHEDHORZ,0,141,322,1
+  PUSHBUTTON "Usar sem instalar",114,14,153,96,23
+  PUSHBUTTON "Cancelar",IDCANCEL,133,153,65,23
+  DEFPUSHBUTTON "Instalar e abrir",IDOK,204,153,104,23
+END

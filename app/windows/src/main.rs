@@ -6,6 +6,8 @@ unsafe extern "C" {
 }
 
 mod history;
+#[cfg(feature = "webview")]
+mod install;
 mod switcher;
 
 use std::io::{Read, Write};
@@ -104,6 +106,13 @@ fn main() {
         } else {
             1
         });
+    }
+    #[cfg(feature = "webview")]
+    if arg != "--self-test"
+        && arg != "--portable"
+        && let Some(code) = install::start(arg)
+    {
+        std::process::exit(code);
     }
     #[cfg(feature = "webview")]
     // SAFETY: this is the process entry point on the main thread. C++ owns COM.

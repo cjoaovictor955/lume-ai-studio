@@ -2,12 +2,24 @@
 
 [↓ Windows x64 · EXE](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.exe) · [↓ Android · APK](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.apk) · [Abrir o site](https://cjoaovictor955.github.io/lume-ai-studio/)
 
-## Atualizar para a 1.30.0
+## Atualizar para a 1.30.1
 
-A versão estável 1.30.0 carrega as conversas de cada projeto em grupos de 40 e acelera a leitura de anexos e a análise de mídia. Para atualizar, abra **Conta e histórico → Verificar atualizações** ou use os downloads desta página. Aguarde o salvamento e exporte conversas importantes antes de atualizar.
+A versão 1.30.1 inclui o instalador nativo do Windows. O Android recebe a mesma versão para manter os dois downloads no canal estável. Para atualizar, abra **Conta e histórico → Verificar atualizações** ou use os downloads desta página. Aguarde o salvamento e exporte conversas importantes antes de atualizar.
 
-- **Windows** — Feche o Lume e substitua o executável. O perfil local continua no mesmo lugar. O executável não possui assinatura Authenticode.
-- **Android** — Abra o APK e confirme a atualização no instalador do sistema. O código 51 permite atualizar por cima da 1.29.0 (50) e de versões anteriores, mantendo o identificador e a assinatura. Evite desinstalar o aplicativo, pois isso pode apagar dados locais.
+- **Windows** — Feche o Lume, execute o novo download e escolha **Instalar e abrir** ou **Aplicar e abrir**. O perfil local continua no mesmo lugar. O executável não possui assinatura Authenticode.
+- **Android** — Abra o APK e confirme a atualização no instalador do sistema. O código 52 permite atualizar por cima da 1.30.0 (51) e de versões anteriores, mantendo o identificador e a assinatura. Evite desinstalar o aplicativo, pois isso pode apagar dados locais.
+
+## Instalar no Windows
+
+O próprio **Lume.exe** contém o instalador em Rust e C++. Ele instala somente na conta atual, na pasta `%LOCALAPPDATA%\Programs\Lume`. Os atalhos da Área de Trabalho e do menu Iniciar vêm selecionados. Desmarque os que não quiser criar. Atalhos existentes para outros aplicativos são preservados. Após a instalação, abra o Lume pelo atalho e pode remover o download.
+
+**Usar sem instalar** abre o executável portátil. Os dois modos compartilham o perfil local da versão anterior em `%LOCALAPPDATA%\Lume-Studio`. O instalador não acessa as conversas. O chat usa WebView2, o seletor de conversas usa GPUI e o programa não inclui Electron.
+
+Para reparar os atalhos, execute o download novamente ou rode `Lume.exe --setup` na pasta de instalação. Se o arquivo estiver em uso, aguarde o término da resposta, feche o Lume e tente novamente. Para desinstalar, feche o programa e remova apenas o executável instalado e os atalhos. Mantenha o perfil para preservar os dados.
+
+- `--portable` abre o chat sem exibir o instalador.
+- `--install` instala com os dois atalhos sem abrir o chat. O código de saída é 0 para sucesso, 1 em caso de falha e 2 para instalação com algum atalho indisponível.
+- `--test-install` verifica a janela, a cópia, a reinstalação e a proteção contra conflitos com arquivos e atalhos em uma pasta temporária isolada.
 
 ## Alternar conversa no Windows
 
@@ -31,7 +43,7 @@ O Android e o site mantêm a biblioteca compartilhada.
 
 ## Começar
 
-- No Windows 10 ou 11 x64, abra **Lume.exe**. Ele é portátil e não possui assinatura Authenticode. O aplicativo usa o [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Se necessário, instale a edição Evergreen. Não é preciso iniciar um servidor.
+- No Windows 10 ou 11 x64, abra **Lume.exe**. Ele pode ser instalado ou usado no modo portátil e não possui assinatura Authenticode. O aplicativo usa o [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Se necessário, instale a edição Evergreen. Não é preciso iniciar um servidor.
 - No Android 9 ou mais recente, transfira **Lume.apk** por USB ou outro meio de confiança e abra-o com o instalador do sistema. O aplicativo usa o Android System WebView. Mantenha-o atualizado. O APK contém bibliotecas para arm64-v8a, armeabi-v7a e x86_64.
 - A interface e a busca no histórico ficam no aparelho. Para conversar com um modelo, configure a chave da empresa escolhida em **Chaves de API** em cada aparelho. A conta é opcional.
 - Os perfis locais são independentes. Entre na mesma conta Google para acessar os chats sincronizados no site oficial, no Windows e no Android.
@@ -53,7 +65,7 @@ Desde a 1.9.0 os apps verificam o GitHub Releases ao abrir e aproximadamente a c
 - No site, a consulta lê apenas o arquivo de versão do próprio Lume. Se a tela inicial estiver vazia e sem interação, a página pode carregar a nova versão automaticamente. Durante o uso, escolha **Atualizar site** quando terminar o que está fazendo. Aguarde o salvamento e saia de chats temporários antes de atualizar.
 
 - O Android baixa a atualização no cache em redes sem franquia. Em redes tarifadas, o download depende de um toque. O app confere o SHA-256 do GitHub, o pacote, a versão e o certificado local antes de oferecer a instalação. Confirme pelo instalador do sistema. O Android pode pedir autorização para instalar a partir do Lume. Você também pode baixar a atualização manualmente na página de versões.
-- No Windows, o aviso oferece o link do executável oficial. O download e a substituição do arquivo ficam sob seu controle.
+- No Windows, o aviso oferece o link do executável oficial. Execute o download para aplicar a atualização. O instalador confere a cópia antes de substituir a versão instalada.
 
 ## Conectar os dois aparelhos
 
@@ -143,4 +155,4 @@ execute o aplicativo também em aparelho ou emulador.
 
 O teste integrado do Windows usa um perfil separado e verifica a conta, o rascunho e a busca local sem chamar modelos. O código zero indica sucesso. O APK é assinado em cada compilação usando uma identidade local criada na primeira execução, em `%LOCALAPPDATA%\LumeBuild`. A senha do arquivo PKCS12 fica protegida por DPAPI. Preserve a identidade fora do repositório e faça backup protegido para futuras versões. A proteção DPAPI depende do perfil do Windows. Para distribuir atualizações Android, mantenha a assinatura e aumente o versionCode e o versionName em `app/build.gradle`, atualize a versão em `src/platform/updates.ts` e publique a versão estável com a tag vX.Y.Z e os arquivos Lume.exe e Lume.apk.
 
-A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.30.0 · Licenças**.
+A licença do projeto é MIT. Consulte também os avisos em **Conta e histórico → Lume 1.30.1 · Licenças**.
