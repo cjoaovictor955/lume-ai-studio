@@ -46,7 +46,9 @@ test('A ponte envia somente títulos públicos e indicadores na ordem da barra l
     { ...row('b', 'texto ainda não enviado'), draft: true, branch: true },
     row('c', 'rascunho de uma versão'),
     row('d', 'A'.repeat(158) + '😀' + 'fim'),
-    row('e', 'B\n' + 'C'.repeat(157) + '😀')
+    row('e', 'B\n' + 'C'.repeat(157) + '😀'),
+    { ...row('f', 'Configuração privada'), draft: true, configuredOnly: true },
+    { ...row('g', 'Só recuperação'), draft: true, pending: true, draftVisible: false }
   ]
   client.update({ ...state, recent, metadata: id => id === 'c' ? { ...recent[2], draft: true } : undefined })
   client.open()
@@ -57,9 +59,20 @@ test('A ponte envia somente títulos públicos e indicadores na ordem da barra l
       { title: '', active: false, draft: true, starred: false, branch: true },
       { title: '', active: false, draft: false, starred: false, branch: false },
       { title: 'A'.repeat(158) + '😀', active: false, draft: false, starred: false, branch: false },
-      { title: 'B ' + 'C'.repeat(157), active: false, draft: false, starred: false, branch: false }
+      { title: 'B ' + 'C'.repeat(157), active: false, draft: false, starred: false, branch: false },
+      { title: '', active: false, draft: false, starred: false, branch: false },
+      { title: '', active: false, draft: false, starred: false, branch: false }
     ]
   })
+})
+
+test('Uma saudação favoritada não esconde o assunto de uma versão no Windows',t=>{
+  const {client,state,sent}=fixture()
+  t.after(client.dispose)
+  const entry={...row('b','Pesquisa em Rust'),named:false,opening:'Como funciona a pesquisa em Rust?'}
+  client.update({...state,recent:[entry],metadata:()=>({...row('a','Nova conversa'),named:false,opening:'Olá'})})
+  client.open()
+  assert.equal(JSON.parse(sent[0].slice(sent[0].indexOf('{'))).rows[0].title,entry.label)
 })
 
 test('Uma resposta só vale uma vez e usa o id original mesmo após reordenação', t => {

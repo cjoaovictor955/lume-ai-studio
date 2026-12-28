@@ -173,16 +173,26 @@ export function opening(chat:HistoryEntry){
   ensureLogic()
   return bindings.opening_text(first.text) || first.files?.[0]?.name || ''
 }
+export function isPlaceholder(label:string|undefined){
+  return label==='Nova conversa' || label==='New chat' || label==='Nuevo chat' ||
+    (!!label && /^(?:oi|ol[áa]|bom dia|boa tarde|boa noite|hey|hi|hello|hola|tudo bem|continue)[!?.…\s]*$/iu.test(label))
+}
+export function automaticTitle(chat:HistoryEntry){
+  const saved=chat.autoTitle
+  if(saved && !isPlaceholder(saved)){
+    if(saved!==chat.name || !chat.branch)return saved
+    ensureLogic()
+    if(!bindings.automatic_version(chat))return saved
+  }
+  return topic(chat.turns) || chat.turns[0]?.prompt.files?.[0]?.name
+}
 export function stableTopic(chat:Conversation):Conversation{
-  if(chat.name || chat.autoTitle || !chat.turns.length)return chat
-  const autoTitle=topic(chat.turns)
+  if(chat.name || (chat.autoTitle && !isPlaceholder(chat.autoTitle)) || !chat.turns.length)return chat
+  const autoTitle=automaticTitle(chat)
   return autoTitle?{...chat,autoTitle}:chat
 }
 export function title(chat: HistoryEntry) {
-  if (chat.name) return chat.name
-  if(chat.autoTitle)return chat.autoTitle
-  const first = chat.turns[0]?.prompt
-  return topic(chat.turns) || first?.files?.[0]?.name || first?.text.trim().slice(0,60) || chat.draftTitle || t('Nova conversa','New chat','Nuevo chat')
+  return chat.name || automaticTitle(chat) || chat.draftTitle || t('Nova conversa','New chat','Nuevo chat')
 }
 interface StoredSettings extends Settings {
   limits?: { context?: number, maxOutput: number, efforts?: unknown }

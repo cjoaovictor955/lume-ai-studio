@@ -301,9 +301,38 @@ dialog input, dialog select, dialog textarea { background: var(--field); border:
 .composer .tool-anchor { position: static }
 .ref-bar > span, .folder span, .hit small, .crumbs button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 dialog.library, dialog.tree { width: min(540px, calc(100% - 24px)) }
+dialog.library { margin-block-start:max(5dvh,env(safe-area-inset-top)) }
+.library .dialog-body { display:flex; flex-direction:column; max-height:calc(92dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)) }
+.library .dialog-body > :not(.library-list) { flex:none }
 .library-search { gap: 10px }
-.library-search .searchbox { margin: 0; flex: 1; min-width: 0; gap: 8px }
-.library-search input { min-width: 0 }
+.library-search .searchbox { margin:0; flex:1; min-width:0; gap:10px; padding:0 4px 0 13px; border-radius:14px; background:var(--field); border:1px solid var(--outline); color:var(--muted) }
+.library-search .searchbox:focus-within { border-color:var(--accent); color:var(--accent) }
+.app .library-search input { min-width:0; color:var(--ink); background:none; border:0; outline:none; padding-inline:0; min-height:44px }
+.library-search input::-webkit-search-cancel-button { appearance:none }
+.library-search .icon { border-radius:11px }
+.library .search-help, .search-filters, .search-summary { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:4px 10px }
+.library .search-help { font-size:11px; margin:7px 4px 0 }
+.search-filters { margin:12px 0 8px }
+.search-filters .row { gap:2px }
+.search-filters button { font-size:13px; min-height:36px; padding:0 11px; color:var(--soft) }
+.search-filters button[aria-pressed=true] { color:var(--accent); font-weight:620 }
+.library .search-filters select { width:auto; font-size:13px; min-height:36px; padding-block:6px }
+.search-summary { padding:0 4px 5px; font-variant-numeric:tabular-nums }
+.search-summary .engine { font-size:11px }
+.search-more { margin:5px auto; color:var(--accent); font-size:13px }
+@media (max-width:490px) {
+  .library .search-help span { display:none }
+  .search-filters .row { width:100% }
+  .search-filters button { flex:1; padding-inline:4px; min-height:40px }
+  .library .search-filters select { width:100%; min-height:40px }
+}
+@media (max-height:580px) {
+  .library .dialog-title { margin-bottom:6px }
+  .library .search-filters, .library .crumbs { margin-block:4px }
+}
+@media (max-height:440px) {
+  .library .search-help { display:none }
+}
 .history-filter { display:flex;align-items:center;gap:3px;padding:3px;margin-top:12px;background:var(--field);border-radius:12px }
 .history-filter button { flex:1 1 auto;min-height:34px;padding:5px 8px;font-size:12px;font-weight:500;color:var(--muted);gap:6px;border-radius:9px }
 .history-filter button[aria-pressed=true] { background:var(--touch);color:var(--ink) }
@@ -314,16 +343,35 @@ dialog.library, dialog.tree { width: min(540px, calc(100% - 24px)) }
 .crumbs button { padding: 0 6px; max-width: 155px; display: block }
 .crumbs .icon { display: inline-flex; width: 32px }
 .library-list, .nodes { max-height: 55dvh; overflow: auto; padding: 4px; scrollbar-gutter: stable }
+.library-list { min-height:90px; overscroll-behavior:contain }
 .folder, .hit { width: 100%; color: var(--body); justify-content: flex-start; text-align: left; padding: 10px; gap: 10px }
 .folder svg:first-child, .history-item svg, .node .icon { color: var(--muted) }
 .folder svg:last-child { margin-left: auto }
 .hit { display: block; font-weight: 410; font-size: 13px; overflow-wrap: anywhere; line-height: 1.55 }
 .hit small { margin-bottom: 4px; color: var(--accent) }
+.hit[aria-selected=true] { background:var(--touch); box-shadow:inset 3px 0 var(--accent) }
+.hit mark { color:var(--ink); background:color-mix(in srgb,var(--accent) 26%,transparent); border-radius:3px; font-weight:620 }
+@media (forced-colors:active) {
+  .library-search .searchbox:focus-within { outline:2px solid Highlight }
+  .hit[aria-selected=true] { outline:2px solid Highlight; outline-offset:-2px }
+  .hit mark { text-decoration:underline }
+}
 .library .go, .node .go { font-size: 13px; line-height: 1.55 }
 .library .go small, .node .go small { font-size: 11px; overflow: hidden; text-overflow: ellipsis }
-.organize { border-top: 1px solid var(--border); padding: 15px 0 0 }
-.organize .buttons { margin-top: 12px }
-.organize .danger { margin-right: auto }
+.history-folders { border-bottom:1px solid var(--border); padding-bottom:6px; margin-bottom:6px }
+.library .go[aria-current=true] { color:var(--accent); background:var(--tint) }
+.library .go[aria-current=true] svg, .library .go .lucide-star { color:var(--accent) }
+.library .history-item { gap:3px }
+.library-editor :is(form > button,.library-delete button) { font-size:13px; min-height:40px }
+.library-editor p { margin:0 0 16px }
+.library-editor .buttons { margin-top:14px; flex-wrap:wrap }
+.library-delete { border-top:1px solid var(--border); margin-top:18px; padding-top:12px }
+.library-delete .danger { padding-inline:10px }
+.library-delete .danger:enabled:hover { color:var(--warning); background:color-mix(in srgb,var(--warning) 10%,transparent) }
+@media (pointer:coarse) {
+  .library :is(.history-item,.crumbs) .icon { width:42px; height:42px }
+  .library .folder, .library-editor button { min-height:42px }
+}
 .nodes { margin-top: 13px; background: var(--field); padding: 12px; border-radius: 16px }
 .node { position: relative; padding: 4px 0 4px 14px }
 .node .tree-rail, .node .stem { position: absolute; top: 0; bottom: 0; pointer-events: none }
@@ -451,7 +499,7 @@ dialog.revision { width: min(650px, calc(100% - 22px)) }
   dialog[open], .reference { animation: enter .22s var(--ease-out) }
   .reference { --entry-offset: 10px 0 }
   .choose .popup, .meter .popup { --entry-offset: 0 -5px }
-  .popup, .toast, .alert, .temporary, .organize, .proposal,
+  .popup, .toast, .alert, .temporary, .proposal,
   .activity[open] > div, .composer .attachment { animation: enter .17s var(--ease-out) }
 
   /* Only the new turn enters. Streaming text and restored history stay still. */

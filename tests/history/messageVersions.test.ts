@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {getModel,withModel} from '../../shared/models.ts'
-import {conversation,newAnswer,type Conversation} from '../../src/chat/chat.ts'
+import {conversation,newAnswer,opening,stableTopic,title,type Conversation} from '../../src/chat/chat.ts'
+import {logic} from '../../src/platform/logic.ts'
 import {versionIndex,versionLink,versionSlot} from '../../src/history/messageVersions.ts'
 import {branchTree,editAnswer,fork,organizedHistory,revisionBranch,versionGroups} from '../../src/history/versions.ts'
 import {swipeAction} from '../../src/ui/useSwipes.ts'
@@ -171,6 +172,95 @@ test('Falhas antigas não substituem o chat completo, nem escondem ramos órfão
   const older=editAnswer(root,0,'Um',false)
   const newer=editAnswer(older,0,'Dois',false)
   assert.equal(versionGroups([root,newer]).visible.length,1)
+})
+
+test('Editar ou regenerar preserva o assunto original mesmo ao remover um nome manual antigo',()=>{
+  const original=messages()
+  original.turns[0].prompt.text='Planejamento da viagem à Patagônia'
+  const topic=title(original)
+  const renamed={...original,name:'Férias de julho'}
+  for(const edit of [
+    revisionBranch(renamed,1,'Pergunta editada','prompt',0),
+    revisionBranch(renamed,0,'Nova resposta','answer',0),
+    editAnswer(renamed,0,'Texto revisto',false),
+    editAnswer(renamed,0,'Outro trecho',true)
+  ]){
+    if(!edit.turns.length)edit.turns.push({...original.turns[1],prompt:{role:'user',text:'Mude a última linha'}})
+    assert.equal(title(edit),renamed.name)
+    assert.equal(title(stableTopic({...edit,name:undefined})),topic)
+  }
+  assert.equal(renamed.autoTitle,undefined)
+})
+
+test('Uma saudação editada pode ganhar o primeiro assunto sem congelar o título provisório',()=>{
+  const greeting=messages(1)
+  greeting.turns[0].prompt.text='Olá'
+  const fresh=revisionBranch(greeting,0,'Pergunta editada','prompt',0)
+  assert.equal(fresh.autoTitle,undefined)
+  fresh.turns.push({...greeting.turns[0],prompt:{role:'user',text:'Planejamento da viagem de férias'}})
+  const edit=stableTopic(fresh)
+  assert.match(title(edit),/viagem/i)
+  const rows=[edit,greeting].map(c=>summarize(empty(c))!)
+  assert.equal(title(organizedHistory([edit,greeting])[0]),title(edit))
+  assert.equal(sidebarRows(versionGroups(rows,edit.id))[0].label,title(edit))
+  for(const placeholder of ['Nova conversa','New chat','Nuevo chat','Olá!','Olá']){
+    const old={...greeting,autoTitle:placeholder}
+    assert.equal(title(organizedHistory([edit,old])[0]),title(edit))
+    const legacy=[rows[0],{...rows[1],label:placeholder}]
+    assert.equal(sidebarRows(versionGroups(legacy,edit.id))[0].label,title(edit))
+    const pinned={...legacy[1],organizedAt:1,starred:true}
+    const visible=sidebarRows(versionGroups([rows[0],pinned],edit.id))[0]
+    assert.equal(visible.label,title(edit))
+    assert.equal(visible.starred,true)
+    const [listed]=organizedHistory([edit,{...old,organizedAt:1,starred:true}])
+    assert.equal(listed.autoTitle,edit.autoTitle)
+    assert.equal(listed.starred,true)
+    const manual={...pinned,named:true}
+    assert.equal(sidebarRows(versionGroups([rows[0],manual],edit.id))[0].label,placeholder)
+  }
+})
+
+test('Uma edição antiga sem nome mantém o título original na lateral e no histórico, sem herdar pasta ou favoritos',()=>{
+  const original={...messages(),autoTitle:'Roteiro na Patagônia',folder:'roteiros'}
+  const edit={...editAnswer(original,1,'Ajuste',false),autoTitle:'Reescreva o final',folder:'viagens',starred:true}
+  const named={...editAnswer(original,1,'Outro',false),name:'Título escolhido'}
+  const branch=fork(original,0,'Ramo',1,true)
+  const list=[edit,original,named,branch]
+  const rows=list.map(c=>summarize(empty(c))!)
+  const projected=organizedHistory(list)
+  assert.deepEqual(projected.map(title),[original.autoTitle,original.autoTitle,named.name,branch.name])
+  assert.equal(projected[0].starred,true)
+  assert.equal(projected[0].folder,'viagens')
+  for(const chat of list){
+    const shown=sidebarRows(versionGroups(rows,chat.id)).find(c=>c.id===chat.id)!
+    assert.equal(shown.label,chat===edit?original.autoTitle:title(chat))
+    assert.equal(shown.starred,chat.starred)
+  }
+  assert.equal(edit.autoTitle,'Reescreva o final')
+  assert.equal(organizedHistory([edit])[0],edit)
+  assert.equal(sidebarRows(versionGroups(rows.slice(0,1)))[0].label,edit.autoTitle)
+})
+
+test('Índice legado só compartilha título após verificar o nome e nunca usa conteúdo de rascunho',()=>{
+  const root={...messages(),autoTitle:'Plano da viagem'}
+  const original=summarize(empty(root))!
+  const edit=editAnswer(root,0,'Novo',false)
+  const old={...summarize(empty(edit))!,label:'Resuma o texto',version:'legado'}
+  delete old.named
+  const native=logic()
+  const label=()=>sidebarRows(versionGroups([old,original],edit.id))[0].label
+  assert.equal(label(),'Resuma o texto')
+  const batch=native.backfill_batches(Array.from({length:45},(_,i)=>({...old,id:String(i)})))
+  assert.equal(batch.flat().length,40)
+  const current={...old}
+  assert.equal(native.need_backfill(old,current),true)
+  assert.equal(native.backfill(old,current,edit,{opening}),true)
+  assert.equal(native.need_backfill(old,current),false)
+  assert.equal(old.version,'legado')
+  assert.equal(old.label,'Resuma o texto')
+  assert.equal(label(),root.autoTitle)
+  const draft={...original,draft:true,opening:'',label:'Ainda não enviado'}
+  assert.equal(sidebarRows(versionGroups([old,draft],edit.id))[0].label,old.label)
 })
 
 test('Organização sincronizada mantém o título, a pasta e a estrela entre versões sem mover o rascunho',()=>{

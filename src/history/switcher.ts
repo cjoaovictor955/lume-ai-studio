@@ -1,5 +1,6 @@
 import type { Language } from '../ui/i18n.ts'
-import type { Recent } from './workspace.ts'
+import { showsDraft, type Recent } from './workspace.ts'
+import { isPlaceholder } from '../chat/chat.ts'
 
 type Bridge = {
   postMessage(message: string): void
@@ -53,9 +54,12 @@ export function chatSwitcher(host: Host = window) {
     const ids: string[] = []
     const rows = source.recent.slice(0, 20000).map(row => {
       ids.push(row.id)
+      const meta=source.metadata(row.id)
+      const topic=meta?.named===false && row.named===false && row.opening && isPlaceholder(meta.label)
+        ? row : meta ?? row
       return {
-        title: displayTitle(source.metadata(row.id) ?? row), active: row.id === source.active,
-        starred: !!row.starred, branch: !!row.branch, draft: !!(row.draft || row.pending)
+        title: displayTitle(topic), active: row.id === source.active,
+        starred: !!row.starred, branch: !!row.branch, draft: showsDraft(row)
       }
     })
     const language = source.language === 'pt-BR' ? 'pt' : source.language

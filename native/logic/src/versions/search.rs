@@ -28,6 +28,11 @@ pub fn unicode_fold(text: &JsString) -> JsString {
 
 #[wasm_bindgen]
 pub fn indexable_query(term: &JsString) -> bool {
+    // Tantivy does not store token positions or punctuation. Do not drop
+    // quoted phrases or turn searches for e.g. C++ or C# into a search for C.
+    if term.search(&RegExp::new(r#""[^"]+"|[+#]"#, "")) >= 0 {
+        return false;
+    }
     let Some(matches) = unicode_fold(term).match_(&RegExp::new(r"[\p{L}\p{N}]+", "gu")) else {
         return false;
     };
@@ -69,6 +74,100 @@ pub fn fold_chat(text: &JsString, latin: &Function) -> Result<JsString, JsValue>
 }
 
 const SIDES: [(&str, &str); 2] = [("prompt", "favoritePrompt"), ("answer", "favoriteAnswer")];
+
+#[derive(PartialEq)]
+enum Field {
+    All,
+    Title,
+    Prompt,
+    Answer,
+}
+
+impl Field {
+    fn parse(value: &str) -> Self {
+        match value {
+            "title" => Self::Title,
+            "prompt" => Self::Prompt,
+            "answer" => Self::Answer,
+            _ => Self::All,
+        }
+    }
+    fn accepts(&self, flags: u32) -> bool {
+        match self {
+            Self::All => true,
+            Self::Title => flags & 4 != 0,
+            Self::Prompt => flags & 5 == 0,
+            Self::Answer => flags & 1 != 0,
+        }
+    }
+}
+
+// The catalog arrives newest first. Each chat's documents are contiguous,
+// with newer turns first. Select just the requested page before calling back
+// into JS for snippets. Never truncate the ranked input before filtering.
+#[wasm_bindgen]
+pub fn search_page(
+    positions: &[u32],
+    ids: &[u32],
+    scope: &[u8],
+    field: &str,
+    favorites: bool,
+    recent: bool,
+    limit: u32,
+) -> Vec<u32> {
+    let field = Field::parse(field);
+    // Only a title and the first prompt can share a destination. ranked_hits
+    // removes this duplicate, so two candidates per result are sufficient.
+    let cap = ids.len().min(limit.saturating_mul(2) as usize);
+    let mut page = Vec::with_capacity(cap);
+    if cap == 0 {
+        return page;
+    }
+    for &id in ids {
+        let Some(offset) = (id as usize).checked_mul(3) else {
+            continue;
+        };
+        let Some(&[chat, _, flags]) = positions.get(offset..).and_then(|p| p.first_chunk::<3>())
+        else {
+            continue;
+        };
+        let Some(&visible) = scope.get(chat as usize) else {
+            continue;
+        };
+        if visible & 1 == 0 || !field.accepts(flags) {
+            continue;
+        }
+        if favorites
+            && (if field == Field::Title {
+                visible & 2 == 0
+            } else {
+                flags & 2 == 0
+            })
+        {
+            continue;
+        }
+        page.push(id);
+        if !recent && page.len() == cap {
+            break;
+        }
+    }
+    if recent {
+        // Doc IDs put a chat title first for indexing. Chronologically, its
+        // destination is the oldest prompt, behind actual prompt text.
+        let key = |id: &u32| {
+            let at = *id as usize * 3;
+            let flags = positions[at + 2];
+            let side = if flags & 4 != 0 { 1 } else { 2 * (flags & 1) };
+            (positions[at], std::cmp::Reverse(positions[at + 1]), side)
+        };
+        if page.len() > cap {
+            page.select_nth_unstable_by_key(cap, key);
+            page.truncate(cap);
+        }
+        page.sort_unstable_by_key(key);
+    }
+    page
+}
 
 fn location(chat: &JsValue, index: f64, side: &str) -> JsValue {
     obj(&[
@@ -113,9 +212,50 @@ pub fn search_positions(lengths: &[u32], facts: &[u8]) -> Result<Vec<u32>, JsVal
     Ok(result)
 }
 
+// Normalization may remove combining marks or expand a single character.
+// Resolve only the matched prefix, in bounded UTF-16 blocks, for visible hits.
+fn source_offset(text: &JsString, key: &JsString, position: i32) -> i32 {
+    if position <= 0 || key.length() == text.length() {
+        return position;
+    }
+    let mut left = position as u32;
+    let mut start = 0;
+    while start < text.length() {
+        let mut end = (start + 4096).min(text.length());
+        if end < text.length() && (text.char_code_at(end - 1) as u16 & 0xfc00) == 0xd800 {
+            end -= 1;
+        }
+        let len = unicode_fold(&text.slice(start, end)).length();
+        if left < len {
+            // Find the last boundary with no more than 'left' folded units.
+            while end - start > 1 {
+                let mid = start + (end - start) / 2;
+                let n = unicode_fold(&text.slice(start, mid)).length();
+                if n > left {
+                    end = mid;
+                } else {
+                    start = mid;
+                    left -= n;
+                }
+            }
+            return start as i32;
+        }
+        start = end;
+        left -= len;
+    }
+    position
+}
+
 fn snippet(text: &JsString, position: i32, message: &JsValue) -> JsValue {
-    let start = (position - 42).max(0) as u32;
-    let mut snippet = text.slice(start, start + 155);
+    let mut start = (position - 42).max(0) as u32;
+    if start > 0 && (text.char_code_at(start) as u16 & 0xfc00) == 0xdc00 {
+        start -= 1;
+    }
+    let mut end = (start + 155).min(text.length());
+    if end > 0 && end < text.length() && (text.char_code_at(end - 1) as u16 & 0xfc00) == 0xd800 {
+        end -= 1;
+    }
+    let mut snippet = text.slice(start, end);
     if snippet.length() == 0 && message.is_truthy() {
         let file = get(&get(&get(message, "files"), "0"), "name");
         snippet = if file.is_truthy() {
@@ -172,7 +312,7 @@ pub fn ranked_hits(
             "snippet",
             snippet(
                 text.unchecked_ref(),
-                folded.index_of(&first, 0),
+                source_offset(text.unchecked_ref(), &folded, folded.index_of(&first, 0)),
                 &JsValue::UNDEFINED,
             ),
         );
@@ -196,7 +336,22 @@ fn normalized(latin: &Function, message: &JsValue) -> Result<JsString, JsValue> 
 }
 
 fn literal_words(query: &JsString) -> Vec<String> {
-    unicode_fold(&query.trim())
+    let folded = unicode_fold(&query.trim());
+    if folded.search(&RegExp::new(r#""[^"]+""#, "")) >= 0 {
+        if let Some(matches) = folded.match_(&RegExp::new(r#""[^"]+"|[^\s"]+"#, "gu")) {
+            let words: Vec<_> = matches
+                .unchecked_ref::<Array>()
+                .iter()
+                .filter_map(|v| v.as_string())
+                .map(|w| w.trim_matches('"').trim().to_owned())
+                .filter(|w| !w.is_empty())
+                .collect();
+            if !words.is_empty() {
+                return words;
+            }
+        }
+    }
+    folded
         .split_by_pattern(&RegExp::new(r"\s+", ""))
         .iter()
         .filter_map(|word| word.as_string())
@@ -256,18 +411,48 @@ pub fn search_messages(
     query: &JsString,
     favorites: bool,
     limit: f64,
+    field: &str,
 ) -> Result<Array, JsValue> {
+    let field = Field::parse(field);
     let hits = Array::new();
+    if limit <= 0. {
+        return Ok(hits);
+    }
     let latin: Function = get(host, "foldLatin").unchecked_into();
     let words = literal_words(query);
     for chat in list.iter() {
-        let matching_title = if words.is_empty() {
+        let turns = arr(&chat, "turns");
+        if field == Field::Title {
+            if favorites && !get(&chat, "starred").is_truthy() {
+                continue;
+            }
+            let title = call(host, "title", &[&chat])?;
+            let pos = if words.is_empty() {
+                0
+            } else {
+                let Some(pos) = position(&unicode_fold(title.unchecked_ref()), &words) else {
+                    continue;
+                };
+                pos
+            };
+            let hit = location(&chat, if turns.length() == 0 { -1. } else { 0. }, "prompt");
+            put(
+                &hit,
+                "snippet",
+                snippet(title.unchecked_ref(), pos, &JsValue::UNDEFINED),
+            );
+            hits.push(&hit);
+            if hits.length() as f64 >= limit {
+                break;
+            }
+            continue;
+        }
+        let matching_title = if field != Field::All || words.is_empty() {
             None
         } else {
             let title = call(host, "title", &[&chat])?;
             position(&unicode_fold(title.unchecked_ref()), &words).map(|pos| (title, pos))
         };
-        let turns = arr(&chat, "turns");
         if turns.length() == 0 && !favorites {
             let Some((title, _)) = matching_title else {
                 continue;
@@ -283,6 +468,9 @@ pub fn search_messages(
         for i in (0..turns.length()).rev() {
             let turn = turns.get(i);
             for (side, key) in SIDES {
+                if !field.accepts(u32::from(side == "answer")) {
+                    continue;
+                }
                 if favorites && !get(&turn, key).is_truthy() {
                     continue;
                 }
@@ -290,7 +478,9 @@ pub fn search_messages(
                 let pos = if words.is_empty() {
                     Some(0)
                 } else {
-                    position(&normalized(&latin, &message)?, &words)
+                    let key = normalized(&latin, &message)?;
+                    position(&key, &words)
+                        .map(|pos| source_offset(get(&message, "text").unchecked_ref(), &key, pos))
                 };
                 let excerpt = if let Some(pos) = pos {
                     snippet(get(&message, "text").unchecked_ref(), pos, &message)

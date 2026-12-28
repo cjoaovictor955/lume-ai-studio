@@ -1,6 +1,6 @@
 import {logic} from './logic.ts'
 
-export const version='1.28.0'
+export const version='1.29.0'
 export type Release={version:string,url:string,hash:string}
 
 export const minute=60_000

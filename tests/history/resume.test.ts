@@ -1,6 +1,7 @@
 import {quoteText,splitCitation} from '../../src/chat/drafts.ts'
-import { IDBFactory } from 'fake-indexeddb'
-import { empty, openHistoryReader, openWorkspace, pointTo, summarize, WorkspaceConflict } from '../../src/history/workspace.ts'
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
+import { empty, openHistoryReader, openWorkspace, pointTo, showsDraft, summarize, WorkspaceConflict } from '../../src/history/workspace.ts'
+import {recentState,updateRecent} from '../../src/history/sidebar.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { conversation, newAnswer, opening, stableTopic, title, readDefaults } from '../../src/chat/chat.ts'
@@ -40,6 +41,115 @@ function setup() {
 }
 const open = () => openWorkspace(() => assert.fail('Banco bloqueado'))
 const fresh = () => empty(conversation(withModel(getModel())))
+
+test('O lápis distingue a mensagem do conteúdo guardado só para recuperação',async()=>{
+  setup()
+  let db=await open()
+  const initial=fresh()
+  initial.chat.turns.push({prompt:{role:'user',text:'Olá'},answer:newAnswer(initial.chat.settings.model)})
+  const {id}=initial.chat
+  const files:typeof initial.files=[{name:'nota.txt',mime:'text/plain',data:'anexo'}]
+  let history=recentState([])
+  for(const [change,visible] of [
+    [{text:' \r\n\t\u00a0\u200b\u200d'},false],
+    [{citation:' \t'},false],
+    [{partial:'Resposta interrompida'},false],
+    [{text:' ',pending:true,partial:'Trecho salvo'},false],
+    [{text:'  Olá!  ',pending:true},true],
+    [{citation:'Trecho citado'},true],
+    [{partial:'Sem mensagem'},false],
+    [{files},true]
+  ] as const){
+    const state={...initial,...change}
+    const row=summarize(state)!
+    assert.equal(row.draft,true)
+    history=updateRecent(history,id,row)
+    assert.equal(showsDraft(history.rows[0]),visible,JSON.stringify(change))
+    await db.save(state)
+    const snapshot=await db.cloudSnapshot()
+    const applied=await db.applyCloud(snapshot,new Map([[id,{...initial.chat,name:'Sincronizada'}]]),snapshot.base)
+    assert.equal(applied.recent[0].draftVisible,visible)
+    db=await open()
+    assert.equal(showsDraft((await db.recent())[0]),visible)
+    const restored=(await db.read(id))!
+    assert.equal(restored.chat.name,'Sincronizada')
+    assert.equal(restored.text,state.text)
+    assert.equal(restored.citation,state.citation)
+    assert.equal(restored.partial,state.partial)
+    assert.equal(restored.pending,state.pending)
+    assert.deepEqual(restored.files,state.files)
+  }
+})
+
+test('Índice antigo confere o lápis uma vez sem ler as conversas ou os anexos nem mudar a revisão',async t=>{
+  setup()
+  const db=await open()
+  const configured=fresh()
+  configured.chat.settings.system='Instruções privadas'
+  const files:typeof configured.files=[{name:'nota.txt',mime:'text/plain',data:'arquivo local'}]
+  const legacy=[
+    configured,{...fresh(),text:'\n '},{...fresh(),partial:'Parcial'},
+    {...fresh(),text:'Texto'}, {...fresh(),citation:'Citação'}, {...fresh(),files}
+  ]
+  for(const state of legacy)await db.save(state)
+  const modern={...fresh(),text:'Novo'}
+  await db.save(modern)
+  const before=await db.cloudSnapshot()
+  await new Promise<void>((resolve,reject)=>{
+    const req=indexedDB.open('lume-local',2)
+    req.onsuccess=()=>{
+      const tx=req.result.transaction('recent','readwrite')
+      const index=tx.objectStore('recent')
+      for(const {draftVisible,configuredOnly,...row} of before.recent){
+        if(row.id!==modern.chat.id)index.put(row)
+      }
+      index.put({id:'sem-dados',topicVersion:2,label:'Antiga',version:'abc',updated:1,draft:true,pending:true})
+      tx.oncomplete=()=>{req.result.close();resolve()}
+      tx.onabort=()=>reject(tx.error)
+    }
+    req.onerror=()=>reject(req.error)
+  })
+  const reads=t.mock.method(IDBObjectStore.prototype,'get')
+  const pages=t.mock.method(IDBObjectStore.prototype,'getAll')
+  const rows=await db.recent()
+  assert.deepEqual(rows.filter(showsDraft).map(row=>row.id).sort(),
+    [...legacy.slice(3),modern].map(state=>state.chat.id).sort())
+  const previousReads=reads.mock.calls.length
+  assert.deepEqual(await (await open()).recent(),rows)
+  assert.equal(reads.mock.calls.length,previousReads)
+  const bodies=[...reads.mock.calls,...pages.mock.calls].filter(call=>
+    call.this instanceof IDBObjectStore && call.this.name!=='recent')
+  assert.deepEqual(bodies.map(call=>call.arguments[0]).sort(),[...legacy.map(state=>state.chat.id),'sem-dados'].sort())
+  t.mock.restoreAll()
+  const after=await db.cloudSnapshot()
+  for(const original of before.recent){
+    const row=after.recent.find(row=>row.id===original.id)!
+    assert.equal(row.version,original.version)
+    assert.equal(row.label,original.label)
+    assert.equal(row.draftVisible,original.draftVisible)
+  }
+  assert.equal((await db.read(configured.chat.id))?.chat.settings.system,configured.chat.settings.system)
+  assert.deepEqual((await db.read(legacy[5].chat.id))?.files,files)
+})
+
+test('Limpar o nome manual duplicado de uma edição antiga recupera o assunto e preserva o texto',async()=>{
+  setup()
+  const db=await open()
+  const {chat}=fresh()
+  chat.turns.push({prompt:{role:'user',text:'Crie um catálogo de livros'},answer:newAnswer(chat.settings.model)})
+  const old=revisionBranch(chat,0,'Nova resposta','answer',0)
+  old.turns=chat.turns
+  old.name=old.autoTitle='Nome anterior'
+  await db.save(empty(old))
+  const card=await db.card(old.id)
+  assert.equal(title(card),'Nome anterior')
+  await db.organize({...card,organizedAt:5,name:undefined})
+  assert.equal((await db.recent())[0].label,'Catálogo de livros')
+  assert.equal(title((await db.list())[0]),'Catálogo de livros')
+  const restored=(await db.read(old.id))!.chat
+  assert.equal(title(restored),'Catálogo de livros')
+  assert.deepEqual(restored.turns,chat.turns)
+})
 
 test('Prévia de versão só lê a mensagem sem alterar rascunho, seleção ou revisão de edição',async()=>{
   setup()

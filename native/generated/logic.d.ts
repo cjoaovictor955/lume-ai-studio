@@ -87,9 +87,11 @@ export class VersionGroups {
     head(id: any): any;
     metadata(id: any): any;
     multiple(id: any): boolean;
+    navigation_group(active: any): number;
     navigation_rows(active: any): Uint32Array;
     selection_changes_head(active: any): boolean;
     sidebar_indices(active: any): Uint32Array;
+    sidebar_move(active: any): Uint32Array | undefined;
     visible_indices(): Uint32Array;
 }
 
@@ -98,6 +100,15 @@ export class VersionIndex {
     free(): void;
     [Symbol.dispose](): void;
     at(id: any, index: number, via: any): any;
+}
+
+export class VisitCache {
+    free(): void;
+    [Symbol.dispose](): void;
+    candidate(id: any): any;
+    constructor();
+    remember(id: any, row: any, chat: any): void;
+    reuse(candidate: any, row: any, key: any): any;
 }
 
 export function automatic_version(chat: any): boolean;
@@ -117,6 +128,8 @@ export function can_export(id: any, version: any, row: any, chat: any): boolean;
 export function catalog_hits(facts: Uint8Array | number[]): Uint8Array | undefined;
 
 export function catalog_pages(small: Uint8Array | number[]): Uint8Array;
+
+export function chat_topic(turns: Array<any>): string;
 
 export function cloud_action(before: any, current: any, chat: any): string;
 
@@ -141,6 +154,8 @@ export function decompress_history(data: any, io: any): Promise<any>;
 export function document_boundaries(text: string, minimum: number): Uint32Array;
 
 export function document_plan(text: string): Uint32Array | undefined;
+
+export function draft_visible(state: any, attached: boolean): boolean;
 
 export function edit_answer(host: any, chat: any, at: number, text: string, partial: boolean, revisions: Array<any>): any;
 
@@ -218,7 +233,9 @@ export function save_id(chat: any): any;
 
 export function save_snapshot(state: any, previous: any, version: any, host: any, ops: any): boolean;
 
-export function search_messages(host: any, list: Array<any>, query: string, favorites: boolean, limit: number): Array<any>;
+export function search_messages(host: any, list: Array<any>, query: string, favorites: boolean, limit: number, field: string): Array<any>;
+
+export function search_page(positions: Uint32Array | number[], ids: Uint32Array | number[], scope: Uint8Array | number[], field: string, favorites: boolean, recent: boolean, limit: number): Uint32Array;
 
 export function search_positions(lengths: Uint32Array | number[], facts: Uint8Array | number[]): Uint32Array;
 
@@ -275,6 +292,7 @@ export interface InitOutput {
     readonly __wbg_outlineindex_free: (a: number, b: number) => void;
     readonly __wbg_versiongroups_free: (a: number, b: number) => void;
     readonly __wbg_versionindex_free: (a: number, b: number) => void;
+    readonly __wbg_visitcache_free: (a: number, b: number) => void;
     readonly automatic_version: (a: any) => number;
     readonly backfill: (a: any, b: any, c: any, d: any) => [number, number, number];
     readonly backfill_batches: (a: any) => any;
@@ -287,6 +305,7 @@ export interface InitOutput {
     readonly catalogreader_parallelism: (a: number) => number;
     readonly catalogreader_receive: (a: number, b: number, c: any) => [number, number];
     readonly catalogreader_request: (a: number) => [number, number, number];
+    readonly chat_topic: (a: any) => [number, number];
     readonly cloud_action: (a: any, b: any, c: any) => [number, number];
     readonly cloud_row: (a: any, b: any, c: any, d: any) => [number, number, number];
     readonly code_match_at: (a: any, b: number) => number;
@@ -299,6 +318,7 @@ export interface InitOutput {
     readonly decompress_history: (a: any, b: any) => any;
     readonly document_boundaries: (a: number, b: number, c: number) => [number, number];
     readonly document_plan: (a: number, b: number) => [number, number];
+    readonly draft_visible: (a: any, b: number) => number;
     readonly driveclock_flush: (a: number, b: number) => [number, number];
     readonly driveclock_hide: (a: number) => [number, number];
     readonly driveclock_new: () => number;
@@ -344,7 +364,8 @@ export interface InitOutput {
     readonly rewrite_prompt: (a: any, b: any, c: number, d: number, e: any) => [number, number, number];
     readonly save_id: (a: any) => [number, number, number];
     readonly save_snapshot: (a: any, b: any, c: any, d: any, e: any) => [number, number, number];
-    readonly search_messages: (a: any, b: any, c: any, d: number, e: number) => [number, number, number];
+    readonly search_messages: (a: any, b: any, c: any, d: number, e: number, f: number, g: number) => [number, number, number];
+    readonly search_page: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number];
     readonly search_positions: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly shared_chat: (a: any) => [number, number, number];
     readonly shared_history: (a: any) => any;
@@ -373,13 +394,19 @@ export interface InitOutput {
     readonly versiongroups_head: (a: number, b: any) => any;
     readonly versiongroups_metadata: (a: number, b: any) => any;
     readonly versiongroups_multiple: (a: number, b: any) => number;
+    readonly versiongroups_navigation_group: (a: number, b: any) => number;
     readonly versiongroups_navigation_rows: (a: number, b: any) => [number, number];
     readonly versiongroups_selection_changes_head: (a: number, b: any) => number;
     readonly versiongroups_sidebar_indices: (a: number, b: any) => [number, number];
+    readonly versiongroups_sidebar_move: (a: number, b: any) => [number, number];
     readonly versiongroups_visible_indices: (a: number) => [number, number];
     readonly versionindex_at: (a: number, b: any, c: number, d: any) => any;
+    readonly visitcache_candidate: (a: number, b: any) => any;
+    readonly visitcache_new: () => number;
+    readonly visitcache_remember: (a: number, b: any, c: any, d: any) => void;
+    readonly visitcache_reuse: (a: number, b: any, c: any, d: any) => any;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__104: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__113: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

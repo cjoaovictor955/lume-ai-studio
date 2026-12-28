@@ -17,6 +17,12 @@ na tela principal, o Lume oferece uma nova tentativa antes de abrir o IndexedDB.
 
 O módulo Rust de estatísticas também expõe `painted(bytes)` e um buffer RGBA estático de 65.536 bytes. O consumidor copia blocos de pixels em ordem RGBA, quatro bytes por pixel, e chama a função de forma síncrona. O resultado indica se algum alfa é inferior a 255. Comprimentos inválidos devolvem −1. Sem WebAssembly, o mesmo teste roda em TypeScript. A leitura do canvas é feita em faixas antes de codificar o PNG.
 
+## Troca de conversas
+
+`Workspace.visit` reserva a reutilização dos turnos imutáveis à navegação. O Rust mantém até três referências fracas por banco. A mesma transação confere a chave e a revisão local, relê o rascunho e restaura os ajustes. Se a revisão mudou, o registro é antigo, o mecanismo não tem `WeakRef` ou o navegador liberou a conversa, o Lume volta à leitura completa. `Workspace.read` continua retornando uma cópia independente.
+
+O índice de versões calcula em Rust a mudança de posição da linha ativa na lateral. Com IDs duplicados ele refaz a lista. A interface reaproveita o índice das setas enquanto os dados e o grupo de edições continuam iguais.
+
 ## Busca local
 
 `src/search.rs` usa [Tantivy 0.27.0](https://docs.rs/tantivy/0.27.0/tantivy/)
@@ -41,7 +47,14 @@ correspondências exatas também pontuam por BM25. A busca retorna identificador
 por relevância. Quando todos os documentos de um segmento sem exclusões são
 solicitados, o Rust ordena os resultados diretamente, com desempate pela ordem
 dos documentos. Consultas com limite menor preservam o coletor `TopDocs`.
-A interface aplica os filtros de pasta e favoritos e descarta respostas antigas.
+O Rust testa os prefixos no dicionário antes de abrir as listas de documentos.
+Cada prefixo vira um intervalo lexicográfico e a pontuação adicional dos termos
+exatos preserva a ordenação BM25. O módulo `logic/src/versions/search.rs`
+aplica os filtros de pasta, campo e favoritos a coordenadas numéricas antes
+de produzir as prévias. Por data, seleciona apenas os candidatos da página
+e ordena por conversa e turno. A interface descarta respostas obsoletas.
+A busca por frases entre aspas e por termos com + ou # usa o texto
+normalizado, pois o índice não contém posições nem esses sinais.
 
 O módulo aceita até 16 MiB de UTF-8 por entrada e 64 termos por consulta.
 O filtro de indexação ignora termos com 256 bytes ou mais. Consultas que
@@ -59,6 +72,8 @@ ultrapassam os limites sinalizam erro ao chamador.
    quantidade de IDs `Uint32` a partir de `results()` antes da próxima chamada.
 
 ## Histórico, catálogo e Google Drive
+
+O módulo `logic/src/titles.rs` escolhe o assunto localmente, considerando até 1.800 unidades UTF-16 por pergunta. A preparação de versões separa o nome manual do assunto automático. O índice local pode registrar `named` e `draftVisible` sem mudar o esquema. A restauração distingue um rascunho do texto parcial de uma resposta. A leitura de registros antigos verifica apenas os rascunhos candidatos, sem carregar o conteúdo dos anexos.
 
 O leitor e o editor comparam a revisão no mesmo banco local. Ao limpar o
 editor, a revisão passa para a chave `[id, 'revision']` na coleção `drafts`.
@@ -334,6 +349,10 @@ git diff -- native/modules.ts native/generated
 Após editar cada fonte, inclua também o artefato regenerado no repositório.
 
 ## Medir
+
+Após `npm run build`, execute `node tests/browser/switch-bench.mjs dist 12,5000 24` com o Chrome instalado. Defina `LUME_MOBILE=1` para simular toques numa tela de 390 × 810. São quatro trocas de aquecimento antes de cada grupo de 24 medições. O teste confere a última mensagem, o chat selecionado e o editor. A coluna `dom` mede do clique à inserção do texto no documento e `second` inclui mais dois quadros de animação.
+
+Para comparar com uma cópia local confiável, execute `node native/search-bench.mjs <pasta-anterior>` para o índice e `node native/search-page-bench.mjs <pasta-anterior>` para a filtragem de IDs já encontrados. Ambos verificam a igualdade dos resultados em dados sintéticos.
 
 Use `node native/memory-bench.mjs <pasta-anterior>` para comparar heap, memória residente e Wasm após a coleta de lixo em processos isolados. Os valores se sobrepõem e não medem picos transitórios.
 

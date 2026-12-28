@@ -10,6 +10,22 @@ function row(id:string,updated:number,extra:Partial<Recent>={}):Recent {
   return {id,updated,label:id,draft:false,pending:false,branch:false,...extra}
 }
 
+test('A troca preserva ordem, títulos e favoritos sem remontar outros grupos',()=>{
+  const originals=Array.from({length:96},(_,i)=>row('base'+i,i,{starred:i%3===0,organizedAt:i%2?10:0}))
+  const edits=originals.map(({id},i)=>row('edit'+i,300+i,{thread:id,branch:true,automatic:true,
+    starred:i%4===0,link:{parent:id,at:0,index:0,side:'prompt',created:i}}))
+  const rows=[...edits,...originals.reverse()]
+  const open=prepareSidebar(rows)
+  const initial=open('edit0')
+  assert.equal(initial.groups.navigation('base0'),initial.groups.navigation('edit0'))
+  for(const {id} of rows){
+    const selected=open(id).recent
+    assert.deepEqual(selected,sidebarRows(versionGroups(rows,id)))
+    if(id==='base0')assert.equal(selected.find(r=>r.id==='edit1'),initial.recent.find(r=>r.id==='edit1'))
+  }
+  assert.deepEqual(initial.recent,sidebarRows(versionGroups(rows)))
+})
+
 test('Ao digitar, só o título provisório muda e o favorito mantém sua posição',()=>{
   const draft=row('primeiro',3,{draft:true,label:'L'})
   const favorite=row('fixado',1,{starred:true})

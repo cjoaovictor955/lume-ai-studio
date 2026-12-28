@@ -45,6 +45,16 @@ test('O índice em memória pode ser substituído e não mistura conversas', asy
   assert.deepEqual([...engine.search('novo',2)],[0])
 })
 
+test('A codificação preserva os limites entre documentos curtos, longos e multibyte', async () => {
+  const engine = await startSearch(wasm)
+  engine.index(['東京 '.repeat(3000)+'último', '', '東京', '𠮷 '.repeat(9000)+'fim', 'x', '𠮷'])
+  assert.deepEqual([...engine.search('último',6)],[0])
+  assert.deepEqual([...engine.search('fim',6)],[3])
+  assert.deepEqual([...engine.search('東',6)],[0,2])
+  assert.deepEqual([...engine.search('𠮷',6)].sort(),[3,5])
+  assert.deepEqual([...engine.search('x',6)],[4])
+})
+
 test('Resultados do índice respeitam pasta e favorito, abrem o lado correto e não duplicam título', async () => {
   const settings = withModel(getModel())
   const first = conversation(settings)

@@ -1,13 +1,14 @@
 import {foldLatin} from '../platform/native.ts'
 import {logic} from '../platform/logic.ts'
 import type { Message } from '../../shared/types.ts'
-import { conversation, generations, newAnswer, title, type Generation, type Conversation, type HistoryEntry, type Turn } from '../chat/chat.ts'
+import { automaticTitle, conversation, generations, isPlaceholder, newAnswer, title, type Generation, type Conversation, type HistoryEntry, type Turn } from '../chat/chat.ts'
 
 export {fold} from './fold.ts'
 export type Side = 'prompt' | 'answer'
 export type Location = { index: number, side: Side, version?:boolean }
 export type Folder = { id: string, parent?: string, name: string, project?: {vcs:string,notes:string} }
 export type Match = Location & { chat: HistoryEntry, snippet: string }
+export type SearchField = 'all'|'title'|'prompt'|'answer'
 type TreeRow = {chat:HistoryEntry,level:number,rails:boolean[]}
 type RecordRow = Pick<HistoryEntry,'id'|'updated'|'branch'|'organizedAt'|'turns'> | {
   organizedAt?:number, draft?:boolean, link?:{parent:string}|null, starred?:boolean,
@@ -15,7 +16,7 @@ type RecordRow = Pick<HistoryEntry,'id'|'updated'|'branch'|'organizedAt'|'turns'
 }
 
 // Shared chat factories and text normalization retain their original contracts.
-const host={conversation,generations,newAnswer,title,foldLatin}
+const host={automaticTitle,conversation,generations,newAnswer,title,foldLatin}
 
 export function automaticVersion(chat:Pick<Conversation,'branch'>) {
   return logic().automatic_version(chat)
@@ -101,7 +102,17 @@ export function organizedHistory(list:HistoryEntry[]):HistoryEntry[]{
   const out=list.slice()
   for(let i=0;i<sources.length;i+=2){
     const row=list[sources[i]],source=list[sources[i+1]]
-    if(row!==source)out[sources[i]]={...row,name:source.name,autoTitle:source.autoTitle??row.autoTitle,
+    // Original topics are display-only. Only explicit organization shares
+    // user metadata (name, folder and star) between snapshots.
+    if(!source.organizedAt || source.organizedAt<0){
+      if(!row.name && !source.name && row.turns.length && source.turns.length){
+        const autoTitle=automaticTitle(source)
+        if(autoTitle && row.autoTitle!==autoTitle)out[sources[i]]={...row,autoTitle}
+      }
+      continue
+    }
+    const autoTitle=isPlaceholder(source.autoTitle)?row.autoTitle:source.autoTitle??row.autoTitle
+    if(row!==source)out[sources[i]]={...row,name:source.name,autoTitle,
       starred:source.starred,folder:source.folder,organizedAt:source.organizedAt}
   }
   return out
@@ -216,7 +227,7 @@ export function prepareSearch(list:HistoryEntry[]){
     return {chat:list[positions[offset]],index:at===0xffffffff?-1:at,
       side:bits&1?'answer':'prompt',text:texts[id],favorite:!!(bits&2)}
   }
-  return {texts,read}
+  return {texts,read,positions,list}
 }
 
 export function searchDocuments(list:HistoryEntry[]):IndexedDocument[] {
@@ -230,6 +241,25 @@ export function rankedHits(docs:IndexedDocument[]|ReturnType<typeof prepareSearc
   return logic().ranked_hits(foldLatin,read,ids,scope,term,favorites,limit)
 }
 
-export function searchMessages(list:HistoryEntry[],query:string,favorites:boolean,limit:number):Match[] {
-  return logic().search_messages(host,list,query,favorites,limit)
+// Reuse the same visibility mask for each keystroke. Bit 0 means in scope,
+// bit 1 marks starred conversations (individual stars live in positions).
+export function searchScope(list:HistoryEntry[],scope:HistoryEntry[]){
+  const allowed=new Set(scope.map(chat=>chat.id))
+  const mask=Uint8Array.from(list,chat=>allowed.has(chat.id)?(chat.starred?3:1):0)
+  return {allowed,mask,all:scope===list}
+}
+
+export function searchPage(docs:ReturnType<typeof prepareSearch>,ids:Uint32Array,scope:ReturnType<typeof searchScope>,
+  term:string,favorites:boolean,limit:number,field:SearchField,recent:boolean):Match[] {
+  if(!ids.length || limit<=0)return []
+  // The ordinary first page only reads a few hits. Avoid copying the full
+  // index unless a filter can reject arbitrarily many rows or reorder them.
+  if(!recent && field==='all' && scope.all && !favorites)
+    return rankedHits(docs,ids,scope.allowed,term,false,limit)
+  const page=logic().search_page(docs.positions,ids,scope.mask,field,favorites,recent,limit)
+  return rankedHits(docs,page,scope.allowed,term,false,limit)
+}
+
+export function searchMessages(list:HistoryEntry[],query:string,favorites:boolean,limit:number,field:SearchField='all'):Match[] {
+  return logic().search_messages(host,list,query,favorites,limit,field)
 }

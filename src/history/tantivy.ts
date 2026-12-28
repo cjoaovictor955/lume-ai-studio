@@ -34,8 +34,13 @@ export async function startSearch(module: WebAssembly.Module) {
   memory = api.memory
   api._initialize()
   const utf8 = new TextEncoder()
+  // Most messages fit in one reusable buffer. Three bytes per UTF-16
+  // code unit cover even isolated surrogates, without a partial write.
+  const scratch = new Uint8Array(8192)
   function write(value: string) {
-    const bytes = utf8.encode(value)
+    const bytes = typeof utf8.encodeInto==='function' && value.length*3 <= scratch.length
+      ? scratch.subarray(0,utf8.encodeInto(value,scratch).written)
+      : utf8.encode(value)
     const ptr = api.input(bytes.length)
     if (!ptr) throw new Error('Sem espaço para o índice.')
     new Uint8Array(memory.buffer,ptr,bytes.length).set(bytes)

@@ -109,6 +109,9 @@ export function bindHints(){
     if(!(node instanceof HTMLElement || node instanceof SVGElement))return
     const keyboard=e.type==='focusin'
     if(keyboard?!node.matches(':focus-visible'):(e as PointerEvent).pointerType==='touch')return
+    // Opening the mobile drawer focuses its toggle above the new-chat action.
+    if(keyboard && node.matches('.rail-toggle') && root.getAttribute('data-drawer')==='true' &&
+        (!(e.relatedTarget instanceof Node) || !node.closest('.rail')?.contains(e.relatedTarget)))return
     // showModal can focus the close icon before the first input. Its hint
     // would cover the tabs until the reader moves focus by hand.
     if(keyboard && node.closest('.dialog-title')){

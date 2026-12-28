@@ -1,3 +1,4 @@
+import {topic} from './chat/topic.ts'
 import {withVoice} from './voice/voiceHistory.ts'
 import {applyAssistant} from './chat/vcsSession.ts'
 import type {Expense} from '../shared/media.ts'
@@ -20,7 +21,7 @@ import {
 import { getModel, resolveModel, engines as providers, withModel } from '../shared/models.ts'
 import type { Message, Settings, Attachment } from '../shared/types.ts'
 import {
-  acceptFiles, applyEvent, conversation, pageSize, storedSettings,
+  acceptFiles, applyEvent, automaticTitle, conversation, isPlaceholder, pageSize, storedSettings,
   keys, pages, modelTitle, newAnswer, textMeter, chatDefaults, readDefaults, readFile, reply, title, opening, stableTopic,
   type Conversation, type HistoryEntry, type Keys, type Turn,
 } from './chat/chat.ts'
@@ -34,9 +35,10 @@ import {templateLabel} from './chat/fields.ts'
 import { useTranscriptWindow } from './chat/useTranscriptWindow.ts'
 import { Outline } from './chat/Outline.tsx'
 import { Reference, Revision } from './chat/Revision.tsx'
-import { editAnswer, fork, organizedHistory, revisionBranch, versionGroups, type Folder, type Location } from './history/versions.ts'
+import { editAnswer, folderPath, fork, organizedHistory, revisionBranch, versionGroups, type Folder, type Location } from './history/versions.ts'
 import { chatSwitcher } from './history/switcher.ts'
 import { prepareSidebar, recentState, updateRecent } from './history/sidebar.ts'
+import { useChatLock } from './history/useChatLock.ts'
 import { versionSlot, versionIndex, versionLink, type VersionTarget } from './history/messageVersions.ts'
 import { Resize } from './ui/Resize.tsx'
 import { useSwipes } from './ui/useSwipes.ts'
@@ -49,7 +51,7 @@ import { remoteChanged, sync, watchDrive, type Account } from './account/sync.ts
 import { unlock } from './account/vault.ts'
 import { Wave } from './ui/Wave.tsx'
 import '@fontsource-variable/inter'
-import { WorkspaceConflict, activeId, empty, openWorkspace, pointTo, summarize, type Recent, type RestoredParts, type Snapshot, type Workspace } from './history/workspace.ts'
+import { WorkspaceConflict, activeId, empty, openWorkspace, pointTo, showsDraft, summarize, type Recent, type RestoredParts, type Snapshot, type Workspace } from './history/workspace.ts'
 import {loadConnections,profiles} from './models/connections.ts'
 import './styles/style.css'
 import './styles/resume.css'
@@ -154,12 +156,27 @@ function DraftStatus({writing,live}:{writing:boolean,live:boolean}) {
 type RecentActions={
   previews:boolean,blocked:boolean,manage:(row:Recent)=>void,visit:(row:Recent)=>void,language:string
 }
+const recentFilters={
+  all:()=>t('Conversas','Chats','Chats'),
+  starred:()=>t('Favoritas','Starred','Favoritos'),
+  drafts:()=>t('Rascunhos','Drafts','Borradores'),
+  branches:()=>t('Ramos','Branches','Ramas')
+}
+type RecentFilter=keyof typeof recentFilters
+function filteredChats(rows:Recent[],filter:RecentFilter){
+  switch(filter){
+    case 'all':return rows
+    case 'starred':return rows.filter(row=>row.starred)
+    case 'drafts':return rows.filter(showsDraft)
+    case 'branches':return rows.filter(row=>row.branch)
+  }
+}
 const RecentButton=memo(function RecentButton({row,blocked,active,visit,manage,previews,observe}:RecentActions & {
   row:Recent,active:boolean,observe:React.RefCallback<HTMLDivElement>
 }){
   const preview=row.opening && row.opening!==row.label?row.opening:''
-  const draft=!active && row.draft && !row.configuredOnly ? t('Rascunho','Draft','Borrador') : ''
-  const hint=(draft ? draft+' · ' : '')+row.label+(preview?' · '+preview:'')
+  const draft=!active && showsDraft(row) ? t('Rascunho','Draft','Borrador') : ''
+  const hint=[draft,row.branch?t('Ramo','Branch','Rama'):'',row.label,preview].filter(Boolean).join(' · ')
   return <div className="chat-link" ref={observe} data-chat={row.id}><button disabled={blocked} aria-current={active} data-hint={hint} onClick={()=>visit(row)}>
     {draft && <SquarePen size={14} color="var(--accent)" role="img" aria-label={draft} aria-hidden={false}/>}
     {row.branch && <GitBranch size={14} aria-label={t('Ramo','Branch','Rama')}/>}
@@ -386,9 +403,13 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
   const [recentLimit,setRecentLimit]=useState(40)
   const sidebar=useMemo(()=>prepareSidebar(structure),[structure])
   const {groups,recent}=useMemo(()=>sidebar(chat.id,allRecent[0]),[sidebar,chat.id,allRecent])
+  const [recentFilter,filterRecent]=useState<RecentFilter>('all')
+  const filtered=useMemo(()=>filteredChats(recent,recentFilter),[recent,recentFilter])
   const [previews,showPreviews]=useState(()=>preference('openings.1'+suffix)==='true')
   const [onlyStars, setOnlyStars] = useState(false)
-  const [moving, setMoving] = useState(false)
+  const [busy, setMoving] = useState(false)
+  const {opening:openingChat,hold,locked}=useChatLock()
+  const moving=busy || openingChat
   const [failed, setFailed] = useState(!db)
   const [conflict, setConflict] = useState(false)
   const [writing, setWriting] = useState(false)
@@ -641,14 +662,15 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
   }
   function organize(entry: HistoryEntry) {
     const value={...entry,organizedAt:Date.now()}
-    const patch = {name:value.name,folder:value.folder,organizedAt:value.organizedAt,starred:!!value.starred}
+    const patch = {name:value.name,folder:value.folder,organizedAt:value.organizedAt,starred:!!value.starred,
+      ...(!value.name && value.turns.length && value.autoTitle && !isPlaceholder(value.autoTitle) ? {autoTitle:value.autoTitle} : {})}
     setList(old => organizedHistory(old.map(c => c.id === value.id ? value : c)))
     if (value.id === chat.id) setChat({...chat,...patch})
     else if (db) {
       void db.organize(value).then(() => {
         compare(current => current?.id === value.id ? {...current,...patch} : current)
         if (account) tick(n=>n+1)
-        setRecent(old => old.map(c => c.id === value.id ? {...c,organizedAt:value.organizedAt,starred:value.starred,label:title(value)} : c))
+        setRecent(old => old.map(c => c.id === value.id ? {...c,organizedAt:value.organizedAt,starred:value.starred,named:!!value.name,label:title(value)} : c))
       }).catch(error => {
         setError(error instanceof WorkspaceConflict ? t('Outra aba alterou a conversa. Reabra o histórico antes de organizar.','Another tab changed this chat. Reopen history before organizing.','Otra pestaña modificó el chat. Abre el historial de nuevo antes de organizar.') :
           t('Não foi possível organizar a conversa.','Could not organize this chat.','No se pudo organizar el chat.'))
@@ -698,7 +720,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
     open('limit')
   }
   function toggle(value: Popup) { setPopup(p => p === value ? undefined : value) }
-  function close() { setVoiceFile(undefined);setPanel(undefined); setOnlyStars(false); setList([]); setListReady(false) }
+  function close() { setVoiceFile(undefined);manage(undefined);setPanel(undefined); setOnlyStars(false); setList([]); setListReady(false) }
   function switchChat(state: Snapshot, location?: Location, swapping = false) {
     navigation.current++
     showVariant(undefined)
@@ -723,7 +745,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
     setJump(location ? {...location} : undefined)
     resetPage(location ? Math.floor((value.turns.length - 1 - location.index) / pageSize) : 0)
     pendingEnd.current = !location
-    if (!location) requestAnimationFrame(() => textarea.current?.focus())
+    if (!location && !mobile) requestAnimationFrame(() => textarea.current?.focus({preventScroll:true}))
     return true
   }
   async function visit(value: HistoryEntry | Conversation | Recent, location?: Location, swapping = false, fresh = false, initialDraft = '') {
@@ -762,13 +784,17 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       }
       return
     }
-    setMoving(true)
+    const beforeRead=revision.current
+    hold(true)
     try {
-      const state = await db?.read(value.id)
-      if (state) switchChat(state,location,swapping)
+      const state = await db?.visit(value.id)
+      if(beforeRead!==revision.current || pendingWrite.current){
+        close()
+        setNotice(t('A conversa mudou durante a abertura. Selecione novamente.','Chat changed while opening. Please select it again.','La conversación cambió al abrirla. Selecciónala otra vez.'))
+      } else if (state) switchChat(state,location,swapping)
       else { close(); setError(t('Conversa indisponível. Atualize o histórico.','Chat unavailable. Refresh history.','Chat no disponible. Actualiza el historial.')) }
     } catch { close(); setError(t('Não foi possível abrir esta conversa.','Could not open this chat.','No se pudo abrir este chat.')) }
-    finally { setMoving(false) }
+    finally { hold(false) }
   }
   async function showReference(value: HistoryEntry) {
     if (value.id === chat.id || moving) return
@@ -839,7 +865,10 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
     return activate(branch)
   }
   // Keep the transcript memoized while typing without closing over a stale draft.
-  const visitRecent=useHandler((row:Recent)=>void visit(row))
+  const visitRecent=useHandler((row:Recent)=>{
+    if(row.id===chat.id && !conflict){setDrawer(false);return}
+    void visit(row)
+  })
   const switcher = useMemo(() => chatSwitcher(), [])
   useLayoutEffect(() => {
     switcher?.update({
@@ -854,7 +883,11 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
   function toggleTemporary() {
     void visit(conversation(defaults, !chat.temporary),undefined,false,true)
   }
-  const [managed,manage]=useState<(HistoryEntry & {displayTitle:string})>()
+  const [managed,manage]=useState<(HistoryEntry & {displayTitle:string,displayBranch:boolean})>()
+  const multi=!!managed && groups.multiple(managed.id)
+  const managedDate=managed && new Date(managed.updated).toLocaleString(locale(),{dateStyle:'medium',timeStyle:'short'})
+  const suggestion=useMemo(()=>managed ? topic(managed.turns) : undefined,[managed])
+  const renameInput=useRef<HTMLInputElement>(null)
   const manageRecent=useHandler(async (row:Recent)=>{
     if(!db || moving || live || failed)return
     setMoving(true)
@@ -864,7 +897,8 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       if(!entry)throw new WorkspaceConflict()
       const source=groups.metadata(row.id)
       const shared=source && source.id!==row.id ? await db.card(source.id) : entry
-      manage({...entry,starred:row.starred,displayTitle:row.label,name:shared.name,folder:shared.folder,autoTitle:row.label})
+      manage({...entry,starred:row.starred,displayTitle:row.label,displayBranch:row.branch,name:shared.name,folder:shared.folder,
+        autoTitle:!shared.name && entry.turns.length && !isPlaceholder(row.label) ? row.label : automaticTitle(shared)??automaticTitle(entry)})
       open('manage')
     }catch{setError(t('Reabra o histórico para atualizar esta conversa.','Reopen history to refresh this chat.','Vuelve a abrir el historial.'))}
     finally{setMoving(false)}
@@ -1242,7 +1276,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
   useEffect(()=>{if(syncTick)watcher.current?.schedule()},[syncTick])
 
   const blocked = !!live || reading || moving
-  // Navigation already makes the entire app inert. Keep memoized rows intact
+  // Navigation already blocks interactions. Keep memoized rows intact
   // until the next chat arrives. Older WebViews still need disabled buttons.
   const rowsBlocked=!!live || reading || (moving && !('inert' in HTMLElement.prototype))
   useLayoutEffect(()=>{
@@ -1336,7 +1370,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
   const closeSide = () => setDrawer(false)
   const theme = () => { setLight(!light); remember('theme', light ? 'dark' : 'light') }
 
-  return <div inert={moving} style={themeStyle(look)} data-stats={look.stats} data-bubbles={look.bubbles}
+  return <div inert={busy || locked} aria-busy={openingChat || undefined} style={themeStyle(look)} data-stats={look.stats} data-bubbles={look.bubbles}
     data-swipes={look.swipes} {...swipeHandlers}
     data-drawer={drawer} data-tools={look.tools} data-motion={animate} data-dense={look.dense} className={'app' + (light ? ' light' : '') + (side || mobile ? ' expanded' : '') + (reference ? ' split' : '')}
     onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!panel && !blocked) setDrag(true) } }}
@@ -1362,7 +1396,19 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       <div className="recents">
         {(side || mobile) && <>
           <div className="recent-head">
-            <h3>{t('Conversas','Chats','Chats')}</h3>
+            <label className="recent-filter" data-filtered={recentFilter!=='all'}>
+              <select value={recentFilter} aria-label={t('Filtrar conversas','Filter chats','Filtrar chats')} onChange={e=>{
+                const value=e.currentTarget.value
+                if(value==='all'||value==='starred'||value==='drafts'||value==='branches'){
+                  filterRecent(value)
+                  e.currentTarget.closest('.recents')?.scrollTo(0,0)
+                }
+              }}>
+                {Object.entries(recentFilters).map(([key,label])=><option value={key} key={key}>{label()}</option>)}
+              </select>
+              <ChevronDown aria-hidden size={14}/>
+            </label>
+            {recentFilter!=='all' && <IconButton label={t('Mostrar todas as conversas','Show all chats','Mostrar todos los chats')} onClick={()=>filterRecent('all')}><X/></IconButton>}
             <span className="space"/>
             {switcher && <IconButton label={t('Alternar conversa (Ctrl + Shift + K)','Switch chat (Ctrl + Shift + K)','Cambiar de chat (Ctrl + Shift + K)')}
               aria-keyshortcuts="Control+Shift+K" aria-haspopup="dialog" disabled={blocked} onClick={switcher.open}>
@@ -1375,9 +1421,11 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
               setOnlyStars(true); open('history')
             }}><Star size={15}/></IconButton>
           </div>
-          {!recent.length && <small>{t('Seus chats aparecerão aqui.','Your chats will appear here.','Tus chats aparecerán aquí.')}</small>}
-          <RecentList rows={recent} limit={recentLimit} previews={previews} active={chat.id} blocked={rowsBlocked} language={language} visit={visitRecent} manage={manageRecent}/>
-          {recent.length > recentLimit && <button onClick={() => setRecentLimit(n=>n+40)}>{t('Mostrar mais','Show more','Mostrar más')}</button>}
+          {!filtered.length && <small role="status">{recentFilter==='all'
+            ?t('Seus chats aparecerão aqui.','Your chats will appear here.','Tus chats aparecerán aquí.')
+            :t('Nenhuma conversa neste filtro.','No chats match this filter.','No hay chats con este filtro.')}</small>}
+          <RecentList rows={filtered} limit={recentLimit} previews={previews} active={chat.id} blocked={rowsBlocked} language={language} visit={visitRecent} manage={manageRecent}/>
+          {filtered.length > recentLimit && <button onClick={() => setRecentLimit(n=>n+40)}>{t('Mostrar mais','Show more','Mostrar más')}</button>}
         </>}
       </div>
       <IconButton label={t('Comandos','Commands','Comandos')} className="commands-launch" aria-keyshortcuts="Control+. Meta+." disabled={blocked} onClick={()=>open('commands')}>
@@ -1500,7 +1548,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
               </details>
               <IconButton label={t('Remover citação','Remove quote','Quitar cita')} onClick={()=>{setCitation('');textarea.current?.focus()}}><X size={16}/></IconButton>
             </div>}
-            <textarea ref={textarea} rows={1} data-expanded={touchInput?'':undefined} value={draft} enterKeyHint={touchInput?'enter':undefined} aria-label={t('Mensagem','Message','Mensaje')}
+            <textarea ref={textarea} rows={1} readOnly={moving} data-expanded={touchInput?'':undefined} value={draft} enterKeyHint={touchInput?'enter':undefined} aria-label={t('Mensagem','Message','Mensaje')}
               placeholder={live ? t('Escreva a próxima mensagem…','Write the next message…','Escribe el siguiente mensaje…') : reading ? t('Lendo arquivos…','Reading files…','Leyendo archivos…') : model.picture ? files.length?t('Descreva a edição…','Describe the edit…','Describe la edición…'):t('Descreva a imagem…','Describe the image…','Describe la imagen…'):look.placeholder==='Mensagem…'?t('Mensagem…','Message…','Mensaje…'):look.placeholder}
               onChange={e => setDraft(e.target.value)}
               onPaste={e => {
@@ -1592,22 +1640,37 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       <References suffix={suffix} settings={outbound} query={composed} room={preview.inputRoom} bytes={preview.remainingBytes} close={close} submit={refs=>{close();void send(undefined,refs)}}/>
     </Suspense>}
     {panel==='manage' && managed && <Dialog heading={t('Conversa','Chat','Conversación')} close={close} className="chat-options">
+      <small className="chat-place">{[
+        managed.id===chat.id && t('Atual','Current','Actual'),
+        managed.displayBranch && t('Ramo','Branch','Rama'),
+        multi && (managed.branch?.kind || 'Original'),managedDate,
+        folderPath(folders,managed.folder).map(f=>f.name).join(' / ')
+      ].filter(Boolean).join(' · ')}</small>
       <form key={managed.id} className="row" onSubmit={e=>{
         e.preventDefault()
         const name=String(new FormData(e.currentTarget).get('name')??'').trim()
         organize({...managed,name:name||undefined});close()
       }}>
-        <input name="name" className="space" aria-label={t('Título','Title','Título')} defaultValue={managed.displayTitle} maxLength={180} data-focus/>
+        <input ref={renameInput} name="name" className="space" aria-label={t('Título','Title','Título')} defaultValue={managed.displayTitle} maxLength={180} data-focus/>
         <button className="primary">{t('Renomear','Rename','Renombrar')}</button>
       </form>
-      {opening(managed) && opening(managed)!==managed.displayTitle && <small className="chat-opening">{opening(managed)}</small>}
+      {suggestion && suggestion!==managed.displayTitle && <button className="title-suggestion" onClick={()=>{
+        const input=renameInput.current
+        if(input){input.value=suggestion;input.focus();input.select()}
+      }}>
+        <span>{t('Sugerir título','Suggest title','Sugerir título')}</span>
+        <strong>{suggestion}</strong>
+      </button>}
+      {opening(managed) && opening(managed)!==managed.displayTitle && opening(managed)!==suggestion &&
+        <small className="chat-opening">{opening(managed)}</small>}
       <button onClick={()=>{organize({...managed,starred:!managed.starred});close()}}>
         <Star size={17}/>{managed.starred?t('Remover dos favoritos','Unstar','Quitar de favoritos'):t('Favoritar conversa','Star chat','Marcar como favorita')}</button>
-      <button className="danger" onClick={async()=>{
-        if(await ask(groups.multiple(managed.id)
+      {multi && <small className="scope-note">{t('Título e favorito valem para todas as versões deste chat.','Title and star apply to all versions of this chat.','El título y el favorito se aplican a todas las versiones del chat.')}</small>}
+      <div className="remove-chat"><button className="danger" onClick={async()=>{
+        if(await ask(multi
           ? t('Excluir só esta versão dos aparelhos sincronizados? As demais continuam no histórico.','Delete only this version from synced devices? Other versions stay in history.','¿Eliminar solo esta versión en los dispositivos sincronizados? Las demás seguirán en el historial.')
-          : t('Excluir esta conversa do histórico e dos aparelhos sincronizados?','Delete this chat from history and synced devices?','¿Eliminar el chat del historial y los dispositivos sincronizados?'),t('Excluir','Delete','Eliminar'),managed.displayTitle)){close();await remove(managed)}
-      }}><Trash2 size={17}/>{groups.multiple(managed.id)?t('Excluir esta versão','Delete this version','Eliminar esta versión'):t('Excluir conversa','Delete chat','Eliminar conversación')}</button>
+          : t('Excluir esta conversa do histórico e dos aparelhos sincronizados?','Delete this chat from history and synced devices?','¿Eliminar el chat del historial y los dispositivos sincronizados?'),t('Excluir','Delete','Eliminar'),managed.displayTitle+' · '+managedDate)){close();await remove(managed)}
+      }}><Trash2 size={17}/>{multi?t('Excluir esta versão','Delete this version','Eliminar esta versión'):t('Excluir conversa','Delete chat','Eliminar conversación')}</button></div>
     </Dialog>}
     {panel==='voice' && <Suspense fallback={<Dialog heading="OpenAI" close={close}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
       {voiceModel && specialMode(voiceModel)?<Special initial={voiceModel} ready={access.openai} charge={charge} keys={()=>open('voiceKeys')} close={close}/>:
@@ -1656,7 +1719,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
     {panel === 'settings' && <SettingsPanel context={modelContext} rates={rates} access={access} value={s} defaults={defaults} save={saveDefaults} openKeys={() => open('keys')}
       touchInput={touchInput} enter={enter} setEnter={v => { setEnter(v); remember('enter', String(v)) }} apply={configure} close={close}/>}
     {panel === 'outline' && <Outline turns={history} close={close} select={index=>void visit(chat,{index,side:'prompt'})}/>}
-    {panel === 'history' && <Library initialFavorites={onlyStars} active={chat} list={list} select={visit} remove={remove} update={organize}
+    {panel === 'history' && <Library loading={!!db && !listReady} initialFavorites={onlyStars} active={chat} list={list} select={visit} remove={remove} update={organize}
       compare={showReference} close={close} folders={folders} changeFolders={changeFolders}/>}
     {panel === 'tree' && <Tree loading={!!db && !chat.temporary && !listReady} active={chat} list={chat.temporary ? temporary : list} select={visit}
       compare={showReference} close={close} branch={()=>branchHere(chat.turns.length-1)}/>}

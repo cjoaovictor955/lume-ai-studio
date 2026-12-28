@@ -115,6 +115,7 @@ mod merge;
 mod outline;
 mod prose;
 mod selection;
+mod titles;
 mod updates;
 mod versions;
 mod workspace;

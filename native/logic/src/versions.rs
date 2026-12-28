@@ -392,6 +392,15 @@ impl VersionGroups {
     fn group(&self, id: &JsValue) -> &Group {
         self.graph.group(self.find(id))
     }
+    fn sidebar_row(&self, i: usize) -> ([u32; 3], bool) {
+        let owner = self.graph.owners[self.summaries[i].0 as usize];
+        let shared = self.graph.groups[owner].metadata;
+        let meta = if shared == NONE { i } else { shared };
+        let base = self.graph.by_id[owner];
+        let branch = base != NONE && self.summaries[base].1 as usize & BRANCH != 0;
+        let starred = self.summaries[meta].1 as usize & STARRED != 0;
+        ([i as u32, meta as u32, u32::from(branch)], starred)
+    }
     fn row(&self, i: usize) -> JsValue {
         if i == NONE {
             JsValue::UNDEFINED
@@ -403,6 +412,39 @@ impl VersionGroups {
 
 #[wasm_bindgen]
 impl VersionGroups {
+    // Stable for the life of this snapshot, even across edits from a missing parent.
+    pub fn navigation_group(&self, active: &JsValue) -> u32 {
+        self.components.label(self.find(active))
+    }
+
+    // Selecting an older revision changes only one row. Rank it in the
+    // same favorite-first order as sidebar_indices, excluding its old head.
+    // Duplicated legacy IDs can replace several rows, so use the full view.
+    pub fn sidebar_move(&self, active: &JsValue) -> Option<Vec<u32>> {
+        let id = self.find(active);
+        let next = self.graph.by_id[id];
+        let old = self.graph.group(id).head;
+        if next == NONE || next == old {
+            return None;
+        }
+        if self.graph.duplicates || old == NONE {
+            return Some(Vec::new());
+        }
+        let (_, was_starred) = self.sidebar_row(old);
+        let ([index, meta, branch], starred) = self.sidebar_row(next);
+        let (mut from, mut to) = (0, 0);
+        for &row in &self.graph.visible {
+            let i = row as usize;
+            if i == old {
+                continue;
+            }
+            let (_, pinned) = self.sidebar_row(i);
+            from += u32::from((!pinned, i) < (!was_starred, old));
+            to += u32::from((!pinned, i) < (!starred, next));
+        }
+        Some(vec![from, to, index, meta, branch])
+    }
+
     // No text, attachments or titles cross the Wasm boundary.
     pub fn navigation_rows(&self, active: &JsValue) -> Vec<u32> {
         self.components.rows(self.find(active), &self.summaries)
@@ -439,19 +481,9 @@ impl VersionGroups {
             {
                 continue;
             }
-            let meta = if group.metadata == NONE {
-                i
-            } else {
-                group.metadata
-            };
-            let base = self.graph.by_id[owner];
-            let branch = base != NONE && self.summaries[base].1 as usize & BRANCH != 0;
-            let out = if self.summaries[meta].1 as usize & STARRED != 0 {
-                &mut pinned
-            } else {
-                &mut rest
-            };
-            out.extend([i as u32, meta as u32, u32::from(branch)]);
+            let (row, starred) = self.sidebar_row(i);
+            let out = if starred { &mut pinned } else { &mut rest };
+            out.extend(row);
         }
         if pinned.is_empty() {
             return rest;
@@ -519,13 +551,22 @@ pub fn organized_history(list: &Array, slots: usize, data: &[f64]) -> Vec<u32> {
         width: 4,
     };
     let range = 0..list.length() as usize;
-    if !range.clone().any(|i| rows.cell(i, ORGANIZED) > 0.) {
+    if !range
+        .clone()
+        .any(|i| rows.cell(i, ORGANIZED) > 0. || rows.slot(i, THREAD) != 0)
+    {
         return Vec::new();
     }
     let graph = Groups::build(&rows, range.clone(), 0, true);
     let mut sources = Vec::new();
     for i in range {
-        let meta = graph.group(rows.slot(i, ID)).metadata;
+        let owner = graph.owners[rows.slot(i, ID)];
+        let mut meta = graph.groups[owner].metadata;
+        // Unorganized revisions may have been saved with independent titles.
+        // Only the original within this thread can supply a fallback topic.
+        if meta == NONE && !graph.duplicates && graph.owners[owner] == owner {
+            meta = graph.by_id[owner];
+        }
         if meta != NONE && meta != i {
             sources.extend([i as u32, meta as u32]);
         }

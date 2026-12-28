@@ -41,10 +41,15 @@ impl Components {
         }
     }
 
+    pub(super) fn label(&self, active: usize) -> u32 {
+        self.0.get(active).copied().unwrap_or(0)
+    }
+
     pub(super) fn rows(&self, active: usize, summaries: &[(u32, u16)]) -> Vec<u32> {
-        let Some(&label) = self.0.get(active).filter(|&&v| v != 0) else {
+        let label = self.label(active);
+        if label == 0 {
             return Vec::new();
-        };
+        }
         // Preserve snapshot order for duplicate legacy IDs and creation ties.
         summaries
             .iter()

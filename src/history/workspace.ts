@@ -5,10 +5,13 @@ import {organizedHistory,versionSnapshot} from './versions.ts'
 import {bindings,ensureLogic,logic} from '../platform/logic.ts'
 import type {Link} from './messageVersions.ts'
 import {t} from '../ui/i18n.ts'
-import { conversation, restoreSettings, storedSettings, opening, title, type Conversation, type HistoryEntry } from '../chat/chat.ts'
+import { conversation, restoreSettings, storedSettings, opening, isPlaceholder, title, type Conversation, type HistoryEntry } from '../chat/chat.ts'
 
 export type Snapshot = { edit?:{id:string,text:string,partial?:string}, citation?:string, chat: Conversation, text: string, files: Attachment[], partial?: string, pending: boolean }
-export type Recent = { organizedAt?:number, opening?:string, topicVersion?:number, starred?:boolean, id: string, updated: number, label: string, branch: boolean, parent?:string, thread?:string|null, automatic?:boolean, link?:Link|null, configuredOnly?:boolean, draft: boolean, pending: boolean }
+export type Recent = { organizedAt?:number, named?:boolean, opening?:string, topicVersion?:number, starred?:boolean, id: string, updated: number, label: string, branch: boolean, parent?:string, thread?:string|null, automatic?:boolean, link?:Link|null, configuredOnly?:boolean, draftVisible?:boolean, draft: boolean, pending: boolean }
+export function showsDraft(row:Recent){
+  return row.draftVisible ?? (row.draft && !row.configuredOnly)
+}
 export const empty = (chat: Conversation): Snapshot => ({ chat, text:'', files:[], pending:false })
 const host={
   opening,title,restoreSettings,storedSettings,joinDraft,
@@ -20,12 +23,19 @@ export function summarize(state:Snapshot):Recent|undefined{
   ensureLogic()
   return bindings.summarize_snapshot(state,host)
 }
-export function sidebarRows(groups:ReturnType<typeof versionSnapshot<Recent>>,active?:string):Recent[]{
-  const order=groups.native.sidebar_indices(active)
+export function sidebarRows(groups:ReturnType<typeof versionSnapshot<Recent>>,active?:string,
+  order=groups.native.sidebar_indices(active)):Recent[]{
   const rows=new Array<Recent>(order.length/3)
   for(let i=0,j=0;i<order.length;i+=3,j++){
     const row=groups.snapshot[order[i]],meta=groups.snapshot[order[i+1]]
-    const label=meta.label??row.label,branch=!!order[i+2]
+    // A draft-only original has no opening. Never reuse its unsent text.
+    const base=!meta.organizedAt && row.named===false && row.automatic && row.thread && row.link
+      ? groups.base(row.id) : undefined
+    let label=meta.label??row.label
+    if(base?.opening && base.named===false && !base.thread && !isPlaceholder(base.label))label=base.label
+    // Starring a greeting shares its star, but a later edit can supply the topic.
+    if(meta.named===false && row.named===false && row.opening && isPlaceholder(label))label=row.label
+    const branch=!!order[i+2]
     rows[j]=branch===row.branch && meta.starred===row.starred && label===row.label
       ? row : {...row,label,starred:meta.starred,branch}
   }
@@ -125,6 +135,33 @@ function transaction<T>(db: IDBDatabase, names: string[], mode: IDBTransactionMo
 
 export class WorkspaceConflict extends Error {}
 
+// Older rows conflate recoverable data with an unsent message. Inspect just
+// those drafts once. Empty file lists have no key, so no attachment is loaded.
+async function backfillDrafts(db:IDBDatabase,rows:(Recent & {version?:string})[]){
+  const legacy=rows.filter(row=>(row.draft || row.pending) && row.draftVisible===undefined)
+  for(let start=0;start<legacy.length;start+=12){
+    await transaction(db,['recent','drafts'],'readwrite',tx=>{
+      const index=tx.objectStore('recent')
+      const drafts=tx.objectStore('drafts')
+      for(const row of legacy.slice(start,start+12)){
+        const request=index.get(row.id)
+        request.onsuccess=()=>{
+          const current=request.result
+          if(!current || current.version!==row.version)return
+          if(current.draftVisible!==undefined){row.draftVisible=current.draftVisible;return}
+          const draft=drafts.get(row.id)
+          const files=drafts.getAllKeys([row.id,'files'])
+          files.onsuccess=()=>{
+            row.draftVisible=logic().draft_visible(draft.result,files.result.length>0)
+            index.put({...current,draftVisible:row.draftVisible})
+          }
+        }
+      }
+      return ()=>undefined
+    })
+  }
+}
+
 // One consistent, credential-free snapshot. Unsent drafts stay local.
 function cloudSnapshot(db:IDBDatabase) {
   ensureLogic()
@@ -205,6 +242,7 @@ export class Workspace {
       const request = tx.objectStore('recent').getAll()
       return () => logic().sorted_history(request.result) as Recent[]
     })
+    await backfillDrafts(this.db,rows)
     // Repair old previews without replacing a title or a revision token.
     for(const batch of logic().backfill_batches(rows) as Recent[][]){
       await transaction(this.db,['recent','chats'],'readwrite',tx=>{
@@ -258,25 +296,51 @@ export class Workspace {
       }
     })
   }
-  private readRecord(id: string) {
+  private visits?:bindings.VisitCache
+  // While the user is reading a chat, keep its raw settings alongside the
+  // shallow display copy. Neither key nor value pins a closed conversation.
+  private visitBodies=new WeakMap<Conversation,Conversation>()
+  private readRecord(id: string, cache?:bindings.VisitCache) {
     return transaction(this.db,stores,'readonly',tx => {
+      const chats=tx.objectStore('chats')
+      const candidate=cache?.candidate(id)
+      // Cold reads issue every request together. A potential hit verifies the
+      // primary key and revision before deciding whether to fetch the body.
+      const key=candidate ? chats.getKey(id) : undefined
       const row = tx.objectStore('recent').get(id)
-      const chat = tx.objectStore('chats').get(id)
+      let chat:IDBRequest<Conversation>|undefined, reused:Conversation|undefined
+      if(cache && key)row.onsuccess=()=>{
+        reused=cache.reuse(candidate,row.result,key.result)
+        if(!reused)chat=chats.get(id)
+      }
+      else chat=chats.get(id)
       const draft = tx.objectStore('drafts').get(id)
       const files = tx.objectStore('drafts').get([id,'files'])
       const edit = tx.objectStore('drafts').get([id,'edit'])
       const blank = tx.objectStore('drafts').get([id,'revision'])
       return () => {
+        const body=reused??chat?.result
+        // restore_snapshot resolves the provider and replaces settings. Keep
+        // the stored limits intact so each switch revalidates the model.
         const state:Snapshot|undefined=logic().restore_snapshot(id,{
-          row:row.result,chat:chat.result,draft:draft.result,files:files.result,edit:edit.result,
+          row:row.result,chat:cache && body?{...body}:body,draft:draft.result,files:files.result,edit:edit.result,
           blankVersion:blank.result
         },this.versions,host)
+        cache?.remember(id,row.result,body)
+        if(cache && state && body)this.visitBodies.set(state.chat,body)
         if(this.retry?.id===id)this.retry=undefined
         return {state,version:state?this.versions.get(id):blank.result as string|undefined}
       }
     })
   }
   async read(id:string) { return (await this.readRecord(id)).state }
+  // Editor navigation only. Existing turns are shared and must be treated as
+  // immutable. Use read() for independent, mutable copies.
+  async visit(id:string) {
+    if(typeof WeakRef!=='function')return this.read(id)
+    ensureLogic()
+    return (await this.readRecord(id,this.visits??=new bindings.VisitCache())).state
+  }
   async start(defaults: Settings) {
     const recent = await this.recent()
     const id:string|undefined=logic().start_id(recent,activeId(this.suffix),versionSnapshot(recent).native)

@@ -40,6 +40,20 @@ No site, recarregar a página ou trocar de conversa mantém a sessão válida. S
 
 O Lume confere o identificador da conta antes de retomar a sincronização. O token e a senha extra, quando usada, ficam no cofre do perfil. O login é opcional. Para detalhes sobre armazenamento, permissões, saída e cópias em Markdown, consulte o [guia de privacidade](../app/README.md#privacidade).
 
+## Buscar conversas e ajustar títulos
+
+Na lateral, abra **Conversas** e escolha **Favoritas**, **Rascunhos** ou **Ramos**. Use o **×** do filtro para voltar à lista completa. Se clicar na conversa atual, a leitura continua no mesmo ponto.
+
+Nas opções de um chat, confira a data e a pasta antes de alterar o título. A estrela e o título pertencem ao conjunto de versões. Uma ramificação manual tem organização própria. No histórico, **Organizar** também permite mudar a pasta. A exclusão exige outra confirmação e, quando há várias versões, afeta apenas a indicada. A exclusão se propaga para os aparelhos sincronizados.
+
+Use **Ctrl + K** ou **Buscar conversas** para pesquisar no aparelho. É possível restringir os resultados a uma pasta e suas subpastas. A busca geral inclui versões anteriores, identificadas na lista. Use **Outras versões** para ver apenas elas.
+
+- Use **Todos**, **Títulos**, **Você** ou **IA** para procurar em partes diferentes do histórico. A estrela filtra mensagens favoritas. Em **Títulos**, filtra conversas favoritas.
+- Use aspas duplas, por exemplo `"janela de contexto" Rust`, para exigir a frase e outra palavra no mesmo texto. Acentos e maiúsculas não precisam coincidir. Consultas com aspas, `C++` ou `C#` usam a busca literal. O índice local também encontra prefixos e oferece ordenação por relevância ou data.
+- Confira os destaques, use as setas e pressione **Enter** para abrir a mensagem. **Esc** limpa a pesquisa. O botão de limpar mantém o foco no campo.
+
+O Lume busca o primeiro assunto nas cinco primeiras perguntas. O cálculo de nomes é local. Em **Opções da conversa**, clique na sugestão para preencher o campo de título e edite o texto antes de confirmar em **Renomear**. A sugestão aparece quando há um assunto diferente do título atual. Nomes salvos manualmente têm prioridade.
+
 ## Continuar de onde parou
 
 A barra lateral mostra até 40 conversas recentes e sinaliza mensagens não enviadas com um lápis. O símbolo aparece ao sair da conversa e desaparece quando você volta, envia ou apaga o rascunho. No celular, toque no menu para abrir a lista. No computador, você pode recolher a barra e o Lume lembra a preferência. A estrela do seletor deixa o modelo favorito no topo e define o padrão de novas conversas. Ele também aparece primeiro na lista da empresa, mesmo se a consulta ao catálogo não o devolver. O acesso ao modelo depende do provedor. Ao reabrir um chat, ele mantém o próprio modelo.

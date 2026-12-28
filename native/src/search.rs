@@ -1,11 +1,12 @@
 use std::cell::RefCell;
+use std::ops::Bound::{Excluded, Included};
 use tantivy::collector::TopDocs;
 use tantivy::directory::RamDirectory;
 use tantivy::indexer::SingleSegmentIndexWriter;
-use tantivy::query::{BooleanQuery, EnableScoring, FuzzyTermQuery, Query, TermQuery};
+use tantivy::query::{BooleanQuery, EnableScoring, InvertedIndexRangeQuery, Query, TermQuery};
 use tantivy::schema::{Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions};
 use tantivy::tokenizer::{RemoveLongFilter, SimpleTokenizer, TextAnalyzer, TokenizerManager};
-use tantivy::{Index, IndexSettings, ReloadPolicy, Searcher, Term, doc};
+use tantivy::{Index, IndexSettings, ReloadPolicy, Searcher, SegmentReader, Term, doc};
 
 const MAX_WORD_BYTES: usize = 256;
 const MAX_QUERY_TERMS: usize = 64;
@@ -91,47 +92,77 @@ impl Engine {
             return Some(Vec::new());
         }
 
-        let mut clauses: Vec<Box<dyn Query>> = Vec::new();
+        let mut words = Vec::new();
         for word in query
             .split(|c: char| !c.is_alphanumeric())
             .filter(|word| !word.is_empty())
         {
-            if word.len() >= MAX_WORD_BYTES || clauses.len() >= MAX_QUERY_TERMS {
+            if word.len() >= MAX_WORD_BYTES || words.len() >= MAX_QUERY_TERMS {
                 return None;
             }
-            let term = Term::from_field_text(self.field, word);
-            // A zero-distance prefix permits completion while exact terms also score via BM25.
-            let prefix = FuzzyTermQuery::new_prefix(term.clone(), 0, false);
-            let exact = TermQuery::new(term, IndexRecordOption::WithFreqs);
-            clauses.push(Box::new(BooleanQuery::union(vec![
-                Box::new(prefix),
-                Box::new(exact),
-            ])));
+            words.push(word);
         }
-        if clauses.is_empty() {
+        if words.is_empty() {
             return Some(Vec::new());
+        }
+
+        let [segment] = searcher.segment_readers() else {
+            return None;
+        };
+        let index = segment.inverted_index(self.field).ok()?;
+        let mut clauses: Vec<Box<dyn Query>> = Vec::with_capacity(words.len());
+        let mut has_exact = false;
+        let all = limit == self.ids.len() && !segment.has_deletes();
+        for &word in &words {
+            // Terms are ordered by UTF-8 bytes. When the first key at or after
+            // a required prefix misses it, there can be no matching document.
+            let mut terms = index.terms().range().ge(word).into_stream().ok()?;
+            if !terms.advance() || !terms.key().starts_with(word.as_bytes()) {
+                return Some(Vec::new());
+            }
+            let term = Term::from_field_text(self.field, word);
+            // The tokenizer only emits alphanumerics, so U+10FFFF sorts after
+            // every possible continuation of the word.
+            let end = Term::from_field_text(self.field, &format!("{word}{}", char::MAX));
+            let prefix = InvertedIndexRangeQuery::new(Included(term.clone()), Excluded(end));
+            if terms.key() == word.as_bytes() {
+                has_exact = true;
+                let exact = TermQuery::new(term, IndexRecordOption::WithFreqs);
+                // A single word with no longer variants needs only one
+                // postings scan. Keep the prefix contribution for f32 ties.
+                if all
+                    && words.len() == 1
+                    && (!terms.advance() || !terms.key().starts_with(word.as_bytes()))
+                {
+                    return self.ranked_matches(searcher, segment, &exact, 1.0);
+                }
+                clauses.push(Box::new(BooleanQuery::union(vec![
+                    Box::new(prefix),
+                    Box::new(exact),
+                ])));
+            } else {
+                clauses.push(Box::new(prefix));
+            }
         }
         let query = BooleanQuery::intersection(clauses);
         // The history worker needs every hit so it can apply folder and
         // favorite filters afterwards. With one live segment, collect only
         // matches instead of allocating a TopDocs queue for the whole library.
-        if limit == self.ids.len()
-            && let [segment] = searcher.segment_readers()
-            && !segment.has_deletes()
-        {
-            let weight = query
-                .weight(EnableScoring::enabled_from_searcher(searcher))
+        if all {
+            if has_exact {
+                return self.ranked_matches(searcher, segment, &query, 0.0);
+            }
+            // Prefix-only matches all tie. Tantivy already visits them in
+            // insertion order, so no score buffer or sorting is needed.
+            let mut hits = Vec::new();
+            query
+                .weight(EnableScoring::disabled_from_searcher(searcher))
+                .ok()?
+                .for_each_no_score(segment, &mut |ids| {
+                    hits.extend(ids.iter().map(|&id| self.ids[id as usize]));
+                })
                 .ok()?;
-            let mut scores = Vec::new();
-            weight
-                .for_each(segment, &mut |id, score| scores.push((score, id)))
-                .ok()?;
-            // TopDocs breaks equal scores by insertion order, not external ID.
-            scores.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-            return scores
-                .into_iter()
-                .map(|(_, id)| self.ids.get(id as usize).copied())
-                .collect();
+            return Some(hits);
         }
         let collector = TopDocs::with_limit(limit).order_by_score();
         searcher
@@ -139,6 +170,29 @@ impl Engine {
             .ok()?
             .into_iter()
             .map(|(_, address)| self.ids.get(address.doc_id as usize).copied())
+            .collect()
+    }
+
+    fn ranked_matches(
+        &self,
+        searcher: &Searcher,
+        segment: &SegmentReader,
+        query: &dyn Query,
+        base_score: f32,
+    ) -> Option<Vec<u32>> {
+        let mut scores = Vec::new();
+        query
+            .weight(EnableScoring::enabled_from_searcher(searcher))
+            .ok()?
+            .for_each(segment, &mut |id, score| {
+                scores.push((base_score + score, id))
+            })
+            .ok()?;
+        // TopDocs breaks equal scores by insertion order, not external ID.
+        scores.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        scores
+            .into_iter()
+            .map(|(_, id)| self.ids.get(id as usize).copied())
             .collect()
     }
 }
@@ -262,6 +316,53 @@ mod tests {
                     "{query} {limit}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn prefix_boundaries_include_exact_and_unicode_continuations() {
+        let mut engine = Engine::new().unwrap();
+        for (id, text) in [
+            (17, "東京 東京駅 東北"),
+            (4, "東𠮷"),
+            (21, "東"),
+            (11, "東0 東京"),
+            (2, "東亜"),
+            (8, "杲 東西"),
+            (33, "杲"),
+        ] {
+            assert!(engine.add(id, text));
+        }
+        let engine = engine.finish().unwrap();
+        assert_eq!(engine.search("東", 7).unwrap(), [21, 17, 4, 11, 2, 8]);
+        assert_eq!(engine.search("東", 3).unwrap(), [21, 17, 4]);
+        assert_eq!(engine.search("東 東0", 7).unwrap(), [11]);
+        assert_eq!(engine.search("東京 東北", 7).unwrap(), [17]);
+        assert!(engine.search("東 南", 7).unwrap().is_empty());
+        assert!(
+            engine
+                .search(&format!("南 {}", "a".repeat(256)), 7)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn full_results_and_top_docs_agree_across_postings_blocks() {
+        let mut engine = Engine::new().unwrap();
+        for id in (0..1100).rev() {
+            let text = match id % 4 {
+                0 => "relatorio relatorio anual",
+                1 => "relatorio analise",
+                2 => "relatorio anual revisado",
+                _ => "relatorio mensal com analise",
+            };
+            assert!(engine.add(id, text));
+        }
+        let engine = engine.finish().unwrap();
+        for query in ["relatorio", "rel an", "relatorio an", "relatorio anual"] {
+            let all = engine.search(query, usize::MAX).unwrap();
+            assert_eq!(all.len(), if query.ends_with("anual") { 550 } else { 1100 });
+            assert_eq!(engine.search(query, 513).unwrap(), all[..513], "{query}");
         }
     }
 

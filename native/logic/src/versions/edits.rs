@@ -105,11 +105,12 @@ fn branch(
         }
         Branch::Revision { side } => {
             copy_keys(&version, chat, &["starred", "organizedAt", "name"]);
-            let mut title = get(chat, "autoTitle");
-            if crate::nullish(&title) {
-                title = call(host, "title", &[chat])?;
+            // Capture the original topic before truncation. A manual name or
+            // translated "New chat" placeholder must never become permanent.
+            let topic = call(host, "automaticTitle", &[chat])?;
+            if topic.is_truthy() {
+                put(&version, "autoTitle", topic);
             }
-            put(&version, "autoTitle", title);
             put(&info, "thread", or(get(&previous, "thread"), || id));
             put(&info, "manual", false);
             put(&info, "change", side);
