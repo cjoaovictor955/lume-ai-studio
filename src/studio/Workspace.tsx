@@ -15,21 +15,26 @@ import {teamProgress} from './progress.ts'
 import {AgentPanel} from './AgentPanel.tsx'
 import {Explorer} from './Explorer.tsx'
 import {SkillLibrary} from './SkillLibrary.tsx'
+import {useProjectActions} from './ProjectActions.tsx'
+import type {DeskDrive} from './DeskCloud.tsx'
 import {Results} from './Results.tsx'
 
 type Props={
   mode:Mode,suffix:string,agents:Agent[],defaults:Settings,project?:Folder,access:Keys,rates:Overrides,
   keys:()=>void,workshop:()=>void,busy:boolean,lock:(busy:boolean)=>void,send:(text:string)=>void,
-  data:Desk,change:(data:Desk)=>void
+  data:Desk,change:(data:Desk)=>void,drive:DeskDrive,protect:(value:boolean)=>void,markNative:(pending:boolean)=>void
 }
 type Tab='board'|'files'|'team'|'skills'|'runs'
 
-export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys,workshop,busy,lock,send,data,change}:Props){
+export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys,workshop,busy,lock,send,data,change,drive,protect,markNative}:Props){
   const code=mode==='code'
   const [tab,open]=useState<Tab>(code?'files':'board')
   const [show,toggle]=useState(false)
   const [selected,select]=useState(0)
-  const [files,attach]=useState<string[]>([])
+  const [temporary,attach]=useState<string[]>([])
+  const saved=data.excerpts??[]
+  const files=[...saved,...temporary.filter(text=>!saved.includes(text))]
+  const pc=useProjectActions(true,busy,addFile)
   const [input,type]=useState('')
   const [issue,error]=useState('')
   const [report,display]=useState<Report>()
@@ -39,6 +44,11 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
   const {team,task,tasks,history}=data
   const {members,strategy,rounds,parallel,cap}=team
   const m=members[selected]
+  useEffect(()=>{
+    protect(pc.pending || !!pc.prompt || !!temporary.length || !!input)
+    markNative(pc.pending)
+    return ()=>{protect(false);markNative(false)}
+  },[protect,markNative,pc.pending,pc.prompt,temporary.length,input])
   const notes=project?.project?.notes
   const total=members.length*rounds
   const setTeam=(patch:Partial<Team>)=>change({...data,team:{...team,...patch}})
@@ -83,7 +93,7 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
   },[busy])
   const start=t('Executar','Run','Ejecutar')
   async function run(){
-    if(active.current)return
+    if(active.current||pc.pending)return
     error('')
     const controller=new AbortController()
     active.current=controller
@@ -91,7 +101,7 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
     let success=false
     try{
       schedule(team).free()
-      const assignment={task,notes:data.notes&&notes?notes:'',context:files.join('\n\n')}
+      const assignment={task,notes:data.notes&&notes?notes:'',context:[files.join('\n\n'),pc.prompt].filter(Boolean).join('\n\n')}
       const participants=prepareTeam(team,assignment,suffix)
       const routes=participants.map(({s,agent,name})=>{
         const profile=s.provider==='studio'?profiles().find(p=>p.id===s.model):undefined
@@ -106,6 +116,7 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
           files.length+t(' trechos · até ',' excerpts · up to ',' fragmentos · hasta ')+cap+t(' chamadas ao modelo. Pode haver cobrança.',' model calls. Charges may apply.',' llamadas al modelo. Puede haber cargos.')
       ].join('\n\n'),start,t('Confirmar envio','Confirm submission','Confirmar envío'))
       if(!approved||controller.signal.aborted)return
+      pc.begin()
       display(undefined)
       teamProgress(0,total)
       let completed=0
@@ -117,6 +128,7 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
       })
       success=result.rows.every(row=>row.status==='done')
       change({...data,history:[result,...history].slice(0,20)})
+      if(!controller.signal.aborted)pc.accept(result)
       display(result)
     }catch(e){error(e instanceof Error?e.message:String(e))}
     finally{
@@ -139,7 +151,23 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
   </div>
   function addFile(text:string){
     if(active.current)return
-    attach(old=>old.includes(text)?old:[...old,text])
+    if(!saved.includes(text))attach(old=>old.includes(text)?old:[...old,text])
+  }
+  async function saveExcerpt(file:string){
+    if(saved.reduce((n,text)=>n+text.length,file.length)>250000){
+      error(t('Os trechos salvos podem somar até 250.000 caracteres.','Saved excerpts can total up to 250,000 characters.','Los fragmentos guardados pueden sumar hasta 250.000 caracteres.'))
+      return
+    }
+    if(!await ask(t('O trecho ficará no projeto e poderá ser enviado ao Google Drive. Confira se não contém segredos.',
+      'This excerpt will stay in the project and can be uploaded to Google Drive. Check it for secrets.',
+      'El fragmento se guardará en el proyecto y podrá enviarse a Google Drive. Comprueba que no contenga secretos.'),
+      t('Salvar trecho','Save excerpt','Guardar fragmento')))return
+    change({...data,excerpts:[...saved,file]})
+    attach(old=>old.filter(text=>text!==file))
+  }
+  function removeFile(file:string){
+    if(saved.includes(file))change({...data,excerpts:saved.filter(text=>text!==file)})
+    attach(old=>old.filter(text=>text!==file))
   }
   return <div className="desk-body" data-open={show}>
     <div className="desk-side" inert={busy}>
@@ -185,7 +213,7 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
           <small>{t('Toque em uma tarefa para adicioná-la ao pedido.','Select a task to add it to the request.','Elige una tarea para añadirla a la solicitud.')}</small>
         </div>}
         {tab==='runs'&&<div className="desk-board">
-          <small>{t('Últimas 20 execuções neste dispositivo, por projeto e modo.','Last 20 runs on this device, by project and mode.','Últimas 20 ejecuciones en este dispositivo, por proyecto y modo.')}</small>
+          <small>{t('Últimas 20 execuções, por projeto e modo.','Last 20 runs, by project and mode.','Últimas 20 ejecuciones, por proyecto y modo.')}</small>
           {history.map(r=><button key={r.created} aria-pressed={report?.created===r.created} onClick={()=>{display(r);toggle(false)}}>
             {r.task.slice(0,120)}<small>{new Date(r.created).toLocaleString()}</small></button>)}
         </div>}
@@ -214,8 +242,11 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
             {data.notes&&notes&&<pre>{notes}</pre>}
             {files.map((file,i)=><div key={i} className="desk-line">
               <details><summary>{file.split('\n',1)[0]}</summary><pre>{file}</pre></details>
-              <button aria-label={t('Remover trecho','Remove excerpt','Quitar fragmento')} onClick={()=>attach(files.filter((_,j)=>i!==j))}><X size={15}/></button>
+              {saved.includes(file)?<small>{t('Salvo','Saved','Guardado')}</small>:
+                <button onClick={()=>void saveExcerpt(file)}>{t('Salvar trecho','Save excerpt','Guardar fragmento')}</button>}
+              <button aria-label={t('Remover trecho','Remove excerpt','Quitar fragmento')} onClick={()=>removeFile(file)}><X size={15}/></button>
             </div>)}
+            {pc.controls}
             <details className="desk-budget">
               <summary>{members.length===1?t('Limites','Limits','Límites'):strategies[strategy]} · {total} {total===1?t('etapa','step','etapa'):t('etapas','steps','etapas')} · ≤ {cap} {cap===1?t('chamada','call','llamada'):t('chamadas','calls','llamadas')}</summary>
               <div className="desk-pair">
@@ -234,14 +265,18 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
             <button disabled={busy} onClick={()=>go('files')}><Braces size={16}/>{t('Arquivos','Files','Archivos')}</button>
             <button disabled={busy} onClick={()=>go('skills')}><Library size={16}/>Skills</button>
             {busy?<button className="plain" onClick={()=>active.current?.abort()}><Square size={14}/>{t('Parar','Stop','Parar')}</button>:
-              <button className="primary" disabled={!task.trim()} onClick={()=>void run()}><Play size={14}/>{start}</button>}
+              <button className="primary" disabled={!task.trim()||pc.pending} onClick={()=>void run()}><Play size={14}/>{start}</button>}
           </div>
         </div>
-        <small className="desk-note">{t('Equipe, pedido e resultados ficam neste dispositivo. Revise os trechos antes de enviar.',
-          'Team, request and results stay on this device. Review excerpts before sending.',
-          'El equipo, la solicitud y los resultados se guardan en este dispositivo. Revisa los fragmentos antes de enviar.')}</small>
+        <small className="desk-note">{drive.connected?
+          t('Equipe, pedido e resultados sincronizam pelo Drive. Só os trechos que você salvar acompanham o projeto.',
+            'Team, task and results sync to Drive. Only explicitly saved excerpts follow your project.',
+            'Equipo, solicitud y resultados se sincronizan con Drive. Solo se incluyen fragmentos guardados.'):
+          t('Salvo neste dispositivo. Conecte o Drive para levar seu trabalho a outros aparelhos.',
+            'Saved on this device. Connect Drive to access your work elsewhere.',
+            'Guardado en este dispositivo. Conecta Drive para trabajar en otros dispositivos.')}</small>
         {issue&&<div role="alert" className="desk-line">{issue}<button onClick={keys}>{t('Chaves','Keys','Claves')}</button></div>}
-        {report&&<Results key={report.created} report={report} running={busy} send={send}/>}
+        {report&&<Results key={report.created} report={report} running={busy} send={send} preview={i=>pc.preview(report,i)}/>}
       </div>
     </div>
   </div>

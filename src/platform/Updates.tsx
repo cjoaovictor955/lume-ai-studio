@@ -1,14 +1,16 @@
 import { t } from '../ui/i18n.ts'
 import {ask} from '../ui/interface.ts'
 import { useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { Download, LoaderCircle, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import { desktop } from '../account/oauth.ts'
 import { checkDue, latestRelease, minute, siteUpdate, version, type Release } from './updates.ts'
+import './downloads.css'
 
 const key='lume.update.checked.'+version
 export function Updates({disabled,web,idle}:{disabled:boolean,web:boolean,idle:boolean}) {
   const [release,setRelease]=useState<Release>()
   const [status,setStatus]=useState('')
+  const [checkingManually,setCheckingManually]=useState(false)
   const [dismissed,hide]=useState(false)
   const windows=!web && desktop()
   const busy=useRef(false)
@@ -55,6 +57,7 @@ export function Updates({disabled,web,idle}:{disabled:boolean,web:boolean,idle:b
         remind.current=0
         if(busy.current) return
         manual=true
+        setCheckingManually(true)
       }
       const now=Date.now()
       if(checking || busy.current || (!manual && (document.hidden || !navigator.onLine))) return
@@ -89,7 +92,11 @@ export function Updates({disabled,web,idle}:{disabled:boolean,web:boolean,idle:b
       } catch {
         failures++
         if (!stopped && manual) void ask(t("Confira sua conexão e tente de novo.", "Check your connection and try again.", "Comprueba tu conexión y vuelve a intentarlo."),'',t("GitHub indisponível", "GitHub unavailable", "GitHub no disponible"))
-      } finally {checking=false;manual=false}
+      } finally {
+        if(manual && !stopped) setCheckingManually(false)
+        checking=false
+        manual=false
+      }
     }
     window.addEventListener('lume-update',receive)
     window.addEventListener('lume-check',check)
@@ -111,13 +118,33 @@ export function Updates({disabled,web,idle}:{disabled:boolean,web:boolean,idle:b
       clearInterval(timer)
     }
   },[windows,web])
-  if(!release || dismissed) return null
-  return <div className="upgrade row" role="status">
-    <span>{status==='busy'?t("Preparando atualização…", "Preparing update…", "Preparando actualización…"):status==='failed'?t("Falha na atualização", "Update failed", "Error al actualizar"):status==='denied'?t("Instalação não autorizada", "Installation not authorized", "Instalación no autorizada"):'Lume '+release.version}</span>
-    {web?<button disabled={disabled} onClick={()=>location.replace(release.url)}>{t('Atualizar site','Refresh site','Actualizar sitio')}</button>:
-      windows?<a href={release.url} target="_blank" rel="noreferrer">{t("Baixar atualização", "Download update", "Descargar actualización")}</a>:
-      <button disabled={disabled || status==='busy'} onClick={()=>run('install',release)}>
-        {status==='ready'?t("Instalar", "Install", "Instalar"):status==='metered'?t("Baixar com dados móveis", "Download using mobile data", "Descargar con datos móviles"):t("Atualizar", "Update", "Actualizar")}</button>}
-    <button aria-label={t("Lembrar depois", "Remind me later", "Recordármelo más tarde")} onClick={()=>{remind.current=Date.now()+30*minute;hide(true)}}><X size={15}/></button>
+  if(dismissed || (!release && !checkingManually)) return null
+  const waiting=checkingManually || status==='busy'
+  const problem=status==='failed' || status==='denied'
+  const Icon=waiting?LoaderCircle:status==='ready'?ShieldCheck:web || problem?RefreshCw:Download
+  const detail=checkingManually?t('Buscando atualizações…','Checking for updates…','Buscando actualizaciones…')
+    :status==='busy'?t('Preparando atualização…','Preparing update…','Preparando actualización…')
+    :status==='failed'?t('Falha na atualização','Update failed','Error al actualizar')
+    :status==='denied'?t('Instalação não autorizada','Installation not authorized','Instalación no autorizada')
+    :status==='metered'?t('Aguardando Wi-Fi','Waiting for Wi-Fi','Esperando Wi-Fi')
+    :status==='ready'?t('APK verificado','APK verified','APK verificado')
+    :windows?'Windows x64 · EXE':t('Nova versão disponível','New version available','Nueva versión disponible')
+  return <div className="upgrade release-bar" data-problem={problem || undefined}>
+    <div className="release-info" role="status" aria-atomic="true">
+      <i aria-hidden="true" className={waiting?'release-busy':undefined}><Icon size={18}/></i>
+      <span>{release && !checkingManually && <strong>Lume {release.version}</strong>}{detail}</span>
+    </div>
+    {release && !checkingManually && (windows?
+      <a className="release-action" href={release.url} target="_blank" rel="noreferrer">{t('Baixar atualização','Download update','Descargar actualización')}</a>:
+      <button className="release-action" disabled={disabled || waiting} onClick={()=>web?location.replace(release.url):run('install',release)}>
+        {web?t('Atualizar site','Refresh site','Actualizar sitio')
+          :status==='ready'?t('Instalar','Install','Instalar')
+          :status==='metered'?t('Baixar com dados móveis','Download using mobile data','Descargar con datos móviles')
+          :status==='denied'?t('Autorizar','Allow','Autorizar')
+          :status==='failed'?t('Tentar de novo','Retry','Reintentar')
+          :t('Atualizar','Update','Actualizar')}
+      </button>)}
+    {!checkingManually && <button className="release-dismiss" aria-label={t('Lembrar depois','Remind me later','Recordármelo más tarde')}
+      onClick={()=>{remind.current=Date.now()+30*minute;hide(true)}}><X size={16}/></button>}
   </div>
 }

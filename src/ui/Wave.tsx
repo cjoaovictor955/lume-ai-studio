@@ -1,5 +1,25 @@
 import { memo, useEffect, useRef } from 'react'
+import {logic} from '../platform/logic.ts'
 import './wave.css'
+
+// The coordinates are independent of theme and viewport size. Cache both
+// resolutions as reusable drawing commands and release the Wasm copy.
+const paths=new Map<boolean,Path2D[]>()
+function strands(detailed:boolean){
+  const cached=paths.get(detailed)
+  if(cached)return cached
+  const points=logic().wave_mesh(detailed)
+  const stride=points.length/96
+  const result=Array.from({length:96},(_,line)=>{
+    const path=new Path2D(),end=(line+1)*stride
+    path.moveTo(points[line*stride],points[line*stride+1])
+    for(let i=line*stride+2;i<end;i+=2)path.lineTo(points[i],points[i+1])
+    path.closePath()
+    return path
+  })
+  paths.set(detailed,result)
+  return result
+}
 
 // Match object-fit:contain. Group small mobile viewport changes into buckets
 // to avoid rebuilding both layers on every pixel of a keyboard resize.
@@ -25,24 +45,14 @@ function draw(canvas: HTMLCanvasElement, light: boolean, front: boolean, width:n
   ctx.strokeStyle = color
   ctx.fillStyle = color
   const tau = Math.PI*2
-  const steps = width < 768 ? 144 : 192
+  const mesh = strands(width>=768)
   const first = front ? 48 : 0
   for (let line=first; line<first+48; line++) {
     const f = line/96
     const twist = f*tau
-    ctx.beginPath()
-    for (let j=0; j<steps; j++) {
-      const t = tau*j/steps
-      const radius = Math.cos(3*t + twist)
-      const x = 288 + (158+24*radius)*Math.cos(t) + 14*Math.sin(twist)
-      const y = 90 + 46*Math.sin(2*t+.22) + 22*Math.sin(3*t+twist) - 13*Math.cos(t+.8*twist)
-      if (!j) ctx.moveTo(x,y)
-      else ctx.lineTo(x,y)
-    }
-    ctx.closePath()
     ctx.globalAlpha = (light ? .08 : .15) + .32*Math.pow(Math.abs(Math.cos(twist)), 8)
     ctx.lineWidth = line%8===0 ? 1.1 : .59
-    ctx.stroke()
+    ctx.stroke(mesh[line])
   }
   // A few bright highlights use the same palette and stay out of the two loops.
   const highlights = front ? [[85,63,4],[466,34,6],[384,148,3],[165,20,2]] : []
@@ -91,7 +101,7 @@ export const Wave = memo(function Wave({ light }: { light: boolean }) {
     }
   }, [light])
   return <div aria-hidden="true" className="wave" ref={ref}><canvas/><canvas/>
-    <svg viewBox="0 0 576 180" preserveAspectRatio="none">
+    <svg viewBox="0 0 576 180" preserveAspectRatio="xMidYMid meet">
       <path pathLength="100" d="M288 90C197 -6 105 16 113 77S203 175 288 90S464 -6 463 84S375 175 288 90Z"/>
       <path pathLength="100" d="M288 90C194 -4 131 36 125 91S199 161 288 90S451 13 455 91S371 166 288 90Z"/>
     </svg></div>

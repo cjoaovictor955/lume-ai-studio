@@ -55,7 +55,7 @@ function multipart(metadata:object,content:Blob) {
 
 type StoragePair=Pick<Storage,'getItem'|'setItem'>
 type Updates=Map<string,Conversation|undefined>
-type Synced={profileChanged:boolean,changes:Updates,copies:number,jsonWrites?:number,warning:string,count:number,code:string}
+type Synced={profileChanged:boolean,deskImports:number,changes:Updates,copies:number,jsonWrites?:number,warning:string,count:number,code:string}
 
 async function checksum(bytes:Uint8Array<ArrayBuffer>) {
   return base64(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)))
@@ -68,6 +68,15 @@ const io={
   exportsByAccount:new WeakMap<Account,object>(),
   maxFile,renew,multipart,historyPlan,sharedChat,compress,unpack,decompress,
   validateProfile,profilePlan,profilePlacements,importPreferences,
+  async deskPlan(suffix:string,remote:unknown){
+    const {deskPlan}=await import('../studio/deskSync.ts')
+    return deskPlan(suffix,remote)
+  },
+  async importDesks(suffix:string){
+    const {deskPlan}=await import('../studio/deskSync.ts')
+    const local=await deskPlan('')
+    if(local.data.entries.length)await (await deskPlan(suffix,local.data,true)).commit()
+  },
   documentFile,documentMark,base64,checksum,locale,
   query:(params:Record<string,string>)=>new URLSearchParams(params).toString(),
   request(token:string,route:string,init?:RequestInit){

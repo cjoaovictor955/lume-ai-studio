@@ -522,6 +522,7 @@ dialog.revision { width: min(650px, calc(100% - 22px)) }
 @media screen and (max-width:1100px) {
   .expanded .rail { --entry-offset: -14px 0; animation: enter .2s var(--ease-out) }
 }
+.app[data-motion=false] * { animation:none!important; transition:none!important;scroll-behavior:auto!important }
 .app[data-motion=false] *::before,.app[data-motion=false] *::after,.app[data-motion=false] dialog::backdrop {
   animation:none!important;transition:none!important
 }

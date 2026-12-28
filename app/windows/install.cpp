@@ -6,18 +6,23 @@
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
+void lumeDarkFrame(HWND hwnd) noexcept;
 
 namespace {
+constexpr COLORREF surface = RGB(22,22,24);
 struct Setup {
     const wchar_t* path;
     bool update;
     int test;
     HFONT heading{};
+    HBRUSH background{};
 };
 
 INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_INITDIALOG) {
         auto* setup = reinterpret_cast<Setup*>(l);
+        SetWindowLongPtrW(hwnd, DWLP_USER, l);
+        lumeDarkFrame(hwnd);
         SetDlgItemTextW(hwnd, 111, setup->path);
         if (setup->update) {
             SetDlgItemTextW(hwnd, 110, L"Atualizar ou reparar o Lume");
@@ -47,6 +52,22 @@ INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         }
         return TRUE;
     }
+    if (msg == WM_SETTINGCHANGE) {
+        lumeDarkFrame(hwnd);
+        RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    }
+    if (msg == WM_CTLCOLORDLG || msg == WM_CTLCOLORSTATIC) {
+        const auto* setup = reinterpret_cast<const Setup*>(GetWindowLongPtrW(hwnd, DWLP_USER));
+        HIGHCONTRASTW contrast{sizeof(HIGHCONTRASTW), 0, nullptr};
+        if (!setup || !setup->background ||
+            !SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) ||
+            (contrast.dwFlags & HCF_HIGHCONTRASTON)) return FALSE;
+        const auto dc = reinterpret_cast<HDC>(w);
+        const auto id = GetDlgCtrlID(reinterpret_cast<HWND>(l));
+        SetBkColor(dc, surface);
+        SetTextColor(dc, id==111 ? RGB(170,193,255) : id==115 ? RGB(193,193,202) : RGB(250,250,250));
+        return reinterpret_cast<INT_PTR>(setup->background);
+    }
     if (msg == WM_CLOSE) { EndDialog(hwnd, 0); return TRUE; }
     if (msg != WM_COMMAND) return FALSE;
     switch (LOWORD(w)) {
@@ -66,9 +87,11 @@ INT_PTR CALLBACK dialog(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
 extern "C" int lume_setup(const wchar_t* path, int update, int test) noexcept {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     Setup setup{path,update!=0,test};
+    setup.background = CreateSolidBrush(surface);
     const auto choice = DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(102),
         nullptr, dialog, reinterpret_cast<LPARAM>(&setup));
     if (setup.heading) DeleteObject(setup.heading);
+    if (setup.background) DeleteObject(setup.background);
     return static_cast<int>(choice);
 }
 

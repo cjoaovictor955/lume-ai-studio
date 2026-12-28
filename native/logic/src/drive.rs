@@ -11,6 +11,7 @@ mod exports;
 type Output = Result<JsValue, JsValue>;
 const HISTORY: &str = "lume-v1.enc";
 const PROFILE: &str = "lume-profile-1.enc";
+const DESKS: &str = "lume-desks-1.enc";
 const CONFLICT: &str = "Houve outra alteração. Sincronize novamente.";
 const IDENTITY: &str = "/drive/v3/about?fields=user(permissionId,emailAddress)";
 const UPLOAD: &str = "/upload/drive/v3/files";
@@ -160,6 +161,7 @@ impl Drive {
     async fn write(&self, data: &JsValue, file: &JsValue, name: &str) -> Result<(), JsValue> {
         let domain = match name {
             PROFILE => "lume-profile-1",
+            DESKS => "lume-desks-1",
             HISTORY => "lume-v1",
             other => other,
         };
@@ -208,7 +210,8 @@ impl Drive {
             return Ok(true);
         }
         Ok(!same(&self.find(HISTORY).await?, &get(&last, "history"))
-            || !same(&self.find(PROFILE).await?, &get(&last, "profile")))
+            || !same(&self.find(PROFILE).await?, &get(&last, "profile"))
+            || !same(&self.find(DESKS).await?, &get(&last, "desks")))
     }
 }
 #[wasm_bindgen]

@@ -24,14 +24,14 @@ Português (Brasil) · English · Español
 
 [Notas da versão](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Verificar SHA-256](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/SHA256SUMS.txt) · [Instalação e atualizações](app/README.md)
 
-## Novidades da 1.31.0
+## Novidades da 1.32.0
 
-- **Chat** mantém a conversa, o histórico e os rascunhos ao mudar de modo. Em **Configurações**, ajuste o cache de prompt e a amostragem que o modelo oferece.
-- **Work** reúne projetos, tarefas e equipes. Cada agente pode ter um modelo, um VCS e um conjunto de Skills. Configure o fluxo, revise os destinos e limite as chamadas antes de executar.
-- **Code** permite pesquisar pastas locais, incluir só as linhas escolhidas e montar um trio para planejar, propor e revisar mudanças. O explorador é somente leitura.
-- A biblioteca reúne **24 Skills e 24 Habilidades** para consultar, instalar e baixar. As equipes e seus últimos 20 relatórios ficam no dispositivo, por projeto e modo.
+- **Work e Code** sincronizam tarefas, pedidos, equipes, parâmetros, trechos salvos e os últimos 20 relatórios de cada projeto e modo com o Google Drive. Abra **Drive e versões** para consultar o estado, sincronizar e recuperar versões de uma edição simultânea.
+- **No Windows**, escolha uma pasta e peça à equipe que proponha edições, testes e comandos. Confira cada alteração e autorize no diálogo do sistema. As permissões ficam apenas na sessão local. Scripts do projeto rodam com seu acesso normal ao computador.
+- **Design** com nova marca transparente, barra de título e instalador escuros no Windows, opções de download por plataforma e indicações de atualização.
+- **Rust** calcula a malha da animação inicial, combina as versões de Work e Code e confere e executa as ações aprovadas no PC.
 
-[Guia de Work, Code e cache](guides/work-code.md) · [Atualizar o aplicativo](app/README.md#atualizar-para-a-1310) · [Medições e testes](native/README.md#medir)
+[Guia de Work, Code e cache](guides/work-code.md) · [Atualizar o aplicativo](app/README.md#atualizar-para-a-1320) · [Medições e testes](native/README.md#medir)
 
 ## Primeiros passos
 
@@ -80,17 +80,17 @@ Esta contagem local usa os bytes dos arquivos de código no índice Git, agrupad
 <!-- languages:start -->
 | Linguagem | Bytes | Participação |
 | --- | ---: | ---: |
-| TypeScript | 1.765.905 | 69,32% |
-| Rust | 385.989 | 15,15% |
-| JavaScript | 173.994 | 6,83% |
-| CSS | 162.154 | 6,37% |
-| C++ | 29.348 | 1,15% |
-| Java | 23.873 | 0,94% |
-| PowerShell | 4.435 | 0,17% |
+| TypeScript | 1.835.689 | 68,20% |
+| Rust | 438.073 | 16,28% |
+| JavaScript | 178.022 | 6,61% |
+| CSS | 167.847 | 6,24% |
+| C++ | 41.790 | 1,55% |
+| Java | 23.873 | 0,89% |
+| PowerShell | 4.435 | 0,16% |
 | Batch | 871 | 0,03% |
 | HTML | 613 | 0,02% |
 | C | 230 | 0,01% |
-| **Total** | **2.547.412** | **100%** |
+| **Total** | **2.691.443** | **100%** |
 <!-- languages:end -->
 
 Na raiz do projeto, crie a pasta `.cache` se necessário e compile o contador com `rustc --edition 2021 scripts/languages.rs --out-dir .cache`. Após preparar o código para o commit, use `./.cache/languages --write` para atualizar a tabela ou `./.cache/languages --check` para conferi-la. O comando `./.cache/languages --compare HEAD` compara a última revisão com o índice Git. Para comparar duas revisões, use `./.cache/languages --compare HEAD~1 HEAD`.

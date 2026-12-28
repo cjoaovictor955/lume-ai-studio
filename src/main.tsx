@@ -16,7 +16,7 @@ import { flushSync } from 'react-dom'
 import { checkpoints, replyTask } from './chat/replyTask.ts'
 import {
   AudioLines, Ellipsis, Trash2, FlaskConical, FolderKanban, Blocks, Palette, ArrowDown, ArrowLeftRight, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, Star,
-  PanelLeft, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X, Command, Maximize2, Monitor, Smartphone,
+  PanelLeft, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X, Command, Maximize2,
 } from 'lucide-react'
 import { getModel, resolveModel, engines as providers, withModel } from '../shared/models.ts'
 import type { Message, Settings, Attachment } from '../shared/types.ts'
@@ -44,6 +44,7 @@ import { Resize } from './ui/Resize.tsx'
 import { useSwipes } from './ui/useSwipes.ts'
 import type { Action } from './chat/Transcript.tsx'
 import { Updates } from './platform/Updates.tsx'
+import { DownloadOptions, installer, installerUrl } from './platform/Downloads.tsx'
 import google from '@lobehub/icons-static-svg/icons/google-color.svg'
 import {driveSession} from './account/driveSession.ts'
 import { webEnabled } from './account/googleWeb.ts'
@@ -80,8 +81,6 @@ const MaskEditor=lazy(()=>import('./media/MaskEditor.tsx').then(m=>({default:m.M
 const loadTranscript = () => import('./chat/Transcript.tsx')
 const Exchange = lazy(loadTranscript)
 const nativeApp = location.origin === 'https://lume.invalid'
-const installer=/Android/i.test(navigator.userAgent)?'apk':/Windows NT/i.test(navigator.userAgent)?'exe':undefined
-const installerUrl=(ext:'apk'|'exe')=>'https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/Lume.'+ext
 
 function DownloadLume({choose}:{choose:()=>void}){
   const label=t('Baixar Lume','Download Lume','Descargar Lume')
@@ -1276,6 +1275,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
         (result.jsonWrites==null ? '' : result.jsonWrites===0
           ? t(' · JSON em dia',' · JSON up to date',' · JSON al día')
           : t(' · Arquivos JSON atualizados',' · JSON files updated',' · Archivos JSON actualizados')+' ('+result.jsonWrites+')') +
+        (result.deskImports ? ' · Work / Code +'+result.deskImports : '') +
         (result.copies ? t(' · Outra versão preservada',' · Another version preserved',' · Otra versión conservada') : ''))
     } catch(error) {
       setMoving(false)
@@ -1293,6 +1293,14 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
   },[syncing,live,reading,writing,moving,failed,chat.temporary,panel,syncBlocked])
   useDriveEvents(account,renewal,watcher,refreshRef,setSyncIssue,useHandler(syncProblem))
   useEffect(()=>{if(syncTick)watcher.current?.schedule()},[syncTick])
+  useEffect(()=>{
+    if(!account)return
+    function saved(e:Event){
+      if((e as CustomEvent<string>).detail===suffix)watcher.current?.schedule(1100)
+    }
+    window.addEventListener('lume-desks',saved)
+    return ()=>window.removeEventListener('lume-desks',saved)
+  },[account,suffix])
 
   const blocked = !!live || reading || moving
   // Navigation already blocks interactions. Keep memoized rows intact
@@ -1619,6 +1627,8 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       <Suspense fallback={<Dialog heading="Lume" close={()=>setSpace('chat')}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
         <StudioSpace key={space+suffix} mode={space} onMode={setSpace} suffix={suffix} defaults={defaults} folders={folders} store={changeFolders}
           access={access} rates={rates} keys={()=>open('keys')} workshop={()=>open('workshop')} projects={()=>open('projects')}
+          drive={{connected:!!account,paused:!!chat.temporary||failed,syncing,status:syncState,issue:syncIssue,
+            open:()=>open('account'),refresh:()=>void refresh()}}
           continueChat={(text,folder)=>void visit({...conversation(chatDefaults(defaults)),folder},undefined,false,true,text)}/>
       </Suspense>
     </PanelBoundary>}
@@ -1658,10 +1668,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       starters={starters} open={open} insert={prompts.prepare}/>}
     {panel==='write' && <WritingRoom value={draft} change={setDraft} close={()=>{close();focusEnd()}}/>}
     {panel==='download' && <Dialog heading={t('Baixar Lume','Download Lume','Descargar Lume')} className="downloads" close={close}>
-      <small>{t('Última versão estável no GitHub','Latest stable version on GitHub','Última versión estable en GitHub')}</small>
-      {(['apk','exe'] as const).map(ext=><a key={ext} download={'Lume.'+ext} referrerPolicy="no-referrer"
-        href={installerUrl(ext)}>
-        {ext==='apk'?<Smartphone/>:<Monitor/>}<span>{ext==='apk'?'Android':'Windows x64'}<small>{ext.toUpperCase()}</small></span><Download size={18}/></a>)}
+      <DownloadOptions/>
     </Dialog>}
     {panel && <PanelBoundary key={panel} close={close}>
     <Suspense fallback={<Dialog heading={t('Abrindo…','Opening…','Abriendo…')} close={close}>{null}</Dialog>}>

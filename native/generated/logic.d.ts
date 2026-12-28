@@ -219,6 +219,12 @@ export function literal_ids(texts: Array<any>, query: string, limit: number): Ui
 
 export function may_write(id: any, library: boolean, current: any, editor: Map<any, any>, listed: Map<any, any>): boolean;
 
+/**
+ * The first content digest is the working desk. The rest are recoverable
+ * versions. Compare against the last successful sync, never device clocks.
+ */
+export function merge_desk(base: string, local: string[], remote: string[]): string[];
+
 export function merge_history(local: Array<any>, remote: Array<any>, base: any, drafts: Set<any>, io: any): Promise<any>;
 
 export function need_backfill(row: any, current: any): boolean;
@@ -333,6 +339,8 @@ export function version_link(chat: any): any;
 
 export function version_slot(at: Function, origin: any, shown: any): any;
 
+export function wave_mesh(detailed: boolean): Float32Array;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
@@ -390,6 +398,7 @@ export interface InitOutput {
     readonly library_card: (a: any, b: any, c: any, d: any) => any;
     readonly literal_ids: (a: any, b: any, c: number) => [number, number];
     readonly may_write: (a: any, b: number, c: any, d: any, e: any) => number;
+    readonly merge_desk: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly merge_history: (a: any, b: any, c: any, d: any, e: any) => any;
     readonly need_backfill: (a: any, b: any) => number;
     readonly opening_text: (a: any) => any;
@@ -477,8 +486,9 @@ export interface InitOutput {
     readonly visitcache_new: () => number;
     readonly visitcache_remember: (a: number, b: any, c: any, d: any) => void;
     readonly visitcache_reuse: (a: number, b: any, c: any, d: any) => any;
+    readonly wave_mesh: (a: number) => [number, number];
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__132: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__134: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
@@ -488,6 +498,7 @@ export interface InitOutput {
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_destroy_closure: (a: number, b: number) => void;
     readonly __externref_table_dealloc: (a: number) => void;
+    readonly __externref_drop_slice: (a: number, b: number) => void;
     readonly __wbindgen_start: () => void;
 }
 

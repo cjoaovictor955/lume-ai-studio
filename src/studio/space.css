@@ -104,3 +104,36 @@
   .desk-bar .desk-actions button { padding:0 6px }
   .desk-request>.desk-line button svg { display:none }
 }
+
+.desk-cloud-button[data-issue=true] svg { color:var(--warning) }
+.desk-cloud p { line-height:1.6;color:var(--body);white-space:pre-wrap }
+.desk-cloud summary { cursor:pointer;line-height:1.45;padding:12px 2px }
+.desk-cloud details { border-top:1px solid var(--border);padding-block:4px }
+.desk-cloud details>p { max-height:14em;overflow:auto }
+.desk-cloud .desk-actions { gap:5px;flex-wrap:wrap }
+.desk-cloud .desk-actions button { font-size:13px }
+.desk-cloud .plain { margin-block:10px }
+.desk-drive-state { font-size:12px;line-height:1.45;color:var(--accent);margin:18px 0 8px }
+.desk-roster>button { position:relative }
+.desk-fields .desk-selection:hover { border-color:var(--outline) }
+.desk-side>nav button:focus-visible { outline-offset:0 }
+@media screen {
+  .app[data-motion=true] :is(.desk-intro,.desk-fields,.desk-report,.desk-board,.desk-pages>.skill-library) {
+    --entry-offset:0 5px;animation:enter .2s var(--ease-out)
+  }
+  .app[data-motion=true] .desk-roster button { animation:fade-in .18s ease-out }
+  .app[data-motion=true] .desk-request { transition:border-color .18s ease-out }
+  .app[data-motion=true] :is(.desk-side>nav,.desk-roster,.desk-request) button svg {
+    transition:transform .18s var(--ease-out)
+  }
+  .app[data-motion=true] :is(.desk-side>nav,.desk-roster,.desk-request) button:active:enabled svg { transform:scale(.85) }
+  .app[data-motion=true] .desk-report [data-status=running] { animation:fade-in .18s ease-out }
+}
+@media(max-width:390px){
+  .desk-bar .desk-actions button { padding:0 6px;gap:4px }
+  .desk-bar { column-gap:3px }
+  .desk-bar .lume-modes button { padding:0 6px }
+}
+@media(max-width:350px){
+  .desk-bar .desk-actions button:has(.lucide-blocks) { font-size:0;gap:0 }
+}

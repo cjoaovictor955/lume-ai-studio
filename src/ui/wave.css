@@ -19,6 +19,7 @@
   .app[data-motion=true] .wave path+path {animation-duration:4.8s;animation-delay:-2.4s;animation-direction:reverse}
   .app[data-motion=true] .wave canvas:first-child {animation:wave-rear 4.4s ease-in-out infinite}
   .app[data-motion=true] .wave canvas:nth-child(2) {animation:wave-front 3.6s ease-in-out infinite}
+  .app[data-motion=true] main[inert] .wave :is(canvas,path),
   .app[data-motion=true]:has(dialog[open]) .wave :is(canvas,path) {animation-play-state:paused}
   .wave-play {margin:0 auto 8px;color:var(--accent);background:var(--tint);border-radius:22px;font-size:12px}
 }

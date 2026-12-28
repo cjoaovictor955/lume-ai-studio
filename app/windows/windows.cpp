@@ -1,6 +1,10 @@
 #define NOMINMAX
 #include <winsock2.h>
 #include <windows.h>
+#include <dwmapi.h>
+#include <chrono>
+#include <future>
+#include <memory>
 #include <thread>
 #include <mutex>
 #include <atomic>
@@ -14,10 +18,28 @@ using namespace Microsoft::WRL;
 using namespace std::literals;
 extern "C" const unsigned char* lume_asset(const unsigned char*,size_t,size_t*) noexcept;
 extern "C" int lume_switch(const wchar_t*,size_t,int) noexcept;
+// Rust borrows both UTF-8 C strings and the owner HWND for this worker call.
+// The returned JSON is owned by Rust and must be released on all paths.
+extern "C" char* lume_project_action(const char*,const char*,void*) noexcept;
+extern "C" void lume_project_free(char*) noexcept;
+
+void lumeDarkFrame(HWND h) noexcept {
+    HIGHCONTRASTW mode{sizeof(HIGHCONTRASTW)};
+    if(!SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(mode),&mode,0))return;
+    const BOOL dark=!(mode.dwFlags&HCF_HIGHCONTRASTON);
+    const COLORREF caption=dark?RGB(22,22,24):DWMWA_COLOR_DEFAULT;
+    const COLORREF text=dark?RGB(250,250,250):DWMWA_COLOR_DEFAULT;
+    // Older DWM versions can reject individual attributes. Keep the native
+    // system frame, hit testing and caption buttons in every case.
+    DwmSetWindowAttribute(h,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
+    DwmSetWindowAttribute(h,DWMWA_CAPTION_COLOR,&caption,sizeof(caption));
+    DwmSetWindowAttribute(h,DWMWA_TEXT_COLOR,&text,sizeof(text));
+}
 
 namespace {
 constexpr auto root = L"https://lume.invalid/"sv;
 constexpr auto home = L"https://lume.invalid/index.html";
+constexpr COREWEBVIEW2_COLOR background{255,11,11,13};
 ComPtr<ICoreWebView2Controller> controller;
 ComPtr<ICoreWebView2> web;
 HWND window;
@@ -27,7 +49,153 @@ int result = 1;
 
 constexpr UINT oauthMessage=WM_APP+1;
 constexpr UINT switchMessage=WM_APP+2;
+constexpr UINT folderMessage=WM_APP+3;
+constexpr UINT_PTR projectTimer=3;
 constexpr auto teamPrefix=L"team:progress:"sv;
+
+using ShellString=std::unique_ptr<wchar_t,decltype(&CoTaskMemFree)>;
+constexpr auto unavailable=LR"({"ok":false,"error":"unavailable"})";
+constexpr auto invalidFolder=LR"({"ok":false,"error":"invalid_folder"})";
+constexpr auto oversized=LR"({"ok":false,"error":"too_large"})";
+constexpr auto projectOk=LR"({"ok":true})";
+constexpr size_t actionLimit=32*1024;
+
+std::string utf8(std::wstring_view value) {
+    if(value.empty() || value.size()>32768)return {};
+    const int n=static_cast<int>(value.size());
+    const int size=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),n,nullptr,0,nullptr,nullptr);
+    if(!size)return {};
+    std::string bytes(size,'\0');
+    if(WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),n,bytes.data(),size,nullptr,nullptr)!=size)return {};
+    return bytes;
+}
+
+std::wstring runAction(std::string folder,std::string json,HWND owner) {
+    std::unique_ptr<char,decltype(&lume_project_free)> response(
+        lume_project_action(folder.c_str(),json.c_str(),owner),lume_project_free);
+    if(!response)return unavailable;
+    const size_t n=strnlen_s(response.get(),256*1024+1);
+    if(n>256*1024)return oversized;
+    const int bytes=static_cast<int>(n);
+    const int size=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,response.get(),bytes,nullptr,0);
+    if(!size)return unavailable;
+    std::wstring out(size,L'\0');
+    if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,response.get(),bytes,out.data(),size)!=size)return unavailable;
+    return out;
+}
+
+std::wstring chooseFolder(std::string& folder) {
+    ComPtr<IFileOpenDialog> dialog;
+    FILEOPENDIALOGOPTIONS flags{};
+    if(FAILED(CoCreateInstance(__uuidof(FileOpenDialog),nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog))) ||
+       FAILED(dialog->GetOptions(&flags)) ||
+       FAILED(dialog->SetOptions(flags|FOS_PICKFOLDERS|FOS_FORCEFILESYSTEM|FOS_PATHMUSTEXIST|
+                                 FOS_DONTADDTORECENT|FOS_NOCHANGEDIR)) ||
+       FAILED(dialog->SetTitle(L"Lume · Escolha uma pasta de projeto local de confiança")))return unavailable;
+    const auto hr=dialog->Show(window);
+    if(hr==HRESULT_FROM_WIN32(ERROR_CANCELLED))return LR"({"ok":false,"error":"cancelled"})";
+    ComPtr<IShellItem> item;
+    PWSTR raw=nullptr;
+    if(FAILED(hr) || FAILED(dialog->GetResult(&item)) ||
+       FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&raw)) || !raw)return unavailable;
+    ShellString path(raw,CoTaskMemFree);
+    const std::wstring_view full(path.get());
+    if(full.size()<=3 || full.size()>480 || full.substr(1,2)!=L":\\" ||
+       GetDriveTypeW(std::wstring(full.substr(0,3)).c_str())!=DRIVE_FIXED)return invalidFolder;
+    const auto attrs=GetFileAttributesW(path.get());
+    if(attrs==INVALID_FILE_ATTRIBUTES || !(attrs&FILE_ATTRIBUTE_DIRECTORY) ||
+       (attrs&FILE_ATTRIBUTE_REPARSE_POINT))return invalidFolder;
+    // The page sees only the final component. Reject JSON delimiters and
+    // control characters even on file systems allowing unusual names.
+    const auto name=full.substr(full.rfind(L'\\')+1);
+    if(name.empty())return invalidFolder;
+    for(const auto c:name)if(c<32 || c==L'"' || c==L'\\')return invalidFolder;
+    folder=utf8(full);
+    if(folder.empty())return invalidFolder;
+    return LR"({"ok":true,"folder":")"+std::wstring(name)+L"\"}";
+}
+
+// The STA owns the entire session, including the only persistent copy of the
+// root. The worker gets value copies and cannot access COM or the active page.
+struct ProjectBridge {
+    UINT64 navigation=0;
+    bool loaded=false,pickPending=false,closePending=false;
+    std::string folder;
+    std::wstring request;
+    std::future<std::wstring> worker;
+
+    bool busy() const { return !request.empty(); }
+    bool current() const {
+        LPWSTR source=nullptr;
+        if(!loaded || !web || FAILED(web->get_Source(&source)) || !source)return false;
+        ShellString url(source,CoTaskMemFree);
+        return wcscmp(url.get(),home)==0;
+    }
+    void send(const std::wstring& prefix,const std::wstring& json) const {
+        if(current() && FAILED(web->PostWebMessageAsString((prefix+json).c_str())))
+            OutputDebugStringW(L"Lume: falha ao entregar resposta local.\n");
+    }
+    void finish(const std::wstring& answer) {
+        if(closePending){
+            request.clear();
+            closePending=false;
+            PostMessageW(window,WM_CLOSE,0,0);
+            return;
+        }
+        send(request,answer);
+        request.clear();
+    }
+    void pick() {
+        if(!pickPending)return;
+        pickPending=false;
+        if(!current() || closePending){finish(unavailable);return;}
+        try { finish(chooseFolder(folder)); }
+        catch(...) { folder.clear();finish(unavailable); }
+    }
+    void poll() {
+        if(!worker.valid() || worker.wait_for(0ms)!=std::future_status::ready)return;
+        KillTimer(window,projectTimer);
+        try { finish(worker.get()); }
+        catch(...) { finish(unavailable); }
+    }
+    void receive(std::wstring_view msg,ICoreWebView2WebMessageReceivedEventArgs* event) {
+        const auto sep=msg.find(L':',3);
+        if(sep==msg.npos || sep<=3 || sep>51 || !current())return;
+        const auto id=msg.substr(3,sep-3);
+        if(id.find_first_not_of(L"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-")!=id.npos)return;
+        const std::wstring prefix(msg.substr(0,sep+1));
+        const auto body=msg.substr(sep+1);
+        if(body.size()>actionLimit)return send(prefix,oversized);
+        // TryGetWebMessageAsString is NUL-terminated. Reject truncated input.
+        LPWSTR raw=nullptr;
+        if(FAILED(event->get_WebMessageAsJson(&raw)) || !raw)return send(prefix,unavailable);
+        ShellString wire(raw,CoTaskMemFree);
+        const std::wstring_view json(wire.get());
+        for(size_t i=0;i<json.size();++i){
+            if(json[i]!=L'\\')continue;
+            if(json.substr(++i,5)==L"u0000")return send(prefix,unavailable);
+        }
+        if(body==L"ping")return send(prefix,projectOk);
+        if(busy())return send(prefix,LR"({"ok":false,"error":"busy"})");
+        if(body==L"clear"){folder.clear();return send(prefix,projectOk);}
+        if(body==L"pick"){
+            folder.clear();
+            request=prefix;
+            // Run the modal picker after returning from WebMessageReceived.
+            pickPending=!testing && PostMessageW(window,folderMessage,0,0);
+            if(!pickPending)finish(unavailable);
+            return;
+        }
+        if(folder.empty())return send(prefix,LR"({"ok":false,"error":"no_folder"})");
+        auto bytes=utf8(body);
+        if(bytes.empty() || body.front()!=L'{')return send(prefix,unavailable);
+        if(bytes.size()>actionLimit)return send(prefix,oversized);
+        request=prefix;
+        if(!SetTimer(window,projectTimer,75,nullptr))return finish(unavailable);
+        try { worker=std::async(std::launch::async,runAction,folder,std::move(bytes),window); }
+        catch(...) { KillTimer(window,projectTimer);finish(unavailable); }
+    }
+} project;
 
 // Only the window's STA touches these values. Explorer may recreate its button
 // while a team is running, so retain the counters, not a stale COM interface.
@@ -188,6 +356,12 @@ LRESULT CALLBACK dispatch(HWND h,UINT msg,WPARAM w,LPARAM l) {
         return 0;
     }
     switch(msg) {
+    case folderMessage:
+        project.pick();
+        return 0;
+    case WM_SETTINGCHANGE:
+        lumeDarkFrame(h);
+        break;
     case switchMessage: {
         if(web && !switchRequest.empty()){
             const auto value=l>=0 && l<20000 ? std::to_wstring(l) : l==-1 ? L"cancel"s : L"failed"s;
@@ -205,6 +379,12 @@ LRESULT CALLBACK dispatch(HWND h,UINT msg,WPARAM w,LPARAM l) {
         return 0;
     }
     case WM_CLOSE:
+        if(project.busy()){
+            // Keep the confirmation's owner alive and the STA pumping until
+            // the worker has returned. A pending close discards its reply.
+            project.closePending=true;
+            return 0;
+        }
         if(generating){
             closeAfterSave=true;
             if(!testing)ShowWindow(h,SW_MINIMIZE);
@@ -227,6 +407,7 @@ LRESULT CALLBACK dispatch(HWND h,UINT msg,WPARAM w,LPARAM l) {
         return 0;
     }
     case WM_TIMER:
+        if(w==projectTimer){project.poll();return 0;}
         if(testing){generating=false;PostMessageW(h,WM_CLOSE,0,0);}
         if(w==2 && generating){
             KillTimer(h,2);
@@ -235,6 +416,8 @@ LRESULT CALLBACK dispatch(HWND h,UINT msg,WPARAM w,LPARAM l) {
         }
         return 0;
     case WM_DESTROY:
+        project.loaded=false;
+        project.folder.clear();
         if (controller) controller->Close();
         web.Reset(); controller.Reset(); PostQuitMessage(result); return 0;
     }
@@ -295,7 +478,7 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
     CHECK(settings->put_AreHostObjectsAllowed(FALSE));
     CHECK(settings->put_IsStatusBarEnabled(FALSE));
     ComPtr<ICoreWebView2Controller2> c2;
-    if(SUCCEEDED(controller.As(&c2))) c2->put_DefaultBackgroundColor({255,11,11,13});
+    if(SUCCEEDED(controller.As(&c2))) c2->put_DefaultBackgroundColor(background);
     ComPtr<ICoreWebView2_22> modern;
     CHECK(web.As(&modern));
     CHECK(modern->AddWebResourceRequestedFilterWithRequestSourceKinds(L"https://lume.invalid/*",
@@ -305,9 +488,24 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
         [env](auto*,auto* e){return serve(env.Get(),e);}).Get(),&token));
     CHECK(web->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
         [](auto*,auto* e){
-            const bool allowed=uri(e)==home;
-            if(allowed)teamProgress.update(0,0);
+            // An approved operation belongs to this document only. Never
+            // deliver its output to a freshly loaded copy at the same URL.
+            const bool allowed=!project.busy() && uri(e)==home &&
+                               SUCCEEDED(e->get_NavigationId(&project.navigation));
+            if(allowed){
+                project.loaded=false;
+                project.folder.clear();
+                teamProgress.update(0,0);
+            }
             return e->put_Cancel(!allowed);
+        }).Get(),&token));
+    CHECK(web->add_ContentLoading(Callback<ICoreWebView2ContentLoadingEventHandler>(
+        [](auto*,auto* e){
+            UINT64 id=0;
+            BOOL error=TRUE;
+            project.loaded=SUCCEEDED(e->get_NavigationId(&id)) && id==project.navigation &&
+                           SUCCEEDED(e->get_IsErrorPage(&error)) && !error;
+            return S_OK;
         }).Get(),&token));
     CHECK(web->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>(
         [](auto*,auto* e){
@@ -325,8 +523,13 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
                 const bool trusted=wcscmp(origin,home)==0;
                 CoTaskMemFree(origin);
                 if(!trusted || FAILED(e->TryGetWebMessageAsString(&raw)) || !raw) return S_OK;
-                std::wstring msg(raw);
-                CoTaskMemFree(raw);
+                ShellString value(raw,CoTaskMemFree);
+                const std::wstring_view text(value.get());
+                if(text.starts_with(L"pc:")){
+                    project.receive(text,e);
+                    return S_OK;
+                }
+                std::wstring msg(text);
                 if(msg.starts_with(L"switcher:")){switchHistory(std::move(msg));return S_OK;}
                 if(msg.starts_with(teamPrefix)){
                     teamProgress.receive(std::wstring_view(msg).substr(teamPrefix.size()));
@@ -370,6 +573,19 @@ HRESULT setup(ComPtr<ICoreWebView2Environment> env,ICoreWebView2Controller* c) {
                     const prefix='switcher:'+crypto.randomUUID()+':';
                     let choice;
                     const bridge=window.chrome.webview;
+                    const pc=async body=>{
+                      const key='pc:'+crypto.randomUUID()+':';
+                      let reply;
+                      const accept=({data})=>{if(typeof data==='string'&&data.startsWith(key))reply=JSON.parse(data.slice(key.length))};
+                      bridge.addEventListener('message',accept);
+                      bridge.postMessage(key+body);
+                      await wait(()=>reply);
+                      bridge.removeEventListener('message',accept);
+                      return reply;
+                    };
+                    if(!(await pc('ping')).ok || !(await pc('clear')).ok ||
+                       (await pc('ping\0tail')).ok || (await pc('x'.repeat(32769))).error!=='too_large' ||
+                       (await pc('{"op":"run","profile":"node-test","root":"C:/" }')).error!=='no_folder')throw Error();
                     const receive=({data})=>{if(typeof data==='string' && data.startsWith(prefix))choice=data.slice(prefix.length)};
                     bridge.addEventListener('message',receive);
                     const row={title:'Autoteste',active:false,draft:false,starred:false,branch:false};
@@ -429,6 +645,7 @@ extern "C" int lume_main(int selfTest) {
     window=CreateWindowW(wc.lpszClassName,L"Lume · AI Studio",WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT,CW_USEDEFAULT,1120,760,nullptr,nullptr,instance,nullptr);
     if(!window) return 1;
+    lumeDarkFrame(window);
     PWSTR folder=nullptr;
     if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&folder))) return 1;
     auto profile=std::wstring(folder)+(testing?L"\\Lume-Test":L"\\Lume-Studio");
@@ -440,11 +657,21 @@ extern "C" int lume_main(int selfTest) {
           [](HRESULT status,ICoreWebView2Environment* environment) -> HRESULT {
             if(FAILED(status)||!environment) return fail(status);
             ComPtr<ICoreWebView2Environment> env=environment;
-            CHECK(env->CreateCoreWebView2Controller(window,
-                Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-                  [env](HRESULT code,ICoreWebView2Controller* c) {
+            auto ready=Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+                [env](HRESULT code,ICoreWebView2Controller* c) {
                     return FAILED(code)||!c?fail(code):setup(env,c);
-                  }).Get()));
+                });
+            // Set the color before creation to cover the very first frame.
+            ComPtr<ICoreWebView2Environment10> factory;
+            ComPtr<ICoreWebView2ControllerOptions> options;
+            ComPtr<ICoreWebView2ControllerOptions3> colors;
+            if(SUCCEEDED(env.As(&factory)) &&
+               SUCCEEDED(factory->CreateCoreWebView2ControllerOptions(&options)) &&
+               SUCCEEDED(options.As(&colors)) && SUCCEEDED(colors->put_DefaultBackgroundColor(background))){
+                CHECK(factory->CreateCoreWebView2ControllerWithOptions(window,options.Get(),ready.Get()));
+            }else{
+                CHECK(env->CreateCoreWebView2Controller(window,ready.Get()));
+            }
             return S_OK;
           }).Get());
     if(FAILED(hr)) { fail(hr); return 1; }

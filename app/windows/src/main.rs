@@ -8,6 +8,8 @@ unsafe extern "C" {
 mod history;
 #[cfg(feature = "webview")]
 mod install;
+#[cfg(all(windows, any(feature = "webview", test)))]
+mod project;
 mod switcher;
 
 use std::io::{Read, Write};

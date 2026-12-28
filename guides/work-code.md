@@ -72,12 +72,28 @@ Em **Execução**, confira cada etapa e abra **Atividade** para ver consultas, a
 
 Use **Copiar** para uma resposta ou **Novo chat** para levá-la ao rascunho de outra conversa. O botão **.md** baixa um relatório com pedido, respostas, etapas e atividades. Revise o conteúdo antes de compartilhar. Esse arquivo não restaura a configuração da equipe.
 
+## Drive e versões
+
+Ao conectar a conta Google, o Lume sincroniza os espaços daquela conta nos dispositivos. Se já trabalhava sem login, marque **Incluir dados deste aparelho** ao conectar para levar seus projetos locais. As alterações são gravadas localmente primeiro. Abra o botão de nuvem **Drive e versões** para ver o estado ou pedir uma sincronização. Se o Chat estiver temporário, volte à conversa normal para retomar.
+
 | Dados | Onde ficam |
 | --- | --- |
-| Pedido, lista de tarefas, configuração da equipe e últimas 20 execuções | No IndexedDB local, separados por perfil, projeto e modo. Esses registros ficam fora da sincronização do Drive. |
-| Arquivos abertos, índice de busca e trechos anexados | Na memória da tela. Ao trocar de projeto ou modo, recarregar ou fechar, será preciso selecioná-los novamente. As respostas salvas podem reproduzir trechos. |
-| Projetos, notas, VCS e biblioteca de Skills | Seguem as regras do perfil e podem ser sincronizados com o Drive. Veja [Projetos e habilidades](recursos.md#projetos-e-habilidades). |
+| Pedidos, lista de tarefas, equipe, parâmetros portáteis, referências a VCS e Skills, opção de notas e últimos 20 relatórios por projeto e modo | No dispositivo e no arquivo privado de Work e Code do perfil conectado. A senha extra, quando configurada, também se aplica a esse arquivo. |
+| Trechos escolhidos em Arquivos | Por padrão, na memória da tela. Use **Salvar trecho** para manter a seleção no projeto e sincronizá-la. Revise o conteúdo. Há espaço para até 250 mil caracteres combinados por projeto e modo. |
+| Arquivos inteiros, índice de busca, pasta de trabalho autorizada e resultados de comandos | Apenas locais. Textos que você inserir, trechos salvos ou reproduzidos nas respostas podem conter informações do projeto. |
+| Chaves de API, permissões de ferramentas e referências a caches privados do Gemini | Não entram no arquivo de Work e Code. Configure conexões e autorizações no outro dispositivo. |
 
-No **Windows**, o aplicativo usa o perfil local do WebView2 e pode mostrar o progresso na barra de tarefas. No **site publicado**, o navegador chama os provedores diretamente e guarda os dados no perfil da origem do site. O aplicativo e o site têm armazenamentos separados. Limpar os dados locais pode apagar pedidos e relatórios. Exporte o que quiser conservar antes disso.
+O arquivo privado `lume-desks-1.enc` é independente dos chats. O limite por arquivo é de 48 MiB antes da compactação e 16 MiB compactado. Em caso de erro confira o aviso antes de limpar dados ou sair da conta. Mantenha cópias externas dos relatórios importantes.
 
-Se outra aba salvar o mesmo espaço primeiro, o Lume avisa sobre o conflito e preserva a versão já gravada. Copie as alterações pendentes e baixe os resultados antes de sair ou recarregar. Reabra o projeto em uma só aba e reaplique o que faltar.
+Se houver edições concorrentes, abra o projeto no modo correto, entre em **Drive e versões** e consulte **Versões preservadas**. Antes de restaurar uma cópia, confira o pedido e a equipe. A versão substituída fica na lista. Uma tela ocupada pode aguardar o próximo ciclo. Em conflito de escrita entre abas, copie as alterações pendentes antes de recarregar.
+
+## Ações locais no Windows
+
+1. Em **Work** ou **Code**, clique em **Propor ações no PC** e escolha uma pasta de projeto confiável. Essa escolha identifica a raiz local para a sessão. Ela não envia os arquivos à IA.
+2. Em **Arquivos**, escolha as linhas que a equipe precisa ler. Descreva a mudança e execute a tarefa. Os agentes podem propor criação de arquivos, substituição exata de trechos ou uma das operações abaixo.
+3. Revise cada proposta e use **Revisar no Windows**. Confira a pasta, a ação e os detalhes exibidos pelo sistema. Somente a confirmação final autoriza aquela operação. Propostas antigas ou sincronizadas não dão acesso ao computador.
+4. Para usar o resultado de um comando no próximo pedido, revise e anexe a saída manualmente. Desconecte a pasta ao terminar.
+
+Os comandos disponíveis são `cargo check --frozen`, `cargo test --frozen`, `node --test`, `npm test --offline`, `npm run build --offline` e a consulta de estado do Git com opções restritas. O Lume usa as ferramentas das instalações padrão, aguarda até 120 segundos e limita a saída capturada a 24 KiB. O projeto precisa da configuração correspondente. Os testes e scripts podem alterar outros arquivos, acessar seus dados e fazer conexões de rede com as permissões da sua conta. **Só autorize projetos e alterações em que confia.** Não há isolamento completo.
+
+As edições usam arquivos locais UTF-8 de até 1 MiB, com extensão permitida e diretórios já existentes. A proposta pode ter até 1.800 unidades UTF-16 e 28 linhas somando os trechos. Uma substituição exige correspondência única, verifica novamente a versão e deixa ao lado uma cópia `.lume-….bak` do original. Confira o nome exibido e mantenha essas cópias privadas. Arquivos existentes não são sobrescritos pela criação. Ações em modo administrador, diretórios vinculados e caminhos externos não são aceitos.

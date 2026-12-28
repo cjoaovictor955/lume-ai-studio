@@ -44,6 +44,9 @@ pub async fn copy_local(
         wait(&d.host, "importPreferences", &[&store, &suffix]).await?;
     }
     wait(&target, "applyCloud", &[&before, &imports, &base]).await?;
+    if !nullish(&store) {
+        wait(&d.host, "importDesks", &[&suffix]).await?;
+    }
     Ok(())
 }
 
@@ -149,12 +152,56 @@ impl Cycle {
         Ok((file, upload, missing, truth(&profile, "changed")))
     }
 
+    // Older clients replace the whole profile. Keep Work and Code in an
+    // independent private file so those writes cannot discard project data.
+    async fn desks(&self) -> Result<(JsValue, JsValue), JsValue> {
+        let d = &self.d;
+        let suffix = get(&self.db, "suffix");
+        let key: JsValue = format!("lume.deskDrive.1{}", string(&suffix)).into();
+        let previous = call(&self.store, "getItem", &[&key])?;
+        let mut file = d.find(DESKS).await?;
+        if !nullish(&previous) && previous != get(&file, "id") {
+            return Err(err(
+                "Arquivo removido ou substituído no Drive. Projetos locais preservados.",
+            ));
+        }
+        let remote = if file.is_truthy() {
+            let raw = d.read(&file, "lume-desks-1").await?;
+            wait(&d.host, "decompress", &[&raw]).await?
+        } else {
+            JsValue::UNDEFINED
+        };
+        let plan = wait(&d.host, "deskPlan", &[&suffix, &remote]).await?;
+        if truth(&plan, "changed") {
+            wait(&plan, "verify", &[]).await?;
+            d.write(&get(&plan, "data"), &file, DESKS).await?;
+            // A concurrent first upload can leave duplicate names. Do not
+            // acknowledge either one as our base until the ID is unambiguous.
+            if !file.is_truthy() {
+                file = d.find(DESKS).await?;
+                if !file.is_truthy() {
+                    return Err(err(CONFLICT));
+                }
+            }
+        }
+        if file.is_truthy() && nullish(&previous) {
+            call(&self.store, "setItem", &[&key, &get(&file, "id")])?;
+        }
+        wait(&plan, "commit", &[]).await?;
+        let copies = num(&get(&self.plan, "copies")).unwrap_or_default()
+            + num(&get(&plan, "copies")).unwrap_or_default();
+        put(&self.plan, "copies", copies);
+        Ok((file, plan))
+    }
+
     async fn finish(self) -> Output {
         let changes = get(&self.plan, "changes");
         self.notify(&changes).await?;
         let mut warning = String::new();
         let mut wrote = truth(&self.plan, "upload");
         let mut profile = JsValue::UNDEFINED;
+        let mut desks = JsValue::UNDEFINED;
+        let mut desk_imports = 0.into();
         let mut changed = false;
         if self.store.is_truthy() {
             match self.profile().await {
@@ -174,6 +221,29 @@ impl Cycle {
                     );
                 }
             }
+            match self.desks().await {
+                Ok((file, plan)) => {
+                    desks = file;
+                    wrote |= truth(&plan, "changed");
+                    desk_imports = get(&plan, "imports");
+                    // Leave the probe stamp unset so the next cycle retries
+                    // even when the remote version has not changed.
+                    if truth(&plan, "pending") {
+                        if !warning.is_empty() {
+                            warning.push(' ');
+                        }
+                        warning.push_str("Work ou Code em uso. A atualização pendente será retomada automaticamente.");
+                    }
+                }
+                Err(error) => {
+                    let message = call(&self.d.host, "message", &[&error])?;
+                    if !warning.is_empty() {
+                        warning.push(' ');
+                    }
+                    warning.push_str("Work e Code pendentes. ");
+                    warning.push_str(&string(&message));
+                }
+            }
         }
         let account = &self.d.account;
         let mut json_writes = None;
@@ -189,11 +259,13 @@ impl Cycle {
                 ("id", get(account, "id")),
                 ("history", self.history),
                 ("profile", profile),
+                ("desks", desks),
             ]);
             call(&get(&self.d.host, "lastRead"), "set", &[account, &stamp])?;
         }
         Ok(obj(&[
             ("profileChanged", changed.into()),
+            ("deskImports", desk_imports),
             ("changes", changes),
             ("copies", get(&self.plan, "copies")),
             ("warning", warning.into()),

@@ -26,7 +26,6 @@
 .app[data-bubbles=false] .question > :not(.files) { background:transparent;padding:0 }
 .app[data-tools=true] .exchange .actions { opacity:1;visibility:visible }
 .app[data-dense=true] .rail :is(.icon,.recents button) { min-height:32px;height:32px }
-.app[data-motion=false] * { animation:none!important; transition:none!important;scroll-behavior:auto!important }
 .app .rail .get-lume { color:var(--muted);font-size:13px }
 .app .intro h1 { overflow-wrap:anywhere;max-width:90% }
 .app .vcs-active { max-width:90%;align-self:center;color:var(--accent);font-size:13px;min-height:30px }

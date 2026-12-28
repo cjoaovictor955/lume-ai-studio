@@ -1,0 +1,47 @@
+.app dialog.downloads {
+  width:min(424px,calc(100vw - 28px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+}
+.downloads .download-source { color:var(--muted);font-size:13px;line-height:1.45 }
+.downloads a.download-option {
+  background:var(--field);gap:12px;padding:14px;line-height:1.4;overflow-wrap:anywhere;
+}
+.downloads a.download-option[data-current] { background:var(--tint);border-color:color-mix(in srgb,var(--accent) 38%,var(--border)) }
+.downloads a.download-option:is(:hover,:focus-visible) { border-color:var(--accent);background:var(--touch);text-decoration:none }
+.downloads .download-option > svg:first-child {
+  width:40px;height:40px;padding:9px;border-radius:12px;background:var(--touch);color:var(--ink);
+}
+.downloads .download-option small { font-size:12px }
+.downloads .download-option[data-current] small { color:var(--accent) }
+.app.expanded .rail .installer { background:var(--tint);box-shadow:inset 0 0 0 1px var(--border) }
+.app.expanded .rail .installer .format { color:var(--accent);font-weight:620 }
+.app.expanded .rail .installer button.icon { color:var(--accent) }
+
+.app .upgrade.release-bar {
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px 10px;
+  background:var(--rail);border-block:1px solid var(--border);padding:6px 12px;
+  font-size:12px;line-height:1.4;overflow-wrap:anywhere;
+}
+.release-info,.release-info i { display:flex;align-items:center;gap:10px }
+.release-info i { color:var(--accent) }
+.release-bar[data-problem] .release-info i { color:var(--warning) }
+.release-info strong { display:block;color:var(--ink);font-weight:590;font-size:13px }
+.app .release-bar .release-action {
+  padding:7px 13px;border-radius:12px;background:var(--tint);color:var(--accent);font-weight:580;
+  min-height:38px;line-height:1.4;text-decoration:none;justify-content:center;text-align:center;
+}
+.app .release-bar .release-action:hover:not(:disabled) { background:var(--button);color:var(--base) }
+.app .release-bar .release-dismiss { color:var(--soft);width:38px;min-height:38px;border-radius:50% }
+@media(max-width:540px) {
+  .app .upgrade.release-bar { display:grid;grid-template-columns:1fr auto auto;gap:4px;padding-inline:10px 4px }
+  .release-info { gap:6px }
+  .app .release-bar .release-action { max-width:36vw;padding-inline:8px }
+}
+@media(max-width:350px) {
+  .release-info i:not(.release-busy) { display:none }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .app[data-motion=true] .release-busy { animation:release-spin 1s linear infinite }
+  .app[data-motion=true] .download-option > svg:last-child { transition:transform .16s var(--ease-out) }
+  .app[data-motion=true] .download-option:is(:hover,:focus-visible) > svg:last-child { transform:translateY(2px) }
+}
+@keyframes release-spin { to {transform:rotate(1turn)} }

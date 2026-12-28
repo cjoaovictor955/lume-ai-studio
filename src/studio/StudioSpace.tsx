@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useRef,useState} from 'react'
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {Blocks,FolderKanban,FolderPlus,KeyRound,Plus,X} from 'lucide-react'
 import {type Settings} from '../../shared/types.ts'
 import type {Keys} from '../chat/chat.ts'
@@ -10,13 +10,14 @@ import {ask} from '../ui/interface.ts'
 import {list} from '../vcs/extensions.ts'
 import type {Agent} from '../vcs/vcsHistory.ts'
 import {member,type Mode} from './team.ts'
-import {DeskWriter,readDesk,type Desk} from './desks.ts'
+import {DeskCloud,type DeskDrive} from './DeskCloud.tsx'
+import {activateDesk,DeskWriter,readDesk,type Desk} from './desks.ts'
 import {Workspace} from './Workspace.tsx'
 import './space.css'
 
 type Props={
   mode:Mode,onMode:(mode:Mode|'chat')=>void,suffix:string,defaults:Settings,folders:Folder[],
-  store:(folders:Folder[])=>boolean,access:Keys,rates:Overrides,keys:()=>void,
+  drive:DeskDrive,store:(folders:Folder[])=>boolean,access:Keys,rates:Overrides,keys:()=>void,
   workshop:()=>void,projects:()=>void,continueChat:(text:string,folder?:string)=>void
 }
 type Loaded={key:string,data:Desk,writer:DeskWriter}
@@ -45,7 +46,11 @@ export default function StudioSpace(props:Props){
   const [loaded,set]=useState<Loaded>()
   const [error,fail]=useState('')
   const [saveError,unsaved]=useState('')
-  const [busy,lock]=useState(false)
+  const [running,lock]=useState(false)
+  const [native,markNative]=useState(false)
+  const busy=running||native
+  const [temporary,protect]=useState(false)
+  const guard=useRef(true)
   const [adding,add]=useState(false)
   const [name,rename]=useState('')
   const [problem,warn]=useState('')
@@ -72,6 +77,18 @@ export default function StudioSpace(props:Props){
   },[])
   const agents=useMemo(()=>list<Agent>('lume.vcs.1'+suffix),[revision,suffix])
   const ready=loaded?.key===key?loaded:undefined
+  useLayoutEffect(()=>{
+    guard.current=busy||temporary||!!saveError||adding
+    return activateDesk(key,()=>guard.current||!!ready?.writer.busy)
+  },[key,ready?.writer,busy,temporary,saveError,adding])
+  useEffect(()=>{
+    function imported(event:Event){
+      if((event as CustomEvent<string>).detail!==key||guard.current||ready?.writer.busy)return
+      reload(n=>n+1)
+    }
+    window.addEventListener('lume-desk-import',imported)
+    return ()=>window.removeEventListener('lume-desk-import',imported)
+  },[key,ready?.writer])
   const change=(data:Desk)=>{
     if(!ready)return
     set({...ready,data})
@@ -109,13 +126,14 @@ export default function StudioSpace(props:Props){
         <button onClick={()=>void leave(props.projects)} disabled={busy} aria-label={t('Projetos','Projects','Proyectos')} data-hint={t('Projetos','Projects','Proyectos')}><FolderKanban size={18}/></button>
       </div>
       <div className="desk-actions">
+        <DeskCloud key={key} drive={props.drive} id={key} writer={ready?.writer} busy={busy} reload={()=>reload(n=>n+1)}/>
         <button disabled={busy} aria-label={t('Oficina VCS','VCS Workshop','Taller VCS')} onClick={()=>void leave(props.workshop)}><Blocks size={17}/>VCS</button>
         <button disabled={busy} aria-label={t('Chaves de API','API keys','Claves de API')} data-hint={t('Chaves de API','API keys','Claves de API')} onClick={()=>void leave(props.keys)}><KeyRound size={17}/></button>
       </div>
     </div>
     {(error||saveError)&&<div className="desk-line" role="alert">{error||saveError}
       {error&&<button onClick={()=>reload(refresh+1)}>{t('Tentar novamente','Try again','Reintentar')}</button>}</div>}
-    {ready&&<Workspace key={key} {...props} workshop={()=>void leave(props.workshop)} keys={()=>void leave(props.keys)} project={project} agents={agents} change={change} data={ready.data} busy={busy} lock={lock}
+    {ready&&<Workspace key={key} {...props} workshop={()=>void leave(props.workshop)} keys={()=>void leave(props.keys)} project={project} agents={agents} change={change} data={ready.data} busy={running} lock={lock} protect={protect} markNative={markNative}
       send={text=>void leave(()=>props.continueChat(text,project?.id))}/>}
     {adding&&<Dialog heading={newTitle} close={()=>add(false)}>
       <form onSubmit={e=>{

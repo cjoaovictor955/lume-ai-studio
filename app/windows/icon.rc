@@ -32,12 +32,11 @@ FONT 10,"Segoe UI"
 BEGIN
   ICON 101,-1,15,14,24,24
   LTEXT "Instalar o Lume",110,50,10,250,19
-  LTEXT "Windows x64    ·    Versão LUME_VERSION",-1,51,31,250,13
-  LTEXT "Instalação apenas para sua conta do Windows",-1,15,57,292,12
+  LTEXT "Windows x64    ·    Versão LUME_VERSION",115,51,31,250,13
+  LTEXT "Pasta de instalação para sua conta do Windows",-1,15,57,292,12
   LTEXT "",111,15,71,292,15,SS_PATHELLIPSIS | SS_NOPREFIX
   CONTROL "Criar atalho na Área de Trabalho",112,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,15,94,292,14
   CONTROL "Adicionar ao menu Iniciar",113,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,15,114,292,14
-  CONTROL "",-1,"Static",SS_ETCHEDHORZ,0,141,322,1
   PUSHBUTTON "Usar sem instalar",114,14,153,96,23
   PUSHBUTTON "Cancelar",IDCANCEL,133,153,65,23
   DEFPUSHBUTTON "Instalar e abrir",IDOK,204,153,104,23

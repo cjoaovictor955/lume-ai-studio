@@ -2,12 +2,12 @@ import type {Report,Team} from './team.ts'
 import {t} from '../ui/i18n.ts'
 
 export type Task={id:string,text:string,done:boolean}
-export type Desk={task:string,tasks:Task[],team:Team,history:Report[],notes:boolean}
+export type Desk={task:string,tasks:Task[],team:Team,history:Report[],notes:boolean,excerpts?:string[]}
 type Snapshot={revision:string,key:string,data:Desk}
 
-// A separate database keeps project work out of chat history, Drive backups
-// and the storage quota for small preferences. Raw project files stay in RAM.
-function database():Promise<IDBDatabase>{
+// Keep the original v1 keys readable by older clients. Sync metadata has
+// compound keys, disjoint from the string keys used by every working desk.
+export function deskDatabase():Promise<IDBDatabase>{
   return new Promise((ok,fail)=>{
     const request=indexedDB.open('lume-teams',1)
     request.onupgradeneeded=()=>{
@@ -19,8 +19,23 @@ function database():Promise<IDBDatabase>{
   })
 }
 
+const active=new Map<string,()=>boolean>()
+export function activateDesk(key:string,busy:()=>boolean){
+  active.set(key,busy)
+  return ()=>{if(active.get(key)===busy)active.delete(key)}
+}
+export function deskBusy(key:string){return active.get(key)?.()??false}
+
+export function deskChanged(key:string){
+  if(typeof window==='undefined')return
+  let parts:unknown
+  try{parts=JSON.parse(key)}catch{return}
+  if(Array.isArray(parts)&&typeof parts[0]==='string')
+    window.dispatchEvent(new CustomEvent('lume-desks',{detail:parts[0]}))
+}
+
 export async function readDesk(key:string):Promise<Snapshot|undefined>{
-  const db=await database()
+  const db=await deskDatabase()
   try{
     return await new Promise<Snapshot|undefined>((ok,fail)=>{
       const tx=db.transaction(['desks','reports'])
@@ -38,7 +53,7 @@ export async function readDesk(key:string):Promise<Snapshot|undefined>{
 
 // Keep large completed responses out of the read/modify/write cycle on each keystroke.
 async function persist(key:string,data:Desk,revision:string|undefined,historyChanged:boolean){
-  const db=await database()
+  const db=await deskDatabase()
   try{
     return await new Promise<string>((ok,fail)=>{
       const next=crypto.randomUUID()
@@ -46,7 +61,7 @@ async function persist(key:string,data:Desk,revision:string|undefined,historyCha
       const store=tx.objectStore('desks')
       const request=store.get(key)
       let conflict=false
-      tx.oncomplete=()=>ok(next)
+      tx.oncomplete=()=>{ok(next);deskChanged(key)}
       tx.onabort=()=>fail(conflict?new Error(t('Outra aba alterou o projeto. Copie seu trabalho antes de atualizar.',
         'Another tab changed the project. Copy your work before refreshing.',
         'Otra pestaña cambió el proyecto. Copia tu trabajo antes de actualizar.')):tx.error)
@@ -75,6 +90,8 @@ export class DeskWriter{
   constructor(key:string,revision?:string,history?:Report[]){
     this.key=key;this.revision=revision;this.history=history
   }
+  get currentRevision(){return this.revision}
+  get busy(){return !!this.writing||this.failure!==undefined}
   save(data:Desk){
     this.pending=data
     return this.writing??=this.consume()

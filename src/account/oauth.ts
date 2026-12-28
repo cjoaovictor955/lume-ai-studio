@@ -75,6 +75,7 @@ export async function login(file?:File):Promise<Session> {
   const challenge=encode(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))))
   const url=await new Promise<URL>((resolve,reject)=>{
     function receive(e?:MessageEvent) {
+      if(e && e.data!=='cancel' && (typeof e.data!=='string' || !e.data.startsWith('http://127.0.0.1:')))return
       clearTimeout(timer)
       host?.removeEventListener('message',receive)
       if(!/^http:\/\/127\.0\.0\.1:\d{1,5}\/\?/.test(e?.data)) return reject(Error('Login cancelado ou expirado.'))

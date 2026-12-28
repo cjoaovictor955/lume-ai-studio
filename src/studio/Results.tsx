@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import {type ReactNode,useState} from 'react'
 import {ArrowUpRight,Copy,Download,Check,LoaderCircle} from 'lucide-react'
 import {Formatted} from '../chat/Transcript.tsx'
 import {locale,t} from '../ui/i18n.ts'
@@ -14,7 +14,7 @@ function exportReport(report:Report,labels:Record<string,string>){
   setTimeout(()=>URL.revokeObjectURL(url),2000)
 }
 
-export function Results({report,running,send}:{report:Report,running:boolean,send:(text:string)=>void}){
+export function Results({report,running,send,preview}:{report:Report,running:boolean,send:(text:string)=>void,preview?:(i:number)=>ReactNode}){
   const [copied,set]=useState<number>()
   const labels={
     running:t('Gerando','Generating','Generando'),done:t('Concluído','Done','Completado'),
@@ -36,6 +36,7 @@ export function Results({report,running,send}:{report:Report,running:boolean,sen
         <span data-status={r.status}>{r.status==='running'&&<LoaderCircle size={14}/>} {labels[r.status]}</span>
       </div>
       {r.text&&<Formatted text={r.text} stream={r.status==='running'} locale={locale()}/>}
+      {preview?.(i)}
       {r.events.length>0&&<details open={r.status==='error'}><summary>{t('Atividade','Activity','Actividad')} · {r.events.length}</summary>
         {r.events.map((e,j)=><p key={j}>{e}</p>)}</details>}
       {r.measured>0&&<small>{r.measured<r.calls?'≈ ':''}{t('Entrada','Input','Entrada')} {r.input} · Cache {r.cached} · {t('Saída','Output','Salida')} {r.output}</small>}

@@ -64,6 +64,8 @@ function simulate(t:TestContext) {
       state.edits++
       return Response.json({id})
     }
+    if(url.startsWith(root+'/files?') && new URL(url).searchParams.get('q')?.includes('lume-desks-1.enc'))
+      return Response.json({files:[]})
     if(url.startsWith(root+'/files?') && new URL(url).searchParams.get('q')?.includes('lume-profile-1.enc'))
       return Response.json({files:profile.version?[{id:'profile',version:String(profile.version),size:profile.content.size}]:[]})
     if(url===root+'/files/profile?alt=media') return new Response(profile.content,{headers:{ETag:'v'+profile.version}})
@@ -594,6 +596,8 @@ test('OAuth do Windows exige state, PKCE e redirecionamento local. Renova sem re
       assert.equal(id,'lume-test.apps.googleusercontent.com')
       assert.equal(state.length,43)
       challenge=proof
+      host.dispatchEvent(new MessageEvent('message',{data:'pc:check:{"ok":true}'}))
+      host.dispatchEvent(new MessageEvent('message',{data:'switcher:selection:cancel'}))
       host.dispatchEvent(new MessageEvent('message',{data:'http://127.0.0.1:50321/?code=fixture&state='+(invalid?'bad':state)}))
     }
   })

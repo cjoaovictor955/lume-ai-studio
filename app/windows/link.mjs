@@ -15,7 +15,7 @@ writeFileSync('.cache/app/icon.rc',resources)
 execFileSync('rc',['/nologo','/fo','.cache/app/icon.res','.cache/app/icon.rc'],{stdio:'inherit'})
 const inputs=['install.obj','windows.obj','assets.obj','icon.res'].map(name=>resolve('.cache/app',name))
 inputs.push(resolve(env.WEBVIEW2,'build/native/x64/WebView2LoaderStatic.lib'))
-const libs=['ws2_32','user32','ole32','shell32','gdi32','shlwapi','version','advapi32','oleaut32']
+const libs=['ws2_32','user32','ole32','shell32','gdi32','dwmapi','shlwapi','version','advapi32','oleaut32']
 const args=[...inputs,...libs.map(name=>name+'.lib'),'/DYNAMICBASE','/NXCOMPAT','/guard:cf']
 const build=execFileSync(env.CARGO||'cargo',['rustc','--locked','--release','--manifest-path','app/windows/Cargo.toml',
   '--features','webview','--bin','lume-windows','--message-format=json-render-diagnostics','--',
