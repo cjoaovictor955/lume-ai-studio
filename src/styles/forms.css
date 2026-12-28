@@ -1,0 +1,61 @@
+/* Shared controls for the chat, side panels and dialogs. Keep native keyboard
+   semantics and leave the OS picker available on older webviews. */
+.app .resize-toggle svg { width:18px;height:18px }
+.app .resize-toggle[aria-pressed=true] { color:var(--accent) }
+.app :where(select,input[type=number],input[type=search],input[type=url],input[type=password]) {
+  color:var(--ink);border:1px solid var(--outline);background:var(--field);border-radius:11px;padding:9px 12px;min-width:0
+}
+.app .settings form>.footnote { display:block;line-height:1.5;margin:0 0 18px }
+.app .settings form>.field>.field { margin-bottom:0 }
+.app .settings form>.field:has(>.field select) {
+  gap:13px;padding:14px;border-radius:16px;border:1px solid var(--border);background:var(--rail)
+}
+.app .settings .field>.brand-option { background:var(--field);border:1px solid var(--outline);border-radius:12px }
+.app .settings .field>.brand-option:hover { border-color:var(--accent) }
+.app select { cursor:pointer;text-overflow:ellipsis;max-width:100% }
+.app :is(select,input,textarea):disabled { cursor:not-allowed }
+.app :is(dialog,.popup,.desk-side,.desk-bar,.desk-budget) :is(select,input,textarea):focus-visible {
+  border-color:var(--accent);outline:2px solid var(--tint);outline-offset:1px
+}
+.app input[type=radio] { cursor:pointer;accent-color:var(--button);width:17px;height:17px;flex:none }
+.app .desk-shell :is(label,.desk-board) input[type=checkbox] {
+  appearance:none;display:grid;place-content:center;flex:none;width:19px;height:19px;
+  padding:0;margin:0;background:var(--field);border:1px solid color-mix(in srgb,var(--soft) 55%,var(--outline));border-radius:6px;cursor:pointer
+}
+.app .desk-shell input[type=checkbox]:checked { background:var(--button);border-color:var(--button) }
+.app .desk-shell input[type=checkbox]:checked::after {
+  content:'';width:4px;height:9px;border:solid var(--base);border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)
+}
+@media (forced-colors:none) {
+  @supports (appearance:base-select) and selector(::picker(select)) {
+    .app select:not([multiple],[size]),.app select:not([multiple],[size])::picker(select) { appearance:base-select }
+    .app :is(dialog,.popup) select:not([multiple],[size]) { appearance:base-select;background-image:none;padding-right:13px }
+    .app .recent-filter select { padding-right:8px }
+    .app .recent-filter svg { display:none }
+    .app select::picker-icon {
+      content:'';align-self:center;flex:none;width:7px;height:7px;border:solid var(--soft);border-width:0 1.5px 1.5px 0;
+      margin:-3px 3px 0 auto;transform:rotate(45deg)
+    }
+    .app select:open::picker-icon { transform:rotate(225deg);margin-top:3px }
+    .app select::picker(select) {
+      background:var(--sheet);color:var(--ink);border:1px solid var(--outline);box-shadow:var(--shadow);
+      border-radius:15px;padding:5px;margin-block:5px;max-height:min(390px,50dvh);max-width:calc(100vw - 24px);
+      overflow:auto;overscroll-behavior:contain
+    }
+    .app select:not([multiple],[size]) option {
+      display:flex;gap:12px;align-items:center;white-space:normal;overflow-wrap:anywhere;
+      font:inherit;line-height:1.4;min-height:38px;padding:9px 12px;border-radius:10px;cursor:pointer;
+      color:var(--body);background:transparent
+    }
+    .app select option:checked { color:var(--accent);background:var(--tint);font-weight:550 }
+    .app select option::checkmark { order:1;margin-inline-start:auto;color:currentColor }
+    .app select option:not(:disabled):is(:hover,:focus-visible) { background:var(--hover);color:var(--ink) }
+    .app select option:focus-visible { outline:1px solid var(--accent);outline-offset:-1px }
+    .app select option:disabled { opacity:.55;cursor:not-allowed }
+    .app select optgroup { padding:6px;font-weight:600;color:var(--soft) }
+  }
+}
+@media(forced-colors:active) {
+  .app .desk-shell :is(label,.desk-board) input[type=checkbox] { appearance:auto }
+  .app .desk-shell input[type=checkbox]:checked::after { content:none }
+}

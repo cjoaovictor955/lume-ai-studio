@@ -1,16 +1,16 @@
 import {TextArea} from '../ui/PanelGrip.tsx'
 import {useId,useLayoutEffect,useMemo,useRef,useState} from 'react'
-import {ArrowUpRight,AudioLines,Blocks,FolderKanban,Download,FilePenLine,FlaskConical,GitBranch,ImagePlus,KeyRound,ListTree,Palette,ReceiptText,Search,Server,Settings2,TextQuote,type LucideIcon} from 'lucide-react'
+import {BriefcaseBusiness,CodeXml,Grip,ArrowUpRight,AudioLines,Blocks,FolderKanban,Download,FilePenLine,FlaskConical,GitBranch,ImagePlus,KeyRound,ListTree,Palette,ReceiptText,Search,Server,Settings2,TextQuote,type LucideIcon} from 'lucide-react'
 import {Dialog} from './common.tsx'
 import {readPrompts} from '../chat/drafts.ts'
 import {templateLabel} from '../chat/fields.ts'
 import {t,locale} from './i18n.ts'
 import {fold} from '../history/versions.ts'
 
-type Destination='voice'|'write'|'prompts'|'history'|'projects'|'workshop'|'image'|'studio'|'system'|'lab'|'costs'|'personal'|'settings'|'keys'|'download'|'outline'|'tree'|'export'
+type Destination='work'|'code'|'handles'|'voice'|'write'|'prompts'|'history'|'projects'|'workshop'|'image'|'studio'|'system'|'lab'|'costs'|'personal'|'settings'|'keys'|'download'|'outline'|'tree'|'export'
 type Item={title:string,icon:LucideIcon,aliases?:string,key?:string} & ({panel:Destination}|{template:string})
 
-function actions(hasTurns:boolean,native:boolean):Item[]{
+function actions(hasTurns:boolean,native:boolean,handles:boolean):Item[]{
   const rows:Item[]=[
     {panel:'write',title:t('Ampliar mensagem','Expand message','Ampliar mensaje'),icon:FilePenLine,aliases:'editor rascunho draft borrador'},
     {panel:'prompts',title:'Prompts',key:'Ctrl /',icon:TextQuote},
@@ -32,6 +32,11 @@ function actions(hasTurns:boolean,native:boolean):Item[]{
     {panel:'keys',title:t('Chaves de API','API keys','Claves de API'),icon:KeyRound},
     {panel:'personal',title:t('Personalizar','Customize','Personalizar'),aliases:'cores tema theme colors colores',icon:Palette},
     {panel:'settings',title:t('Configurações','Settings','Configuración'),icon:Settings2,aliases:'idioma language ajustes'})
+  rows.push(
+    {panel:'work',title:t('Work · Planejar entregas','Work · Plan deliverables','Work · Planificar entregas'),icon:BriefcaseBusiness},
+    {panel:'code',title:t('Code · Programar','Code · Develop','Code · Programar'),icon:CodeXml},
+    {panel:'handles',title:handles?t('Ocultar alças de redimensionamento','Hide resize handles','Ocultar tiradores de tamaño'):
+      t('Mostrar alças de redimensionamento','Show resize handles','Mostrar tiradores de tamaño'),icon:Grip,aliases:'tamanho arrastar resize'})
   if(!native)rows.push({panel:'download',title:t('Baixar Lume','Download Lume','Descargar Lume'),icon:Download,aliases:'Android Windows APK'})
   return rows
 }
@@ -48,9 +53,9 @@ export function findActions(rows:Item[],text:string){
   return ranked.filter(row=>row.rank<3).sort((a,b)=>a.rank-b.rank).map(row=>row.item)
 }
 
-export function Commands({suffix,hasTurns,native,open,insert,close,starters}:{
+export function Commands({suffix,hasTurns,native,handles,open,insert,close,starters}:{
   starters?:string[]
-  suffix:string,hasTurns:boolean,native:boolean,open:(panel:Destination)=>void,insert:(text:string)=>void,close:()=>void
+  suffix:string,hasTurns:boolean,native:boolean,handles:boolean,open:(panel:Destination)=>void,insert:(text:string)=>void,close:()=>void
 }){
   const [query,search]=useState('')
   const [index,select]=useState(0)
@@ -58,14 +63,14 @@ export function Commands({suffix,hasTurns,native,open,insert,close,starters}:{
   const list=useRef<HTMLDivElement>(null)
   const language=locale()
   const rows=useMemo(()=>{
-    const options=actions(hasTurns,native)
+    const options=actions(hasTurns,native,handles)
     for(const template of starters??[])options.push({template,icon:Blocks,aliases:'vcs prompts',title:templateLabel(template,t('rascunho','draft','borrador'))})
     try{
       const saved=readPrompts(localStorage.getItem('lume.prompts.1'+suffix))
       for(const p of saved)options.push({title:p.title,template:p.text,aliases:'prompts',icon:TextQuote})
     }catch{ /* Prompt management reports unreadable storage. Navigation still works. */ }
     return options
-  },[suffix,hasTurns,native,language,starters])
+  },[suffix,hasTurns,native,handles,language,starters])
   const matches=useMemo(()=>findActions(rows,query).slice(0,60),[rows,query])
   const current=matches[index]
   function run(item:Item){

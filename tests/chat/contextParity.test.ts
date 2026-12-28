@@ -22,6 +22,20 @@ function check(turns: Turn[], config: Settings, prompt: Message, ceiling?: numbe
   return plan
 }
 
+test('Reserva automática respeita provedor, zero explícito e teto de entrada independente', () => {
+  const anthropic = withModel(getModel('claude-sonnet-5-6'))
+  const automatic = check([], anthropic, draft)
+  assert.equal(automatic.reserved, 16_384)
+  assert.equal(check([], settings, draft).reserved, 0)
+  assert.equal(check([], { ...anthropic, maxTokens: 0 }, draft).reserved, 0)
+  const exact = check([], { ...anthropic, maxTokens: 2048 }, draft, automatic.tokens)
+  assert.equal(exact.reserved, 2048)
+  assert.equal(exact.budget, automatic.tokens)
+  assert.equal(exact.inputRoom, 0)
+  assert.equal(exact.tooLarge, false)
+  assert.equal(check([], anthropic, draft, exact.tokens - 1).tooLarge, true)
+})
+
 test('Prévia sem reuso adia fontes, preservando a relevância quando a compactação é ativada', () => {
   const turns = Array.from({ length: 12 }, (_, i) => turn(String(i), 3500))
   let reads = 0

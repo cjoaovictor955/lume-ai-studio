@@ -4,6 +4,12 @@
 
 Na barra lateral do Chat, escolha **Work** para organizar tarefas e comparar propostas ou **Code** para examinar arquivos e pedir uma mudança de código. Os dois modos permitem montar equipes, consultar arquivos e usar Skills. Cada modo tem seu próprio pedido, equipe e histórico, mesmo dentro do mesmo projeto.
 
+## Escolher o modo
+
+- **Work** abre a lista de tarefas. Marque as concluídas e use **Incluir pendências** para acrescentar ao pedido os itens em aberto. Escolha **Plano de ação**, **Resumo executivo** ou **Comparar opções** para inserir instruções editáveis. Em **Fontes**, cole um texto e escolha **Incluir fonte**. Em **Entregas**, abra uma execução e clique em **Usar como fonte** numa resposta concluída. Confira as fontes no pedido e remova as que não quiser compartilhar. Elas são temporárias até que você confirme **Salvar trecho**.
+- **Code** abre o explorador. Escolha arquivos ou arraste um conjunto de arquivos de texto para o painel. Para uma pasta inteira, use **Abrir pasta** onde disponível. Com o pedido vazio, escolha **Corrigir um bug**, **Revisar código** ou **Criar testes** para preparar instruções editáveis.
+- Em ambos, **Como usar** leva aos painéis relevantes. O botão de pontos no alto alterna a visibilidade das alças. Preparar o pedido não inicia chamadas. A execução exige confirmação.
+
 ## Primeira execução
 
 1. Escolha um **Projeto ativo**, crie um em **Novo projeto** ou use **Sem projeto**. Um projeto pode fornecer notas e um assistente configurado na Oficina VCS.

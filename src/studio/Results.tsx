@@ -1,5 +1,5 @@
 import {type ReactNode,useState,useEffect} from 'react'
-import {ArrowUpRight,Copy,Download,Check,LoaderCircle} from 'lucide-react'
+import {ArrowUpRight,FilePlus2,Copy,Download,Check,LoaderCircle} from 'lucide-react'
 import {Formatted} from '../chat/Transcript.tsx'
 import {locale,t} from '../ui/i18n.ts'
 import type {Report} from './team.ts'
@@ -20,7 +20,7 @@ function exportReport(report:Report,labels:Record<string,string>){
   }
 }
 
-export function Results({report,running,send,preview}:{report:Report,running:boolean,send:(text:string)=>void,preview?:(i:number)=>ReactNode}){
+export function Results({report,running,send,preview,source}:{source?:(name:string,text:string)=>void,report:Report,running:boolean,send:(text:string)=>void,preview?:(i:number)=>ReactNode}){
   const [copied,set]=useState<number>()
   const labels={
     running:t('Gerando','Generating','Generando'),done:t('Concluído','Done','Completado'),
@@ -59,6 +59,7 @@ export function Results({report,running,send,preview}:{report:Report,running:boo
       {!!r.text&&!running&&<div className="desk-actions">
         <button onClick={async()=>{try{await navigator.clipboard.writeText(r.text);set(i)}catch{set(-1)}}}>
           {copied===i?<Check size={15}/>:<Copy size={15}/>}{t('Copiar','Copy','Copiar')}</button>
+        {source&&r.status==='done'&&<button onClick={()=>source(r.name,r.text)}><FilePlus2 size={15}/>{t('Usar como fonte','Use as source','Usar como fuente')}</button>}
         <button onClick={()=>send(r.text)}>{t('Novo chat','New chat','Nuevo chat')}<ArrowUpRight size={15}/></button>
       </div>}
     </article>)}

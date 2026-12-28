@@ -1,6 +1,7 @@
 import {TextArea,PanelGrip} from '../ui/PanelGrip.tsx'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
-import {ArrowUp,ArrowDown,Braces,CheckCheck,History,Library,Plus,Users,Play,Square,SlidersHorizontal,X} from 'lucide-react'
+import {Guide,Starters} from './CodeStart.tsx'
+import {BriefcaseBusiness,SquareTerminal,FileText,ListPlus,ArrowUp,ArrowDown,Braces,CheckCheck,History,Library,Plus,Users,Play,Square,SlidersHorizontal,X} from 'lucide-react'
 import {engines,resolveModel} from '../../shared/models.ts'
 import type {Settings} from '../../shared/types.ts'
 import type {Folder} from '../history/versions.ts'
@@ -23,7 +24,7 @@ import {Results} from './Results.tsx'
 type Props={
   mode:Mode,suffix:string,agents:Agent[],defaults:Settings,project?:Folder,access:Keys,rates:Overrides,
   keys:()=>void,workshop:()=>void,busy:boolean,lock:(busy:boolean)=>void,send:(text:string)=>void,
-  data:Desk,change:(data:Desk)=>void,drive:DeskDrive,protect:(value:boolean)=>void,markNative:(pending:boolean)=>void
+  data:Desk,change:(data:Desk)=>void,drive:DeskDrive,protect:(value:boolean|'source')=>void,markNative:(pending:boolean)=>void
 }
 type Tab='board'|'files'|'team'|'skills'|'runs'
 
@@ -45,6 +46,7 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
   const files=[...saved,...temporary.filter(text=>!saved.includes(text))]
   const pc=useProjectActions(true,busy,addFile)
   const [input,type]=useState('')
+  const [sourceDraft,composeSource]=useState('')
   const [issue,error]=useState('')
   const [report,display]=useState<Report>()
   const active=useRef<AbortController|undefined>(undefined)
@@ -68,11 +70,13 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
   const {team,task,tasks,history}=data
   const {members,strategy,rounds,parallel,cap}=team
   const m=members[selected]
-  useEffect(()=>{
-    protect(pc.pending || !!pc.prompt || !!temporary.length || !!input)
+  const unsavedSource=!code&&(!!sourceDraft.trim()||temporary.length>0)
+  const transient=pc.pending||!!pc.prompt||!!temporary.length||!!input
+  useLayoutEffect(()=>{
+    protect(unsavedSource?'source':transient)
     markNative(pc.pending)
     return ()=>{protect(false);markNative(false)}
-  },[protect,markNative,pc.pending,pc.prompt,temporary.length,input])
+  },[protect,markNative,pc.pending,transient,unsavedSource])
   const notes=project?.project?.notes
   const total=members.length*rounds
   const setTeam=(patch:Partial<Team>)=>change({...data,team:{...team,...patch}})
@@ -115,11 +119,11 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
   }
   useEffect(()=>()=>{active.current?.abort();teamProgress(0,0)},[])
   useEffect(()=>{
-    if(!busy)return
+    if(!busy&&!unsavedSource)return
     const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=true}
     window.addEventListener('beforeunload',warn)
     return ()=>window.removeEventListener('beforeunload',warn)
-  },[busy])
+  },[busy,unsavedSource])
   const start=t('Executar','Run','Ejecutar')
   async function run(){
     if(active.current||pc.pending)return
@@ -173,6 +177,16 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
     ['board',CheckCheck,t('Tarefas','Tasks','Tareas')],['files',Braces,t('Arquivos','Files','Archivos')],
     ['team',Users,t('Agentes','Agents','Agentes')],['skills',Library,'Skills'],['runs',History,t('Histórico','History','Historial')]
   ] as const
+  const panels=code?[tabs[1],tabs[2],tabs[3],tabs[0],tabs[4]]:tabs
+  const pending=tasks.filter(item=>!item.done)
+  const lines=pending.length?new Set(task.split('\n')):undefined
+  const missing=pending.filter(item=>!lines?.has('- '+item.text)&&!lines?.has(item.text))
+  const list=missing.map(item=>'- '+item.text).join('\n')
+  const starters=(!code||!task)&&!report&&!busy&&<Starters code={code} write={text=>{
+    if(!task.includes(text))change({...data,task:[task,text].filter(Boolean).join('\n\n')})
+    focus()
+  }}/>
+  const board=t('Tarefas','Tasks','Tareas')
   const strategies=[t('Em paralelo','Parallel','En paralelo'),t('Em sequência','Sequential','En secuencia'),t('Com síntese','Synthesis','Con síntesis')]
   const agentSwitch=<div className="desk-line">
     <select aria-label={t('Agente ativo','Active agent','Agente activo')} value={selected} onChange={e=>select(+e.target.value)}>
@@ -180,6 +194,10 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
     </select>
     <button disabled={members.length>=8} onClick={add} aria-label={t('Adicionar agente','Add agent','Añadir agente')}><Plus size={18}/></button>
   </div>
+  function excerptTitle(file:string){
+    const title=file.slice(0,101).split('\n',1)[0]
+    return title.length>100?title.slice(0,100)+'…':title||t('Referência','Reference','Referencia')
+  }
   function addFile(text:string){
     if(active.current)return
     if(!saved.includes(text))attach(old=>old.includes(text)?old:[...old,text])
@@ -209,12 +227,28 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
     }}>
       <PanelGrip kind="sidebar" slot={mode+suffix}/>
       <nav aria-label={t('Painéis','Panels','Paneles')}>
-        {tabs.map(([value,Icon,label])=><button key={value} aria-pressed={panelVisible&&tab===value} onClick={()=>go(value)}><Icon size={17}/>{label}</button>)}
+        {panels.map(([value,Icon,label])=><button key={value} aria-pressed={panelVisible&&tab===value} onClick={()=>go(value)}><Icon size={17}/>{label}</button>)}
       </nav>
       <div className="desk-pages" ref={nav}>
         <button className="desk-back" onClick={focus}><X size={16}/>{t('Voltar à tarefa','Back to task','Volver a la tarea')}</button>
         <div hidden={tab!=='files'}>
-          <Explorer onContext={addFile}/>
+          {!code&&<section className="work-sources">
+            <strong>{t('Fontes da entrega','Sources for this deliverable','Fuentes de la entrega')}</strong>
+            <small>{t('Inclua referências no pedido. Só os trechos que você salvar ficam no projeto.',
+              'Add references to the request. Only excerpts you save stay in the project.',
+              'Incluye referencias en la solicitud. Solo los fragmentos guardados quedan en el proyecto.')}</small>
+            {files.map((file,i)=><details key={i}><summary>{excerptTitle(file)}</summary><pre>{file}</pre></details>)}
+            {notes&&data.notes&&<details><summary>{t('Notas do projeto','Project notes','Notas del proyecto')}</summary><pre>{notes}</pre></details>}
+            <label>{t('Colar texto','Paste text','Pegar texto')}
+              <TextArea slot="WorkSource" rows={4} value={sourceDraft} onChange={e=>composeSource(e.target.value)}
+                placeholder={t('Ata de reunião, briefing, pesquisa…','Meeting notes, brief, research…','Acta, resumen, investigación…')}/>
+            </label>
+            <button disabled={!sourceDraft.trim()} onClick={()=>{
+              addFile(sourceDraft)
+              composeSource('');focus()
+            }}><Plus size={16}/>{t('Incluir fonte','Add source','Añadir fuente')}</button>
+          </section>}
+          <Explorer onContext={addFile} work={!code}/>
           {!!files.length&&<button className="plain" onClick={focus}>{t('Trechos na tarefa','Task excerpts','Fragmentos en la tarea')} · {files.length}</button>}
         </div>
         {tab==='team'&&<>
@@ -231,7 +265,10 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
         </>}
         {tab==='skills'&&<>{agentSwitch}<SkillLibrary key={m.id} suffix={suffix} selected={m.skills} onChange={skills=>edit({...m,skills})}/></>}
         {tab==='board'&&<div className="desk-board">
-          <strong>{t('Tarefas','Tasks','Tareas')} · {tasks.filter(item=>item.done).length}/{tasks.length}</strong>
+          <div className="board-progress">
+            <strong>{board}</strong><span>{tasks.length-pending.length} / {tasks.length}</span>
+            <progress value={tasks.length-pending.length} max={tasks.length||1} aria-label={board}/>
+          </div>
           <form className="desk-line" onSubmit={e=>{
             e.preventDefault()
             if(!input.trim())return
@@ -247,9 +284,16 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
               if(await ask(t('Excluir a tarefa?','Delete task?','¿Eliminar la tarea?')))change({...data,tasks:tasks.filter(v=>v.id!==item.id)})
             }}><X size={15}/></button>
           </div>)}
+          {pending.length>0&&<button className="board-insert" disabled={!list} onClick={()=>{
+            change({...data,task:[task,list].filter(Boolean).join('\n\n')})
+            focus()
+          }}><ListPlus size={17}/>{list?t('Incluir pendências','Include open tasks','Incluir pendientes')+' · '+missing.length:
+            t('Pendências incluídas','Open tasks included','Pendientes incluidas')}</button>}
           <small>{t('Toque em uma tarefa para adicioná-la ao pedido.','Select a task to add it to the request.','Elige una tarea para añadirla a la solicitud.')}</small>
         </div>}
         {tab==='runs'&&<div className="desk-board">
+          <strong>{code?t('Execuções','Runs','Ejecuciones'):t('Entregas','Deliverables','Entregas')}</strong>
+          {!history.length&&<p className="desk-empty"><History size={23}/>{t('Os resultados aparecerão aqui após a primeira execução.','Results will appear here after the first run.','Los resultados aparecerán aquí tras la primera ejecución.')}</p>}
           <small>{t('Últimas 20 execuções, por projeto e modo.','Last 20 runs, by project and mode.','Últimas 20 ejecuciones, por proyecto y modo.')}</small>
           {history.map(r=><button key={r.created} aria-pressed={report?.created===r.created} onClick={()=>{
             pendingFocus.current='report'
@@ -262,26 +306,27 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
     <div className="desk-stage" ref={stage}>
       <div className="desk-page">
         <div className="desk-intro">
-          <small>{project?.name??'Lume'} / {code?'Code':'Work'}</small>
-          <h1>{code?t('O que vamos construir?','What shall we build?','¿Qué vamos a construir?'):t('Qual é o objetivo?','What is the goal?','¿Cuál es el objetivo?')}</h1>
+          <div className="desk-line">
+            <small>{code?<SquareTerminal size={17}/>:<BriefcaseBusiness size={17}/>}{code?'Code':'Work'}{project?' / '+project.name:''}</small>
+            <Guide code={code} show={go}/>
+          </div>
+          <h1>{code?t('O que vamos construir?','What shall we build?','¿Qué vamos a construir?'):t('Qual é a próxima entrega?','What’s the next deliverable?','¿Cuál es la próxima entrega?')}</h1>
         </div>
-        <div className="desk-roster" inert={busy}>
-          {members.map((v,i)=><button key={v.id} aria-pressed={panelVisible&&tab==='team'&&selected===i} onClick={()=>configure(i)}>
-            <span>{i+1}</span><div>{v.name}<small>{resolveModel(v.settings.model)?.label??v.settings.model}{v.vcs?' · VCS':''}{v.settings.promptCache?' · Cache':''}</small></div>
-            <SlidersHorizontal size={15}/></button>)}
-          {members.length<8&&<button onClick={add}><Plus size={16}/>{t('Agente','Agent','Agente')}</button>}
-        </div>
-        {members.length===1&&<button disabled={busy} className="desk-template" onClick={template}>
-          <Users size={15}/>{code?t('Montar trio de desenvolvimento','Build a development trio','Crear trío de desarrollo'):t('Montar equipe de análise','Build an analysis team','Crear equipo de análisis')}</button>}
+        {!code&&<nav className="work-overview" aria-label={t('Visão geral','Overview','Resumen')} inert={busy}>
+          <button onClick={()=>go('board')}><CheckCheck size={16}/>{board}<b>{tasks.length-pending.length}/{tasks.length}</b></button>
+          <button onClick={()=>go('files')}><FileText size={16}/>{t('Fontes','Sources','Fuentes')}<b>{files.length+Number(!!(notes&&data.notes))}</b></button>
+          <button onClick={()=>go('runs')}><History size={16}/>{t('Entregas','Deliverables','Entregas')}<b>{history.length}</b></button>
+        </nav>}
+        {!code&&starters}
         <div className="desk-request">
-          <TextArea slot="Workspace1" ref={form} aria-label={t('Pedido','Request','Solicitud')} value={task} disabled={busy} rows={5}
+          <TextArea slot="Workspace1" ref={form} aria-label={t('Pedido','Request','Solicitud')} value={task} disabled={busy} rows={3}
             placeholder={code?t('Descreva a mudança e inclua os trechos relevantes…','Describe the change and include relevant excerpts…','Describe el cambio e incluye fragmentos relevantes…'):t('Descreva a entrega, o público e os critérios…','Describe the deliverable, audience and criteria…','Describe la entrega, el público y los criterios…')}
             onChange={e=>change({...data,task:e.target.value})}/>
           <div inert={busy}>
             {!!notes&&<label className="desk-line"><input type="checkbox" checked={data.notes} onChange={()=>change({...data,notes:!data.notes})}/>{t('Incluir notas do projeto','Include project notes','Incluir notas del proyecto')}</label>}
             {data.notes&&notes&&<pre>{notes}</pre>}
             {files.map((file,i)=><div key={i} className="desk-line">
-              <details><summary>{file.split('\n',1)[0]}</summary><pre>{file}</pre></details>
+              <details><summary>{excerptTitle(file)}</summary><pre>{file}</pre></details>
               {saved.includes(file)?<small>{t('Salvo','Saved','Guardado')}</small>:
                 <button onClick={()=>void saveExcerpt(file)}>{t('Salvar trecho','Save excerpt','Guardar fragmento')}</button>}
               <button aria-label={t('Remover trecho','Remove excerpt','Quitar fragmento')} onClick={()=>removeFile(file)}><X size={15}/></button>
@@ -302,12 +347,21 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
             </details>
           </div>
           <div className="desk-line">
-            <button disabled={busy} onClick={()=>go('files')}><Braces size={16}/>{t('Arquivos','Files','Archivos')}</button>
+            <button disabled={busy} onClick={()=>go('files')}>{code?<Braces size={16}/>:<FileText size={16}/>}{t('Arquivos','Files','Archivos')}</button>
             <button disabled={busy} onClick={()=>go('skills')}><Library size={16}/>Skills</button>
             {busy?<button className="plain" onClick={()=>active.current?.abort()}><Square size={14}/>{t('Parar','Stop','Parar')}</button>:
               <button className="primary" disabled={!task.trim()||pc.pending} onClick={()=>void run()}><Play size={14}/>{start}</button>}
           </div>
         </div>
+        {code&&starters}
+        <div className="desk-roster" inert={busy}>
+          {members.map((v,i)=><button key={v.id} aria-pressed={panelVisible&&tab==='team'&&selected===i} onClick={()=>configure(i)}>
+            <span>{i+1}</span><div>{v.name}<small>{resolveModel(v.settings.model)?.label??v.settings.model}{v.vcs?' · VCS':''}{v.settings.promptCache?' · Cache':''}</small></div>
+            <SlidersHorizontal size={15}/></button>)}
+          {members.length<8&&<button onClick={add}><Plus size={16}/>{t('Agente','Agent','Agente')}</button>}
+        </div>
+        {members.length===1&&<button disabled={busy} className="desk-template" onClick={template}>
+          <Users size={15}/>{code?t('Montar trio de desenvolvimento','Build a development trio','Crear trío de desarrollo'):t('Montar equipe de análise','Build an analysis team','Crear equipo de análisis')}</button>}
         <small className="desk-note">{drive.connected?
           t('Equipe, pedido e resultados sincronizam pelo Drive. Só os trechos que você salvar acompanham o projeto.',
             'Team, task and results sync to Drive. Only explicitly saved excerpts follow your project.',
@@ -316,7 +370,8 @@ export function Workspace({mode,suffix,agents,defaults,project,access,rates,keys
             'Saved on this device. Connect Drive to access your work elsewhere.',
             'Guardado en este dispositivo. Conecta Drive para trabajar en otros dispositivos.')}</small>
         {issue&&<div role="alert" className="desk-line">{issue}<button onClick={keys}>{t('Chaves','Keys','Claves')}</button></div>}
-        {report&&<Results key={report.created} report={report} running={busy} send={send} preview={i=>pc.preview(report,i)}/>}
+        {report&&<Results key={report.created} report={report} running={busy} send={send} preview={i=>pc.preview(report,i)}
+          source={code?undefined:(name,text)=>{addFile(t('Entrega','Deliverable','Entrega')+' · '+name+'\n'+text);focus()}}/>}
       </div>
     </div>
   </div>

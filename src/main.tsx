@@ -17,7 +17,7 @@ import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { checkpoints, replyTask } from './chat/replyTask.ts'
 import {
-  AudioLines, Ellipsis, Trash2, FlaskConical, FolderKanban, Blocks, Palette, ArrowDown, ArrowLeftRight, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, Star,
+  AudioLines, Ellipsis, Trash2, FlaskConical, FolderKanban, Blocks, Palette, Grip, ArrowDown, ArrowLeftRight, ListTree, Cloud, ImagePlus, Server, ArrowUp, ArrowUpRight, ChevronDown, Download, GitBranch, Search, KeyRound, Menu, MessageCircleDashed, Moon, Star,
   PanelLeft, Plus, Settings2, SlidersHorizontal, Square, SquarePen, Sun, TextQuote, X, Command, Maximize2,
 } from 'lucide-react'
 import { getModel, resolveModel, engines as providers, withModel } from '../shared/models.ts'
@@ -64,6 +64,7 @@ import './vcs/workshop.css'
 import './styles/controls.css'
 import {Commands,WritingRoom} from './ui/Commands.tsx'
 import './styles/shell.css'
+import './styles/forms.css'
 import {ask,bindHints,touchComposer,sendOnEnter} from './ui/interface.ts'
 import {appearance,themeStyle,Personal,motionMode,type MotionMode} from './ui/Personal.tsx'
 const StudioSpace=lazy(()=>import('./studio/StudioSpace.tsx'))
@@ -603,6 +604,13 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
     }
     catch { setNotice(t('Não foi possível salvar a preferência neste navegador.','Could not save this preference in this browser.','No se pudo guardar la preferencia en este navegador.')); return false }
   }
+  function toggleHandles(){
+    const next={...look,handles:!look.handles}
+    if(remember('appearance.1',JSON.stringify(next)))previewLook(next)
+  }
+  const resizeToggle=<IconButton label={t('Alças de redimensionamento','Resize handles','Tiradores de tamaño')}
+    className="resize-toggle" aria-pressed={look.handles} onClick={toggleHandles}><Grip/></IconButton>
+
   function enableAnimations(){
     if(remember('motion.1','on'))setMotionSetting('on')
   }
@@ -1471,6 +1479,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
       <div className="rail-controls" role="group" aria-label={t('Preferências','Preferences','Preferencias')}>
       <IconButton label={t('Chaves de API','API keys','Claves de API')} className={access[s.provider] ? 'connected' : ''} disabled={!!live} onClick={() => open('keys')}><KeyRound/><span>{t('Chaves de API','API keys','Claves de API')}</span></IconButton>
       <IconButton label={t('Personalizar','Customize','Personalizar')} onClick={()=>open('personal')}><Palette/><span>{t('Personalizar','Customize','Personalizar')}</span></IconButton>
+      {resizeToggle}
       <IconButton label={light ? t('Tema escuro','Dark theme','Tema oscuro') : t('Tema claro','Light theme','Tema claro')} onClick={theme}>{light ? <Moon/> : <Sun/>}<span>{light ? t('Tema escuro','Dark theme','Tema oscuro') : t('Tema claro','Light theme','Tema claro')}</span></IconButton>
       <IconButton label={t('Configurações','Settings','Configuración')} disabled={!!live} onClick={() => open('settings')}><Settings2/><span>{t('Configurações','Settings','Configuración')}</span></IconButton>
       </div>
@@ -1628,7 +1637,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
     </main>
     {space!=='chat'&&<PanelBoundary close={()=>setSpace('chat')}>
       <Suspense fallback={<Dialog heading="Lume" close={()=>setSpace('chat')}>{t('Abrindo…','Opening…','Abriendo…')}</Dialog>}>
-        <StudioSpace key={space+suffix} mode={space} onMode={setSpace} suffix={suffix} defaults={defaults} folders={folders} store={changeFolders}
+        <StudioSpace resizeToggle={resizeToggle} key={space+suffix} mode={space} onMode={setSpace} suffix={suffix} defaults={defaults} folders={folders} store={changeFolders}
           access={access} rates={rates} keys={()=>open('keys')} workshop={()=>open('workshop')} projects={()=>open('projects')}
           drive={{connected:!!account,paused:!!chat.temporary||failed,syncing,status:syncState,issue:syncIssue,
             open:()=>open('account'),refresh:()=>void refresh()}}
@@ -1674,7 +1683,12 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
     </Dialog>}
     {prompts.dialog}
     {panel==='commands' && <Commands suffix={suffix} hasTurns={!!history.length} native={nativeApp} close={close}
-      starters={starters} open={open} insert={prompts.prepare}/>}
+      starters={starters} handles={look.handles} open={destination=>{
+        if(destination==='work'||destination==='code'){
+          if(!blocked){close();setDrawer(false);setSpace(destination)}
+        }else if(destination==='handles'){close();toggleHandles()}
+        else open(destination)
+      }} insert={prompts.prepare}/>}
     {panel==='write' && <WritingRoom value={draft} change={setDraft} close={()=>{close();focusEnd()}}/>}
     {panel==='download' && <Dialog heading={t('Baixar Lume','Download Lume','Descargar Lume')} className="downloads" close={close}>
       <DownloadOptions/>

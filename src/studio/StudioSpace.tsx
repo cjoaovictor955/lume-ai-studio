@@ -14,8 +14,10 @@ import {DeskCloud,type DeskDrive} from './DeskCloud.tsx'
 import {activateDesk,DeskWriter,readDesk,type Desk} from './desks.ts'
 import {Workspace} from './Workspace.tsx'
 import './space.css'
+import './workspace.css'
 
 type Props={
+  resizeToggle:React.ReactNode,
   mode:Mode,onMode:(mode:Mode|'chat')=>void,suffix:string,defaults:Settings,folders:Folder[],
   drive:DeskDrive,store:(folders:Folder[])=>boolean,access:Keys,rates:Overrides,keys:()=>void,
   workshop:()=>void,projects:()=>void,continueChat:(text:string,folder?:string)=>void
@@ -49,7 +51,7 @@ export default function StudioSpace(props:Props){
   const [running,lock]=useState(false)
   const [native,markNative]=useState(false)
   const busy=running||native
-  const [temporary,protect]=useState(false)
+  const [temporary,protect]=useState<boolean|'source'>(false)
   const guard=useRef(true)
   const [adding,add]=useState(false)
   const [name,rename]=useState('')
@@ -78,7 +80,7 @@ export default function StudioSpace(props:Props){
   const agents=useMemo(()=>list<Agent>('lume.vcs.1'+suffix),[revision,suffix])
   const ready=loaded?.key===key?loaded:undefined
   useLayoutEffect(()=>{
-    guard.current=busy||temporary||!!saveError||adding
+    guard.current=busy||!!temporary||!!saveError||adding
     return activateDesk(key,()=>guard.current||!!ready?.writer.busy)
   },[key,ready?.writer,busy,temporary,saveError,adding])
   useEffect(()=>{
@@ -96,6 +98,9 @@ export default function StudioSpace(props:Props){
   }
   async function leave(go:()=>void){
     if(busy)return
+    if(temporary==='source'&&!await ask(t('Há fontes temporárias no Work. Sair sem salvar essas fontes?',
+      'There are temporary Work sources. Leave without saving them?',
+      'Hay fuentes temporales en Work. ¿Salir sin guardarlas?')))return
     try{await ready?.writer.flush()}catch(e){
       unsaved(String(e))
       if(!await ask(t('Há alterações não salvas. Sair e perdê-las?','Unsaved changes. Leave and lose them?','Hay cambios sin guardar. ¿Salir y perderlos?')))return
@@ -108,7 +113,7 @@ export default function StudioSpace(props:Props){
   }
   const newTitle=t('Novo projeto','New project','Nuevo proyecto')
   const back=()=>void leave(()=>onMode('chat'))
-  return <div className="desk-shell" role="region" aria-label={'Lume '+mode}>
+  return <div className="desk-shell" data-mode={mode} role="region" aria-label={'Lume '+mode}>
     <div className="desk-bar">
       <button className="desk-brand" disabled={busy} onClick={back}><img src="./lume.svg" width={24} height={24} alt=""/>Lume</button>
       <nav className="lume-modes" aria-label={t('Modo','Mode','Modo')}>
@@ -126,6 +131,7 @@ export default function StudioSpace(props:Props){
         <button onClick={()=>void leave(props.projects)} disabled={busy} aria-label={t('Projetos','Projects','Proyectos')} data-hint={t('Projetos','Projects','Proyectos')}><FolderKanban size={18}/></button>
       </div>
       <div className="desk-actions">
+        {props.resizeToggle}
         <DeskCloud key={key} drive={props.drive} id={key} writer={ready?.writer} busy={busy} reload={()=>reload(n=>n+1)}/>
         <button disabled={busy} aria-label={t('Oficina VCS','VCS Workshop','Taller VCS')} onClick={()=>void leave(props.workshop)}><Blocks size={17}/>VCS</button>
         <button disabled={busy} aria-label={t('Chaves de API','API keys','Claves de API')} data-hint={t('Chaves de API','API keys','Claves de API')} onClick={()=>void leave(props.keys)}><KeyRound size={17}/></button>

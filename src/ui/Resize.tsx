@@ -1,4 +1,5 @@
 import {useId,useLayoutEffect,useRef} from 'react'
+import {GripVertical} from 'lucide-react'
 import {bounds,frameSize,keySize,savedSize,sizeKey,within,type Part} from './dimensions.ts'
 import {t} from './i18n.ts'
 import './resize.css'
@@ -219,5 +220,7 @@ export function Resize({part,suffix,preset,onReset}:Props){
     'Drag or use arrow keys. Double tap or press Enter to reset.',
     'Arrastra o usa las flechas. Dos toques o Intro para restablecer.')
   return <div ref={grip} data-resize={part} role="separator" tabIndex={0}
-    aria-label={name} aria-description={hint} data-hint={name+' · '+hint}/>
+    aria-label={name} aria-description={hint} data-hint={name+' · '+hint}>
+    <GripVertical className="grip-mark" aria-hidden="true" viewBox="4 0 16 24"/>
+  </div>
 }

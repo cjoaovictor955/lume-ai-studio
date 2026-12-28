@@ -5,39 +5,33 @@ import {logic} from '../platform/logic.ts'
 import {installer} from '../platform/Downloads.tsx'
 import {IconButton} from '../ui/common.tsx'
 import {t} from '../ui/i18n.ts'
+import {ProjectWelcome} from './CodeStart.tsx'
 import './explorer.css'
 
-type Source={path:string,language:string,text:string}
+type Source={path:string,language:string}
 type Project={id:number,files:Source[],index:ProjectIndex,skipped:number}
 type Props={onContext:(text:string)=>void}
-const rows=100
 
-function Preview({file,hit,onContext}:Props & {file:Source,hit:number}){
-  const {text,path,language}=file
-  const pages=useMemo(()=>logic().code_pages(text,rows),[text])
-  const [page,turn]=useState(Math.floor(Math.max(0,hit-1)/rows))
+function Preview({project,id,hit,onContext}:Props & {project:Project,id:number,hit:number}){
+  const {index,files}=project
+  const {path,language}=files[id]
+  const [total,pages,initial,rows]=useMemo(()=>index.layout(id,hit),[index,id,hit])
+  const [page,turn]=useState(initial)
   const [from,start]=useState('1')
-  const [to,end]=useState(String(pages[0]))
+  const [to,end]=useState(String(total))
   const first=Number(from),last=Number(to)
-  const valid=Number.isInteger(first)&&Number.isInteger(last)&&first>=1&&last<=pages[0]&&first<=last
-  const whole=first===1&&last===pages[0]
-  const lines=useMemo(()=>text.slice(pages[page+1],pages[page+2]).replace(/\n$/,'').split('\n'),[text,pages,page])
+  const range=index.selection(id,first,last)
+  const valid=range!==logic().ProjectRange.Invalid
+  const whole=range===logic().ProjectRange.Whole
+  const lines=useMemo(()=>index.preview(id,page),[index,id,page])
   const viewer=useRef<HTMLPreElement>(null)
   useEffect(()=>{
     const pre=viewer.current
     if(pre)pre.scrollTo(0,pre.querySelector<HTMLElement>('[data-hit=true]')?.offsetTop??0)
   },[hit,page])
   function add(){
-    if(!valid)return
-    // Only slice the requested pages. A file may have a million short lines.
-    const firstPage=Math.floor((first-1)/rows),lastPage=Math.floor((last-1)/rows)
-    function offset(line:number,at:number){
-      let pos=pages[at+1]
-      for(let i=at*rows+1;i<line;i++)pos=text.indexOf('\n',pos)+1
-      return pos
-    }
-    const source=whole?text:text.slice(offset(first,firstPage),last===pages[0]?text.length:offset(last+1,lastPage))
-    onContext(JSON.stringify(path)+' · '+language+' · L'+first+'–'+last+'\n'+source)
+    const snippet=index.snippet(id,first,last)
+    if(snippet!==undefined)onContext(snippet)
   }
   return <div className="xp-preview">
     <div className="xp-file"><strong title={path}>{path}</strong><small>{language}</small></div>
@@ -46,24 +40,24 @@ function Preview({file,hit,onContext}:Props & {file:Source,hit:number}){
       return <span key={n} data-hit={n===hit} data-selected={valid&&!whole&&n>=first&&n<=last}>
         <button type="button" aria-label={t('Selecionar linha ','Select line ','Seleccionar línea ')+n}
           onClick={e=>{
-            if(e.shiftKey&&first>=1){start(String(Math.min(first,n)));end(String(Math.max(first,n)))}
-            else {start(String(n));end(String(n))}
+            const [lo,hi]=index.pick(id,first,n,e.shiftKey)
+            start(String(lo));end(String(hi))
           }}>{n}</button>{line}{i<lines.length-1?'\n':''}
       </span>
     })}</pre>
-    {pages.length>2&&<div className="xp-paging">
+    {pages>1&&<div className="xp-paging">
       <IconButton label={t('Página anterior','Previous page','Página anterior')} disabled={!page} onClick={()=>turn(page-1)}><ChevronLeft/></IconButton>
-      {page+1} / {pages.length-1}
-      <IconButton label={t('Próxima página','Next page','Página siguiente')} disabled={page===pages.length-2} onClick={()=>turn(page+1)}><ChevronRight/></IconButton>
+      {page+1} / {pages}
+      <IconButton label={t('Próxima página','Next page','Página siguiente')} disabled={page===pages-1} onClick={()=>turn(page+1)}><ChevronRight/></IconButton>
     </div>}
     <div className="xp-range">
       {t('Linhas','Lines','Líneas')}
-      <input type="number" aria-label={t('Linha inicial','First line','Línea inicial')} min={1} max={pages[0]} value={from} onChange={e=>start(e.target.value)}/>
+      <input type="number" aria-label={t('Linha inicial','First line','Línea inicial')} min={1} max={total} value={from} onChange={e=>start(e.target.value)}/>
       –
-      <input type="number" aria-label={t('Linha final','Last line','Línea final')} min={1} max={pages[0]} value={to} onChange={e=>end(e.target.value)}/>
-      <button type="button" disabled={whole} onClick={()=>{start('1');end(String(pages[0]))}}>{t('Tudo','All','Todo')}</button>
+      <input type="number" aria-label={t('Linha final','Last line','Línea final')} min={1} max={total} value={to} onChange={e=>end(e.target.value)}/>
+      <button type="button" disabled={whole} onClick={()=>{start('1');end(String(total))}}>{t('Tudo','All','Todo')}</button>
     </div>
-    {!valid&&<small role="alert">{t('Intervalo inválido','Invalid range','Intervalo no válido')} (1–{pages[0]})</small>}
+    {!valid&&<small role="alert">{t('Intervalo inválido','Invalid range','Intervalo no válido')} (1–{total})</small>}
     <button type="button" className="xp-add" disabled={!valid} onClick={add}><Plus/>
       {whole?t('Incluir arquivo no contexto','Add file to context','Añadir archivo al contexto'):
         t('Incluir trecho no contexto','Add selection to context','Añadir fragmento al contexto')}
@@ -96,12 +90,12 @@ function Results({project,onContext}:Props & {project:Project}){
           </button>
         })}
       </div>
-      {current&&<Preview key={current.id+':'+current.hit} file={project.files[current.id]} hit={current.hit} onContext={onContext}/>}
+      {current&&<Preview key={current.id+':'+current.hit} project={project} id={current.id} hit={current.hit} onContext={onContext}/>}
     </div>
   </>
 }
 
-export function Explorer({onContext}:Props){
+export function Explorer({onContext,work}:Props & {work?:boolean}){
   // Android's native chooser opens documents, not a directory tree.
   const directories=!(location.origin==='https://lume.invalid'&&installer==='apk')
   const folder=useRef<HTMLInputElement>(null)
@@ -109,63 +103,91 @@ export function Explorer({onContext}:Props){
   const task=useRef<AbortController>(undefined)
   const [project,show]=useState<Project>()
   const [busy,loading]=useState(false)
-  const [error,report]=useState(false)
+  const [dragging,hover]=useState(false)
+  const [error,report]=useState<'read'|'drop'>()
   useEffect(()=>()=>task.current?.abort(),[])
   useEffect(()=>()=>project?.index.free(),[project])
 
-  async function open(input:HTMLInputElement){
-    const list=input.files
-    if(!list?.length||busy)return
+  async function open(list:FileList|File[]|null,input?:HTMLInputElement){
+    if(!list?.length||busy||task.current)return
     const controller=new AbortController()
     task.current=controller
-    controller.signal.addEventListener('abort',()=>{input.value=''}, {once:true})
+    controller.signal.addEventListener('abort',()=>{
+      if(input)input.value=''
+      task.current=undefined
+    },{once:true})
     loading(true)
-    report(false)
+    report(undefined)
     let index:ProjectIndex|undefined
     try{
-      index=new (logic().ProjectIndex)()
+      const {ProjectIndex,ProjectRead}=logic()
+      index=new ProjectIndex()
       const accepted:Source[]=[]
-      const decoder=new TextDecoder('utf-8',{fatal:true})
-      let bytes=0
-      // Bound attempts too, even when all candidates are rejected after reading.
-      for(let i=0;i<Math.min(list.length,50000)&&accepted.length<512;i++){
+      for(const file of list){
         if(controller.signal.aborted)return
-        const file=list[i],path=file.webkitRelativePath||file.name
-        if(!index.accepts(path,file.size))continue
-        bytes+=file.size
-        if(bytes>24*1024*1024)break
-        let text:string
-        try{ text=decoder.decode(await file.arrayBuffer()).replace(/\r\n?/g,'\n') }
+        const path=file.webkitRelativePath||file.name
+        const plan=index.plan_read(path,file.size)
+        if(plan===ProjectRead.Stop)break
+        if(plan===ProjectRead.Skip)continue
+        let bytes:Uint8Array
+        try{ bytes=new Uint8Array(await file.arrayBuffer()) }
         catch{ continue } // Unreadable files contribute to the skipped count.
         if(controller.signal.aborted)return
-        const language=index.insert(path,text)
-        if(language)accepted.push({path,text,language})
+        const language=index.insert_bytes(path,bytes)
+        if(language)accepted.push({path,language})
       }
-      if(!accepted.length){report(true);return}
+      if(controller.signal.aborted)return
+      if(!accepted.length){report('read');return}
       show({id:(project?.id??0)+1,index,files:accepted,skipped:list.length-accepted.length})
       index=undefined // Ownership passes to the displayed project.
-    }catch{if(!controller.signal.aborted)report(true)}
+    }catch{if(!controller.signal.aborted)report('read')}
     finally{
       index?.free()
       if(!controller.signal.aborted){
-        input.value=''
+        if(input)input.value=''
         task.current=undefined
         loading(false)
       }
     }
   }
 
-  return <section className="xp" aria-label={t('Projeto local','Local project','Proyecto local')}>
-    {directories&&<input hidden type="file" ref={folder} multiple webkitdirectory="" onChange={e=>void open(e.currentTarget)}/>}
-    <input hidden type="file" ref={files} multiple onChange={e=>void open(e.currentTarget)}/>
+  return <section className="xp" aria-label={t('Projeto local','Local project','Proyecto local')}
+    data-dragging={dragging||undefined}
+    onDragOver={e=>{
+      if(!e.dataTransfer.types.includes('Files'))return
+      e.preventDefault()
+      e.dataTransfer.dropEffect=busy?'none':'copy'
+      hover(!busy)
+    }}
+    onDragLeave={e=>{
+      if(!(e.relatedTarget instanceof Node&&e.currentTarget.contains(e.relatedTarget)))hover(false)
+    }}
+    onDrop={e=>{
+      const data=e.dataTransfer
+      hover(false)
+      if(!data.types.includes('Files'))return
+      e.preventDefault()
+      if(busy)return
+      if(!data.files.length||Array.from(data.items).some(item=>item.kind!=='file'||item.webkitGetAsEntry?.()?.isDirectory)){
+        report('drop')
+        return
+      }
+      // The browser protects the drag data store as soon as this handler returns.
+      void open(Array.from(data.files))
+    }}>
+    {directories&&<input hidden type="file" ref={folder} multiple webkitdirectory="" onChange={e=>void open(e.currentTarget.files,e.currentTarget)}/>}
+    <input hidden type="file" ref={files} multiple onChange={e=>void open(e.currentTarget.files,e.currentTarget)}/>
+    {!project&&!busy&&!work&&<ProjectWelcome/>}
     <div className="xp-actions">
       {directories&&<button type="button" disabled={busy} onClick={()=>folder.current?.click()}><FolderOpen/>{t('Abrir pasta','Open folder','Abrir carpeta')}</button>}
       <button type="button" disabled={busy} onClick={()=>files.current?.click()}><Files/>{t('Arquivos','Files','Archivos')}</button>
       {(project||busy)&&<IconButton label={busy?t('Cancelar','Cancel','Cancelar'):t('Fechar projeto','Close project','Cerrar proyecto')}
-        onClick={()=>{if(busy){task.current?.abort();loading(false)}else show(undefined);report(false)}}><X/></IconButton>}
+        onClick={()=>{if(busy){task.current?.abort();loading(false)}else show(undefined);report(undefined)}}><X/></IconButton>}
     </div>
     {busy&&<small role="status">{t('Lendo arquivos locais…','Reading local files…','Leyendo archivos locales…')}</small>}
-    {error&&<small role="alert">{t('Nenhum arquivo pôde ser aberto. Tente outro projeto UTF-8.',
+    {error==='drop'&&<small role="alert">{t('Arraste somente arquivos, sem pastas ou texto.',
+      'Drop only files, without folders or text.','Arrastra solo archivos, sin carpetas ni texto.')}</small>}
+    {error==='read'&&<small role="alert">{t('Nenhum arquivo pôde ser aberto. Tente outro projeto UTF-8.',
       'Could not open any files. Try another UTF-8 project.','No se pudo abrir ningún archivo. Prueba otro proyecto UTF-8.')}</small>}
     {project&&<Results key={project.id} project={project} onContext={onContext}/>}
     {!!project?.skipped&&<small role="status">{project.skipped} {t('ignorados por formato, filtro ou limite.',

@@ -1,4 +1,5 @@
 import {createContext,useContext,useLayoutEffect,useRef,type ComponentProps} from 'react'
+import {GripVertical,MoveDiagonal} from 'lucide-react'
 import {t} from './i18n.ts'
 import {panelSize} from './panelSize.ts'
 import './resize.css'
@@ -139,7 +140,10 @@ function Grip({kind,slot}:GripProps){
     kind==='sidebar'?t('Largura do painel','Panel width','Ancho del panel'):t('Altura do campo','Field height','Altura del campo')
   const help=t('Arraste ou use as setas. Toque duas vezes ou use Enter para restaurar.','Drag or use arrows. Double tap or press Enter to reset.','Arrastra o usa las flechas. Doble toque o Intro para restablecer.')
   return <span ref={ref} role="button" tabIndex={0} className="panel-grip" data-axis={kind}
-    aria-label={label} aria-description={help} data-hint={label+' · '+help}/>
+    aria-label={label} aria-description={help} data-hint={label+' · '+help}>
+    {kind==='window'?<MoveDiagonal className="grip-mark" aria-hidden="true"/>:
+      <GripVertical className="grip-mark" aria-hidden="true" viewBox="4 0 16 24"/>}
+  </span>
 }
 
 export function TextArea({slot,...props}:ComponentProps<'textarea'>&{slot:string}){

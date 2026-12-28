@@ -80,6 +80,240 @@ export class CatalogReader {
 }
 if (Symbol.dispose) CatalogReader.prototype[Symbol.dispose] = CatalogReader.prototype.free;
 
+export class ContextPlan {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ContextPlanFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_contextplan_free(ptr, 0);
+    }
+    /**
+     * @param {number} cost
+     * @param {number} bytes
+     * @param {number} research_chars
+     * @returns {boolean}
+     */
+    append(cost, bytes, research_chars) {
+        const ret = wasm.contextplan_append(this.__wbg_ptr, cost, bytes, research_chars);
+        return ret !== 0;
+    }
+    /**
+     * Only a complete replay can use the provider's measured prompt cost.
+     * Cached input still occupies space. Hidden output does not.
+     * @param {number} basis
+     * @param {number} local
+     * @param {number} input
+     * @param {number | null} [visible]
+     */
+    calibrate(basis, local, input, visible) {
+        wasm.contextplan_calibrate(this.__wbg_ptr, basis, local, input, !isLikeNone(visible), isLikeNone(visible) ? 0 : visible);
+    }
+    /**
+     * Return true only when the caller must run the window selector.
+     * @param {boolean} rolling
+     * @param {boolean} has_history
+     * @returns {boolean}
+     */
+    choose(rolling, has_history) {
+        const ret = wasm.contextplan_choose(this.__wbg_ptr, rolling, has_history);
+        return ret !== 0;
+    }
+    /**
+     * @param {number} cost
+     * @param {number} bytes
+     * @returns {boolean}
+     */
+    excerpt(cost, bytes) {
+        const ret = wasm.contextplan_excerpt(this.__wbg_ptr, cost, bytes);
+        return ret !== 0;
+    }
+    /**
+     * @returns {number}
+     */
+    extra_tokens() {
+        const ret = wasm.contextplan_extra_tokens(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    history_tokens() {
+        const ret = wasm.contextplan_history_tokens(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    input_room() {
+        const ret = wasm.contextplan_input_room(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @param {number} system
+     * @param {number} prompt
+     * @param {boolean} has_prompt
+     * @param {number} bytes
+     * @param {number} history
+     * @param {number} history_bytes
+     */
+    measure(system, prompt, has_prompt, bytes, history, history_bytes) {
+        wasm.contextplan_measure(this.__wbg_ptr, system, prompt, has_prompt, bytes, history, history_bytes);
+    }
+    /**
+     * @param {number} context
+     * @param {number} reserved
+     * @param {number} ceiling
+     * @param {number} max_bytes
+     * @param {boolean} compact
+     */
+    constructor(context, reserved, ceiling, max_bytes, compact) {
+        const ret = wasm.contextplan_new(context, reserved, ceiling, max_bytes, compact);
+        this.__wbg_ptr = ret;
+        ContextPlanFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * @param {number} cost
+     * @param {number} bytes
+     * @returns {boolean}
+     */
+    notice(cost, bytes) {
+        const ret = wasm.contextplan_notice(this.__wbg_ptr, cost, bytes);
+        return ret !== 0;
+    }
+    /**
+     * Round once on the combined prompt, including any text attachments.
+     * @param {number} extra
+     */
+    prefix(extra) {
+        wasm.contextplan_prefix(this.__wbg_ptr, extra);
+    }
+    /**
+     * Reserve the partial-history notice before ranking. An empty message
+     * pair costs eight tokens, so a smaller window only needs the pins.
+     * @param {number} notice
+     * @param {number} bytes
+     * @returns {boolean}
+     */
+    rank(notice, bytes) {
+        const ret = wasm.contextplan_rank(this.__wbg_ptr, notice, bytes);
+        return ret !== 0;
+    }
+    /**
+     * @returns {number}
+     */
+    remaining_bytes() {
+        const ret = wasm.contextplan_remaining_bytes(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    research_limit() {
+        const ret = wasm.contextplan_research_limit(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @param {number} tokens
+     * @param {number} bytes
+     * @param {number} reserve
+     * @returns {number}
+     */
+    selected(tokens, bytes, reserve) {
+        const ret = wasm.contextplan_selected(this.__wbg_ptr, tokens, bytes, reserve);
+        return ret;
+    }
+    /**
+     * @returns {boolean}
+     */
+    too_large() {
+        const ret = wasm.contextplan_too_large(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get available() {
+        const ret = wasm.__wbg_get_contextplan_available(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    get budget() {
+        const ret = wasm.__wbg_get_contextplan_budget(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    get byte_limit() {
+        const ret = wasm.__wbg_get_contextplan_byte_limit(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    get bytes() {
+        const ret = wasm.__wbg_get_contextplan_bytes(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {boolean}
+     */
+    get calibrated() {
+        const ret = wasm.__wbg_get_contextplan_calibrated(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get draft_tokens() {
+        const ret = wasm.__wbg_get_contextplan_draft_tokens(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    get full() {
+        const ret = wasm.__wbg_get_contextplan_full(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {boolean}
+     */
+    get needs_choice() {
+        const ret = wasm.__wbg_get_contextplan_needs_choice(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get raw_input() {
+        const ret = wasm.__wbg_get_contextplan_raw_input(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    get tokens() {
+        const ret = wasm.__wbg_get_contextplan_tokens(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    get web_notes() {
+        const ret = wasm.__wbg_get_contextplan_web_notes(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+}
+if (Symbol.dispose) ContextPlan.prototype[Symbol.dispose] = ContextPlan.prototype.free;
+
 /**
  * Separate time policy from DOM events and timer handles. No JS callbacks
  * inside a mutable borrow, since a refresh can immediately queue another save.
@@ -254,6 +488,28 @@ export class ProjectIndex {
     }
     /**
      * @param {string} path
+     * @param {Uint8Array | number[]} bytes
+     * @returns {string}
+     */
+    insert_bytes(path, bytes) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(path, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.projectindex_insert_bytes(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        var v3 = getCachedStringFromWasm0(ret[0], ret[1]);
+        if (ret[0] !== 0) { wasm.__wbindgen_free(ret[0], ret[1], 1); }
+        return v3;
+    }
+    /**
+     * @param {string} path
      * @param {string} text
      * @returns {string}
      */
@@ -274,11 +530,60 @@ export class ProjectIndex {
         if (ret[0] !== 0) { wasm.__wbindgen_free(ret[0], ret[1], 1); }
         return v3;
     }
+    /**
+     * [line count, page count, zero-based page containing hit, page size].
+     * @param {number} id
+     * @param {number} hit
+     * @returns {Uint32Array}
+     */
+    layout(id, hit) {
+        const ret = wasm.projectindex_layout(this.__wbg_ptr, id, hit);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
     constructor() {
         const ret = wasm.projectindex_new();
         this.__wbg_ptr = ret;
         ProjectIndexFinalization.register(this, this.__wbg_ptr, this);
         return this;
+    }
+    /**
+     * @param {number} id
+     * @param {number} anchor
+     * @param {number} line
+     * @param {boolean} extend
+     * @returns {Uint32Array}
+     */
+    pick(id, anchor, line, extend) {
+        const ret = wasm.projectindex_pick(this.__wbg_ptr, id, anchor, line, extend);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * Charge attempts even if the browser later fails to read a file.
+     * @param {string} path
+     * @param {number} size
+     * @returns {ProjectRead}
+     */
+    plan_read(path, size) {
+        const val2 = +size;
+        const ptr0 = passStringToWasm0(path, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.projectindex_plan_read(this.__wbg_ptr, ptr0, len0, val2);
+        return ret;
+    }
+    /**
+     * @param {number} id
+     * @param {number} page
+     * @returns {string[]}
+     */
+    preview(id, page) {
+        const ret = wasm.projectindex_preview(this.__wbg_ptr, id, page);
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
     }
     /**
      * Pairs of zero-based file ID and first one-based hit line. Zero means path only.
@@ -293,8 +598,48 @@ export class ProjectIndex {
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v2;
     }
+    /**
+     * @param {number} id
+     * @param {number} first
+     * @param {number} last
+     * @returns {ProjectRange}
+     */
+    selection(id, first, last) {
+        const ret = wasm.projectindex_selection(this.__wbg_ptr, id, first, last);
+        return ret;
+    }
+    /**
+     * @param {number} id
+     * @param {number} first
+     * @param {number} last
+     * @returns {string}
+     */
+    snippet(id, first, last) {
+        const ret = wasm.projectindex_snippet(this.__wbg_ptr, id, first, last);
+        var v1 = getCachedStringFromWasm0(ret[0], ret[1]);
+        if (ret[0] !== 0) { wasm.__wbindgen_free(ret[0], ret[1], 1); }
+        return v1;
+    }
 }
 if (Symbol.dispose) ProjectIndex.prototype[Symbol.dispose] = ProjectIndex.prototype.free;
+
+/**
+ * @enum {0 | 1 | 2}
+ */
+export const ProjectRange = Object.freeze({
+    Invalid: 0, "0": "Invalid",
+    Partial: 1, "1": "Partial",
+    Whole: 2, "2": "Whole",
+});
+
+/**
+ * @enum {0 | 1 | 2}
+ */
+export const ProjectRead = Object.freeze({
+    Skip: 0, "0": "Skip",
+    Read: 1, "1": "Read",
+    Stop: 2, "2": "Stop",
+});
 
 /**
  * @enum {0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22}
@@ -335,6 +680,12 @@ export const RecentChange = Object.freeze({
 });
 
 export class TeamPlan {
+    static __wrap(ptr) {
+        const obj = Object.create(TeamPlan.prototype);
+        obj.__wbg_ptr = ptr;
+        TeamPlanFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
     __destroy_into_raw() {
         const ptr = this.__wbg_ptr;
         this.__wbg_ptr = 0;
@@ -355,6 +706,9 @@ export class TeamPlan {
         const ret = wasm.teamplan_batch(this.__wbg_ptr, step, parallel);
         return ret >>> 0;
     }
+    cancel_waiting() {
+        wasm.teamplan_cancel_waiting(this.__wbg_ptr);
+    }
     /**
      * Claim immediately before network I/O, never refund a partial stream.
      * @returns {boolean}
@@ -364,11 +718,54 @@ export class TeamPlan {
         return ret !== 0;
     }
     /**
+     * @param {number} step
+     * @returns {boolean}
+     */
+    claim_step(step) {
+        const ret = wasm.teamplan_claim_step(this.__wbg_ptr, step);
+        return ret !== 0;
+    }
+    /**
      * @returns {number}
      */
     count() {
         const ret = wasm.teamplan_count(this.__wbg_ptr);
         return ret >>> 0;
+    }
+    /**
+     * @param {number} step
+     * @returns {boolean}
+     */
+    editor(step) {
+        const ret = wasm.teamplan_editor(this.__wbg_ptr, step);
+        return ret !== 0;
+    }
+    /**
+     * @param {number} step
+     * @param {any} event
+     * @param {string} partial
+     */
+    event(step, event, partial) {
+        const ret = wasm.teamplan_event(this.__wbg_ptr, step, event, partial);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * @param {number} step
+     * @param {boolean} cancelled
+     * @param {string} message
+     */
+    fail(step, cancelled, message) {
+        wasm.teamplan_fail(this.__wbg_ptr, step, cancelled, message);
+    }
+    /**
+     * @param {number} step
+     * @param {string} warning
+     * @param {string} incomplete
+     */
+    finish(step, warning, incomplete) {
+        wasm.teamplan_finish(this.__wbg_ptr, step, warning, incomplete);
     }
     /**
      * @param {number} step
@@ -396,6 +793,21 @@ export class TeamPlan {
     }
     /**
      * @param {number} step
+     * @param {string} label
+     */
+    note(step, label) {
+        wasm.teamplan_note(this.__wbg_ptr, step, label);
+    }
+    /**
+     * @param {Array<any>} labels
+     * @returns {Array<any>}
+     */
+    snapshot(labels) {
+        const ret = wasm.teamplan_snapshot(this.__wbg_ptr, labels);
+        return ret;
+    }
+    /**
+     * @param {number} step
      * @returns {Uint32Array}
      */
     sources(step) {
@@ -403,6 +815,15 @@ export class TeamPlan {
         var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
         return v1;
+    }
+    /**
+     * @param {number} step
+     * @param {Array<any>} labels
+     * @returns {string | undefined}
+     */
+    start(step, labels) {
+        const ret = wasm.teamplan_start(this.__wbg_ptr, step, labels);
+        return ret;
     }
     /**
      * @returns {number}
@@ -836,6 +1257,17 @@ export function connect_drive(host, account) {
 }
 
 /**
+ * @param {number | null | undefined} requested
+ * @param {boolean} anthropic
+ * @param {number} max_output
+ * @returns {number}
+ */
+export function context_reserve(requested, anthropic, max_output) {
+    const ret = wasm.context_reserve(!isLikeNone(requested), isLikeNone(requested) ? 0 : requested, anthropic, max_output);
+    return ret;
+}
+
+/**
  * @param {any} host
  * @param {any} account
  * @param {any} local
@@ -849,12 +1281,31 @@ export function copy_local(host, account, local, connected, store) {
 }
 
 /**
+ * @param {any} value
+ * @param {Function} accepts
+ * @returns {any | undefined}
+ */
+export function decode_desks(value, accepts) {
+    const ret = wasm.decode_desks(value, accepts);
+    return ret;
+}
+
+/**
  * @param {any} data
  * @param {any} io
  * @returns {Promise<any>}
  */
 export function decompress_history(data, io) {
     const ret = wasm.decompress_history(data, io);
+    return ret;
+}
+
+/**
+ * @param {any} value
+ * @returns {any | undefined}
+ */
+export function desk_project_id(value) {
+    const ret = wasm.desk_project_id(value);
     return ret;
 }
 
@@ -976,6 +1427,92 @@ export function import_preferences(store, suffix, io) {
 export function indexable_query(term) {
     const ret = wasm.indexable_query(term);
     return ret !== 0;
+}
+
+/**
+ * @param {string} task
+ * @param {string} original
+ * @param {any} manual
+ * @param {any} automatic
+ * @returns {any}
+ */
+export function lab_answer_key(task, original, manual, automatic) {
+    const ret = wasm.lab_answer_key(task, original, manual, automatic);
+    return ret;
+}
+
+/**
+ * @param {string} title
+ * @param {number} level
+ * @param {string} lang
+ * @param {Function} random
+ * @returns {any}
+ */
+export function lab_challenge(title, level, lang, random) {
+    const val3 = +level;
+    let ptr0, len0, ptr1, len1;
+    try {
+        ptr0 = passStringToWasm0(title, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passStringToWasm0(lang, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len1 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.lab_challenge(ptr0, len0, val3, ptr1, len1, random);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {Array<any>} rows
+ * @param {string} grading
+ * @param {number} revealed
+ * @returns {any}
+ */
+export function lab_comparisons(rows, grading, revealed) {
+    const val2 = +revealed;
+    const ptr0 = passStringToWasm0(grading, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.lab_comparisons(rows, ptr0, len0, val2);
+    return ret;
+}
+
+/**
+ * @param {any} row
+ * @param {string} grading
+ * @returns {any}
+ */
+export function lab_grade_trial(row, grading) {
+    const ptr0 = passStringToWasm0(grading, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.lab_grade_trial(row, ptr0, len0);
+    return ret;
+}
+
+/**
+ * @param {Array<any>} rows
+ * @returns {Map<any, any>}
+ */
+export function lab_results(rows) {
+    const ret = wasm.lab_results(rows);
+    return ret;
+}
+
+/**
+ * @param {Array<any>} rows
+ * @param {number} batch
+ * @param {string} alias
+ * @param {number} revealed
+ * @returns {Array<any>}
+ */
+export function lab_toggle_vote(rows, batch, alias, revealed) {
+    const ret = wasm.lab_toggle_vote(rows, batch, alias, revealed);
+    return ret;
 }
 
 /**
@@ -1247,6 +1784,16 @@ export function panel_height(start, dy, viewport, dialog) {
  */
 export function panel_width(start, dx, viewport, dialog) {
     const ret = wasm.panel_width(start, dx, viewport, dialog);
+    return ret;
+}
+
+/**
+ * @param {any} value
+ * @param {Function} accepts
+ * @returns {any | undefined}
+ */
+export function portable_desk(value, accepts) {
+    const ret = wasm.portable_desk(value, accepts);
     return ret;
 }
 
@@ -1764,6 +2311,21 @@ export function sync_drive(host, db, account, store, receive) {
 }
 
 /**
+ * @param {any} request
+ * @param {number} limit
+ * @param {number} max_bytes
+ * @param {Function} measure
+ * @returns {boolean}
+ */
+export function team_fits(request, limit, max_bytes, measure) {
+    const ret = wasm.team_fits(request, limit, max_bytes, measure);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] !== 0;
+}
+
+/**
  * @param {string} task
  * @param {string} mission
  * @param {string} notes
@@ -1814,6 +2376,31 @@ export function team_prompt(task, mission, notes, sources, reviews, editor, lang
 export function team_room(context, window, output, limit) {
     const ret = wasm.team_room(context, window, output, limit);
     return ret >>> 0;
+}
+
+/**
+ * @param {any} team
+ * @param {string} limits
+ * @param {string} duplicate
+ * @returns {TeamPlan}
+ */
+export function team_schedule(team, limits, duplicate) {
+    let ptr0, len0, ptr1, len1;
+    try {
+        ptr0 = passStringToWasm0(limits, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passStringToWasm0(duplicate, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len1 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.team_schedule(team, ptr0, len0, ptr1, len1);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return TeamPlan.__wrap(ret[0]);
 }
 
 /**
@@ -2099,6 +2686,10 @@ function __wbg_get_imports() {
             const ret = arg0.call(arg1, arg2);
             return ret;
         }, arguments); },
+        __wbg_call_b2e2ed489b729391: function() { return handleError(function (arg0, arg1) {
+            const ret = arg0.call(arg1);
+            return ret;
+        }, arguments); },
         __wbg_call_d618bf8d79b824e9: function() { return handleError(function (arg0, arg1, arg2, arg3, arg4) {
             const ret = arg0.call(arg1, arg2, arg3, arg4);
             return ret;
@@ -2224,6 +2815,10 @@ function __wbg_get_imports() {
             const ret = Object.hasOwn(arg0, arg1);
             return ret;
         },
+        __wbg_has_0f827fc28b3a7efc: function() { return handleError(function (arg0, arg1) {
+            const ret = Reflect.has(arg0, arg1);
+            return ret;
+        }, arguments); },
         __wbg_has_a0d8796fa214cc69: function(arg0, arg1) {
             const ret = arg0.has(arg1);
             return ret;
@@ -2368,6 +2963,11 @@ function __wbg_get_imports() {
             const ret = new Uint8Array(arg0);
             return ret;
         },
+        __wbg_new_5431b864a680f3c8: function(arg0, arg1) {
+            var v0 = getCachedStringFromWasm0(arg0, arg1);
+            const ret = new RangeError(v0);
+            return ret;
+        },
         __wbg_new_57d16e37d8b40558: function(arg0, arg1, arg2, arg3) {
             var v0 = getCachedStringFromWasm0(arg0, arg1);
             var v1 = getCachedStringFromWasm0(arg2, arg3);
@@ -2405,7 +3005,7 @@ function __wbg_get_imports() {
                     const a = state0.a;
                     state0.a = 0;
                     try {
-                        return wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__137(a, state0.b, arg0, arg1);
+                        return wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__192(a, state0.b, arg0, arg1);
                     } finally {
                         state0.a = a;
                     }
@@ -2442,6 +3042,10 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbg_parse_3d97ee814c6c763f: function() { return handleError(function (arg0) {
+            const ret = JSON.parse(arg0);
+            return ret;
+        }, arguments); },
+        __wbg_parse_a7013b79cc97a3ad: function() { return handleError(function (arg0) {
             const ret = JSON.parse(arg0);
             return ret;
         }, arguments); },
@@ -2575,6 +3179,10 @@ function __wbg_get_imports() {
             const ret = arg0.slice(arg1 >>> 0, arg2 >>> 0);
             return ret;
         },
+        __wbg_sort_9148cfa486bb2c10: function(arg0) {
+            const ret = arg0.sort();
+            return ret;
+        },
         __wbg_split_37d9b2cbc6f95a2d: function(arg0, arg1, arg2) {
             var v0 = getCachedStringFromWasm0(arg1, arg2);
             const ret = arg0.split(v0);
@@ -2690,7 +3298,7 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 171, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 173, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_);
             return ret;
         },
@@ -2736,13 +3344,16 @@ function wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6
     wasm.wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_(arg0, arg1, arg2, arg3);
 }
 
-function wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__137(arg0, arg1, arg2, arg3) {
-    wasm.wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__137(arg0, arg1, arg2, arg3);
+function wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__192(arg0, arg1, arg2, arg3) {
+    wasm.wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__192(arg0, arg1, arg2, arg3);
 }
 
 const CatalogReaderFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_catalogreader_free(ptr, 1));
+const ContextPlanFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_contextplan_free(ptr, 1));
 const DriveClockFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_driveclock_free(ptr, 1));

@@ -5,6 +5,36 @@ import {comparisons,gradeTrial,toggleVote,trialReport,type Trial} from '../../sr
 const a:Trial={model:'m1',batch:1,alias:'A',title:'Teste',response:'Café',elapsed:15,first:0}
 const b:Trial={...a,model:'m2',alias:'B',response:' café ',elapsed:30,first:undefined}
 
+test('As rubricas preservam UTF-16 e usam os espaços e a caixa do JavaScript',()=>{
+  for(const grading of ['exact','flexible','lines'] as const){
+    assert.equal(gradeTrial({...a,expected:'\ud800',response:'\ufffd'},grading).match,false)
+    assert.equal(gradeTrial({...a,expected:'\ufeffA',response:'A\u0085'},grading).match,false)
+  }
+  const row={...a,expected:'\ufeffCAFÉ   ΟΣ',response:'cafe\u0301\tος'}
+  const graded=gradeTrial(row,'flexible')
+  assert.equal(graded.match,true)
+  assert.equal(gradeTrial(graded,'flexible'),graded)
+})
+
+test('JSON compara chaves próprias, tipos e ordem em arrays inclusive com UTF-16 isolado',()=>{
+  const expected='{"__proto__":[1,{"a":null,"b":"\ud800"}],"x":-0}'
+  const response='{"x":0,"__proto__":[1.0,{"b":"\\ud800","a":null}]}'
+  assert.equal(gradeTrial({...a,expected,response},'json').match,true)
+  for(const json of [response.replace('1.0','"1"'),response.replace('\\ud800','�'),
+    response.replace('__proto__','constructor'),response.replace('[1.0,','[').replace('}]','},1]')]){
+    assert.equal(gradeTrial({...a,expected,response:json},'json').match,false)
+  }
+})
+
+test('Mais de duas respostas ou empate não concedem voto',()=>{
+  const rows=[a,b,{...b,alias:'C'}]
+  assert.equal(toggleVote(rows,1,'A',0),rows)
+  assert.equal(comparisons(rows,'exact').complete.size,0)
+  const tied=comparisons([{...a,vote:true},{...b,vote:true}],'exact')
+  assert.deepEqual([...tied.pending],[1])
+  assert.equal(tied.voted,0)
+})
+
 test('Correção JSON não converte números fora de faixa em null',()=>{
   assert.equal(gradeTrial({...a,response:'[1e999]',expected:'[null]'},'json').match,false)
   assert.equal(gradeTrial({...b,response:'{"x":null}',expected:'{"x":-1e999}'},'json').match,false)

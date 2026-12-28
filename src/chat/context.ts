@@ -1,5 +1,6 @@
 import {candidateIndices,scoreTerms,selectedItems,selectWindow} from './selection.ts'
 import {rankByScore,termFilter,termSlot} from '../platform/native.ts'
+import {logic, type bindings} from '../platform/logic.ts'
 import type { Message, Settings } from '../../shared/types.ts'
 import { getModel, resolveModel, withModel, type Model } from '../../shared/models.ts'
 import { estimate, estimateMeasured, forApi, textFileSize, textSize, validUsage, visibleOutput, type Answer, type Turn } from './chat.ts'
@@ -68,11 +69,6 @@ function rankingText(turn: Turn) {
 }
 
 export const maxBytes = 26 * 1024 * 1024
-
-// Upper bound for optional Latin text. Check weighted text before appending.
-function textLimit(tokens: number, bytes: number) {
-  return Math.floor(Math.min(tokens * 3.5, bytes / 2))
-}
 
 // Only cache the current query's term masks per immutable history. Never cache
 // permission to use a web hit: the provider and recall setting can change.
@@ -288,7 +284,7 @@ function historySize(turns:Turn[]):HistorySize {
 }
 
 export function outputReserve(s:Settings) {
-  return s.maxTokens ?? (s.provider==='anthropic' ? Math.min(16384,getModel(s.model).maxOutput) : 0)
+  return logic().context_reserve(s.maxTokens,s.provider==='anthropic',getModel(s.model).maxOutput)
 }
 
 const instructions=new WeakMap<Settings,{text:string,tokens:number,bytes:number,key:number}>()
@@ -322,18 +318,13 @@ export function inputBasis(plan:ReturnType<typeof prepare>,s:Settings,prompt:Mes
   return {units:plan.rawInput,signature:signature(s)}
 }
 
-function adjustment(turns:Turn[],s:Settings,raw:number) {
+function calibrate(plan:bindings.ContextPlan,turns:Turn[],s:Settings) {
   const last=turns.at(-1), a=last?.answer, basis=a?.inputBasis
   if(!a || !basis || last?.edited || last?.voiceSession || !reusable(a,s) ||
     basis.signature!==signature(s))return
   // historySize has already measured the entire answer, which can span
   // hundreds of thousands of characters. Draft changes don't invalidate it.
-  const local=stats(last).outputCost
-  if(raw!==basis.units+local+4)return
-  // Keep cached input (still context), exclude hidden output and transient calls.
-  const replay=a.usage!.input+(visibleOutput(a)??local)+4
-  if(!Number.isSafeInteger(replay) || replay>getModel(s.model).context)return
-  return replay-raw
+  plan.calibrate(basis.units,stats(last).outputCost,a.usage!.input,visibleOutput(a))
 }
 
 function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, ceiling = Infinity) {
@@ -341,77 +332,61 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
   // Dedicated image endpoints receive only the current prompt and explicit references.
   if (model.picture) turns=[]
   const reserved=outputReserve(s)
-  const hard = model.context - reserved
-  const normal = Math.max(0, Math.min(Math.floor(model.context * .85), hard, ceiling))
-  const budget = s.compact ? Math.min(32000, normal) : normal
+  const state=new (logic().ContextPlan)(model.context,reserved,ceiling,maxBytes,!!s.compact)
+  try {
+    return assemble(state,turns,s,prompt,preview,reserved)
+  } finally {
+    state.free()
+  }
+}
+
+function assemble(state:bindings.ContextPlan,turns:Turn[],s:Settings,prompt:Message,preview:boolean,reserved:number) {
   const promptSize=textSize(prompt.text)
   const {cost:promptCost,bytes:promptBytes}=measuredSize(prompt,promptSize)
   const systemSize=instructionSize(s)
-  const base = systemSize.tokens + promptCost + (prompt.text || prompt.files?.length?4:0)
-  let bytes = systemSize.bytes + promptBytes
-  let tokens = base
   const history=historySize(turns)
-  const rawInput=base+history.cost
-  const delta=adjustment(turns,s,systemSize.tokens+history.cost)
-  const full=rawInput+(delta??0)
-  const fullBytes=bytes+history.bytes
-  const overflow = full > budget || fullBytes > maxBytes
-  const needsChoice = !s.compact && !s.rolling && overflow && !!turns.length
+  state.measure(systemSize.tokens,promptCost,!!(prompt.text || prompt.files?.length),
+    systemSize.bytes+promptBytes,history.cost,history.bytes)
+  calibrate(state,turns,s)
   let kept = turns
   let prefix = ''
-  let prefixTokens=0,prefixBytes=0,prefixChars=0
-  if (overflow && !needsChoice && turns.length) {
+  let prefixChars=0
+  if (state.choose(!!s.rolling,!!turns.length)) {
     const notice=messageSize({text:s.vcs?'':partialNotice(turns.length)})
-    const available=budget-notice.cost
-    const byteLimit=maxBytes-notice.bytes
-    // Even an empty pair costs eight tokens. If none can fit, both modes
-    // keep only mandatory pins and there is no room for an excerpt header.
-    const order=s.compact && tokens+8<=available && bytes<=byteLimit?rank(turns,history,prompt.text,s):undefined
+    const order=state.rank(notice.cost,notice.bytes)?rank(turns,history,prompt.text,s):undefined
+    const {tokens,bytes,budget,available,byte_limit:byteLimit,full}=state
     const window=selectWindow(selectionMetrics(turns,history),{tokens,bytes,budget,available,byteLimit,full},order)
-    tokens=window.tokens
-    bytes=window.bytes
+    const limit=state.selected(window.tokens,window.bytes,window.reserve)
     if(order){
-      const excerpt=excerpts(turns,history,order,window.selected,textLimit(window.reserve,byteLimit-bytes))
-      const cost=estimateMeasured(excerpt.chars)
-      if(cost+tokens<=available && bytes+excerpt.bytes<=byteLimit){
+      const excerpt=excerpts(turns,history,order,window.selected,limit)
+      if(state.excerpt(estimateMeasured(excerpt.chars),excerpt.bytes)){
         prefix=excerpt.text
-        prefixTokens=cost
-        prefixBytes=excerpt.bytes
         prefixChars=excerpt.chars
       }
     }
     kept=selectedItems(turns,window.selected)
-  } else {
-    tokens = full
-    bytes = fullBytes
   }
   const omitted = turns.length - kept.length
-  const historyTokens=tokens-base
-  const beforeExtras=tokens
+  const needsChoice=state.needs_choice
   // Context metadata has no instruction authority. Never rewrite the system field.
   const system = s.system
   if (omitted && !s.vcs) {
     const note = partialNotice(omitted)
     const size=textSize(note)
-    if (tokens + prefixTokens + estimateMeasured(size.chars) <= budget && bytes + prefixBytes + size.bytes <= maxBytes){
+    if (state.notice(estimateMeasured(size.chars),size.bytes)){
       prefix = note + prefix
       prefixChars+=size.chars
-      prefixBytes+=size.bytes
     }
   }
   const current = prefix ? { ...prompt, text: prefix + prompt.text } : prompt
   // Every prefix and excerpt ends with a newline, so surrogate pairs cannot
   // straddle a join. Round once after combining all weighted characters.
-  if(prefix) tokens += tokenCost(prefixChars+promptSize.chars,prompt)-promptCost
-  bytes += prefixBytes
+  if(prefix) state.prefix(tokenCost(prefixChars+promptSize.chars,prompt)-promptCost)
   const messages = preview || needsChoice ? [] : forApi(kept)
-  function append(index: number, note: string) {
+  function append(index: number, note: string, web=false) {
     const {cost:extra,bytes:size}=messageSize({text:note})
-    if (tokens + extra > budget || bytes + size > maxBytes) return false
+    if (!state.append(extra,size,web?note.length:0)) return
     if (!preview && !needsChoice) messages[index * 2 + 1].text += note
-    tokens += extra
-    bytes += size
-    return true
   }
   if (s.code && s.reuseCode) {
     const index = kept.findLastIndex(t => t.answer.scripts.length > 0 && resolveModel(t.answer.model)?.provider === s.provider)
@@ -421,29 +396,24 @@ function plan(turns: Turn[], s: Settings, prompt: Message, preview: boolean, cei
         script.code.slice(-6000) + '\nSaída:\n' + (script.output ?? '').slice(-3000))
     }
   }
-  let webNotes = 0
   if (history.research.length && s.recallWeb !== false) {
     const seen = new Set<string>()
     const indices=kept===turns?history.research:historySize(kept).research
-    let remaining = 4800
     for (let k=indices.length-1;k>=0;k--) {
       const i=indices[k]
-      const limit = Math.min(1200, remaining, textLimit(budget - tokens, maxBytes - bytes))
+      const limit = state.research_limit()
       if (limit < 80) break
       const t = kept[i]
       if (resolveModel(t.answer.model)?.provider !== s.provider) continue
       const note = research(t, seen, limit)
-      if (note && append(i, note)) {
-        remaining -= note.length
-        webNotes++
-      }
+      if (note) append(i,note,true)
     }
   }
-  const inputRoom=bytes>=maxBytes ? 0 : Math.max(0,budget-tokens)
-  return { messages, prompt: current, system, omitted, tokens, budget, reserved, inputRoom, needsChoice, webNotes, remainingBytes:maxBytes-bytes,
-    rawInput,calibrated:delta!==undefined && !omitted,historyTokens,systemTokens:systemSize.tokens,
-    draftTokens:base-systemSize.tokens,extraTokens:tokens-beforeExtras,
-    tooLarge: bytes > maxBytes || tokens > Math.min(hard, ceiling) }
+  return {messages,prompt:current,system,omitted,tokens:state.tokens,budget:state.budget,reserved,
+    inputRoom:state.input_room(),needsChoice,webNotes:state.web_notes,remainingBytes:state.remaining_bytes(),
+    rawInput:state.raw_input,calibrated:state.calibrated && !omitted,historyTokens:state.history_tokens(),
+    systemTokens:systemSize.tokens,draftTokens:state.draft_tokens,extraTokens:state.extra_tokens(),
+    tooLarge:state.too_large()}
 }
 
 export function prepare(turns: Turn[], s: Settings, prompt: Message, ceiling?: number) {

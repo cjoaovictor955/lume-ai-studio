@@ -25,6 +25,52 @@ export class CatalogReader {
     request(): number;
 }
 
+export class ContextPlan {
+    free(): void;
+    [Symbol.dispose](): void;
+    append(cost: number, bytes: number, research_chars: number): boolean;
+    /**
+     * Only a complete replay can use the provider's measured prompt cost.
+     * Cached input still occupies space. Hidden output does not.
+     */
+    calibrate(basis: number, local: number, input: number, visible?: number | null): void;
+    /**
+     * Return true only when the caller must run the window selector.
+     */
+    choose(rolling: boolean, has_history: boolean): boolean;
+    excerpt(cost: number, bytes: number): boolean;
+    extra_tokens(): number;
+    history_tokens(): number;
+    input_room(): number;
+    measure(system: number, prompt: number, has_prompt: boolean, bytes: number, history: number, history_bytes: number): void;
+    constructor(context: number, reserved: number, ceiling: number, max_bytes: number, compact: boolean);
+    notice(cost: number, bytes: number): boolean;
+    /**
+     * Round once on the combined prompt, including any text attachments.
+     */
+    prefix(extra: number): void;
+    /**
+     * Reserve the partial-history notice before ranking. An empty message
+     * pair costs eight tokens, so a smaller window only needs the pins.
+     */
+    rank(notice: number, bytes: number): boolean;
+    remaining_bytes(): number;
+    research_limit(): number;
+    selected(tokens: number, bytes: number, reserve: number): number;
+    too_large(): boolean;
+    readonly available: number;
+    readonly budget: number;
+    readonly byte_limit: number;
+    readonly bytes: number;
+    readonly calibrated: boolean;
+    readonly draft_tokens: number;
+    readonly full: number;
+    readonly needs_choice: boolean;
+    readonly raw_input: number;
+    readonly tokens: number;
+    readonly web_notes: number;
+}
+
 /**
  * Separate time policy from DOM events and timer handles. No JS callbacks
  * inside a mutable borrow, since a refresh can immediately queue another save.
@@ -58,12 +104,37 @@ export class ProjectIndex {
     free(): void;
     [Symbol.dispose](): void;
     accepts(path: string, size: number): boolean;
+    insert_bytes(path: string, bytes: Uint8Array | number[]): string;
     insert(path: string, text: string): string;
+    /**
+     * [line count, page count, zero-based page containing hit, page size].
+     */
+    layout(id: number, hit: number): Uint32Array;
     constructor();
+    pick(id: number, anchor: number, line: number, extend: boolean): Uint32Array;
+    /**
+     * Charge attempts even if the browser later fails to read a file.
+     */
+    plan_read(path: string, size: number): ProjectRead;
+    preview(id: number, page: number): string[];
     /**
      * Pairs of zero-based file ID and first one-based hit line. Zero means path only.
      */
     search(query: string): Uint32Array;
+    selection(id: number, first: number, last: number): ProjectRange;
+    snippet(id: number, first: number, last: number): string;
+}
+
+export enum ProjectRange {
+    Invalid = 0,
+    Partial = 1,
+    Whole = 2,
+}
+
+export enum ProjectRead {
+    Skip = 0,
+    Read = 1,
+    Stop = 2,
 }
 
 export enum Prose {
@@ -105,17 +176,26 @@ export class TeamPlan {
      * Number of adjacent tasks that can be dispatched from this cursor.
      */
     batch(step: number, parallel: number): number;
+    cancel_waiting(): void;
     /**
      * Claim immediately before network I/O, never refund a partial stream.
      */
     claim(): boolean;
+    claim_step(step: number): boolean;
     count(): number;
+    editor(step: number): boolean;
+    event(step: number, event: any, partial: string): void;
+    fail(step: number, cancelled: boolean, message: string): void;
+    finish(step: number, warning: string, incomplete: string): void;
     member(step: number): number;
     /**
      * Parallel, relay, or reviewers followed by the first agent as editor.
      */
     constructor(size: number, mode: number, rounds: number, cap: number);
+    note(step: number, label: string): void;
+    snapshot(labels: Array<any>): Array<any>;
     sources(step: number): Uint32Array;
+    start(step: number, labels: Array<any>): string | undefined;
     used(): number;
 }
 
@@ -189,9 +269,15 @@ export function compress_history(data: any, io: any): Promise<any>;
 
 export function connect_drive(host: any, account: any): Promise<any>;
 
+export function context_reserve(requested: number | null | undefined, anthropic: boolean, max_output: number): number;
+
 export function copy_local(host: any, account: any, local: any, connected: any, store: any): Promise<void>;
 
+export function decode_desks(value: any, accepts: Function): any | undefined;
+
 export function decompress_history(data: any, io: any): Promise<any>;
+
+export function desk_project_id(value: any): any | undefined;
 
 export function document_boundaries(text: string, minimum: number): Uint32Array;
 
@@ -210,6 +296,18 @@ export function fork_chat(host: any, chat: any, at: number, kind: string, keep: 
 export function import_preferences(store: any, suffix: string, io: any): Promise<void>;
 
 export function indexable_query(term: string): boolean;
+
+export function lab_answer_key(task: string, original: string, manual: any, automatic: any): any;
+
+export function lab_challenge(title: string, level: number, lang: string, random: Function): any;
+
+export function lab_comparisons(rows: Array<any>, grading: string, revealed: number): any;
+
+export function lab_grade_trial(row: any, grading: string): any;
+
+export function lab_results(rows: Array<any>): Map<any, any>;
+
+export function lab_toggle_vote(rows: Array<any>, batch: number, alias: string, revealed: number): Array<any>;
 
 export function large_window(costs: Float64Array | number[], order: Uint32Array | number[], params: Float64Array): Uint8Array | undefined;
 
@@ -248,6 +346,8 @@ export function pane_size(value: number, min: number, max: number): number;
 export function panel_height(start: number, dy: number, viewport: number, dialog: boolean): number;
 
 export function panel_width(start: number, dx: number, viewport: number, dialog: boolean): number;
+
+export function portable_desk(value: any, accepts: Function): any | undefined;
 
 export function prepare_history(db: any, job: any, io: any, delta: boolean): Promise<any>;
 
@@ -321,9 +421,13 @@ export function sync_documents(host: any, account: any, store: any, rows: any): 
 
 export function sync_drive(host: any, db: any, account: any, store: any, receive: any): Promise<any>;
 
+export function team_fits(request: any, limit: number, max_bytes: number, measure: Function): boolean;
+
 export function team_prompt(task: string, mission: string, notes: string, sources: string, reviews: string, editor: boolean, lang: string): string;
 
 export function team_room(context: number, window: number, output: number, limit: number): number;
+
+export function team_schedule(team: any, limits: string, duplicate: string): TeamPlan;
 
 export function transcript_range(count: number, page: number, size: number, anchor?: number | null): Uint32Array;
 
@@ -356,8 +460,20 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_catalogreader_free: (a: number, b: number) => void;
+    readonly __wbg_contextplan_free: (a: number, b: number) => void;
     readonly __wbg_driveclock_free: (a: number, b: number) => void;
     readonly __wbg_folderindex_free: (a: number, b: number) => void;
+    readonly __wbg_get_contextplan_available: (a: number) => number;
+    readonly __wbg_get_contextplan_budget: (a: number) => number;
+    readonly __wbg_get_contextplan_byte_limit: (a: number) => number;
+    readonly __wbg_get_contextplan_bytes: (a: number) => number;
+    readonly __wbg_get_contextplan_calibrated: (a: number) => number;
+    readonly __wbg_get_contextplan_draft_tokens: (a: number) => number;
+    readonly __wbg_get_contextplan_full: (a: number) => number;
+    readonly __wbg_get_contextplan_needs_choice: (a: number) => number;
+    readonly __wbg_get_contextplan_raw_input: (a: number) => number;
+    readonly __wbg_get_contextplan_tokens: (a: number) => number;
+    readonly __wbg_get_contextplan_web_notes: (a: number) => number;
     readonly __wbg_outlineindex_free: (a: number, b: number) => void;
     readonly __wbg_projectindex_free: (a: number, b: number) => void;
     readonly __wbg_teamplan_free: (a: number, b: number) => void;
@@ -385,8 +501,27 @@ export interface InitOutput {
     readonly code_pages: (a: any, b: number) => [number, number];
     readonly compress_history: (a: any, b: any) => any;
     readonly connect_drive: (a: any, b: any) => any;
+    readonly context_reserve: (a: number, b: number, c: number, d: number) => number;
+    readonly contextplan_append: (a: number, b: number, c: number, d: number) => number;
+    readonly contextplan_calibrate: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly contextplan_choose: (a: number, b: number, c: number) => number;
+    readonly contextplan_excerpt: (a: number, b: number, c: number) => number;
+    readonly contextplan_extra_tokens: (a: number) => number;
+    readonly contextplan_history_tokens: (a: number) => number;
+    readonly contextplan_input_room: (a: number) => number;
+    readonly contextplan_measure: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly contextplan_new: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly contextplan_notice: (a: number, b: number, c: number) => number;
+    readonly contextplan_prefix: (a: number, b: number) => void;
+    readonly contextplan_rank: (a: number, b: number, c: number) => number;
+    readonly contextplan_remaining_bytes: (a: number) => number;
+    readonly contextplan_research_limit: (a: number) => number;
+    readonly contextplan_selected: (a: number, b: number, c: number, d: number) => number;
+    readonly contextplan_too_large: (a: number) => number;
     readonly copy_local: (a: any, b: any, c: any, d: any, e: any) => any;
+    readonly decode_desks: (a: any, b: any) => any;
     readonly decompress_history: (a: any, b: any) => any;
+    readonly desk_project_id: (a: any) => any;
     readonly document_boundaries: (a: number, b: number, c: number) => [number, number];
     readonly document_plan: (a: number, b: number) => [number, number];
     readonly draft_visible: (a: any, b: number) => number;
@@ -404,6 +539,12 @@ export interface InitOutput {
     readonly fork_chat: (a: any, b: any, c: number, d: any, e: number, f: number) => [number, number, number];
     readonly import_preferences: (a: any, b: number, c: number, d: any) => any;
     readonly indexable_query: (a: any) => number;
+    readonly lab_answer_key: (a: any, b: any, c: any, d: any) => any;
+    readonly lab_challenge: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
+    readonly lab_comparisons: (a: any, b: number, c: number, d: number) => any;
+    readonly lab_grade_trial: (a: any, b: number, c: number) => any;
+    readonly lab_results: (a: any) => any;
+    readonly lab_toggle_vote: (a: any, b: number, c: any, d: number) => any;
     readonly large_window: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number];
     readonly library_card: (a: any, b: any, c: any, d: any) => any;
     readonly literal_ids: (a: any, b: any, c: number) => [number, number];
@@ -423,14 +564,22 @@ export interface InitOutput {
     readonly pane_size: (a: number, b: number, c: number) => number;
     readonly panel_height: (a: number, b: number, c: number, d: number) => number;
     readonly panel_width: (a: number, b: number, c: number, d: number) => number;
+    readonly portable_desk: (a: any, b: any) => any;
     readonly prepare_history: (a: any, b: any, c: any, d: number) => any;
     readonly preview_turn: (a: any, b: any, c: any) => any;
     readonly profile_placements: (a: any, b: any, c: any, d: any) => any;
     readonly profile_plan: (a: any, b: number, c: number, d: any, e: any, f: any, g: any) => any;
     readonly projectindex_accepts: (a: number, b: number, c: number, d: number) => number;
     readonly projectindex_insert: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly projectindex_insert_bytes: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly projectindex_layout: (a: number, b: number, c: number) => [number, number];
     readonly projectindex_new: () => number;
+    readonly projectindex_pick: (a: number, b: number, c: number, d: number, e: number) => [number, number];
+    readonly projectindex_plan_read: (a: number, b: number, c: number, d: number) => number;
+    readonly projectindex_preview: (a: number, b: number, c: number) => [number, number];
     readonly projectindex_search: (a: number, b: number, c: number) => [number, number];
+    readonly projectindex_selection: (a: number, b: number, c: number, d: number) => number;
+    readonly projectindex_snippet: (a: number, b: number, c: number, d: number) => [number, number];
     readonly proposal_ranges: (a: number, b: number) => [number, number];
     readonly prose_plan: (a: number, b: number) => [number, number];
     readonly ranked_hits: (a: any, b: any, c: any, d: any, e: any, f: number, g: number) => [number, number, number];
@@ -461,14 +610,25 @@ export interface InitOutput {
     readonly summarize_snapshot: (a: any, b: any) => [number, number, number];
     readonly sync_documents: (a: any, b: any, c: any, d: any) => any;
     readonly sync_drive: (a: any, b: any, c: any, d: any, e: any) => any;
+    readonly team_fits: (a: any, b: number, c: number, d: any) => [number, number, number];
     readonly team_prompt: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number];
     readonly team_room: (a: number, b: number, c: number, d: number) => number;
+    readonly team_schedule: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly teamplan_batch: (a: number, b: number, c: number) => number;
+    readonly teamplan_cancel_waiting: (a: number) => void;
     readonly teamplan_claim: (a: number) => number;
+    readonly teamplan_claim_step: (a: number, b: number) => number;
     readonly teamplan_count: (a: number) => number;
+    readonly teamplan_editor: (a: number, b: number) => number;
+    readonly teamplan_event: (a: number, b: number, c: any, d: any) => [number, number];
+    readonly teamplan_fail: (a: number, b: number, c: number, d: any) => void;
+    readonly teamplan_finish: (a: number, b: number, c: any, d: any) => void;
     readonly teamplan_member: (a: number, b: number) => number;
     readonly teamplan_new: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly teamplan_note: (a: number, b: number, c: any) => void;
+    readonly teamplan_snapshot: (a: number, b: any) => any;
     readonly teamplan_sources: (a: number, b: number) => [number, number];
+    readonly teamplan_start: (a: number, b: number, c: any) => any;
     readonly teamplan_used: (a: number) => number;
     readonly transcript_range: (a: number, b: number, c: number, d: number) => [number, number];
     readonly unicode_fold: (a: any) => any;
@@ -501,7 +661,7 @@ export interface InitOutput {
     readonly visitcache_reuse: (a: number, b: any, c: any, d: any) => any;
     readonly wave_mesh: (a: number) => [number, number];
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__137: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__192: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

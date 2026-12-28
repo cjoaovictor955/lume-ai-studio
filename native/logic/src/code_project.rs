@@ -1,10 +1,11 @@
-//! In-memory index of user-selected source files. Only the UI holds the original
-//! text. No absolute paths, file handles or disk access cross this boundary.
+//! In-memory index of user-selected source files. The UI requests one page
+//! or an explicit excerpt. No file handles or disk access cross this boundary.
 use wasm_bindgen::prelude::*;
 
 const MAX_FILE: usize = 1024 * 1024;
 const MAX_PROJECT: usize = MAX_FILE * 12;
 const MAX_FILES: usize = 512;
+const ROWS: usize = 100;
 
 fn language(path: &str) -> Option<&'static str> {
     if path.is_empty()
@@ -173,11 +174,62 @@ fn sensitive(text: &str) -> bool {
         })
 }
 
+#[wasm_bindgen]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProjectRead {
+    Skip,
+    Read,
+    Stop,
+}
+
+#[wasm_bindgen]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProjectRange {
+    Invalid,
+    Partial,
+    Whole,
+}
+
+struct Source {
+    path: String,
+    name: String,
+    language: &'static str,
+    text: String,
+    folded: Option<String>,
+    pages: Vec<usize>,
+    lines: usize,
+}
+
+impl Source {
+    // A 1 MiB file can have a million lines. Store one byte offset per
+    // page and scan at most 99 preceding lines per selection endpoint.
+    fn offset(&self, row: usize) -> usize {
+        if row == self.lines {
+            return self.text.len();
+        }
+        let start = self.pages[row / ROWS];
+        let skip = row % ROWS;
+        if skip == 0 {
+            return start;
+        }
+        self.text[start..]
+            .match_indices('\n')
+            .nth(skip - 1)
+            .map_or(self.text.len(), |(at, _)| start + at + 1)
+    }
+
+    fn valid(&self, line: f64) -> bool {
+        line.fract() == 0. && line >= 1. && line <= self.lines as f64
+    }
+}
+
 #[derive(Default)]
 #[wasm_bindgen]
 pub struct ProjectIndex {
-    files: Vec<(String, String)>,
+    files: Vec<Source>,
     bytes: usize,
+    attempts: usize,
+    read_bytes: usize,
 }
 
 #[wasm_bindgen]
@@ -198,6 +250,38 @@ impl ProjectIndex {
             && language(&path.to_ascii_lowercase()).is_some()
     }
 
+    /// Charge attempts even if the browser later fails to read a file.
+    pub fn plan_read(&mut self, path: &str, size: f64) -> ProjectRead {
+        if self.attempts >= 50_000
+            || self.files.len() >= MAX_FILES
+            || self.read_bytes >= 2 * MAX_PROJECT
+        {
+            return ProjectRead::Stop;
+        }
+        self.attempts += 1;
+        if !self.accepts(path, size) {
+            return ProjectRead::Skip;
+        }
+        self.read_bytes += size as usize;
+        if self.read_bytes > 2 * MAX_PROJECT {
+            return ProjectRead::Stop;
+        }
+        ProjectRead::Read
+    }
+
+    pub fn insert_bytes(&mut self, path: &str, bytes: &[u8]) -> Option<String> {
+        if !self.accepts(path, bytes.len() as f64) {
+            return None;
+        }
+        let text = std::str::from_utf8(bytes).ok()?;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        if text.contains('\r') {
+            self.insert(path, &text.replace("\r\n", "\n").replace('\r', "\n"))
+        } else {
+            self.insert(path, text)
+        }
+    }
+
     pub fn insert(&mut self, path: &str, text: &str) -> Option<String> {
         if !self.accepts(path, text.len() as f64)
             || text
@@ -206,16 +290,34 @@ impl ProjectIndex {
         {
             return None;
         }
-        let path = path.to_lowercase();
-        let label = language(&path)?;
-        if self.files.iter().any(|(name, _)| name == &path) {
+        let name = path.to_lowercase();
+        let label = language(&name)?;
+        if self.files.iter().any(|file| file.name == name) {
             return None;
         }
         let folded = text.to_lowercase();
         if sensitive(&folded) {
             return None;
         }
-        self.files.push((path, folded));
+        let mut pages = Vec::new();
+        let mut lines = 0;
+        let mut at = 0;
+        for line in text.split_inclusive('\n') {
+            if lines % ROWS == 0 {
+                pages.push(at);
+            }
+            lines += 1;
+            at += line.len();
+        }
+        self.files.push(Source {
+            path: path.to_owned(),
+            name,
+            language: label,
+            text: text.to_owned(),
+            folded: (folded != text).then_some(folded),
+            pages,
+            lines,
+        });
         self.bytes += text.len();
         Some(label.to_owned())
     }
@@ -224,12 +326,13 @@ impl ProjectIndex {
     pub fn search(&self, query: &str) -> Vec<u32> {
         let needle = query.trim().to_lowercase();
         let mut results = Vec::new();
-        for (id, (name, text)) in self.files.iter().enumerate() {
+        for (id, file) in self.files.iter().enumerate() {
+            let text = file.folded.as_deref().unwrap_or(&file.text);
             let line = if needle.is_empty() {
                 0
             } else if let Some(at) = text.find(&needle) {
                 1 + text[..at].bytes().filter(|&b| b == b'\n').count() as u32
-            } else if name.contains(&needle) {
+            } else if file.name.contains(&needle) {
                 0
             } else {
                 continue;
@@ -238,11 +341,130 @@ impl ProjectIndex {
         }
         results
     }
+
+    /// [line count, page count, zero-based page containing hit, page size].
+    pub fn layout(&self, id: usize, hit: usize) -> Vec<u32> {
+        let Some(file) = self.files.get(id) else {
+            return Vec::new();
+        };
+        let page = hit.min(file.lines).saturating_sub(1) / ROWS;
+        vec![
+            file.lines as u32,
+            file.pages.len() as u32,
+            page as u32,
+            ROWS as u32,
+        ]
+    }
+
+    pub fn preview(&self, id: usize, page: usize) -> Vec<String> {
+        let Some(file) = self.files.get(id) else {
+            return Vec::new();
+        };
+        let Some(&start) = file.pages.get(page) else {
+            return Vec::new();
+        };
+        let end = file.pages.get(page + 1).copied().unwrap_or(file.text.len());
+        file.text[start..end]
+            .split_terminator('\n')
+            .map(str::to_owned)
+            .collect()
+    }
+
+    pub fn pick(&self, id: usize, anchor: f64, line: f64, extend: bool) -> Vec<u32> {
+        let Some(file) = self.files.get(id) else {
+            return Vec::new();
+        };
+        if !file.valid(line) {
+            return Vec::new();
+        }
+        let first = if extend && file.valid(anchor) {
+            anchor
+        } else {
+            line
+        };
+        vec![first.min(line) as u32, first.max(line) as u32]
+    }
+
+    pub fn selection(&self, id: usize, first: f64, last: f64) -> ProjectRange {
+        let Some(file) = self.files.get(id) else {
+            return ProjectRange::Invalid;
+        };
+        if !file.valid(first) || !file.valid(last) || first > last {
+            ProjectRange::Invalid
+        } else if first == 1. && last == file.lines as f64 {
+            ProjectRange::Whole
+        } else {
+            ProjectRange::Partial
+        }
+    }
+
+    pub fn snippet(&self, id: usize, first: f64, last: f64) -> Option<String> {
+        if self.selection(id, first, last) == ProjectRange::Invalid {
+            return None;
+        }
+        let file = self.files.get(id)?;
+        let (first, last) = (first as usize, last as usize);
+        let text = &file.text[file.offset(first - 1)..file.offset(last)];
+        // Path validation already excludes backslashes and control characters.
+        let path = file.path.replace('"', "\\\"");
+        Some(format!(
+            "\"{path}\" · {} · L{first}–{last}\n{text}",
+            file.language
+        ))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_limits_include_failed_reads_and_skipped_paths() {
+        let mut index = ProjectIndex::new();
+        index.attempts = 49_999;
+        assert_eq!(index.plan_read("a.exe", 1.), ProjectRead::Skip);
+        assert_eq!(index.plan_read("a.rs", 1.), ProjectRead::Stop);
+
+        let mut index = ProjectIndex::new();
+        for _ in 0..24 {
+            assert_eq!(index.plan_read("a.rs", MAX_FILE as f64), ProjectRead::Read);
+        }
+        assert_eq!(index.plan_read("a.rs", 1.), ProjectRead::Stop);
+        assert!(index.search("").is_empty());
+    }
+
+    #[test]
+    fn snippets_preserve_blank_lines_and_omit_neighbors_at_page_boundaries() {
+        let mut index = ProjectIndex::new();
+        let text = format!("{}🚀\r\n\r\nFIM\r", "ã\r\n".repeat(99));
+        assert!(index.insert_bytes("A.ts", text.as_bytes()).is_some());
+        assert_eq!(index.layout(0, 100), [102, 2, 0, 100]);
+        assert_eq!(index.layout(0, 101), [102, 2, 1, 100]);
+        assert_eq!(index.preview(0, 1), ["", "FIM"]);
+        assert_eq!(index.pick(0, 101., 100., true), [100, 101]);
+        assert_eq!(index.pick(0, 101., 100., false), [100, 100]);
+        assert_eq!(
+            index.snippet(0, 100., 101.).as_deref(),
+            Some("\"A.ts\" · TypeScript · L100–101\n🚀\n\n")
+        );
+        assert_eq!(index.snippet(0, 101., 100.), None);
+    }
+
+    #[test]
+    fn a_million_empty_lines_only_require_one_offset_per_page() {
+        let mut index = ProjectIndex::new();
+        assert!(index.insert("empty.txt", &"\n".repeat(MAX_FILE)).is_some());
+        let pages = MAX_FILE.div_ceil(ROWS);
+        assert_eq!(index.files[0].pages.len(), pages);
+        assert_eq!(index.preview(0, pages - 1).len(), MAX_FILE % ROWS);
+        assert!(index.preview(0, pages).is_empty());
+        assert_eq!(
+            index
+                .snippet(0, MAX_FILE as f64, MAX_FILE as f64)
+                .as_deref(),
+            Some("\"empty.txt\" · TXT · L1048576–1048576\n\n")
+        );
+    }
 
     #[test]
     fn rejects_sensitive_unsafe_generated_and_non_source_paths_before_reading() {

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {IDBFactory} from 'fake-indexeddb'
 import {getModel,withModel} from '../../shared/models.ts'
 import type {ChatEvent,ChatRequest} from '../../shared/types.ts'
+import {messageSize} from '../../src/chat/context.ts'
+import {logic} from '../../src/platform/logic.ts'
 import {documentFile} from '../../src/vcs/extensions.ts'
 import type {Agent} from '../../src/vcs/vcsHistory.ts'
 import {configured,execute,member,prepareTeam,room,schedule,type Member,type Report,type Team} from '../../src/studio/team.ts'
@@ -119,11 +121,49 @@ test('uso válido é mantido mesmo com uma contagem de cache inconsistente',asyn
   }
 })
 
+test('o relatório isola os eventos e o texto do repasse mesmo quando a interface altera uma cópia',async()=>{
+  const group=team(['A','B','C'].map(name=>worker(name)),2)
+  const prompts:string[]=[]
+  const result=await run(group,async function*(request){
+    prompts.push(request.messages[0].text)
+    yield {type:'activity',label:'Lendo'}
+    yield {type:'activity',label:'Lendo'}
+    yield {type:'search',query:'consulta'}
+    yield {type:'activity',label:'Lendo'}
+    yield {type:'text',delta:'\ud83d'}
+    yield {type:'text',delta:'\ude00'}
+    yield {type:'done'}
+  },undefined,report=>{
+    for(const row of report.rows){
+      row.events.push('fora')
+      row.text='alterado'
+      row.status='error'
+    }
+  })
+  assert.match(prompts[2],/B\n😀\n\nC\n😀/)
+  for(const row of result.rows){
+    assert.equal(row.status,'done')
+    assert.equal(row.text,'😀')
+    assert.deepEqual(row.events,['Lendo','consulta','Lendo'])
+  }
+})
+
+test('o limite exato inclui sistema, mensagem com campo de anexos e esquema de ferramentas',()=>{
+  const request:ChatRequest={...settings,system:'s',messages:[{role:'user',text:'',files:[]}],
+    capabilities:[{name:'test',description:'á',parameters:{}}]}
+  const schema=messageSize({text:JSON.stringify(request.capabilities)})
+  const system=messageSize({text:request.system})
+  const tokens=schema.cost+system.cost+3*4,bytes=schema.bytes+system.bytes
+  assert.equal(logic().team_fits(request,tokens,bytes,messageSize),true)
+  assert.equal(logic().team_fits(request,tokens-1,bytes,messageSize),false)
+  assert.equal(logic().team_fits(request,tokens,bytes-1,messageSize),false)
+})
+
 test('limites de execução e janela são verificados antes do envio e após receber contribuições',async()=>{
   const a=worker('A'),b=worker('B')
   const group=team([a,b],1)
   for(const patch of [{members:[]},{members:Array(9).fill(a)},{parallel:5},{parallel:0},{rounds:5},
-    {cap:97},{strategy:3},{cap:1},{rounds:1.5}]){
+    {cap:97},{strategy:3},{cap:1},{rounds:1.5},{parallel:NaN},{strategy:2**32},{cap:2**32+2}]){
     assert.throws(()=>schedule({...group,...patch}),/limites/)
   }
   assert.throws(()=>prepareTeam(group,{...assignment,task:' '},suffix),/tarefa/)

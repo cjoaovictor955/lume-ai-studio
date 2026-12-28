@@ -177,3 +177,73 @@ test('Work · revisar e copiar no Windows dispensa pasta e não concede execuç�
   await desk.getByRole('button',{name:/Revisar no Windows/}).waitFor()
   assert.deepEqual(await page.evaluate(()=>window.requests),['ping','pick'])
 })
+
+test('Work · modelos, pendências, fontes e entregas sem sobrescrever o pedido',async t=>{
+  const {desk,request,task,start}=await setup(t,'web')
+  await task.fill('')
+  await desk.getByRole('button',{name:/Plano de ação/}).click()
+  const draft=await task.inputValue()
+  assert.match(draft,/prazos/)
+  const input=desk.getByRole('textbox',{name:'Nova tarefa'})
+  for(const item of ['Finalizada','Próxima etapa']){
+    await input.fill(item)
+    await input.press('Enter')
+  }
+  await desk.getByRole('checkbox',{name:'Finalizada'}).check()
+  const insert=desk.locator('.board-insert')
+  await insert.click()
+  assert.equal(await task.inputValue(),draft+'\n\n- Próxima etapa')
+  assert.equal(await insert.isDisabled(),true)
+  await desk.getByRole('button',{name:/Fontes/}).click()
+  const source='Dados do projeto\n  texto com espaços e acentos  '
+  await desk.locator('.work-sources textarea').fill(source)
+  await desk.getByRole('button',{name:'Incluir fonte'}).click()
+  assert.equal(await request.locator('details pre').textContent(),source)
+  await start()
+  await desk.getByRole('button',{name:'Usar como fonte'}).click()
+  const refs=await request.locator('details pre').allTextContents()
+  assert.equal(refs.length,2)
+  assert.match(refs[1],/node-test/)
+  assert.equal(await request.getByRole('button',{name:'Salvar trecho'}).count(),2)
+  assert.equal(await task.inputValue(),draft+'\n\n- Próxima etapa')
+  await desk.locator('.desk-bar .lume-modes').getByRole('button',{name:'Code'}).click()
+  await desk.page().locator('.lume-question').getByRole('button',{name:'Cancelar'}).click()
+  assert.equal(await request.locator('details pre').first().textContent(),source)
+})
+
+test('Code · guia no celular, modelos e arraste de arquivos não enviam a seleção',async t=>{
+  const {page,desk,request,task}=await setup(t,'android')
+  await task.fill('')
+  await desk.getByRole('button',{name:/Criar testes/}).tap()
+  assert.match(await task.inputValue(),/testes/)
+  await desk.getByRole('button',{name:'Como usar Code'}).tap()
+  await page.getByRole('button',{name:'Ver arquivos'}).tap()
+  const explorer=desk.locator('.xp')
+  const files=await page.evaluateHandle(()=>{
+    const data=new DataTransfer()
+    for(const name of ['a.ts','b.ts'])data.items.add(new File(['const x=1'],name,{type:'text/plain'}))
+    return data
+  })
+  await explorer.dispatchEvent('dragover',{dataTransfer:files})
+  await desk.locator('.xp[data-dragging=true]').waitFor()
+  await explorer.dispatchEvent('drop',{dataTransfer:files})
+  await files.dispose()
+  await explorer.locator('.xp-list button').nth(1).waitFor()
+  assert.equal(await explorer.locator('.xp-list button').count(),2)
+  assert.equal(await request.locator('details pre').count(),0)
+  assert.equal(await desk.locator('.desk-report').count(),0)
+  assert.equal(await desk.evaluate(el=>el.scrollWidth<=el.clientWidth),true)
+})
+
+test('O seletor de fluxo abre e aceita teclado sem abrir outra tela',async t=>{
+  const {page,request}=await setup(t,'web')
+  await request.locator('.desk-budget summary').click()
+  const flow=request.getByRole('combobox',{name:'Fluxo'})
+  await flow.click()
+  if(await flow.evaluate(el=>getComputedStyle(el).appearance==='base-select')){
+    assert.equal(await flow.evaluate(el=>getComputedStyle(el,'::picker(select)').borderRadius),'15px')
+  }
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  assert.equal(await flow.inputValue(),'1')
+})

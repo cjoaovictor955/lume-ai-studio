@@ -4,7 +4,7 @@
 .app .rail-controls .icon span { display:none }
 .rail-controls .icon svg { width:18px;height:18px }
 .app.expanded .rail-controls {
-  width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;
+  width:100%;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;
   border-top:1px solid var(--border);padding-top:9px
 }
 .installer { display:flex;align-items:center;flex:none }

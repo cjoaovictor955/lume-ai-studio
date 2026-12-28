@@ -1,6 +1,6 @@
 import type {ChatEvent,ChatRequest,Message,Settings} from '../../shared/types.ts'
 import {engines,getModel,outputLimit,resolveModel,withModel} from '../../shared/models.ts'
-import {reply,restoreSettings,storedSettings,validUsage} from '../chat/chat.ts'
+import {reply,restoreSettings,storedSettings} from '../chat/chat.ts'
 import {maxBytes,messageSize,prepare} from '../chat/context.ts'
 import {logic} from '../platform/logic.ts'
 import {t,locale} from '../ui/i18n.ts'
@@ -61,23 +61,14 @@ export function room(m:Member,s:Settings){
 }
 
 export function schedule(team:Team){
-  const {members,strategy,rounds,cap,parallel}=team
-  if(!integer(members.length,1,8)||!integer(strategy,0,2)||!integer(rounds,1,4)||
-    !integer(cap,rounds*members.length,96)||!integer(parallel,1,4))
-    throw Error(t('Revise os limites de execução.','Check execution limits.','Revisa los límites de ejecución.'))
-  const ids=members.map(m=>m.vcs).filter(Boolean)
-  if(ids.length!==new Set(ids).size)throw Error(t('Use um VCS diferente por agente.','Use a distinct VCS per agent.','Usa un VCS diferente por agente.'))
-  return new (logic().TeamPlan)(members.length,strategy,rounds,cap)
+  return logic().team_schedule(team,
+    t('Revise os limites de execução.','Check execution limits.','Revisa los límites de ejecución.'),
+    t('Use um VCS diferente por agente.','Use a distinct VCS per agent.','Usa un VCS diferente por agente.'))
 }
 
 function fits(request:ChatRequest,limit:number){
-  let tokens=0,bytes=0
-  for(const message of [{text:request.system},...request.messages,{text:request.capabilities?JSON.stringify(request.capabilities):''}]){
-    const size=messageSize(message)
-    tokens+=size.cost+(message.text || 'files' in message?4:0)
-    bytes+=size.bytes
-  }
-  if(tokens>limit||bytes>maxBytes)throw Error(t('O contexto não cabe. Reduza as referências ou aumente a janela.','Context too large. Reduce references or increase the window.','El contexto no cabe. Reduce las referencias o aumenta la ventana.'))
+  if(!logic().team_fits(request,limit,maxBytes,messageSize))
+    throw Error(t('O contexto não cabe. Reduza as referências ou aumente a janela.','Context too large. Reduce references or increase the window.','El contexto no cabe. Reduce las referencias o aumenta la ventana.'))
 }
 
 export function prepareTeam(team:Team,assignment:Assignment,suffix:string){
@@ -102,27 +93,20 @@ export function prepareTeam(team:Team,assignment:Assignment,suffix:string){
 
 export async function execute(team:Team,assignment:Assignment,suffix:string,participants:ReturnType<typeof prepareTeam>,
   signal:AbortSignal,update:(report:Report)=>void,send:typeof reply=reply){
+  const labels=participants.map(({s,name})=>({name,model:engines[s.provider]+' · '+getModel(s.model).label}))
   const plan=schedule(team)
-  const rows:RecordStep[]=Array.from({length:plan.count()},(_,i)=>{
-    const {s,name}=participants[plan.member(i)]
-    return {name,model:engines[s.provider]+' · '+getModel(s.model).label,
-      round:Math.floor(i/participants.length)+1,text:'',events:[],calls:0,status:'waiting',input:0,output:0,cached:0,measured:0}
-  })
   const created=Date.now()
-  const snapshot=():Report=>({created,task:assignment.task,rows:rows.map(r=>({...r,events:r.events.slice()}))})
+  const snapshot=():Report=>({created,task:assignment.task,rows:plan.snapshot(labels)})
   let last=0
   const refresh=(force=false)=>{
     const now=performance.now()
     if(force || now-last>66){last=now;update(snapshot())}
   }
   async function step(i:number){
-    const row=rows[i],id=plan.member(i)
+    const id=plan.member(i)
     const {s,limit,prompt,agent,skills}=participants[id]
-    const sources=Array.from(plan.sources(i),j=>rows[j])
-    if(sources.some(source=>source.status!=='done')){row.status='skipped';return}
-    const text=sources.map(source=>source.name+'\n'+source.text).join('\n\n')
-    const message=prompt(text,team.strategy===2&&id===0&&participants.length>1)
-    const note=(label:string)=>{if(row.events.at(-1)!==label)row.events.push(label)}
+    const reviews=plan.start(i,labels)
+    if(reviews===undefined)return
     const check=()=>{
       signal.throwIfAborted()
       if(agent && JSON.stringify(list<Agent>('lume.vcs.1'+suffix).find(a=>a.id===agent.id))!==JSON.stringify(agent))
@@ -132,61 +116,46 @@ export async function execute(team:Team,assignment:Assignment,suffix:string,part
     }
     try{
       check()
-      row.status='running'
+      const message=prompt(reviews,plan.editor(i))
       refresh(true)
       fits({...s,messages:[message]},limit)
       if(s.vcs?.automatic&&s.vcs.retrieve){
         const info=prepare([],s,message,limit)
         const found=await references(suffix,s,assignment.task,signal,info.inputRoom,info.remainingBytes)
         message.files=found.files
-        for(const f of found.files)note(f.name)
-        for(const n of found.notes)note(n)
+        for(const f of found.files)plan.note(i,f.name)
+        for(const n of found.notes)plan.note(i,n)
       }
       const request:ChatRequest={...s,messages:[message]}
       async function* guarded(input:ChatRequest,abort:AbortSignal):AsyncGenerator<ChatEvent>{
         check()
         fits(input,limit)
-        if(!plan.claim())throw Error(t('Limite de chamadas da equipe atingido.','Team call limit reached.','Límite de llamadas alcanzado.'))
-        row.calls++
+        if(!plan.claim_step(i))throw Error(t('Limite de chamadas da equipe atingido.','Team call limit reached.','Límite de llamadas alcanzado.'))
         refresh(true)
         yield* send(input,abort)
       }
-      let complete=false,warning=false
+      const partial=t('Uso parcial','Partial usage','Uso parcial')
       for await(const event of runVcs(request,suffix,signal,guarded)){
         signal.throwIfAborted()
-        if(event.type==='text')row.text+=event.delta
-        if(event.type==='activity')note(event.label)
-        if(event.type==='search')note(event.query)
-        if(event.type==='warning'){warning=true;note(event.message)}
-        if(event.type==='error')throw Error(event.message)
-        if(event.type==='usage' && validUsage(event)){
-          row.input+=event.input;row.output+=event.output;row.measured++
-          if(event.cached!==undefined&&integer(event.cached,0,event.input))row.cached+=event.cached
-        }
-        if(event.type==='done'){
-          complete=true
-          if(event.partialUsage)note(t('Uso parcial','Partial usage','Uso parcial'))
-        }
+        plan.event(i,event,partial)
         refresh()
       }
       signal.throwIfAborted()
-      if(warning)throw Error(t('Aviso do provedor. Repasse suspenso.','Provider warning. Handoff stopped.','Aviso del proveedor. Traspaso suspendido.'))
-      if(!complete || !row.text.trim())throw Error(t('Resposta incompleta ou vazia.','Incomplete or empty response.','Respuesta incompleta o vacía.'))
-      row.status='done'
+      plan.finish(i,t('Aviso do provedor. Repasse suspenso.','Provider warning. Handoff stopped.','Aviso del proveedor. Traspaso suspendido.'),
+        t('Resposta incompleta ou vazia.','Incomplete or empty response.','Respuesta incompleta o vacía.'))
     }catch(e){
-      row.status=signal.aborted?'cancelled':'error'
-      if(!signal.aborted)note(e instanceof Error?e.message:String(e))
+      plan.fail(i,signal.aborted,e instanceof Error?e.message:String(e))
     }
     refresh(true)
   }
   try{
     let next=0
-    while(next<rows.length&&!signal.aborted){
+    while(next<plan.count()&&!signal.aborted){
       const width=plan.batch(next,team.parallel)
       await Promise.all(Array.from({length:width},(_,i)=>step(next+i)))
       next+=width
     }
-    for(const row of rows)if(row.status==='waiting')row.status='cancelled'
+    plan.cancel_waiting()
     refresh(true)
     return snapshot()
   }finally{plan.free()}

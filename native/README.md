@@ -333,6 +333,14 @@ O módulo `logic/src/proposals.rs` identifica os intervalos UTF-16 das propostas
 
 O módulo `logic/src/layout.rs` calcula também os limites dos campos, das janelas e da barra lateral de Work e Code. O navegador informa o espaço disponível e mantém a medida preferida separada daquela que cabe na tela.
 
+## Contexto, projetos e experimentos na 1.36.0
+
+- `logic/src/context_plan.rs` controla a reserva de saída, o orçamento de bytes e tokens, a calibração e a escolha de compactação. O navegador entrega medidas e recupera trechos do histórico.
+- `logic/src/code_project.rs` recebe bytes UTF-8, valida os limites de leitura e gera páginas, intervalos e recortes. O navegador mantém os seletores e lê os arquivos escolhidos.
+- `logic/src/desk_codec.rs` valida os registros portáteis de Work e Code e preserva a ordem dos campos usados no cálculo de revisões. O catálogo em TypeScript verifica a compatibilidade do modelo. O formato externo continua na versão 1.
+- `logic/src/team.rs` agenda as etapas, limita chamadas, controla os repasses e compõe o relatório. Autorizações, conexões e cancelamentos continuam na aplicação.
+- `logic/src/experiment.rs` gera desafios e agrega as avaliações do Modo Teste. O navegador fornece os sorteios e apresenta resultados e custos.
+
 ## Recompilar
 
 Versões usadas com Node 24.18.0 no Windows x64
