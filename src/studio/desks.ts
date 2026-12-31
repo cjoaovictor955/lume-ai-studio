@@ -1,4 +1,5 @@
 import type {Report,Team} from './team.ts'
+import {logic} from '../platform/logic.ts'
 import {t} from '../ui/i18n.ts'
 
 export type Task={id:string,text:string,done:boolean}
@@ -28,10 +29,16 @@ export function deskBusy(key:string){return active.get(key)?.()??false}
 
 export function deskChanged(key:string){
   if(typeof window==='undefined')return
-  let parts:unknown
-  try{parts=JSON.parse(key)}catch{return}
-  if(Array.isArray(parts)&&typeof parts[0]==='string')
-    window.dispatchEvent(new CustomEvent('lume-desks',{detail:parts[0]}))
+  const suffix:string|undefined=logic().desk_suffix(key,false)
+  if(suffix!==undefined)window.dispatchEvent(new CustomEvent('lume-desks',{detail:suffix}))
+}
+
+// Editing, imports and recovery share the v1 split between draft and history.
+// The caller checks revisions and owns the transaction.
+export function putDesk(tx:IDBTransaction,key:string,desk:Desk,revision:string,historyChanged:boolean){
+  const {history,...data}=desk
+  tx.objectStore('desks').put({key,revision,data})
+  if(historyChanged)tx.objectStore('reports').put(history,key)
 }
 
 export async function readDesk(key:string):Promise<Snapshot|undefined>{
@@ -67,9 +74,7 @@ async function persist(key:string,data:Desk,revision:string|undefined,historyCha
         'Otra pestaña cambió el proyecto. Copia tu trabajo antes de actualizar.')):tx.error)
       request.onsuccess=()=>{
         if(request.result?.revision!==revision){conflict=true;tx.abort();return}
-        const {history,...draft}=data
-        store.put({key,revision:next,data:draft})
-        if(historyChanged)tx.objectStore('reports').put(history,key)
+        putDesk(tx,key,data,next,historyChanged)
       }
     })
   }finally{db.close()}

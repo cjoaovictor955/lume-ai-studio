@@ -41,8 +41,8 @@ pub fn branch_tree(
     if lineage {
         family.push(selected as u32)
     }
-    let graph = (!expanded)
-        .then(|| Groups::build(&rows, family.iter().map(|&i| i as usize), active, false));
+    let graph =
+        (!expanded).then(|| Groups::build(&rows, family.iter().map(|&i| i as usize), active));
     let entries = graph.as_ref().map_or(&family, |g| &g.visible);
     let mut positions = vec![NONE; slots + 1];
     let mut nodes = Vec::with_capacity(entries.len());

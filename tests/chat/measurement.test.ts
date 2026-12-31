@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {getModel,withModel} from '../../shared/models.ts'
 import {newAnswer,textMeter,visibleOutput,type Turn} from '../../src/chat/chat.ts'
 import {inputBasis,prepare,previewContext} from '../../src/chat/context.ts'
+import {textSizeTypeScript} from '../../src/chat/textSize.ts'
 
 const settings={...withModel(getModel('gpt-5.4-mini')),system:'Faça A',web:false,code:false,image:false}
 const prompt={role:'user' as const,text:'Pergunta'}
@@ -88,4 +89,70 @@ test('Leituras em rajada ou sem intervalo suficiente não fabricam uma velocidad
   assert.equal(meter.finish().speed,undefined)
   meter.add('último',640)
   assert.ok(meter.finish().delivery)
+})
+
+test('Medidor tolera relógio regressivo, pausas e callbacks tardios após encerrar',()=>{
+  const meter=textMeter()
+  meter.add('a'.repeat(35),400)
+  meter.add('b'.repeat(70),1400)
+  meter.add('fora de ordem',1350)
+  meter.add('só tempo real',Infinity)
+  meter.add('c'.repeat(105),3400)
+  assert.equal(meter.tokens(),60)
+  assert.deepEqual(meter.finish().speed,{median:15,peak:30})
+  const read=meter.average
+  assert.equal(read(5400),10)
+  meter.dispose()
+  meter.dispose()
+  assert.equal(read(6400),undefined)
+})
+
+test('Rajadas longas preservam a primeira entrega e as leituras intermediárias',()=>{
+  const meter=textMeter()
+  for(let i=0;i<130;i++)meter.add('a'.repeat(35),i*100)
+  assert.equal(meter.tokens(),1300)
+  assert.equal(meter.average(12900),100)
+  meter.add('atrasado',100)
+  meter.add('a'.repeat(35),13000)
+  assert.deepEqual(meter.finish().delivery,{average:100,duration:13000,measured:false})
+  assert.deepEqual(meter.finish().speed,{median:100,peak:100})
+  meter.dispose()
+})
+
+test('Os pesos do streaming seguem o estimador para todas as unidades UTF-16',()=>{
+  const meter=textMeter()
+  let chars=0
+  try {
+    for(let i=0;i<65536;i++){
+      const unit=String.fromCharCode(i)
+      meter.add(unit,i)
+      chars+=textSizeTypeScript(unit).chars
+      assert.equal(meter.tokens(),Math.ceil(chars/3.5))
+    }
+  } finally {meter.dispose()}
+})
+
+test('Após uma hora, a velocidade continua sendo por segundo e inclui pausas',()=>{
+  const meter=textMeter()
+  const chunk='a'.repeat(35)
+  try {
+    for(let i=0;i<=3601;i++)meter.add(chunk,i*1000)
+    assert.deepEqual(meter.finish().speed,{median:10,peak:10})
+    meter.add(chunk,3601500)
+    meter.add(chunk,3602000)
+    assert.deepEqual(meter.finish().speed,{median:10,peak:20})
+    meter.add(chunk,8000000)
+    assert.deepEqual(meter.finish().speed,{median:0,peak:20})
+    assert.equal(meter.tokens(),36050)
+  } finally {meter.dispose()}
+})
+
+test('A média ao vivo ignora instantes inválidos ou anteriores ao último trecho',()=>{
+  const meter=textMeter()
+  try {
+    meter.add('a'.repeat(35),0)
+    meter.add('b'.repeat(35),1000)
+    for(const ms of [Number.NaN,Infinity,700])assert.equal(meter.average(ms),undefined)
+    assert.equal(meter.average(1000),10)
+  } finally {meter.dispose()}
 })

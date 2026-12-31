@@ -228,3 +228,61 @@ test('recusa conteúdo inválido, inclusive em cópia secundária, antes de alte
   for(const value of invalid)await assert.rejects(deskPlan(suffix,value),/inválidos/)
   assert.equal((await readDesk(work))?.revision,revision)
 })
+
+test('filtra chaves antes de ler o conteúdo e mantém a ordem UTF-16 do pacote',async()=>{
+  const profile='.qa\ud800'
+  const key=(project:string)=>JSON.stringify([profile,'work',project])
+  const projects=['\ue000','😀','\udfff','a','\ufffd']
+  for(const id of projects)await writeDesk(key(id),desk(id))
+  // Unrelated drafts are intentionally malformed: reading one would reject the plan.
+  const excluded=[
+    JSON.stringify(['.qa\ufffd','work','outro']),
+    JSON.stringify([profile,'work','recuo'],null,2),
+    JSON.stringify([profile,'work','extra',0]),
+    JSON.stringify([profile,'outro','id']),
+    JSON.stringify([profile,'code',42]),'['
+  ]
+  await legacy(tx=>{
+    for(const key of excluded)tx.objectStore('desks').put({key,data:{},revision:'legado'})
+  })
+  const plan=await deskPlan(profile)
+  assert.deepEqual(plan.data.entries.map(e=>key(e.project)),projects.map(key).sort())
+  await plan.commit()
+  assert.equal((await deskPlan(profile,plan.data)).changed,false)
+})
+
+test('não propõe ao Drive uma mesclagem com mais versões do que o leitor aceita',async()=>{
+  const local=desk('Edição local')
+  const revision=await writeDesk(work,local)
+  const remote={...desk('Remoto'),history:[],tasks:[]}
+  const versions=Array.from({length:10_000},(_,i)=>({...remote,task:String(i)}))
+  await assert.rejects(deskPlan(suffix,wire(...versions)),/limite/i)
+  // The local head is already in this bundle. Count distinct revisions.
+  const exact=await deskPlan(suffix,wire(local,...versions.slice(1)))
+  assert.equal(exact.data.entries[0].versions.length,10_000)
+  assert.deepEqual(await readDesk(work),{key:work,data:local,revision})
+  assert.deepEqual(await deskCopies(work),[])
+})
+
+test('a união de projetos de duas origens respeita o limite do pacote',async()=>{
+  const local=desk('Projeto local')
+  const revision=await writeDesk(work,local)
+  const remote={...desk('Remoto'),history:[],tasks:[]}
+  const entries=Array.from({length:10_000},(_,i)=>({mode:'code',project:String(i),versions:[remote]}))
+  await assert.rejects(deskPlan(suffix,{version:1,entries}),/limite/i)
+  assert.deepEqual(await readDesk(work),{key:work,data:local,revision})
+  assert.equal(await readDesk(JSON.stringify([suffix,'code','0'])),undefined)
+})
+
+test('uma nova sincronização invalida a anterior mesmo sem trocar a revisão do rascunho',async()=>{
+  const current=desk('Local')
+  const revision=await writeDesk(work,current)
+  const delayed=await deskPlan(suffix,wire(current,desk('Antiga')))
+  const newest=await deskPlan(suffix,wire(current,desk('Nova')))
+  await delayed.verify()
+  await newest.commit()
+  assert.equal((await readDesk(work))?.revision,revision)
+  await assert.rejects(delayed.verify(),/mudou/)
+  await assert.rejects(delayed.commit(),/mudou/)
+  assert.deepEqual((await deskCopies(work)).map(c=>c.data.task),['Nova'])
+})

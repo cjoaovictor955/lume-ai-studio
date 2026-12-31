@@ -1,4 +1,5 @@
 import type { Answer, Source } from './chat.ts'
+import {logic} from '../platform/logic.ts'
 
 // Project the same accumulated intervals used by applyEvent onto the live clock.
 export function reasoningStart(start:number, answer:Answer) {
@@ -13,24 +14,9 @@ export function publicLink(raw?:string) {
   }catch{ /* The provider can still be streaming a partial URL. */ }
 }
 
-export function researchLinks(sources: readonly Source[]) {
-  const links = new Map<string,{url:string,host:string,title:string,cited:boolean}>()
-  for (const source of sources) {
-    const link=publicLink(source?.url)
-    if(!link)continue
-    // A later round can cite an earlier source. Preserve the most useful title.
-    const url=link.href
-    const host=link.hostname.replace(/^www\./,'')
-    const title=typeof source.title==='string'?source.title.trim():''
-    const informative=title && title!==source.url && title!==host && title!==link.hostname
-    const previous=links.get(url)
-    links.set(url,{
-      url,host,
-      title:informative && (!previous?.title || source.cited) ? title : previous?.title || '',
-      cited:!!(previous?.cited || source.cited)
-    })
-  }
-  return [...links.values()].sort((a,b)=>Number(b.cited)-Number(a.cited))
+type ResearchLink={url:string,host:string,title:string,cited:boolean}
+export function researchLinks(sources:readonly Source[]):ResearchLink[]{
+  return sources.length?logic().research_links(sources,publicLink):[]
 }
 
 // Short replies refresh quickly. Large replies still coalesce multiple chunks
@@ -40,9 +26,7 @@ export function markdownInterval(length:number) {
 }
 
 export function markdownNeedsContext(text:string) {
-  // A definition nested inside a quote or list also resolves earlier links.
-  return text.includes('\r') || (text.includes('[') &&
-    (text.includes('[^') || /^[ \t]*(?:(?:>|[-+*][ \t]|\d+[.)][ \t])[^\r\n]*)?\[/m.test(text)))
+  return logic().markdown_needs_context(text)
 }
 
 export const markdownSize=1800
@@ -51,32 +35,18 @@ export function markdownParts(text:string) {
   return markdownPartsTypeScript(text)
 }
 
-// Split only at blank lines outside a top-level fence. Keep nested containers,
-// HTML and their successors together. Check global links before calling.
-export function markdownPartsTypeScript(text:string) {
-  const blocks:string[]=[]
-  let start=0,fence=''
-  for(let cursor=0;cursor<text.length;){
-    const end=text.indexOf('\n',cursor)
-    if(end<0)break
-    const line=text.slice(cursor,end)
-    if(fence){
-      const close=/^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
-      if(close && close[1].startsWith(fence))fence=''
-    }else{
-      const open=/^(`{3,}|~{3,})/.exec(line)
-      if(open){
-        fence=open[1]
-        if(fence[0]==='`' && line.includes('`',fence.length))break
-      }else if(/^(?:[ \t>]|[-+*](?:[ \t]|$)|\d+[.)](?:[ \t]|$))|</.test(line))break
-    }
-    cursor=end+1
-    if(!fence && end-start>=markdownSize && text[cursor]==='\n' && cursor+1<text.length){
-      blocks.push(text.slice(start,end))
-      cursor++
-      start=cursor
-    }
+// The sparse, dense and document scanners all return offsets after two LFs.
+// Slice only the current snapshot and append directly to the retained prefix.
+export function appendMarkdownSlices(text:string,blocks:string[],cuts?:Uint32Array,start=0){
+  if(!cuts && text.includes('\n\n',markdownSize))cuts=logic().markdown_cuts(text,markdownSize)
+  if(cuts)for(const end of cuts){
+    blocks.push(text.slice(start,end-2))
+    start=end
   }
   blocks.push(text.slice(start))
   return blocks
+}
+
+export function markdownPartsTypeScript(text:string) {
+  return appendMarkdownSlices(text,[])
 }

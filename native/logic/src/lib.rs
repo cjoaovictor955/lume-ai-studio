@@ -4,6 +4,12 @@ use js_sys::{Array, Function, Object, Promise, Reflect};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
+const CHARS_PER_TOKEN: f64 = 3.5;
+
+fn estimate_tokens(chars: f64) -> f64 {
+    (chars / CHARS_PER_TOKEN).ceil()
+}
+
 fn get(x: &JsValue, key: &str) -> JsValue {
     if !x.is_object() && !x.is_function() {
         return JsValue::UNDEFINED;
@@ -108,24 +114,44 @@ fn recent_first(rows: &Array) -> Array {
 }
 
 mod catalog;
+mod chat_events;
+mod chat_export;
 mod code_project;
 mod code_reader;
 mod context_plan;
+mod context_research;
+mod delivery;
 mod desk_codec;
 mod desk_merge;
+mod desk_team;
+mod document_ranking;
+mod draft_measure;
 mod drive;
 mod experiment;
 mod folders;
+mod history_summary;
+mod history_view;
+mod lab_reports;
 mod layout;
 mod merge;
 mod outline;
+mod preferences;
+mod pricing;
+mod project_actions;
 mod proposals;
 mod prose;
 mod selection;
 mod skill_library;
+mod stream_blocks;
 mod team;
 mod titles;
 mod updates;
+mod vcs_automation;
+mod vcs_extensions;
+mod vcs_preview;
 mod versions;
+mod voice_flow;
+mod voice_history;
+mod voice_tools;
 mod wave;
 mod workspace;

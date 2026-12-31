@@ -36,6 +36,15 @@ afterEach(()=>{
   }
 })
 
+test('Um perfil nulo impede o início de toda a equipe paralela',()=>{
+  const profile=agent('a')
+  const group=team([worker('Simples'),worker('Com VCS',profile)])
+  for(const profiles of [[null,profile],[profile,null]]){
+    store.set('lume.vcs.1'+suffix,JSON.stringify(profiles))
+    assert.throws(()=>prepareTeam(group,assignment,suffix),/VCS indisponível/)
+  }
+})
+
 for(const [strategy,label,names,sources] of [
   [0,'paralelo','ABCABC',[[],[],[],[0,1,2],[0,1,2],[0,1,2]]],
   [1,'sequencial','ABCABC',[[],[0],[1],[2],[3],[4]]],
@@ -216,6 +225,34 @@ test('ações VCS contam no orçamento e acumulam uso e cache mesmo com limite o
   assert.equal(full.calls,1)
   assert.equal(full.status,'error')
   assert.match(full.events.join(' '),/contexto/)
+})
+
+test('as janelas da equipe recusam frações, números com volta de 32 bits e valores convertíveis',()=>{
+  const m=worker('A')
+  const current=configured(m,[])
+  for(const bad of [8192.5,Infinity,NaN,-1,2**32+8192]){
+    assert.equal(room({...m,window:bad},current),0)
+    assert.equal(room(m,{...current,maxTokens:bad}),0)
+  }
+  const stored=JSON.parse('{"window":"8192","maxTokens":"64"}')
+  assert.equal(room({...m,window:stored.window},current),0)
+  assert.equal(room(m,{...current,maxTokens:stored.maxTokens}),0)
+  assert.equal(room({...m,window:17},{...current,maxTokens:16}),1)
+})
+
+test('uma configuração desbloqueada mantém as restrições do VCS sem alterar o perfil salvo',()=>{
+  const profile={...agent('A'),locked:false}
+  const m=worker('A',profile)
+  m.settings={...m.settings,web:true,code:true,image:true,system:'Local'}
+  const original=structuredClone({m,profile})
+  vcs(profile)
+  skill('Priorizar totais')
+  const [participant]=prepareTeam(team([{...m,skills:['s','s']}]),assignment,suffix)
+  assert.deepEqual(participant.s,configured(m,[profile]))
+  assert.deepEqual([participant.s.web,participant.s.code,participant.s.image],[false,false,false])
+  assert.equal(participant.s.system,profile.settings.system)
+  assert.equal(participant.prompt('',false).text.split('Priorizar totais').length,2)
+  assert.deepEqual({m,profile},original)
 })
 
 test('mudanças no VCS ou na Skill entre preparação e execução impedem o transporte',async()=>{

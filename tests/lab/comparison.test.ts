@@ -40,6 +40,23 @@ test('Correção JSON não converte números fora de faixa em null',()=>{
   assert.equal(gradeTrial({...b,response:'{"x":null}',expected:'{"x":-1e999}'},'json').match,false)
 })
 
+test('Gabarito JSON separa números arredondados sem alterar strings, tipos nem ordem de chaves',()=>{
+  const matches=(expected:string,response:string)=>gradeTrial({...a,expected,response},'json').match
+  const id='9007199254740993'
+  assert.equal(matches(id,'9007199254740992'),false)
+  assert.equal(matches('[1.0000000000000001]','[1]'),false)
+  assert.equal(matches('[1e-800]','[0]'),false)
+  assert.equal(matches('-0e9223372036854775808','0'),true)
+  assert.equal(matches('1e-9223372036854775809','10e-9223372036854775810'),true)
+  assert.equal(matches('1e-9223372036854775809','1e-9223372036854775810'),false)
+  assert.equal(matches('{"k":1e999}','{"k":1e999}'),false)
+  assert.equal(matches('{"k":'+id+'}','{"k":"'+id+'"}'),false)
+  const str=JSON.stringify('id "123" \\ \ud800 '+id)
+  assert.equal(matches('{"k":'+id+',"str":'+str+',"n":-0}',
+    '{"str":'+str+',"n":0.00,"k":9.007199254740993e15}'),true)
+  assert.equal(matches('{"id":'+id+'}','{"id":0'+id+'}'),false)
+})
+
 test('Só rodadas completas entram no comparativo, mesmo sem gabarito',()=>{
   const rows=[{...a,batch:3,first:10},{...b,batch:2,alias:undefined,response:'B'},
     {...a,batch:2,alias:undefined,response:'A'},b,a]

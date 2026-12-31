@@ -5,8 +5,51 @@ import { newAnswer, type Turn } from '../../src/chat/chat.ts'
 import { prepare, previewContext } from '../../src/chat/context.ts'
 import { foldChat } from '../../src/history/foldChat.ts'
 import { foldLatin } from '../../src/platform/native.ts'
+import { logic } from '../../src/platform/logic.ts'
 
 const unicode = (text:string) => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+
+test('A busca direta aceita a mesma grafia latina que a chave normalizada e trata ponto como texto',()=>{
+  for(const letter of 'abcdefghijklmnopqrstuvwxyz'){
+    const term='x'+letter+'.z'
+    const pattern=logic().context_literal(term)!
+    assert.equal(pattern.test('x'+letter+'az'),false)
+    for(let i=0;i<=255;i++){
+      const sample='X'+String.fromCharCode(i)+'.Z'
+      assert.equal(pattern.test(sample),unicode(sample).includes(term))
+    }
+  }
+  assert.equal(logic().context_literal('東京大学'),undefined)
+  assert.equal(logic().context_literal('a'.repeat(65)),undefined)
+})
+
+test('Termos do contexto mantêm a ordem, os limites e a normalização Unicode',()=>{
+  const words=Array.from({length:29},(_,i)=>'item'+i)
+  assert.deepEqual(logic().context_terms('AÇÃO acao 東京大学 v1.2 '+words.join(' ')),
+    ['acao','東京大学','v1.2',...words.slice(0,17)])
+  assert.deepEqual(logic().context_terms(' '.repeat(1997)+'final'),[])
+})
+
+test('Uma busca inicial ampla conserva recortes, índices de anexo e permissões da pesquisa',()=>{
+  const settings={...withModel(getModel('gpt-5.6-sol')),compact:true}
+  const turns:Turn[]=Array.from({length:180},(_,i)=>({
+    prompt:{role:'user',text:'Pergunta '+i},
+    answer:{...newAnswer(settings.model),text:'texto '+i+' '+'z'.repeat(1600)}
+  }))
+  turns[2].prompt.text='AC\u0327A\u0303O em decomposição'
+  turns[3].answer.text='ÁÇÃO! '+turns[3].answer.text
+  turns[4].prompt.files=[{name:'ação.txt',mime:'text/plain',data:'origem'}]
+  turns[5].answer.queries=['ação']
+  turns[6].prompt.text='x'.repeat(600)+'ação'
+  turns[7].answer.text='x'.repeat(900)+'ação'
+  for(const recallWeb of [true,false,true]){
+    const {messages}=prepare(turns,{...settings,recallWeb},{role:'user',text:'acao'},8500)
+    const kept=(i:number)=>messages.some(m=>m.role==='user' && m.text===turns[i].prompt.text)
+    for(const i of [2,3,4])assert.ok(kept(i))
+    assert.equal(kept(5),recallWeb)
+    assert.ok(!kept(6) && !kept(7))
+  }
+})
 
 test('Chaves latinas preservam aspas, travessões e reticências ao remover acentos', () => {
   for (const sign of '“”‘’–—…') {

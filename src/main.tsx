@@ -11,7 +11,7 @@ import {overrides,type Rates} from './usage/pricing.ts'
 import {locale,t} from './ui/i18n.ts'
 import {preserveOutside} from './media/pixels.ts'
 import { lazy, memo, useDeferredValue, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { inputBasis, prepare, previewContext } from './chat/context.ts'
+import { inputBasis, prepare, createPreview } from './chat/context.ts'
 import {prepareLogic} from './platform/logic.ts'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
@@ -588,8 +588,9 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
   const previewText = useDeferredValue(live ? '' : composed)
   const modelContext=useMemo(()=>({turns:history,prompt:{role:'user' as const,text:composed,files},
     rejected:rejected?.chat===chat.id?rejected:undefined}),[history,composed,files,rejected,chat.id])
+  const previewContext = useMemo(createPreview,[chat.id,suffix])
   const preview = useMemo(() => previewContext(history, outbound, { role: 'user', text: previewText, files }, ceiling),
-    [history, outbound, files, ceiling, previewText, model.context, model.maxOutput])
+    [previewContext, history, outbound, files, ceiling, previewText, model.context, model.maxOutput])
   const needsChoice = preview.needsChoice
   const omitted = preview.omitted
 
@@ -1063,6 +1064,7 @@ function App({ boot }: { boot: ReturnType<typeof startup> }) {
         }
       }
     } finally {
+      meter.dispose()
       checkpoint?.dispose()
       cancelAnimationFrame(frame)
       controller.current = null

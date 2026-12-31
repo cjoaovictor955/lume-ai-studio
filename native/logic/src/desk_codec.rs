@@ -7,6 +7,7 @@ use wasm_bindgen::prelude::*;
 type Checked = Option<JsValue>;
 const MAX_SAFE: f64 = 9_007_199_254_740_991.;
 const MAX_LIMIT: f64 = 100_000_000.;
+pub(crate) const MAX_DESK_ITEMS: u32 = 10_000;
 
 fn record(value: JsValue) -> Checked {
     (value.is_object() && !Array::is_array(&value)).then_some(value)
@@ -297,7 +298,7 @@ pub fn decode_desks(value: JsValue, accepts: &Function) -> Option<JsValue> {
     }
     let work = Set::new(&JsValue::UNDEFINED);
     let code = Set::new(&JsValue::UNDEFINED);
-    list(get(&bundle, "entries"), 0, 10_000, |value| {
+    list(get(&bundle, "entries"), 0, MAX_DESK_ITEMS, |value| {
         let entry = record(value)?;
         let mode = choice(get(&entry, "mode"), &["work", "code"])?;
         let project = desk_project_id(get(&entry, "project"))?;
@@ -306,7 +307,7 @@ pub fn decode_desks(value: JsValue, accepts: &Function) -> Option<JsValue> {
             return None;
         }
         seen.add(&project);
-        let versions = list(get(&entry, "versions"), 1, 10_000, |v| {
+        let versions = list(get(&entry, "versions"), 1, MAX_DESK_ITEMS, |v| {
             portable_desk(v, accepts)
         })?;
         Some(obj(&[

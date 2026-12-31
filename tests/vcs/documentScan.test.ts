@@ -49,6 +49,36 @@ test('Quatro resultados perfeitos não escondem erros UTF-8 nem bytes NUL no res
   }
 })
 
+test('Consultas sem termos ainda validam o arquivo até o último byte',async()=>{
+  for(const query of ['', '--'])for(const invalid of [0xff,0xc3,0]){
+    const file=new Blob()
+    file.stream=()=>new ReadableStream({start(controller){
+      controller.enqueue(new TextEncoder().encode('Ação 🐈 '.repeat(2000)))
+      controller.enqueue(Uint8Array.of(invalid))
+      controller.close()
+    }})
+    await assert.rejects(passages(file,query,signal),invalid?TypeError:/UTF-8/)
+  }
+})
+
+test('Janelas em branco não ocultam um trecho válido em texto ou PDF',async()=>{
+  const tail='fim 🧭'
+  const spaces=' \t\n'.repeat(4000)
+  const hits=await passages(new Blob([spaces,tail]),'',signal)
+  assert.ok(hits.some(part=>part.endsWith(tail)))
+  assert.ok(hits.every(part=>part.trim()))
+  assert.deepEqual(await passages(new Blob([spaces]),'',signal),[])
+
+  const top=bestPassages('',false)
+  const stream=new ReadableStream({start(c){
+    c.enqueue({items:[{str:'início'+spaces+tail}]})
+    c.close()
+  }})
+  assert.ok(await scanPage(stream,1,top,signal))
+  assert.ok(top.results().some(part=>part.endsWith(tail)))
+  assert.ok(top.results().every(part=>part.slice('Página 1\n'.length).trim()))
+})
+
 test('O leitor cancela uma leitura pendente e preserva a causa de interrupção',async()=>{
   const controller=new AbortController()
   const file=new Blob(['a'])
@@ -123,4 +153,31 @@ test('Uma página sem texto permite análise visual e quatro trechos perfeitos c
   assert(await scanPage(page,2,top,signal))
   assert.equal(cancelled,true)
   assert.equal(top.results().length,4)
+})
+
+test('O último trecho de PDF não repete a sobreposição já incluída na página',async()=>{
+  for(const size of [2101,2350,2351,4450]){
+    const raw='x'.repeat(size-2)+'🐈'
+    const top=bestPassages('',false)
+    const stream=new ReadableStream({start(c){
+      c.enqueue({items:[{str:raw}]})
+      c.close()
+    }})
+    assert.ok(await scanPage(stream,7,top,signal))
+    const first=size===2351?raw.slice(0,2349):raw.slice(0,2350)
+    const expected=size<=2350?[first]:[first,raw.slice(2100)]
+    assert.deepEqual(top.results().map(part=>part.slice('Página 7\n'.length)),expected)
+  }
+})
+
+test('Cancelar uma página de PDF interrompe o lote pendente e libera o leitor',async()=>{
+  let cancelled=0
+  const stream=new ReadableStream<{items:{str:string}[]}>({cancel(){cancelled++}})
+  const controller=new AbortController()
+  const reason=new Error('Fechar PDF')
+  const pending=scanPage(stream,2,bestPassages('texto',false),controller.signal)
+  controller.abort(reason)
+  assert.equal(cancelled,1)
+  await assert.rejects(pending,e=>e===reason)
+  assert.equal(stream.locked,false)
 })

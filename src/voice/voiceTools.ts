@@ -1,9 +1,9 @@
 import {decodeBase64} from '../platform/base64.ts'
 import {voiceActions,type Action} from '../vcs/automation.ts'
 import {reply} from '../chat/chat.ts'
-import {isRecord} from '../../server/transport.ts'
+import {bindings,ensureLogic} from '../platform/logic.ts'
 import {liveBackend} from '../../shared/audio.ts'
-import type {Expense} from '../../shared/media.ts'
+import type {Expense,Usage} from '../../shared/media.ts'
 import type {Settings,ChatEvent,Attachment} from '../../shared/types.ts'
 import {t} from '../ui/i18n.ts'
 
@@ -81,56 +81,41 @@ export async function voiceImage(file:Attachment,bytes:number){
 type Hooks={live:boolean,signal:AbortSignal,send:(event:object)=>void,maxBytes:()=>number,
   status:(label:string)=>void,record:RecordEvent,charge:(expense:Expense)=>void}
 type Call={name:string,call_id:string,arguments:string}
-function call(item:unknown):item is Call{
-  return isRecord(item)&&item.type==='function_call' && (!item.status||item.status==='completed') &&
-    typeof item.call_id==='string'&&item.call_id.length>0&&item.call_id.length<=256 &&
-    typeof item.name==='string'&&typeof item.arguments==='string'
-}
+type Command='reset'|{calls:Call[]}|{delegation:string,usage?:Usage}
 export function toolSession(tools:VoiceTools,h:Hooks){
-  const handled=new Set<string>(),completed=new Set<string>()
-  const delegated=new Map<string,Call[]>()
-  let operation=new AbortController(),used=0,round=0,speaking=false
-  const repeated=new Set<string>()
-  function reset(){
-    operation.abort()
-    delegated.clear()
-    operation=new AbortController()
-    repeated.clear()
-    used=round=0
-    h.status('')
-  }
-  async function execute(calls:Call[]){
-    const pending=calls.filter(c=>{
-      if(handled.has(c.call_id))return false
-      handled.add(c.call_id)
-      return true
-    })
-    if(!pending.length || operation.signal.aborted)return
+  ensureLogic()
+  const plan=new bindings.VoiceToolPlan(h.live)
+  let operation=new AbortController()
+  // A hook can abort synchronously. Let the current stack unwind before freeing
+  // the plan. The bounded signal blocks every resumption after an await.
+  if(h.signal.aborted)plan.free()
+  else h.signal.addEventListener('abort',()=>queueMicrotask(()=>plan.free()),{once:true})
+  async function execute(pending:Call[]){
+    if(!pending.length || operation.signal.aborted || h.signal.aborted)return
     const signal=AbortSignal.any([h.signal,operation.signal])
     const {rounds}=tools.limits()
-    const exhausted=++round>rounds
+    const exhausted=plan.begin(rounds)
     for(const c of pending){
       if(signal.aborted)return
       let text='Tool unavailable or limit reached. Do not repeat.',image=''
       const action:Action|undefined=tools.enabled.get(c.name)
       const limits=tools.limits()
-      if(action && !exhausted && round<=limits.rounds && used<limits.limit && c.arguments.length<=65536){
-        used++
+      if(action && plan.reserve(exhausted,limits.limit,limits.rounds,c.arguments.length)){
         try{
-          const args:unknown=JSON.parse(c.arguments)
-          const key=JSON.stringify([c.name,args])
-          if(!isRecord(args)||repeated.has(key))throw Error('arguments')
-          repeated.add(key)
+          const args:Record<string,unknown>=plan.arguments_for(c.name,c.arguments)
           h.status(action.label)
+          if(signal.aborted)return
           h.record({type:'activity',label:action.label})
+          if(signal.aborted)return
           const bounded=AbortSignal.any([signal,AbortSignal.timeout(90000)])
           const checkResult=()=>{
             bounded.throwIfAborted()
             const current=tools.limits()
-            if(used>current.limit||round>current.rounds)throw Error('permission')
+            if(!plan.within(current.limit,current.rounds))throw Error('permission')
             action.check?.()
           }
-          action.check?.()
+          checkResult()
+          bounded.throwIfAborted()
           const result=await action.run(args,bounded)
           checkResult()
           if(typeof result==='string')text=result||'(empty)'
@@ -152,47 +137,32 @@ export function toolSession(tools:VoiceTools,h:Hooks){
         }
       }
       if(signal.aborted)return
-      const max=Math.min(16000,Math.floor((h.maxBytes()-(h.live?image.length:0)-2048)/6))
-      const value=text.length>max?text.slice(0,Math.max(0,max-20))+'… [truncated]':text
-      const output=h.live && image?[{type:'input_text',text:value},{type:'input_image',image_url:image}]:value
-      h.send({type:h.live?'response.item.create':'conversation.item.create',item:{type:'function_call_output',call_id:c.call_id,output}})
-      if(!h.live && image)h.send({type:'conversation.item.create',item:{type:'message',role:'user',
-        content:[{type:'input_image',image_url:image}]}})
+      for(const event of plan.output(c.call_id,text,image,h.maxBytes())){
+        if(signal.aborted)return
+        h.send(event)
+      }
     }
+    if(signal.aborted)return
     h.status('')
+    if(signal.aborted)return
     const limits=tools.limits()
-    const last=round>=limits.rounds || used>=limits.limit
-    if(!exhausted)h.send({type:'response.create',...(!h.live && last && {response:{tool_choice:'none'}})})
+    const next:object|undefined=plan.next_response(exhausted,limits.limit,limits.rounds)
+    if(next && !signal.aborted)h.send(next)
   }
   async function ingest(e:Record<string,unknown>){
     if(h.signal.aborted)return
-    if(!h.live){
-      if(e.type==='input_audio_buffer.speech_started'||e.type==='input_audio_buffer.committed')reset()
-      if(e.type==='response.done'&&isRecord(e.response)&&e.response.status==='completed'&&Array.isArray(e.response.output)){
-        await execute(e.response.output.filter(call))
-      }
-      return
-    }
-    if(e.type==='session.output_transcript.delta')speaking=true
-    if(e.type==='session.input_transcript.delta' && (speaking||used>0||delegated.size)){speaking=false;reset()}
-    if(e.type!=='response.event'||!isRecord(e.event))return
-    const nested=e.event
-    const response=isRecord(nested.response)?nested.response:{}
-    const id=String(e.delegation_id??'')
-    if(nested.type==='response.output_item.done' && call(nested.item)){
-      const list=delegated.get(id)??[]
-      list.push(nested.item);delegated.set(id,list)
-    }
-    if(nested.type==='response.failed'||nested.type==='response.cancelled'||nested.type==='response.incomplete')delegated.delete(id)
-    if(nested.type==='response.completed' && typeof response.id==='string' && !completed.has(response.id)){
-      completed.add(response.id)
-      const u=response.usage
-      if(isRecord(u)&&typeof u.input_tokens==='number'&&typeof u.output_tokens==='number')
-        h.charge({model:liveBackend,finishedAt:Date.now(),usage:{type:'usage',input:u.input_tokens,output:u.output_tokens,
-          cached:isRecord(u.input_tokens_details)&&typeof u.input_tokens_details.cached_tokens==='number'?u.input_tokens_details.cached_tokens:undefined}})
-      const calls=delegated.get(id)??[]
-      delegated.delete(id)
-      await execute(calls)
+    const command:Command|undefined=plan.ingest(e)
+    if(!command)return
+    if(command==='reset'){
+      operation.abort()
+      plan.reset()
+      operation=new AbortController()
+      h.status('')
+    }else if('calls' in command){
+      await execute(command.calls)
+    }else{
+      if(command.usage)h.charge({model:liveBackend,finishedAt:Date.now(),usage:command.usage})
+      if(!h.signal.aborted)await execute(plan.complete(command.delegation))
     }
   }
   // Descriptions can include names of private files. Recheck after SDP negotiation.

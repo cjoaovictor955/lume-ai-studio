@@ -2,9 +2,33 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {IDBFactory,IDBObjectStore} from 'fake-indexeddb'
 import {getModel,withModel} from '../../shared/models.ts'
-import {archiveInstructions,clearHistory,duplicateAgent,readHistory,unusedDocs,type Agent} from '../../src/vcs/vcsHistory.ts'
+import {agentSettings,archiveInstructions,clearHistory,duplicateAgent,readHistory,unusedDocs,type Agent} from '../../src/vcs/vcsHistory.ts'
 
 Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true})
+
+test('A configuração de consulta de documentos exige ativação booleana explícita',()=>{
+  const agent:Agent={id:'a',name:'A',settings:withModel(getModel()),description:'',locked:false,
+    docs:[{id:'doc',name:'Notas'}],automatic:true,retrieve:true}
+  assert.equal(agentSettings(agent).vcs?.retrieve,true)
+  assert.equal(agentSettings({...agent,docs:[]}).vcs?.retrieve,false)
+  for(const value of [1,'false',{},[]]){
+    const broken=JSON.parse(JSON.stringify({...agent,retrieve:value}))
+    assert.equal(agentSettings(broken).vcs?.retrieve,false)
+    assert.equal(agentSettings(duplicateAgent(broken,'Cópia')).vcs?.retrieve,false)
+  }
+})
+
+test('Uma referência corrompida bloqueia a limpeza inteira antes do primeiro arquivo',()=>{
+  const doc={id:'arquivo',name:'Notas'}
+  const agent:Agent={id:'a',name:'A',settings:withModel(getModel()),docs:[doc],description:'',locked:false}
+  for(const bad of [null,{},[null],[{id:''}],[{id:3}],[doc,null]]){
+    const broken:Agent={...agent,docs:JSON.parse(JSON.stringify(bad))}
+    assert.throws(()=>unusedDocs([doc],[broken]),TypeError)
+    assert.throws(()=>unusedDocs(broken.docs,[]),TypeError)
+    assert.throws(()=>duplicateAgent(broken,'Cópia'),TypeError)
+  }
+  assert.deepEqual(unusedDocs([doc],[agent]),[])
+})
 
 test('Duplicar VCS cria outro ID e preserva referências sem copiar permissões',()=>{
   const source:Agent={

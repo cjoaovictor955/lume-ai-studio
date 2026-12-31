@@ -67,6 +67,7 @@ pub fn select(
     cost: impl Fn(usize) -> f64,
     selected: &[impl Flag],
     order: Option<impl Iterator<Item = usize>>,
+    pins: Option<&[u32]>,
     [tokens, bytes, budget, available, byte_limit, full]: [f64; 6],
 ) -> Option<[f64; 3]> {
     let count = selected.len();
@@ -81,10 +82,23 @@ pub fn select(
         remaining: count,
         over_budget: full > budget,
     };
-    for (i, chosen) in selected.iter().enumerate() {
-        chosen.set(0);
-        if (window.cost)(i * STRIDE + 2) != 0.0 {
+    if let Some(indices) = pins {
+        // The paged caller starts with a fresh, zero-filled mask. Reuse
+        // the ascending pin indices already found during the JS pass.
+        for &index in indices {
+            let i = index as usize;
+            if i >= count {
+                return None;
+            }
             window.take(i, true);
+        }
+    } else {
+        for (i, chosen) in selected.iter().enumerate() {
+            chosen.set(0);
+            let pin = (window.cost)(i * STRIDE + 2);
+            if pin != 0.0 && !pin.is_nan() {
+                window.take(i, true);
+            }
         }
     }
     if let Some(order) = order.filter(|_| count > 0) {

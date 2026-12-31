@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import {logic} from '../../src/platform/logic.ts'
-import {copyEntry,projectTurns,smallChat} from '../../src/history/catalog.ts'
+import {copyEntry,projectTurns,readCatalog,smallChat} from '../../src/history/catalog.ts'
 import assert from 'node:assert/strict'
 import {IDBFactory,IDBObjectStore,IDBKeyRange} from 'fake-indexeddb'
 import {getModel,withModel} from '../../shared/models.ts'
@@ -217,6 +217,20 @@ test('Uma conversa malformada rejeita a lista e a próxima leitura recupera toda
   }finally{db.close()}
 })
 
+test('Objetos persistidos em texto ou nome de arquivo não atravessam a projeção da lista',async()=>{
+  const {a,chat}=await setup()
+  const db=await openTestDatabase()
+  try{
+    const extra={data:'corpo privado'}
+    for(const prompt of [{text:extra},{text:'teste',files:[{name:extra}]}]){
+      const tx=db.transaction('chats','readwrite')
+      tx.objectStore('chats').put({...chat,turns:[{prompt,answer:chat.turns[0].answer}]})
+      await new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error)})
+      await assert.rejects(a.list(),TypeError)
+    }
+  }finally{db.close()}
+})
+
 test('Acertos completos reaplicam metadados atuais sem reter rótulos no cache',async t=>{
   const {a,chat}=await setup()
   const draft=conversation(chat.settings)
@@ -266,6 +280,44 @@ test('Uma consulta ao catálogo nunca omite chats sem linha recente ou sem revis
     assert.equal(delta.legacy.get(chat.id)?.turns[0].answer.text,'Resposta inicial')
   }
   db.close()
+})
+
+test('Revisões inválidas e marcadores de recuperação persistidos não autorizam reutilizar o corpo',async()=>{
+  const {a,chat}=await setup()
+  const db=await openTestDatabase()
+  try{
+    for(const version of [7,true,'legacy','removed']){
+      for(const name of ['Antes','Depois']){
+        const tx=db.transaction(['recent','chats'],'readwrite')
+        tx.objectStore('chats').put({...chat,name})
+        tx.objectStore('recent').put({id:chat.id,label:name,updated:chat.updated,version})
+        await new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error)})
+        assert.equal((await a.list())[0].name,name,String(version))
+      }
+    }
+  }finally{db.close()}
+})
+
+test('O acerto completo verifica a identidade do corpo e rejeita revisões de recuperação',async()=>{
+  const {a,chat}=await setup()
+  const [original]=await a.list()
+  const db=await openTestDatabase()
+  try{
+    for(const [id,version] of [['outra','v1'],[chat.id,'legacy'],[chat.id,'removed']]){
+      const write=db.transaction('recent','readwrite')
+      write.objectStore('recent').put({id:chat.id,version,updated:chat.updated,label:'Atual'})
+      await new Promise<void>((resolve,reject)=>{write.oncomplete=()=>resolve();write.onabort=()=>reject(write.error)})
+      const entry={...original,id,name:'Incorreto'}
+      const previous=new Map([[chat.id,{version,entry,size:256}]])
+      const tx=db.transaction(['chats','recent'])
+      const finish=readCatalog(tx,previous)
+      await new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error)})
+      const result=finish()
+      assert.equal(result.entries[0].id,chat.id)
+      assert.equal(result.entries[0].name,original.name)
+      assert.notEqual(result.next,previous)
+    }
+  }finally{db.close()}
 })
 
 test('Chaves e índice com o mesmo tamanho podem divergir mesmo com cache cheio',async()=>{

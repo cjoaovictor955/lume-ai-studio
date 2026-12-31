@@ -2,6 +2,8 @@
 /* tslint:disable */
 /* eslint-disable */
 
+export type MotionMode = "system" | "on" | "off";
+
 export enum CatalogLabel {
     Keep = 0,
     Draft = 1,
@@ -19,10 +21,16 @@ export class CatalogReader {
     constructor(rows: Array<any>, keys: Array<any>, previous: Map<any, any>, copy: Function, project_turns: Function);
     parallelism(): number;
     receive(at: number, chat: any): void;
+    receive_page(at: number, count: number, batch: Array<any>): void;
     /**
      * Consume all hits until a database read is needed. -1 ends this lane.
      */
     request(): number;
+    /**
+     * Reserve a whole page before starting the next lane. Only cold reads
+     * can skip the per-key revision checks inside a consecutive run.
+     */
+    request_page(ranges: boolean): Uint32Array | undefined;
 }
 
 export class ContextPlan {
@@ -46,9 +54,10 @@ export class ContextPlan {
     constructor(context: number, reserved: number, ceiling: number, max_bytes: number, compact: boolean);
     notice(cost: number, bytes: number): boolean;
     /**
-     * Round once on the combined prompt, including any text attachments.
+     * Headers, PDF and image costs are fixed. Re-round only the combined
+     * weighted text, including the bodies of all attached text files.
      */
-    prefix(extra: number): void;
+    prefix_text(chars: number, prefix: number): void;
     /**
      * Reserve the partial-history notice before ranking. An empty message
      * pair costs eight tokens, so a smaller window only needs the pins.
@@ -71,6 +80,40 @@ export class ContextPlan {
     readonly web_notes: number;
 }
 
+export class DeliveryMeter {
+    free(): void;
+    [Symbol.dispose](): void;
+    add(weight: number, ms: number): number;
+    average(now: number): number | undefined;
+    constructor();
+    /**
+     * Return [duration, average, median, peak]. Sampling is repeatable, so a
+     * late usage event can calibrate the result without replaying any text.
+     */
+    sample(measured?: number | null): Float64Array | undefined;
+    tokens(): number;
+    readonly first_ms: number | undefined;
+}
+
+export class DraftWrite {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+}
+
+export class DraftWrites {
+    free(): void;
+    [Symbol.dispose](): void;
+    begin(id: any, version: any, state: any, previous: any): DraftWrite;
+    commit(write: DraftWrite, listed: Map<any, any>): void;
+    confirmed(write: DraftWrite): boolean;
+    finish(write: DraftWrite): void;
+    forget(id: any): void;
+    interrupt(write: DraftWrite): void;
+    constructor(versions: Map<any, any>);
+    reload_record(state: any): any;
+}
+
 /**
  * Separate time policy from DOM events and timer handles. No JS callbacks
  * inside a mutable borrow, since a refresh can immediately queue another save.
@@ -91,6 +134,28 @@ export class FolderIndex {
     members(root: number, chats: Uint32Array | number[]): Uint32Array;
     constructor(parents: Uint32Array | number[]);
     path(slot: number): Uint32Array;
+}
+
+export enum HistoryFact {
+    Named = 16384,
+    HasTurns = 32768,
+    HasTitle = 65536,
+    LegacyOrganization = 131072,
+}
+
+export enum HistoryProjection {
+    Topic = 0,
+    KeepTitle = 1,
+    ShareTitle = 2,
+}
+
+export enum MarkdownWindow {
+    Unbroken = 0,
+    Global = 1,
+    Literal = 2,
+    Scan = 3,
+    Resume = 4,
+    Waiting = 5,
 }
 
 export class OutlineIndex {
@@ -199,6 +264,72 @@ export class TeamPlan {
     used(): number;
 }
 
+export class VcsActionPlan {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Validate the entire batch before any action. Undefined means malformed
+     * JSON, null means a parsed value that is not an argument record.
+     */
+    begin_batch(): any;
+    can_act(live_limit?: number | null): boolean;
+    can_offer_round(live_limit: number): boolean;
+    dropped(total: number): number | undefined;
+    finish_round(partial: boolean): VcsRound;
+    fits(cost: number, bytes: number): boolean;
+    invoke(call: any): boolean;
+    message(cost: number, bytes: number): void;
+    constructor(cost: number, bytes: number, has_system: boolean, action_limit: number, round_limit: number);
+    /**
+     * A looping tool is retired only when the entire batch repeats earlier calls.
+     */
+    repeated(): string[];
+    /**
+     * Only a full window needs individual files, newest first. Binary and header
+     * costs add directly, but the retained text is rounded once for the whole suffix.
+     */
+    retain(cost: number, bytes: number, chars: number): boolean;
+    start_round(context: number, reserve: number, max_bytes: number, schema_cost: number, schema_bytes: number, has_results: boolean): void;
+    /**
+     * Signatures use JS serialization so key order and escaping stay unchanged.
+     */
+    take(name: string, signature: string): VcsExecution;
+    usage(output: number): void;
+    warning(): void;
+    readonly measured: boolean;
+    readonly partial: boolean;
+    readonly prior: number;
+    readonly round: number;
+    readonly used: number;
+}
+
+export enum VcsExecution {
+    Skip = 0,
+    Once = 1,
+    Repeatable = 2,
+}
+
+export class VcsReferencePlan {
+    free(): void;
+    [Symbol.dispose](): void;
+    count(): number;
+    /**
+     * A matching filename is sufficient even in a selective lookup.
+     */
+    document(rank: number): boolean;
+    constructor(remaining: number, space: number, selective: boolean);
+    /**
+     * Return the insertion index only after both budgets permit the replacement.
+     */
+    offer(rank: number, estimate: number, bytes: number): number | undefined;
+}
+
+export enum VcsRound {
+    Interrupted = 0,
+    Done = 1,
+    Actions = 2,
+}
+
 export class VersionGroups {
     private constructor();
     free(): void;
@@ -233,6 +364,69 @@ export class VisitCache {
     reuse(candidate: any, row: any, key: any): any;
 }
 
+export class VoiceFlow {
+    free(): void;
+    [Symbol.dispose](): void;
+    await_seed(id: any): void;
+    /**
+     * A missing checkpoint skips the write. A true value marks provisional usage.
+     */
+    checkpoint(dirty: boolean, aborted: boolean, started: boolean): boolean | undefined;
+    /**
+     * Only the journal validates measured usage. An empty or malformed
+     * session.closed payload must leave the last estimate provisional.
+     */
+    confirm_usage(): void;
+    /**
+     * Wait for committed speech and the corresponding response independently.
+     */
+    drained(): boolean;
+    finish(): number;
+    /**
+     * No queue means capture can start immediately. For Realtime, wait for
+     * the final item actually sent, even if channel backpressure delayed it.
+     */
+    history(history: any): any;
+    constructor(model: string);
+    receive(event: any): any;
+    silence(level: number): boolean;
+    speaking(): boolean;
+    readonly dictation: boolean;
+    readonly finishing: boolean;
+    readonly live: boolean;
+}
+
+export class VoiceJournal {
+    free(): void;
+    [Symbol.dispose](): void;
+    ingest(event: any): boolean;
+    constructor(model: string, id: any, api: any);
+    record(event: any): void;
+    snapshot(fallback_seconds?: number | null): any;
+}
+
+export class VoiceToolPlan {
+    free(): void;
+    [Symbol.dispose](): void;
+    arguments_for(name: any, raw: string): any;
+    begin(rounds: number): boolean;
+    /**
+     * Release the delegated calls only after accounting for the response.
+     */
+    complete(id: any): Array<any>;
+    ingest(event: any): any;
+    constructor(live: boolean);
+    next_response(exhausted: boolean, limit: number, rounds: number): any;
+    output(id: any, text: string, image: string, max_bytes: number): Array<any>;
+    reserve(exhausted: boolean, limit: number, rounds: number, length: number): boolean;
+    /**
+     * IDs are session-wide. Only the per-utterance budget and argument
+     * signatures restart after the host has aborted the previous operation.
+     */
+    reset(): void;
+    within(limit: number, rounds: number): boolean;
+}
+
 export function automatic_version(chat: any): boolean;
 
 export function backfill(row: any, current: any, chat: any, host: any): boolean;
@@ -241,17 +435,25 @@ export function backfill_batches(rows: Array<any>): Array<any>;
 
 export function branch_tree(list: Array<any>, slots: number, data: Float64Array | number[], empty: number, lineage: boolean, expanded: boolean): Uint32Array;
 
+export function can_discard_blank(id: any, draft: any, original: any, versions: Map<any, any>): boolean;
+
 export function can_export(id: any, version: any, row: any, chat: any): boolean;
 
 /**
- * A complete hit keeps the same cache, so no new data can consume its budget.
- * Batch the JS identity comparisons instead of reading each field over Wasm.
+ * One byte per row, in IndexedDB key order. All three low bits (key,
+ * revision present, revision equal) must match before reusing the map.
  */
-export function catalog_hits(facts: Uint8Array | number[]): Uint8Array | undefined;
+export function catalog_hit_labels(facts: Uint8Array | number[]): Uint8Array | undefined;
 
-export function catalog_pages(small: Uint8Array | number[]): Uint8Array;
+export function catalog_small(chat: any, fields: Function): boolean;
+
+export function chat_export_file(id: string, markdown: boolean): Array<any>;
+
+export function chat_export_plan(options: any, markdown: boolean, labels: any): any;
 
 export function chat_topic(turns: Array<any>): string;
+
+export function chat_usage_marks(input: number, output: number, cached: number, reasoning: number, partial: boolean, partial_cache: boolean, partial_reasoning: boolean): number;
 
 export function cloud_action(before: any, current: any, chat: any): string;
 
@@ -265,23 +467,80 @@ export function code_matches(text: string, size: number, pages: Uint32Array | nu
 
 export function code_pages(text: string, size: number): Uint32Array;
 
+/**
+ * Return the literal range. The host keeps the actual GFM node and renderer.
+ */
+export function compact_fence(text: string): Uint32Array | undefined;
+
 export function compress_history(data: any, io: any): Promise<any>;
 
 export function connect_drive(host: any, account: any): Promise<any>;
 
+export function context_excerpts(turns: Array<any>, history: any, cursor: any, limit: number, min_answer: number, measure: Function): any;
+
+export function context_literal(term: string): RegExp | undefined;
+
+export function context_research(queries: Array<any>, sources: Array<any>, seen: Set<any>, limit: number, measure: Function): string;
+
 export function context_reserve(requested: number | null | undefined, anthropic: boolean, max_output: number): number;
+
+export function context_sources(sources: Array<any>): any[];
+
+export function context_terms(draft: string): Array<any>;
 
 export function copy_local(host: any, account: any, local: any, connected: any, store: any): Promise<void>;
 
 export function decode_desks(value: any, accepts: Function): any | undefined;
 
+export function decode_project_reply(request: any, raw: string): any | undefined;
+
 export function decompress_history(data: any, io: any): Promise<any>;
+
+export function delivery_weights(): Uint8Array;
+
+export function desk_keys(keys: Array<any>, suffix: any): Array<any>;
 
 export function desk_project_id(value: any): any | undefined;
 
-export function document_boundaries(text: string, minimum: number): Uint32Array;
+export function desk_restore_plan(key: any, current: any, revision: any, expected: any, io: any): Promise<any>;
+
+export function desk_suffix(key: any, strict: boolean): any | undefined;
+
+export function desk_sync_plan(suffix: any, local: Map<any, any>, decoded: Array<any>, import_local: boolean, io: any): Promise<any>;
+
+/**
+ * Same return convention as passage.rs, using the host's Unicode tables.
+ */
+export function document_bonus(key: string, terms: Array<any>, matches: Array<any>, common: Set<any>): number;
+
+/**
+ * Unlike relevance terms, an explicit page can occur anywhere in the
+ * query. Zero means all pages, including when no page was specified.
+ */
+export function document_pdf_page(query: string, count: number): number;
 
 export function document_plan(text: string): Uint32Array | undefined;
+
+/**
+ * Only read scores. The host detaches the winning text after admission.
+ */
+export function document_slot(best: Array<any>, score: number, has_terms: boolean, whole_only: boolean, page: boolean): number | undefined;
+
+/**
+ * Ignore common words unless they are the only search terms. The query
+ * limit applies before normalization, in UTF-16 units.
+ */
+export function document_terms(query: string, common: Set<any>): Array<any>;
+
+/**
+ * Index the retained prefix and newly decoded chunk as a single UTF-16
+ * sequence. A decoder never splits a scalar between these two strings.
+ */
+export function document_windows(prefix: string, chunk: string, done: boolean, offer: Function): number;
+
+export function draft_batches(rows: Array<any>): Array<any>;
+
+export function draft_measure(text: string, previous: any, measure: Function): any;
 
 export function draft_visible(state: any, attached: boolean): boolean;
 
@@ -293,21 +552,65 @@ export function folder_path(folders: Array<any>, id: any): Array<any>;
 
 export function fork_chat(host: any, chat: any, at: number, kind: string, keep: number, manual: boolean): any;
 
+export function history_projection(list: Array<any>, slots: number, data: Float64Array | number[]): Uint32Array;
+
 export function import_preferences(store: any, suffix: string, io: any): Promise<void>;
 
 export function indexable_query(term: string): boolean;
+
+/**
+ * Append the tail start and container type to the item scanner's trailer.
+ * Revalidate the sealed prefix even when switching response versions.
+ */
+export function item_snapshot(text: string, old: string, units: number, marker: number, words: number): Uint32Array | undefined;
 
 export function lab_answer_key(task: string, original: string, manual: any, automatic: any): any;
 
 export function lab_challenge(title: string, level: number, lang: string, random: Function): any;
 
+export function lab_check_suite(cases: Array<any>, models: Array<any>, adapters: any, completed: number): void;
+
 export function lab_comparisons(rows: Array<any>, grading: string, revealed: number): any;
+
+export function lab_draft(mode: any, title: any, level: number, lang: string, random: Function): any;
+
+export function lab_event(trial: any, event: any, valid_usage: Function, elapsed: Function, progress: Function): boolean;
+
+export function lab_finish(trial: any, done: boolean, elapsed: Function, now: Function, interrupted: string): any;
 
 export function lab_grade_trial(row: any, grading: string): any;
 
+export function lab_instruction(title: string, lang: string): string;
+
+export function lab_quick_suite(level: number, lang: string, random: Function): Array<any>;
+
+export function lab_read_suite(raw: string, titles: Array<any>, invalid: string): Array<any>;
+
+export function lab_report(rows: Array<any>, revealed: boolean, cost: Function, incomplete: Function): Array<any>;
+
+export function lab_request(id: any, sample: any, adapters: any): any;
+
+export function lab_requests(models: Array<any>, sample: any, adapters: any): Array<any>;
+
+export function lab_result_list(rows: Array<any>, different: Set<any>, pending: Set<any>, view: string): Array<any>;
+
 export function lab_results(rows: Array<any>): Map<any, any>;
 
+export function lab_round(batch: number, title: any, sample: any, targets: Array<any>, blind: boolean, random: Function): any;
+
+export function lab_round_result(result: any, batch: number, blind: boolean, index: number): any;
+
+export function lab_start_round(round: any, index: number, model: any, blind: boolean, start: Function): void;
+
+export function lab_switch_draft(last: Map<any, any>, saved: Map<any, any>, current: any, mode: any, title: any, lang: string, random: Function): any;
+
 export function lab_toggle_vote(rows: Array<any>, batch: number, alias: string, revealed: number): Array<any>;
+
+export function lab_trial(model: any, title: any, sample: any): any;
+
+export function lab_turns(rows: Array<any>, new_answer: Function): Array<any>;
+
+export function lab_vision(id: any, model: any, vision: Function): boolean;
 
 export function large_window(costs: Float64Array | number[], order: Uint32Array | number[], params: Float64Array): Uint8Array | undefined;
 
@@ -315,25 +618,38 @@ export function library_card(id: any, row: any, chat: any, listed: Map<any, any>
 
 export function literal_ids(texts: Array<any>, query: string, limit: number): Uint32Array;
 
-export function may_write(id: any, library: boolean, current: any, editor: Map<any, any>, listed: Map<any, any>): boolean;
+export function markdown_cuts(text: string, minimum: number): Uint32Array;
+
+export function markdown_needs_context(text: string): boolean;
 
 /**
- * The first content digest is the working desk. The rest are recoverable
- * versions. Compare against the last successful sync, never device clocks.
+ * Return the mode, start of the open block and dense scanner input size.
+ * Only reuse a cursor after comparing the whole prefix. An edit may
+ * preserve sealed blocks while invalidating the cursor in the open tail.
  */
-export function merge_desk(base: string, local: string[], remote: string[]): string[];
+export function markdown_window(text: string, previous: any, minimum: number): Uint32Array;
+
+export function may_write(id: any, library: boolean, current: any, editor: Map<any, any>, listed: Map<any, any>): boolean;
 
 export function merge_history(local: Array<any>, remote: Array<any>, base: any, drafts: Set<any>, io: any): Promise<any>;
 
+export function motion_mode(raw: any, legacy: boolean): MotionMode;
+
 export function need_backfill(row: any, current: any): boolean;
+
+export function needs_draft_indicator(row: any, current: any): boolean;
 
 export function opening_text(text: string): string;
 
 export function organize_chat(request: any, row: any, chat: any, version: any, host: any): boolean;
 
-export function organized_history(list: Array<any>, slots: number, data: Float64Array | number[]): Uint32Array;
-
 export function page_plan(text: string): Uint32Array | undefined;
+
+/**
+ * Stream the large JS columns without letting the Wasm heap grow with the
+ * entire metric table. The chronological mask alone needs one byte per turn.
+ */
+export function paged_window(costs: Float64Array, order: Uint32Array, params: Float64Array, pins?: Uint32Array | number[] | null): Uint8Array | undefined;
 
 export function pane_bounds(part: string, width: number, height: number, stage_width: number, stage_height: number, rail: number, flags: number): any;
 
@@ -353,15 +669,27 @@ export function prepare_history(db: any, job: any, io: any, delta: boolean): Pro
 
 export function preview_turn(id: any, index: any, chat: any): any;
 
+export function pricing_adjusted(rate: any, long: boolean, peak: boolean): any;
+
+export function pricing_media_cost(id: string, usage: any, per_minute: any): number | undefined;
+
+export function pricing_peak(time: any): boolean;
+
+export function pricing_quote(id: string, openai: boolean, base: string, per_minute: object): any;
+
+export function pricing_request_fields(input: number, cached: number, calls: number, reported: number): number;
+
+export function pricing_standard(): Map<any, any>;
+
+export function pricing_tariff(id: any, custom: object, rate_id: Function, standard: Map<any, any>): any;
+
+export function pricing_valid(value: any): boolean;
+
 export function profile_placements(local: Array<any>, plan: any, rows: any, read_chat: Function): Promise<Map<any, any>>;
 
 export function profile_plan(store: any, suffix: string, chats: Array<any>, remote: any, ids: Set<any>, io: any): Promise<any>;
 
-/**
- * Element zero signals omitted content. The remaining pairs are UTF-16
- * ranges. Only exact, top-level proposal fences qualify, even in examples.
- */
-export function proposal_ranges(text: string): Uint32Array;
+export function project_proposals(rows: Array<any>, commands: object): Array<any>;
 
 export function prose_plan(text: string): Uint32Array | undefined;
 
@@ -376,6 +704,14 @@ export function release_endpoint(): string;
 export function release_for(data: any, windows: boolean, current: string): any;
 
 export function remote_changed(host: any, account: any): Promise<boolean>;
+
+/**
+ * Use the same browser URL policy as inline links. Canonical URLs retain
+ * query strings and fragments, even for multiple links to the same page.
+ */
+export function research_links(sources: any, public_link: Function): Array<any>;
+
+export function restore_appearance(raw: any, defaults: any, flags: Array<any>, limits: Array<any>, fonts: Array<any>, colors: Array<any>): any;
 
 export function restore_snapshot(id: any, record: any, versions: Map<any, any>, host: any): any;
 
@@ -401,6 +737,12 @@ export function shared_chat(chat: any): any;
 
 export function shared_history(chats: Array<any>): Array<any>;
 
+export function shows_draft(row: any): any;
+
+export function sidebar_plan(groups: VersionGroups, snapshot: Array<any>, active: any, placeholder: Function, order?: Uint32Array | number[] | null): Uint32Array;
+
+export function sidebar_refresh(groups: VersionGroups, recent: Array<any>, original: any, first: any, active: any): Uint32Array | undefined;
+
 export function site_newer(latest: any, current: string): boolean;
 
 export function skill_catalog(query: string, kind: string): Array<any>;
@@ -411,7 +753,12 @@ export function splice_text(text: string, start: number, end: number, replacemen
 
 export function start_id(recent: Array<any>, pointer: any, groups: VersionGroups): any;
 
-export function stream_items(text: string, previous: number): Uint32Array | undefined;
+/**
+ * Validate sections after the ordinary scanner stops at a container.
+ * Return [number of reusable sections, open section offset, new cuts...].
+ * Each window reopens at the last safe boundary, never at the size cap.
+ */
+export function stream_boundaries(text: string, minimum: number, last: number, previous: any): Uint32Array;
 
 export function stream_table_rows(text: string, alignments: Uint32Array | number[]): Uint32Array | undefined;
 
@@ -421,11 +768,26 @@ export function sync_documents(host: any, account: any, store: any, rows: any): 
 
 export function sync_drive(host: any, db: any, account: any, store: any, receive: any): Promise<any>;
 
+/**
+ * Row triples, new alignments, then [header end, tail start, reusable rows,
+ * total words, sealed words, alignment count]. Zero alignments reuses the
+ * caller's existing typed array.
+ */
+export function table_snapshot(text: string, old: string, previous: Uint32Array | number[], rows: number, words: number, stable: number): Uint32Array | undefined;
+
+export function take_draft(record: any, legacy: boolean, id: any, state: any, version: any): any;
+
+export function team_configured(member: any, agents: Array<any>, registry: any, messages: any): any;
+
 export function team_fits(request: any, limit: number, max_bytes: number, measure: Function): boolean;
 
-export function team_prompt(task: string, mission: string, notes: string, sources: string, reviews: string, editor: boolean, lang: string): string;
+export function team_input_limit(member: any, settings: any, registry: any): number;
 
-export function team_room(context: number, window: number, output: number, limit: number): number;
+export function team_member(id: any, name: any, settings: any, agent: any, registry: any): any;
+
+export function team_prepare(members: Array<any>, task: any, registry: any, messages: any, adapters: any): Array<any>;
+
+export function team_prompt(task: string, mission: string, notes: string, sources: string, reviews: string, editor: boolean, lang: string): string;
 
 export function team_schedule(team: any, limits: string, duplicate: string): TeamPlan;
 
@@ -439,7 +801,53 @@ export function update_due(last: number, now: number, foreground: boolean, failu
 
 export function valid_base(current: any, expected: any): boolean;
 
+export function valid_project_action(value: any, commands: object): boolean;
+
 export function validate_profile(data: any, io: any): any;
+
+export function vcs_agent_settings(agent: any, restored: any): any;
+
+export function vcs_append_guide(system: string, fields: any, labels: any): string;
+
+export function vcs_artifacts(answers: Array<any>): Array<any>;
+
+export function vcs_blueprint(agent: any, models: Array<any>): any;
+
+export function vcs_difference(actual: string, expected: string, excerpts: boolean): any;
+
+export function vcs_duplicate_agent(source: any, restored: any, id: any, name: any): any;
+
+export function vcs_export_blueprint(value: any, models: Array<any>): any;
+
+export function vcs_fields(value: any): any;
+
+export function vcs_finish_preview(answer: any, finished_at: number, empty_error: string): any;
+
+export function vcs_mcp_budget(response: number, catalog: number): void;
+
+export function vcs_mcp_call(names: Set<any>, name: any, args: any, parse: Function): any;
+
+export function vcs_mcp_content(result: any): any;
+
+export function vcs_mcp_page(page: any, tools: Array<any>, names: Set<any>, cursors: Set<any>): any;
+
+export function vcs_mcp_protocol(init: any): any;
+
+export function vcs_mcp_response(data: any, id: any): any;
+
+export function vcs_preview_event(kind: string, text_only_error: any): any;
+
+export function vcs_preview_plan(settings: any, access: any, text: string, model: any, tokens: number, catalog: any, errors: any): any;
+
+export function vcs_preview_stats(usage: any, total: any, cost: string, incomplete: boolean, unavailable: boolean): any;
+
+export function vcs_revisions(stored: any, edit: any, archived: number, limit: number): any;
+
+export function vcs_tool(manifest: any, draft: string, apply_template: Function): any;
+
+export function vcs_unused_docs(previous: any, remaining: any): Array<any>;
+
+export function vcs_validate_blueprint(value: any, models: Array<any>): any;
 
 export function verify_drive(host: any, account: any): Promise<void>;
 
@@ -453,7 +861,20 @@ export function version_link(chat: any): any;
 
 export function version_slot(at: Function, origin: any, shown: any): any;
 
+export function visible_turns(turns: Array<any>, page: number, size: number): Array<any>;
+
+export function voice_caption(event: any): any;
+
+export function voice_content(text: string, files: Array<any>): string;
+
+/**
+ * Null asks the caller to display the localized context limit error.
+ */
+export function voice_seed(chat: any, limit: number, live: boolean, extra: any, refs: Array<any>, estimate: Function): any;
+
 export function wave_mesh(detailed: boolean): Float32Array;
+
+export function with_voice(chat: any, update: any): any;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
@@ -461,6 +882,9 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_catalogreader_free: (a: number, b: number) => void;
     readonly __wbg_contextplan_free: (a: number, b: number) => void;
+    readonly __wbg_deliverymeter_free: (a: number, b: number) => void;
+    readonly __wbg_draftwrite_free: (a: number, b: number) => void;
+    readonly __wbg_draftwrites_free: (a: number, b: number) => void;
     readonly __wbg_driveclock_free: (a: number, b: number) => void;
     readonly __wbg_folderindex_free: (a: number, b: number) => void;
     readonly __wbg_get_contextplan_available: (a: number) => number;
@@ -474,34 +898,59 @@ export interface InitOutput {
     readonly __wbg_get_contextplan_raw_input: (a: number) => number;
     readonly __wbg_get_contextplan_tokens: (a: number) => number;
     readonly __wbg_get_contextplan_web_notes: (a: number) => number;
+    readonly __wbg_get_vcsactionplan_measured: (a: number) => number;
+    readonly __wbg_get_vcsactionplan_partial: (a: number) => number;
+    readonly __wbg_get_vcsactionplan_prior: (a: number) => number;
+    readonly __wbg_get_vcsactionplan_round: (a: number) => number;
+    readonly __wbg_get_vcsactionplan_used: (a: number) => number;
+    readonly __wbg_get_voiceflow_dictation: (a: number) => number;
+    readonly __wbg_get_voiceflow_finishing: (a: number) => number;
+    readonly __wbg_get_voiceflow_live: (a: number) => number;
     readonly __wbg_outlineindex_free: (a: number, b: number) => void;
     readonly __wbg_projectindex_free: (a: number, b: number) => void;
     readonly __wbg_teamplan_free: (a: number, b: number) => void;
+    readonly __wbg_vcsactionplan_free: (a: number, b: number) => void;
+    readonly __wbg_vcsreferenceplan_free: (a: number, b: number) => void;
     readonly __wbg_versiongroups_free: (a: number, b: number) => void;
     readonly __wbg_versionindex_free: (a: number, b: number) => void;
     readonly __wbg_visitcache_free: (a: number, b: number) => void;
+    readonly __wbg_voiceflow_free: (a: number, b: number) => void;
+    readonly __wbg_voicejournal_free: (a: number, b: number) => void;
+    readonly __wbg_voicetoolplan_free: (a: number, b: number) => void;
     readonly automatic_version: (a: any) => number;
     readonly backfill: (a: any, b: any, c: any, d: any) => [number, number, number];
     readonly backfill_batches: (a: any) => any;
     readonly branch_tree: (a: any, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number];
+    readonly can_discard_blank: (a: any, b: any, c: any, d: any) => number;
     readonly can_export: (a: any, b: any, c: any, d: any) => number;
-    readonly catalog_hits: (a: number, b: number) => [number, number];
-    readonly catalog_pages: (a: number, b: number) => [number, number];
+    readonly catalog_hit_labels: (a: number, b: number) => [number, number];
+    readonly catalog_small: (a: any, b: any) => [number, number, number];
     readonly catalogreader_finish: (a: number) => [number, number, number];
     readonly catalogreader_new: (a: any, b: any, c: any, d: any, e: any) => number;
     readonly catalogreader_parallelism: (a: number) => number;
     readonly catalogreader_receive: (a: number, b: number, c: any) => [number, number];
+    readonly catalogreader_receive_page: (a: number, b: number, c: number, d: any) => [number, number];
     readonly catalogreader_request: (a: number) => [number, number, number];
+    readonly catalogreader_request_page: (a: number, b: number) => [number, number, number, number];
+    readonly chat_export_file: (a: any, b: number) => any;
+    readonly chat_export_plan: (a: any, b: number, c: any) => any;
     readonly chat_topic: (a: any) => [number, number];
+    readonly chat_usage_marks: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => number;
     readonly cloud_action: (a: any, b: any, c: any) => [number, number];
     readonly cloud_row: (a: any, b: any, c: any, d: any) => [number, number, number];
     readonly code_match_at: (a: any, b: number) => number;
     readonly code_match_index: (a: any, b: number, c: number, d: number, e: any) => [number, number];
     readonly code_matches: (a: any, b: number, c: number, d: number, e: any) => [number, number];
     readonly code_pages: (a: any, b: number) => [number, number];
+    readonly compact_fence: (a: any) => [number, number];
     readonly compress_history: (a: any, b: any) => any;
     readonly connect_drive: (a: any, b: any) => any;
+    readonly context_excerpts: (a: any, b: any, c: any, d: number, e: number, f: any) => [number, number, number];
+    readonly context_literal: (a: number, b: number) => any;
+    readonly context_research: (a: any, b: any, c: any, d: number, e: any) => [number, number, number];
     readonly context_reserve: (a: number, b: number, c: number, d: number) => number;
+    readonly context_sources: (a: any) => [number, number];
+    readonly context_terms: (a: any) => any;
     readonly contextplan_append: (a: number, b: number, c: number, d: number) => number;
     readonly contextplan_calibrate: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly contextplan_choose: (a: number, b: number, c: number) => number;
@@ -512,7 +961,7 @@ export interface InitOutput {
     readonly contextplan_measure: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly contextplan_new: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly contextplan_notice: (a: number, b: number, c: number) => number;
-    readonly contextplan_prefix: (a: number, b: number) => void;
+    readonly contextplan_prefix_text: (a: number, b: number, c: number) => void;
     readonly contextplan_rank: (a: number, b: number, c: number) => number;
     readonly contextplan_remaining_bytes: (a: number) => number;
     readonly contextplan_research_limit: (a: number) => number;
@@ -520,11 +969,37 @@ export interface InitOutput {
     readonly contextplan_too_large: (a: number) => number;
     readonly copy_local: (a: any, b: any, c: any, d: any, e: any) => any;
     readonly decode_desks: (a: any, b: any) => any;
+    readonly decode_project_reply: (a: any, b: any) => any;
     readonly decompress_history: (a: any, b: any) => any;
+    readonly delivery_weights: () => [number, number];
+    readonly deliverymeter_add: (a: number, b: number, c: number) => number;
+    readonly deliverymeter_average: (a: number, b: number) => [number, number];
+    readonly deliverymeter_first_ms: (a: number) => [number, number];
+    readonly deliverymeter_new: () => number;
+    readonly deliverymeter_sample: (a: number, b: number, c: number) => [number, number];
+    readonly deliverymeter_tokens: (a: number) => number;
+    readonly desk_keys: (a: any, b: any) => any;
     readonly desk_project_id: (a: any) => any;
-    readonly document_boundaries: (a: number, b: number, c: number) => [number, number];
+    readonly desk_restore_plan: (a: any, b: any, c: any, d: any, e: any) => any;
+    readonly desk_suffix: (a: any, b: number) => any;
+    readonly desk_sync_plan: (a: any, b: any, c: any, d: number, e: any) => any;
+    readonly document_bonus: (a: any, b: any, c: any, d: any) => number;
+    readonly document_pdf_page: (a: any, b: number) => [number, number, number];
     readonly document_plan: (a: number, b: number) => [number, number];
+    readonly document_slot: (a: any, b: number, c: number, d: number, e: number) => number;
+    readonly document_terms: (a: any, b: any) => any;
+    readonly document_windows: (a: any, b: any, c: number, d: any) => [number, number, number];
+    readonly draft_batches: (a: any) => any;
+    readonly draft_measure: (a: any, b: any, c: any) => [number, number, number];
     readonly draft_visible: (a: any, b: number) => number;
+    readonly draftwrites_begin: (a: number, b: any, c: any, d: any, e: any) => number;
+    readonly draftwrites_commit: (a: number, b: number, c: any) => void;
+    readonly draftwrites_confirmed: (a: number, b: number) => number;
+    readonly draftwrites_finish: (a: number, b: number) => void;
+    readonly draftwrites_forget: (a: number, b: any) => void;
+    readonly draftwrites_interrupt: (a: number, b: number) => void;
+    readonly draftwrites_new: (a: any) => number;
+    readonly draftwrites_reload_record: (a: number, b: any) => any;
     readonly driveclock_flush: (a: number, b: number) => [number, number];
     readonly driveclock_hide: (a: number) => [number, number];
     readonly driveclock_new: () => number;
@@ -537,27 +1012,51 @@ export interface InitOutput {
     readonly folderindex_new: (a: number, b: number) => number;
     readonly folderindex_path: (a: number, b: number) => [number, number];
     readonly fork_chat: (a: any, b: any, c: number, d: any, e: number, f: number) => [number, number, number];
+    readonly history_projection: (a: any, b: number, c: number, d: number) => [number, number];
     readonly import_preferences: (a: any, b: number, c: number, d: any) => any;
     readonly indexable_query: (a: any) => number;
+    readonly item_snapshot: (a: any, b: any, c: number, d: number, e: number) => [number, number];
     readonly lab_answer_key: (a: any, b: any, c: any, d: any) => any;
     readonly lab_challenge: (a: number, b: number, c: number, d: number, e: number, f: any) => [number, number, number];
+    readonly lab_check_suite: (a: any, b: any, c: any, d: number) => [number, number];
     readonly lab_comparisons: (a: any, b: number, c: number, d: number) => any;
+    readonly lab_draft: (a: any, b: any, c: number, d: number, e: number, f: any) => [number, number, number];
+    readonly lab_event: (a: any, b: any, c: any, d: any, e: any) => [number, number, number];
+    readonly lab_finish: (a: any, b: number, c: any, d: any, e: number, f: number) => [number, number, number];
     readonly lab_grade_trial: (a: any, b: number, c: number) => any;
+    readonly lab_instruction: (a: number, b: number, c: number, d: number) => [number, number];
+    readonly lab_quick_suite: (a: number, b: number, c: number, d: any) => [number, number, number];
+    readonly lab_read_suite: (a: any, b: any, c: number, d: number) => [number, number, number];
+    readonly lab_report: (a: any, b: number, c: any, d: any) => [number, number, number];
+    readonly lab_request: (a: any, b: any, c: any) => [number, number, number];
+    readonly lab_requests: (a: any, b: any, c: any) => [number, number, number];
+    readonly lab_result_list: (a: any, b: any, c: any, d: number, e: number) => any;
     readonly lab_results: (a: any) => any;
+    readonly lab_round: (a: number, b: any, c: any, d: any, e: number, f: any) => [number, number, number];
+    readonly lab_round_result: (a: any, b: number, c: number, d: number) => any;
+    readonly lab_start_round: (a: any, b: number, c: any, d: number, e: any) => [number, number];
+    readonly lab_switch_draft: (a: any, b: any, c: any, d: any, e: any, f: number, g: number, h: any) => [number, number, number];
     readonly lab_toggle_vote: (a: any, b: number, c: any, d: number) => any;
+    readonly lab_trial: (a: any, b: any, c: any) => any;
+    readonly lab_turns: (a: any, b: any) => [number, number, number];
+    readonly lab_vision: (a: any, b: any, c: any) => [number, number, number];
     readonly large_window: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => [number, number];
     readonly library_card: (a: any, b: any, c: any, d: any) => any;
     readonly literal_ids: (a: any, b: any, c: number) => [number, number];
+    readonly markdown_cuts: (a: any, b: number) => [number, number];
+    readonly markdown_needs_context: (a: any) => number;
+    readonly markdown_window: (a: any, b: any, c: number) => [number, number];
     readonly may_write: (a: any, b: number, c: any, d: any, e: any) => number;
-    readonly merge_desk: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly merge_history: (a: any, b: any, c: any, d: any, e: any) => any;
+    readonly motion_mode: (a: any, b: number) => number;
     readonly need_backfill: (a: any, b: any) => number;
+    readonly needs_draft_indicator: (a: any, b: any) => number;
     readonly opening_text: (a: any) => any;
     readonly organize_chat: (a: any, b: any, c: any, d: any, e: any) => [number, number, number];
-    readonly organized_history: (a: any, b: number, c: number, d: number) => [number, number];
     readonly outlineindex_find: (a: number, b: any, c: number, d: number) => [number, number];
     readonly outlineindex_new: (a: any, b: number) => number;
     readonly page_plan: (a: number, b: number) => [number, number];
+    readonly paged_window: (a: any, b: any, c: number, d: number, e: any, f: number, g: number) => [number, number, number, number];
     readonly pane_bounds: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number];
     readonly pane_frame: (a: number, b: number, c: number) => number;
     readonly pane_key: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
@@ -567,8 +1066,17 @@ export interface InitOutput {
     readonly portable_desk: (a: any, b: any) => any;
     readonly prepare_history: (a: any, b: any, c: any, d: number) => any;
     readonly preview_turn: (a: any, b: any, c: any) => any;
+    readonly pricing_adjusted: (a: any, b: number, c: number) => any;
+    readonly pricing_media_cost: (a: number, b: number, c: any, d: any) => [number, number];
+    readonly pricing_peak: (a: any) => number;
+    readonly pricing_quote: (a: number, b: number, c: number, d: number, e: number, f: any) => any;
+    readonly pricing_request_fields: (a: number, b: number, c: number, d: number) => number;
+    readonly pricing_standard: () => any;
+    readonly pricing_tariff: (a: any, b: any, c: any, d: any) => [number, number, number];
+    readonly pricing_valid: (a: any) => number;
     readonly profile_placements: (a: any, b: any, c: any, d: any) => any;
     readonly profile_plan: (a: any, b: number, c: number, d: any, e: any, f: any, g: any) => any;
+    readonly project_proposals: (a: any, b: any) => any;
     readonly projectindex_accepts: (a: number, b: number, c: number, d: number) => number;
     readonly projectindex_insert: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly projectindex_insert_bytes: (a: number, b: number, c: number, d: number, e: number) => [number, number];
@@ -580,7 +1088,6 @@ export interface InitOutput {
     readonly projectindex_search: (a: number, b: number, c: number) => [number, number];
     readonly projectindex_selection: (a: number, b: number, c: number, d: number) => number;
     readonly projectindex_snippet: (a: number, b: number, c: number, d: number) => [number, number];
-    readonly proposal_ranges: (a: number, b: number) => [number, number];
     readonly prose_plan: (a: number, b: number) => [number, number];
     readonly ranked_hits: (a: any, b: any, c: any, d: any, e: any, f: number, g: number) => [number, number, number];
     readonly read_revision: (a: any, b: any, c: any, d: any, e: any) => any;
@@ -588,6 +1095,8 @@ export interface InitOutput {
     readonly release_endpoint: () => [number, number];
     readonly release_for: (a: any, b: number, c: number, d: number) => [number, number, number];
     readonly remote_changed: (a: any, b: any) => any;
+    readonly research_links: (a: any, b: any) => [number, number, number];
+    readonly restore_appearance: (a: any, b: any, c: any, d: any, e: any, f: any) => any;
     readonly restore_snapshot: (a: any, b: any, c: any, d: any) => [number, number, number];
     readonly resume_draft: (a: any, b: any, c: any, d: any) => any;
     readonly resume_parts: (a: any, b: any, c: any) => any;
@@ -600,19 +1109,27 @@ export interface InitOutput {
     readonly search_positions: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly shared_chat: (a: any) => [number, number, number];
     readonly shared_history: (a: any) => any;
+    readonly shows_draft: (a: any) => any;
+    readonly sidebar_plan: (a: number, b: any, c: any, d: any, e: number, f: number) => [number, number, number, number];
+    readonly sidebar_refresh: (a: number, b: any, c: any, d: any, e: any) => [number, number];
     readonly site_newer: (a: any, b: number, c: number) => [number, number, number];
     readonly skill_catalog: (a: any, b: number, c: number) => any;
     readonly sorted_history: (a: any) => any;
     readonly splice_text: (a: any, b: number, c: number, d: any) => [number, number, number];
     readonly start_id: (a: any, b: any, c: number) => any;
-    readonly stream_items: (a: number, b: number, c: number) => [number, number];
+    readonly stream_boundaries: (a: any, b: number, c: number, d: any) => [number, number];
     readonly stream_table_rows: (a: number, b: number, c: number, d: number) => [number, number];
     readonly summarize_snapshot: (a: any, b: any) => [number, number, number];
     readonly sync_documents: (a: any, b: any, c: any, d: any) => any;
     readonly sync_drive: (a: any, b: any, c: any, d: any, e: any) => any;
+    readonly table_snapshot: (a: any, b: any, c: number, d: number, e: number, f: number, g: number) => [number, number];
+    readonly take_draft: (a: any, b: number, c: any, d: any, e: any) => any;
+    readonly team_configured: (a: any, b: any, c: any, d: any) => [number, number, number];
     readonly team_fits: (a: any, b: number, c: number, d: any) => [number, number, number];
+    readonly team_input_limit: (a: any, b: any, c: any) => [number, number, number];
+    readonly team_member: (a: any, b: any, c: any, d: any, e: any) => [number, number, number];
+    readonly team_prepare: (a: any, b: any, c: any, d: any, e: any) => [number, number, number];
     readonly team_prompt: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => [number, number];
-    readonly team_room: (a: number, b: number, c: number, d: number) => number;
     readonly team_schedule: (a: any, b: number, c: number, d: number, e: number) => [number, number, number];
     readonly teamplan_batch: (a: number, b: number, c: number) => number;
     readonly teamplan_cancel_waiting: (a: number) => void;
@@ -635,7 +1152,49 @@ export interface InitOutput {
     readonly unpack_history: (a: any, b: any) => any;
     readonly update_due: (a: number, b: number, c: number, d: number) => number;
     readonly valid_base: (a: any, b: any) => [number, number, number];
+    readonly valid_project_action: (a: any, b: any) => number;
     readonly validate_profile: (a: any, b: any) => [number, number, number];
+    readonly vcs_agent_settings: (a: any, b: any) => [number, number, number];
+    readonly vcs_append_guide: (a: any, b: any, c: any) => any;
+    readonly vcs_artifacts: (a: any) => [number, number, number];
+    readonly vcs_blueprint: (a: any, b: any) => any;
+    readonly vcs_difference: (a: any, b: any, c: number) => any;
+    readonly vcs_duplicate_agent: (a: any, b: any, c: any, d: any) => [number, number, number];
+    readonly vcs_export_blueprint: (a: any, b: any) => [number, number, number];
+    readonly vcs_fields: (a: any) => any;
+    readonly vcs_finish_preview: (a: any, b: number, c: number, d: number) => [number, number, number];
+    readonly vcs_mcp_budget: (a: number, b: number) => [number, number];
+    readonly vcs_mcp_call: (a: any, b: any, c: any, d: any) => [number, number, number];
+    readonly vcs_mcp_content: (a: any) => [number, number, number];
+    readonly vcs_mcp_page: (a: any, b: any, c: any, d: any) => [number, number, number];
+    readonly vcs_mcp_protocol: (a: any) => [number, number, number];
+    readonly vcs_mcp_response: (a: any, b: any) => [number, number, number];
+    readonly vcs_preview_event: (a: number, b: number, c: any) => [number, number, number];
+    readonly vcs_preview_plan: (a: any, b: any, c: any, d: any, e: number, f: any, g: any) => [number, number, number];
+    readonly vcs_preview_stats: (a: any, b: any, c: any, d: number, e: number) => any;
+    readonly vcs_revisions: (a: any, b: any, c: number, d: number) => any;
+    readonly vcs_tool: (a: any, b: any, c: any) => [number, number, number];
+    readonly vcs_unused_docs: (a: any, b: any) => [number, number, number];
+    readonly vcs_validate_blueprint: (a: any, b: any) => [number, number, number];
+    readonly vcsactionplan_begin_batch: (a: number) => any;
+    readonly vcsactionplan_can_act: (a: number, b: number) => number;
+    readonly vcsactionplan_can_offer_round: (a: number, b: number) => number;
+    readonly vcsactionplan_dropped: (a: number, b: number) => number;
+    readonly vcsactionplan_finish_round: (a: number, b: number) => number;
+    readonly vcsactionplan_fits: (a: number, b: number, c: number) => number;
+    readonly vcsactionplan_invoke: (a: number, b: any) => number;
+    readonly vcsactionplan_message: (a: number, b: number, c: number) => void;
+    readonly vcsactionplan_new: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly vcsactionplan_repeated: (a: number) => [number, number];
+    readonly vcsactionplan_retain: (a: number, b: number, c: number, d: number) => number;
+    readonly vcsactionplan_start_round: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly vcsactionplan_take: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly vcsactionplan_usage: (a: number, b: number) => void;
+    readonly vcsactionplan_warning: (a: number) => void;
+    readonly vcsreferenceplan_count: (a: number) => number;
+    readonly vcsreferenceplan_document: (a: number, b: number) => number;
+    readonly vcsreferenceplan_new: (a: number, b: number, c: number) => number;
+    readonly vcsreferenceplan_offer: (a: number, b: number, c: number, d: number) => number;
     readonly verify_drive: (a: any, b: any) => any;
     readonly verify_profile: (a: any, b: number, c: number, d: any, e: any, f: any, g: number) => [number, number];
     readonly version_groups: (a: any, b: any, c: number, d: number, e: any) => number;
@@ -655,20 +1214,50 @@ export interface InitOutput {
     readonly versiongroups_sidebar_patch: (a: number, b: any, c: any) => [number, number];
     readonly versiongroups_visible_indices: (a: number) => [number, number];
     readonly versionindex_at: (a: number, b: any, c: number, d: any) => any;
+    readonly visible_turns: (a: any, b: number, c: number) => any;
     readonly visitcache_candidate: (a: number, b: any) => any;
     readonly visitcache_new: () => number;
     readonly visitcache_remember: (a: number, b: any, c: any, d: any) => void;
     readonly visitcache_reuse: (a: number, b: any, c: any, d: any) => any;
+    readonly voice_caption: (a: any) => any;
+    readonly voice_content: (a: any, b: any) => any;
+    readonly voice_seed: (a: any, b: number, c: number, d: any, e: any, f: any) => [number, number, number];
+    readonly voiceflow_await_seed: (a: number, b: any) => void;
+    readonly voiceflow_checkpoint: (a: number, b: number, c: number, d: number) => number;
+    readonly voiceflow_confirm_usage: (a: number) => void;
+    readonly voiceflow_drained: (a: number) => number;
+    readonly voiceflow_finish: (a: number) => number;
+    readonly voiceflow_history: (a: number, b: any) => any;
+    readonly voiceflow_new: (a: any) => number;
+    readonly voiceflow_receive: (a: number, b: any) => any;
+    readonly voiceflow_silence: (a: number, b: number) => number;
+    readonly voiceflow_speaking: (a: number) => number;
+    readonly voicejournal_ingest: (a: number, b: any) => [number, number, number];
+    readonly voicejournal_new: (a: any, b: any, c: any) => number;
+    readonly voicejournal_record: (a: number, b: any) => [number, number];
+    readonly voicejournal_snapshot: (a: number, b: number, c: number) => [number, number, number];
+    readonly voicetoolplan_arguments_for: (a: number, b: any, c: any) => [number, number, number];
+    readonly voicetoolplan_begin: (a: number, b: number) => number;
+    readonly voicetoolplan_complete: (a: number, b: any) => any;
+    readonly voicetoolplan_ingest: (a: number, b: any) => [number, number, number];
+    readonly voicetoolplan_new: (a: number) => number;
+    readonly voicetoolplan_next_response: (a: number, b: number, c: number, d: number) => any;
+    readonly voicetoolplan_output: (a: number, b: any, c: any, d: any, e: number) => any;
+    readonly voicetoolplan_reserve: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly voicetoolplan_reset: (a: number) => void;
+    readonly voicetoolplan_within: (a: number, b: number, c: number) => number;
     readonly wave_mesh: (a: number) => [number, number];
+    readonly with_voice: (a: any, b: any) => any;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__wasm_bindgen_208752ae8f23e9b4___JsValue__i32__true_: (a: number, b: number, c: any, d: any) => number;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
-    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__192: (a: number, b: number, c: any, d: any) => void;
+    readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__352: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_: (a: number, b: number, c: any) => [number, number];
+    readonly __wbindgen_exn_store: (a: number) => void;
+    readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
-    readonly __wbindgen_exn_store: (a: number) => void;
-    readonly __externref_table_alloc: () => number;
     readonly __wbindgen_destroy_closure: (a: number, b: number) => void;
     readonly __externref_table_dealloc: (a: number) => void;
     readonly __externref_drop_slice: (a: number, b: number) => void;

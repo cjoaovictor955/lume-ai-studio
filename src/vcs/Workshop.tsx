@@ -118,8 +118,8 @@ export default function Workshop(p:Props) {
     set(next)
     fail('')
   }
-  async function discardUnused(previous:Doc[],remaining:Agent[]) {
-    for(const d of unusedDocs(previous,remaining))await documentFile(p.suffix,d.id,null)
+  async function discardUnused(unused:Doc[]) {
+    for(const d of unused)await documentFile(p.suffix,d.id,null)
   }
   function cancel() {
     if(saving)return
@@ -167,8 +167,9 @@ export default function Workshop(p:Props) {
       busy(true)
       const value={...agent,name:agent.name.trim(),settings:storedSettings(s),starters:agent.starters?.filter(line=>line.trim())}
       try {
-        for(const doc of agent.docs) if(pending.has(doc.id)) await documentFile(p.suffix,doc.id,pending.get(doc.id))
         const next=[value,...agents.filter(a=>a.id!==agent.id)]
+        const unused=unusedDocs(old?old.docs:[],next)
+        for(const doc of agent.docs) if(pending.has(doc.id)) await documentFile(p.suffix,doc.id,pending.get(doc.id))
         save(next)
         if(p.projects && project && !old) {
           const folder=p.projects.folders.find(f=>f.id===project)
@@ -179,7 +180,7 @@ export default function Workshop(p:Props) {
         if(!archived)
           fail(t('VCS salvo. Não foi possível guardar a versão anterior neste aparelho.','VCS saved. The previous version could not be stored on this device.','VCS guardado. No se pudo guardar la versión anterior en este dispositivo.'))
         try {
-          await discardUnused(old?.docs??[],next)
+          await discardUnused(unused)
         } finally {
           pick(value.id);search('');stage(new Map());select(undefined)
         }
@@ -380,12 +381,13 @@ export default function Workshop(p:Props) {
             if(!await ask(t('Excluir o VCS dos aparelhos sincronizados? O histórico de instruções e os arquivos exclusivos serão removidos deste aparelho. As conversas e os arquivos no Drive serão mantidos.','Delete this VCS from synced devices? Its instruction history and unshared files will be removed from this device. Chats and files in Drive will be kept.','¿Eliminar el VCS de los dispositivos sincronizados? Se eliminarán el historial de instrucciones y los archivos exclusivos de este dispositivo. Se conservarán los chats y archivos en Drive.'),t('Excluir','Delete','Eliminar'),t('Excluir VCS?','Delete VCS?','¿Eliminar VCS?')))return
             try{
               const next=agents.filter(v=>v!==a)
+              const unused=unusedDocs(a.docs,next)
               save(next)
               const mcp='lume.mcp.1'+p.suffix+'.'+a.id
               localStorage.removeItem(permissionKey(mcp))
               localStorage.removeItem(mcp)
               await clearHistory(p.suffix,a.id).catch(()=>fail(t('VCS excluído. Falha ao limpar o histórico local.','VCS deleted. Could not clear local history.','VCS eliminado. No se pudo borrar el historial local.')))
-              await discardUnused(a.docs,next)
+              await discardUnused(unused)
             }catch(e){fail(message(e))}
           }}><Trash2 size={16}/></IconButton>
         </div>

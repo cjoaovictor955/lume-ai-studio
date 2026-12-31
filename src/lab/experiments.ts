@@ -65,51 +65,40 @@ export function exerciseLabel(title:string){
     default:return title
   }
 }
-export const instructions:Record<string,string>={
-  get 'Contar formas'(){return t('Quantos círculos existem entre os quadrados? Responda só com o número.','How many circles are there among the squares? Reply with just the number.','¿Cuántos círculos hay entre los cuadrados? Responde solo con el número.')},
-  get 'Código minúsculo'(){return t('Transcreva apenas o código central, preservando maiúsculas e dígitos.','Transcribe only the central code, preserving uppercase letters and digits.','Transcribe solo el código central, conservando las mayúsculas y los dígitos.')},
-  get 'Ler uma região'(){return t('Transcreva o texto da região. Marque os caracteres ilegíveis com ?.','Transcribe the text in the region. Mark unreadable characters with ?.','Transcribe el texto de la región. Marca los caracteres ilegibles con ?.')},
-  get 'Procurar anomalias'(){return t('Localize detalhes que destoam do padrão. Dê posições e separe evidência de hipótese.','Find details that break the pattern. Give positions and separate evidence from hypotheses.','Localiza detalles que rompan el patrón. Indica posiciones y distingue pruebas de hipótesis.')},
-  get 'Geometria'(){return t('Descreva as relações espaciais. Quais objetos estão sobrepostos?','Describe spatial relationships. Which objects overlap?','Describe las relaciones espaciales. ¿Qué objetos se superponen?')},
-  get 'Descrever cores'(){return t('Enumere as três cores predominantes e estime a proporção de cada uma.','List the three dominant colors and estimate their proportions.','Enumera los tres colores predominantes y estima la proporción de cada uno.')},
-  get 'Ritmo e pausas'(){return t('Localize atividade, silêncios e mudanças bruscas. Use segundos e cite evidências.','Locate activity, silences and sudden changes. Use seconds and cite evidence.','Localiza la actividad, los silencios y los cambios bruscos. Usa segundos y cita evidencias.')},
-  get 'Transcrever'(){return t('Transcreva com marcações de tempo. Indique as partes inaudíveis.','Transcribe with timestamps. Mark inaudible sections.','Transcribe con marcas de tiempo. Indica las partes inaudibles.')},
-  get 'Eventos sonoros'(){return t('Identifique os sons e quando começam. Aponte ambiguidades.','Identify the sounds and when they start. Note ambiguities.','Identifica los sonidos y cuándo empiezan. Señala las ambigüedades.')},
-  get 'Troca de idioma'(){return t('Transcreva e identifique os instantes em que muda o idioma, se houver.','Transcribe and identify any times when the language changes.','Transcribe e identifica los momentos en que cambia el idioma, si los hay.')},
-  get 'Sobreposição de vozes'(){return t('Há falas simultâneas? Separe as falas quando possível, sem identificar pessoas.','Is there overlapping speech? Separate voices where possible without identifying people.','¿Hay voces simultáneas? Separa las intervenciones cuando sea posible, sin identificar a las personas.')},
-  get 'Leitura labial'(){return t('Sem som, descreva abertura, fechamento e arredondamento dos lábios. Só se a sequência sustentar, proponha até duas hipóteses de fala e indique incerteza. Se for ambíguo, responda inconclusivo. Não apresente hipótese como transcrição.','Without sound, describe lip opening, closing and rounding. Only if the sequence supports it, suggest up to two possible utterances and indicate uncertainty. If ambiguous, answer inconclusive. Do not present guesses as a transcript.','Sin sonido, describe la apertura, el cierre y el redondeo de los labios. Solo si la secuencia lo permite, propón hasta dos hipótesis sobre lo dicho e indica la incertidumbre. Si es ambiguo, responde «no concluyente». No presentes hipótesis como transcripciones.')},
-  get 'Microgestos'(){return t('Compare posições e movimentos pequenos na sequência. Indique os quadros que sustentam sua observação.','Compare positions and small movements in the sequence. Identify the frames supporting your observation.','Compara posiciones y movimientos pequeños en la secuencia. Indica los fotogramas que respaldan tu observación.')},
-  get 'Objeto em movimento'(){return t('Descreva a trajetória do objeto principal, direção e inversões, com tempos aproximados.','Describe the path of the main object, its direction and reversals, with approximate times.','Describe la trayectoria del objeto principal, su dirección y los cambios de sentido, con tiempos aproximados.')},
-  get 'Mudança de cena'(){return t('Identifique cortes e transições na sequência. Diferencie um corte de uma mudança gradual.','Identify cuts and transitions in the sequence. Distinguish cuts from gradual changes.','Identifica cortes y transiciones en la secuencia. Distingue un corte de un cambio gradual.')},
-  get 'Continuidade'(){return t('Que objeto aparece, desaparece ou se desloca de forma inesperada? Indique o quadro.','Which object appears, disappears or moves unexpectedly? Specify the frame.','¿Qué objeto aparece, desaparece o se mueve de forma inesperada? Indica el fotograma.')},
-  get 'Texto passageiro'(){return t('Recupere palavras visíveis por poucos quadros. Informe em qual quadro cada uma aparece.','Recover words visible for only a few frames. Say which frame each word appears in.','Recupera las palabras visibles durante pocos fotogramas. Indica en qué fotograma aparece cada una.')},
-  get 'Leitura crítica'(){return t('Diferencie o que é informado, o que é opinião e o que não se pode concluir. “O relógio adiantou cinco minutos na manhã de terça. Com certeza é o calor. Vamos comprar outro.”','Distinguish reported facts, opinions and what cannot be concluded. “The clock gained five minutes on Tuesday morning. It must be the heat. Let’s buy another one.”','Distingue lo que se informa, lo que es opinión y lo que no se puede concluir. «El reloj se adelantó cinco minutos el martes por la mañana. Seguro que es el calor. Compremos otro».')}
+// Keep the public catalog lazy so language switches also update existing imports.
+export const instructions:Record<string,string>={}
+for(const title of [...exercises.Imagem,...exercises.Áudio,...exercises.Vídeo,'Leitura crítica']){
+  if(title!=='Personalizado')Object.defineProperty(instructions,title,{
+    enumerable:true,configurable:true,get:()=>logic().lab_instruction(title,locale())
+  })
 }
 export function challenge(title:string,level:number,random=Math.random):Sample {
-  return logic().lab_challenge(title,level,locale(),random)??{text:instructions[title]??''}
+  return logic().lab_challenge(title,level,locale(),random)
 }
-export function supportsVision(id:string) {
-  const m=resolveModel(id)
-  if(!m || m.picture || m.unavailable)return false
-  return ['openai','anthropic','gemini','studio'].includes(m.provider)||vision(m.apiId??id,m.provider)
+export function supportsVision(id:string):boolean {
+  return logic().lab_vision(id,resolveModel(id),vision)
+}
+
+const requestAdapters={
+  resolveModel,acceptsWav,vision,estimate,withModel,
+  get chat(){return Error(t('Escolha um modelo de conversa.','Choose a chat model.','Elige un modelo de chat.'))},
+  get audio(){return Error(t('O envio de áudio neste modo precisa de Gemini ou GPT-6.3 Astra.','Audio input in this mode requires Gemini or GPT-6.3 Astra.','El envío de audio en este modo requiere Gemini o GPT-6.3 Astra.'))},
+  get image(){return Error(t('Escolha um modelo com visão.','Choose a vision model.','Elige un modelo con visión.'))},
+  get context(){return Error(t('A amostra excede a janela do modelo. Reduza a dificuldade.','Sample exceeds the context window. Lower the difficulty.','La muestra supera la ventana de contexto del modelo. Reduce la dificultad.'))}
 }
 export function requestFor(model:string,sample:Sample):ChatRequest {
-  const selected=resolveModel(model)
-  if(!selected || selected.picture || selected.unavailable)throw Error(t('Escolha um modelo de conversa.','Choose a chat model.','Elige un modelo de chat.'))
-  if(sample.audioWav && !acceptsWav(selected))throw Error(t('O envio de áudio neste modo precisa de Gemini ou GPT-6.3 Astra.','Audio input in this mode requires Gemini or GPT-6.3 Astra.','El envío de audio en este modo requiere Gemini o GPT-6.3 Astra.'))
-  if(sample.files?.length && !supportsVision(model))throw Error(t('Escolha um modelo com visão.','Choose a vision model.','Elige un modelo con visión.'))
-  // Keep the usual headroom without excluding small local context windows.
-  const reserve=Math.min(512,Math.ceil(selected.context*.15))
-  if(estimate(sample.text,sample.files)>selected.context-reserve)throw Error(t('A amostra excede a janela do modelo. Reduza a dificuldade.','Sample exceeds the context window. Lower the difficulty.','La muestra supera la ventana de contexto del modelo. Reduce la dificultad.'))
-  return {...withModel(selected),lab:true,web:false,code:false,image:false,
-    messages:[{role:'user',text:sample.text,files:sample.files}],audioWav:sample.audioWav}
+  return logic().lab_request(model,sample,requestAdapters)
+}
+
+export function validateSuiteRequests(cases:Pick<Sample,'text'>[],models:string[],completed=0){
+  logic().lab_check_suite(cases,models,requestAdapters,completed)
 }
 
 export async function* compareSample(models:readonly string[],title:string,sample:Sample,signal:AbortSignal,
   start:(model:string)=>void,progress:(text:string)=>void,send=reply) {
   signal.throwIfAborted()
   // Validate both targets before a potentially billable request to either.
-  const requests=models.map(model=>requestFor(model,sample))
+  const requests:ChatRequest[]=logic().lab_requests(models as string[],sample,requestAdapters)
   for(const request of requests) {
     signal.throwIfAborted()
     start(request.model)
@@ -125,49 +114,30 @@ export async function experiment(model:string,title:string,sample:Sample,signal:
 
 async function measure(request:ChatRequest,title:string,sample:Sample,signal:AbortSignal,
   progress:(text:string)=>void,send:typeof reply):Promise<Trial>{
-  const model=request.model
+  const runtime=logic()
   const start=performance.now()
-  const trial:Trial={title,model,span:sample.span,response:'',expected:sample.expected,elapsed:0}
+  const elapsed=()=>performance.now()-start
+  const trial:Trial=runtime.lab_trial(request.model,title,sample)
   let done=false
   for await(const event of send(request,signal)){
     signal.throwIfAborted()
-    if(event.type==='text' && event.delta){
-      trial.first??=performance.now()-start
-      trial.response+=event.delta
-      progress(trial.response)
-    }else if(event.type==='usage' && validUsage(event)){
-      trial.usage=event
-      trial.input=event.input
-      trial.output=event.output
-    }
-    else if(event.type==='warning')trial.warning=event.message
-    else if(event.type==='error')throw Error(event.message)
-    else if(event.type==='done'){trial.partialUsage=event.partialUsage;done=true;break}
+    done=runtime.lab_event(trial,event,validUsage,elapsed,progress)
+    if(done)break
   }
   signal.throwIfAborted()
-  if(!done || !trial.response.trim())throw Error(t('Teste interrompido ou sem resposta.','Test interrupted or no response received.','Prueba interrumpida o sin respuesta.'))
-  trial.elapsed=performance.now()-start
-  trial.finishedAt=Date.now()
-  return gradeTrial(trial,'exact')
+  return runtime.lab_finish(trial,done,elapsed,Date.now,
+    t('Teste interrompido ou sem resposta.','Test interrupted or no response received.','Prueba interrumpida o sin respuesta.'))
 }
 
 export function trialCosts(rows:readonly Trial[],custom:Overrides){
-  return conversationCost(rows.map(({model,usage,partialUsage,finishedAt})=>({
-    prompt:{role:'user',text:''},answer:{...newAnswer(model),usage,partialUsage,finishedAt}
-  })),custom)
+  return conversationCost(logic().lab_turns(rows as Trial[],newAnswer),custom)
 }
 
-export function trialReport(rows:readonly Trial[],custom:Overrides,revealed:boolean){
-  return rows.map(row=>{
-    if(row.alias && !revealed){
-      // Keep the blind export independent of provider-specific metadata.
-      const {alias,batch,vote,title,span,response,expected,match,grading,elapsed,first,input,output}=row
-      return {alias,model:alias,batch,vote,title,span,response,expected,match,grading,elapsed,first,input,output}
-    }
-    const {total}=trialCosts([row],custom)
-    return {...row,costUsd:total.priced?total.total:null,estimatedCost:total.priced>total.reportedCount,
-      partialCost:incomplete(total),unknownCache:total.unknownCache}
-  })
+type BlindTrial=Pick<Trial,'alias'|'model'|'batch'|'vote'|'title'|'span'|'response'|'expected'|'match'|'grading'|'elapsed'|'first'|'input'|'output'>
+type PricedTrial=Trial & {costUsd:number|null,estimatedCost:boolean,partialCost:boolean,unknownCache:boolean}
+
+export function trialReport(rows:readonly Trial[],custom:Overrides,revealed:boolean):(BlindTrial|PricedTrial)[]{
+  return logic().lab_report(rows as Trial[],revealed,(row:Trial)=>trialCosts([row],custom).total,incomplete)
 }
 
 type ResultStats={count:number,graded:number,hits:number,elapsed:number}

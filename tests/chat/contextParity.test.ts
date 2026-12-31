@@ -36,6 +36,29 @@ test('Reserva automática respeita provedor, zero explícito e teto de entrada i
   assert.equal(check([], anthropic, draft, exact.tokens - 1).tooLarge, true)
 })
 
+test('Reuso da seleção respeita o rascunho, orçamento, fixados e alternância com rolagem',()=>{
+  const turns=Array.from({length:1200},(_,i)=>turn('Registro '+i+(i===17?' termoalfa':'')))
+  const compact={...settings,compact:true}
+  const rolling={...settings,rolling:true,compact:false}
+  function verify(config:Settings,text:string,ceiling=1300){
+    const prompt={...draft,text}
+    const result=check(turns,config,prompt,ceiling)
+    const fresh=turns.map(t=>({...t}))
+    assert.deepEqual(result,prepare(fresh,config,prompt,ceiling))
+    return result.messages.map(m=>m.text)
+  }
+  verify(compact,'termoalfa 1')
+  assert.ok(verify(compact,'termoalfa 2').includes('Registro 17 termoalfa'))
+  turns[111].pinned=true
+  assert.ok(verify(compact,'termoalfa 3').includes('Registro 111'))
+  turns[111].pinned=false
+  verify(rolling,'termoalfa 4')
+  assert.ok(!verify(compact,'termoalfa 5').includes('Registro 111'))
+  verify(compact,'termoalfa 6',900)
+  verify(compact,'termobeta 7',900)
+  verify(compact,'termobeta 8'+' '.repeat(2400),900)
+})
+
 test('Prévia sem reuso adia fontes, preservando a relevância quando a compactação é ativada', () => {
   const turns = Array.from({ length: 12 }, (_, i) => turn(String(i), 3500))
   let reads = 0

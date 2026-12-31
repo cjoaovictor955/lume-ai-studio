@@ -1,9 +1,11 @@
 import {textSize} from './textSize.ts'
+import {estimate} from './budget.ts'
+export {estimate,estimateMeasured,textFileSize} from './budget.ts'
+export {textSize}
 import {nativeSessionUsage} from './sessionUsage.ts'
 import {topic} from './topic.ts'
 import {locale,t} from '../ui/i18n.ts'
 import { runConnection } from '../models/connections.ts'
-import { speedStats } from '../platform/native.ts'
 import {bindings,ensureLogic} from '../platform/logic.ts'
 import type { Attachment, ChatEvent, ChatRequest, Message, Provider, Settings } from '../../shared/types.ts'
 import { catalogModel, getModel, modelEfforts, models, outputLimit, engines as providers, rememberModels, resolveModel, withModel } from '../../shared/models.ts'
@@ -54,9 +56,12 @@ export function generation(answer:Answer):Generation {
     ((answer.queries?.length || answer.sources?.length) && !hasSearchCount))
   return {model:typeof model==='string'?model:'',usage,priorUsage,partialUsage,finishedAt,unpricedTools}
 }
-export function generations(turn:Turn):Generation[] {
+function editedGenerations(turn:Turn) {
   return turn.edited && Array.isArray(turn.generations) && turn.generations.length &&
-    turn.generations.every(g=>typeof g?.model==='string') ? turn.generations : [generation(turn.answer)]
+    turn.generations.every(g=>typeof g?.model==='string') ? turn.generations : undefined
+}
+export function generations(turn:Turn):Generation[] {
+  return editedGenerations(turn) ?? [generation(turn.answer)]
 }
 
 export interface Turn {
@@ -91,10 +96,15 @@ export function sessionUsageTypeScript(turns:Turn[]) {
     lastCached=undefined
     lastInput=undefined
     let turnCache=0,complete=true
-    for(const answer of generations(turn)){
+    // Usage needs neither the pricing metadata nor copies of prior requests.
+    const edited=editedGenerations(turn)
+    for(let i=0;i<(edited?.length??1);i++){
+      const answer=edited?edited[i]:turn.answer
       if(answer.partialUsage){partial=true;complete=false}
-      const prior = Array.isArray(answer.priorUsage) ? answer.priorUsage : []
-      for(const item of [...prior,answer.usage]){
+      const prior=answer.priorUsage
+      const count=Array.isArray(prior)?prior.length:0
+      for(let j=0;j<=count;j++){
+        const item=j===count?answer.usage:prior?.[j]
         if(!validUsage(item) || !Number.isSafeInteger(input+item.input) || !Number.isSafeInteger(output+item.output)){
           complete=false
           partial=true
@@ -117,23 +127,31 @@ export function sessionUsageTypeScript(turns:Turn[]) {
 }
 
 export const pageSize = 12
-export function visibleTurns(turns: Turn[], page: number) {
-  const end = Math.max(0, turns.length - page * pageSize)
-  return turns.slice(Math.max(0, end - pageSize), end)
+export function visibleTurns(turns: Turn[], page: number): Turn[] {
+  ensureLogic()
+  return bindings.visible_turns(turns,page,pageSize)
 }
-export function usageTable(turns:Turn[]) {
-  function column(rows:Turn[]) {
-    const u=sessionUsage(rows)
-    const value=(n:number|undefined,partial=false)=>n===undefined?'—':
-      partial ? (n===0?'—':number(n))+'*' : number(n)
-    return {
-      input:value(u.input,u.partial),output:value(u.output,u.partial),
-      cached:value(u.cached,u.partial || u.partialCache),
-      reasoning:value(u.reasoning,u.partial || u.partialReasoning),
-    }
+type UsageColumn=Record<'input'|'output'|'cached'|'reasoning',string>
+export function usageTable(turns:Turn[]):{last:UsageColumn,total:UsageColumn,partial:boolean} {
+  ensureLogic()
+  const format=numberFormatter().format
+  let partial=false
+  // Rust packs two bits per cell. Keep locale formatting in the caller.
+  function value(n:number|undefined,mark:number) {
+    if(n===undefined)return '—'
+    if(mark===2)return '—*'
+    return mark===1?format(n)+'*':format(n)
   }
-  const last=column(turns.slice(-1)), total=column(turns)
-  return {last,total,partial:[...Object.values(last),...Object.values(total)].some(v=>v.endsWith('*'))}
+  function column(u:ReturnType<typeof sessionUsage>):UsageColumn {
+    const marks=bindings.chat_usage_marks(u.input??NaN,u.output??NaN,u.cached??NaN,u.reasoning??NaN,
+      u.partial,!!u.partialCache,u.partialReasoning)
+    if(marks)partial=true
+    return {input:value(u.input,marks&3),output:value(u.output,(marks>>2)&3),
+      cached:value(u.cached,(marks>>4)&3),reasoning:value(u.reasoning,marks>>6)}
+  }
+  const total=column(sessionUsage(turns))
+  const last=turns.length<2?{...total}:column(sessionUsage(turns.slice(-1)))
+  return {last,total,partial}
 }
 
 export interface Conversation {
@@ -232,43 +250,35 @@ export function readDefaults(suffix=''): Settings {
 }
 
 export function forApi(turns: Turn[]): Message[] {
-  return turns.flatMap(({ prompt, answer }): Message[] =>
-    [{ role: 'user', text: prompt.text, files: prompt.files }, { role: 'assistant', text: answer.text, files: answer.files }])
+  const messages: Message[] = []
+  turns.forEach(({ prompt, answer }) => {
+    messages.push({ role: 'user', text: prompt.text, files: prompt.files },
+      { role: 'assistant', text: answer.text, files: answer.files })
+  })
+  return messages
 }
 
-export const number = (n: number) => n.toLocaleString(locale())
+const numberFormats=new Map<ReturnType<typeof locale>,Intl.NumberFormat>()
+function numberFormatter() {
+  const language=locale()
+  let formatter=numberFormats.get(language)
+  if(!formatter){
+    formatter=new Intl.NumberFormat(language)
+    numberFormats.set(language,formatter)
+  }
+  return formatter
+}
+export const number = (n: number) => numberFormatter().format(n)
 export function short(n: number) {
   if (n < 1000) return String(n)
   const thousands = Math.round(n / 100) / 10
   return thousands >= 1000 ? number(Math.round(n / 10000) / 100) + 'M' : number(thousands) + 'k'
 }
 
-// Reuse the scan of a long attachment across draft edits and context previews.
-const measuredFiles=new WeakMap<Attachment,{data:string,chars:number,bytes:number}>()
-export function textFileSize(file:Attachment) {
-  const saved=measuredFiles.get(file)
-  if(saved && saved.data===file.data)return saved
-  const value={data:file.data,...textSize(file.data)}
-  measuredFiles.set(file,value)
-  return value
-}
-
-export {textSize}
-export function estimate(text: string, files?: Attachment[]) {
-  return estimateMeasured(textSize(text).chars,files)
-}
-export function estimateMeasured(chars:number, files: Attachment[] = []) {
-  let binary=0
-  for(const file of files){
-    if(file.mime==='text/plain')chars+=textFileSize(file).chars
-    else if(file.mime==='application/pdf')binary+=Math.max(1000,Math.ceil(file.data.length/140))
-    else if(file.mime.startsWith('image/'))binary+=1024
-  }
-  return Math.ceil(chars/3.5)+binary
-}
-
 export function contextCount(chat: Conversation) {
-  return estimate(chat.settings.system) + forApi(chat.turns).reduce((n, m) => n + estimate(m.text, m.files) + 4, 0)
+  // Count the two message envelopes without allocating the API payload.
+  return estimate(chat.settings.system) + chat.turns.reduce((n, {prompt,answer}) =>
+    n + estimate(prompt.text,prompt.files) + 4 + estimate(answer.text,answer.files) + 4, 0)
 }
 
 // A usage total can include non-text output or multiple requests.
@@ -280,46 +290,40 @@ export function visibleOutput(a:Answer) {
   return u.output-u.reasoning
 }
 
-// Sample visible text only. Usage totals can include hidden reasoning.
-// Keep one counter per second, never the full stream or per-chunk timestamps.
+let deltaWeights:Uint8Array|undefined
+// Weigh each delta once, including split UTF-16 pairs. Rust returns the
+// counter with each update, so a frame can read it without another call.
 export function textMeter() {
-  let firstTextMs: number | undefined
-  let lastMs = 0
-  const bins: number[] = []
-  let chars=0, firstBatch=0
-  function average(now:number) {
-    if(firstTextMs===undefined || now-firstTextMs<250 || chars<=firstBatch)return
-    // The first buffered chunk arrived before the measured interval.
-    return (chars-firstBatch)/3.5*1000/(now-firstTextMs)
-  }
+  ensureLogic()
+  const weights=deltaWeights??=bindings.delivery_weights()
+  let state:bindings.DeliveryMeter|undefined=new bindings.DeliveryMeter()
+  let count=0
   return {
-    average,
-    tokens:()=>Math.ceil(chars/3.5),
-    add(delta: string, ms: number) {
-      if (!delta || !Number.isFinite(ms) || ms<lastMs) return
-      firstTextMs ??= ms
-      lastMs = ms
-      const index = Math.min(3600,Math.max(0,Math.floor((ms-firstTextMs)/1000)))
-      while (bins.length <= index) bins.push(0)
-      // Each delta is measured once. A split surrogate pair has the same
-      // combined weight as a complete emoji in textSize.
-      const weight=textSize(delta).chars
-      bins[index]+=weight
-      chars+=weight
-      if(ms===firstTextMs)firstBatch=chars
+    average:(now:number)=>state?.average(now),
+    tokens:()=>count,
+    add(delta:string,ms:number) {
+      if(!state || !delta)return
+      // The bulk estimator avoids a JS loop for large Latin-only chunks.
+      if(delta.length>128){
+        count=state.add(textSize(delta).chars,ms)
+        return
+      }
+      let quarters=0
+      for(let i=0;i<delta.length;i++)quarters+=weights[delta.charCodeAt(i)>>>4]
+      count=state.add(quarters/4,ms)
     },
     finish(answer?:Answer) {
-      const finishedAt = Date.now()
-      const rate=average(lastMs)
-      if (firstTextMs === undefined || rate===undefined) return { finishedAt, firstTextMs }
-      const measured=answer && visibleOutput(answer)
-      const factor=measured===undefined?1:measured/(chars/3.5)
-      const duration=lastMs-firstTextMs
-      const delivery={average:rate*factor,duration,measured:measured!==undefined}
-      const raw=speedStats(bins)
-      const speed=duration<1000 ? {median:delivery.average,peak:delivery.average} :
-        {median:raw.median*factor,peak:raw.peak*factor}
-      return { finishedAt, firstTextMs, speed, delivery }
+      const finishedAt=Date.now(),firstTextMs=state?.first_ms
+      const measured=answer&&visibleOutput(answer)
+      const sample=state?.sample(measured)
+      if(!sample)return {finishedAt,firstTextMs}
+      const [duration,average,median,peak]=sample
+      return {finishedAt,firstTextMs,speed:{median,peak},delivery:{average,duration,measured:measured!==undefined}}
+    },
+    dispose(){
+      count=0
+      state?.free()
+      state=undefined
     },
   }
 }
@@ -473,34 +477,66 @@ export const exportFields = {
 export type ExportOptions = Partial<Record<keyof typeof exportFields, boolean>>
 export const plainOptions: ExportOptions = { prompts: true, replies: true }
 
-export function exportParts(chat: Conversation, options: ExportOptions = plainOptions, markdown = false) {
-  const parts: string[] = []
-  function add(label: string, text?: string) {
+interface ExportPlan {
+  system?: string
+  prompts?: string
+  extra?: Partial<Record<'attachments'|'thinking'|'queries'|'sources'|'scripts'|'outputs',string>>
+  replies?: string
+  model?: {prefix:string, suffix:string}
+  generated?: string
+  separator: string
+  sourceSeparator: string
+}
+
+export function exportParts(chat: Conversation, options: ExportOptions = plainOptions, markdown = false): string[] {
+  ensureLogic()
+  const plan: ExportPlan = bindings.chat_export_plan(options,markdown,{
+    system:t('Sistema','System','Sistema'),
+    prompts:t('Você','You','Tú'),
+    attachments:t('Anexo','Attachment','Adjunto'),
+    thinking:t('Resumo do raciocínio','Reasoning summary','Resumen del razonamiento'),
+    queries:t('Pesquisa','Search','Búsqueda'),
+    sources:t('Fonte','Source','Fuente'),
+    scripts:t('Código executado','Executed code','Código ejecutado'),
+    outputs:t('Saída','Output','Salida'),
+    replies:t('Assistente','Assistant','Asistente'),
+    generated:t('Imagem gerada','Generated image','Imagen generada'),
+  })
+  // The plan selects and formats headings once. Keep JS references for the
+  // Blob and avoid a Wasm round trip for each text, file or script.
+  const {system,prompts,extra,replies,model,generated,separator,sourceSeparator} = plan
+  const parts:string[] = []
+  function add(header:string, text?:string) {
     if (!text?.trim()) return
-    if (parts.length) parts.push('\n\n')
-    parts.push(markdown ? '## ' + label + '\n\n' : label + ': ', text)
+    if (parts.length) parts.push(separator)
+    parts.push(header,text)
   }
-  if (options.system) add(t('Sistema','System','Sistema'), chat.settings.system)
-  for (const { prompt, answer } of chat.turns) {
-    if (options.prompts) add(t('Você','You','Tú'), prompt.text)
-    if (options.attachments) for (const f of prompt.files ?? []) add(t('Anexo','Attachment','Adjunto'), f.name)
-    if (options.thinking) add(t('Resumo do raciocínio','Reasoning summary','Resumen del razonamiento'), answer.summary)
-    if (options.queries) for (const q of answer.queries) add(t('Pesquisa','Search','Búsqueda'), q)
-    if (options.sources) for (const source of answer.sources) add(t('Fonte','Source','Fuente'), source.title + ' — ' + source.url)
-    if (options.scripts || options.outputs) for (const s of answer.scripts) {
-      if (options.scripts) add(t('Código executado','Executed code','Código ejecutado'), s.code)
-      if (options.outputs) add(t('Saída','Output','Salida'), s.output)
+  if (system) add(system,chat.settings.system)
+  for (const {prompt,answer} of chat.turns) {
+    if (prompts) add(prompts,prompt.text)
+    if (extra) {
+      if (extra.attachments) for (const file of prompt.files ?? []) add(extra.attachments,file.name)
+      if (extra.thinking) add(extra.thinking,answer.summary)
+      if (extra.queries) for (const query of answer.queries) add(extra.queries,query)
+      if (extra.sources) for (const source of answer.sources) add(extra.sources,source.title + sourceSeparator + source.url)
+      if (extra.scripts || extra.outputs) for (const script of answer.scripts) {
+        if (extra.scripts) add(extra.scripts,script.code)
+        if (extra.outputs) add(extra.outputs,script.output)
+      }
     }
-    if (options.replies) add(markdown ? resolveModel(answer.model)?.label??answer.model : t('Assistente','Assistant','Asistente'), answer.text)
-    if (options.attachments) for (const f of answer.files ?? []) add(t('Imagem gerada','Generated image','Imagen generada'), f.name)
+    if (replies) add(replies,answer.text)
+    if (model) add(model.prefix + (resolveModel(answer.model)?.label ?? answer.model) + model.suffix,answer.text)
+    if (generated) for (const file of answer.files ?? []) add(generated,file.name)
   }
   return parts
 }
 
 export function download(chat: Conversation, parts: string[], markdown: boolean) {
+  ensureLogic()
+  const [filename,type] = bindings.chat_export_file(chat.id,markdown)
   const link = document.createElement('a')
-  link.href = URL.createObjectURL(new Blob(parts, { type: markdown ? 'text/markdown' : 'text/plain;charset=utf-8' }))
-  link.download = 'lume-' + chat.id.slice(0, 8) + (markdown ? '.md' : '.txt')
+  link.href = URL.createObjectURL(new Blob(parts, { type }))
+  link.download = filename
   link.hidden = true
   document.body.appendChild(link)
   link.click()

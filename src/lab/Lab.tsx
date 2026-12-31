@@ -13,12 +13,11 @@ import {LabDrafts,makeRound,newDraft,resultList,runRound,type ResultView,type Ro
 import {costLabel,incomplete,overrides} from '../usage/pricing.ts'
 import {LabMedia,type Capture} from './LabMedia.tsx'
 import {TextSuite,saveJson} from './TextSuite.tsx'
-import {checkSuite,type TestCase} from './suite.ts'
+import {checkSuite,retryTargets,type TestCase,type Retry} from './suite.ts'
 import {ask as confirmAction} from '../ui/interface.ts'
 import './lab.css'
 
 const tabs={Texto:Text,Imagem:Image,Áudio:AudioLines,Vídeo:Video}
-type Retry=Round & {taskIndex?:number}
 const rules={
   exact:()=>t('Exata','Exact','Exacta'),
   flexible:()=>t('Ignorar maiúsculas e espaços extras','Ignore case and extra spaces','Ignorar mayúsculas y espacios extra'),
@@ -69,10 +68,12 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
     }),[initial])
   const options=useMemo(()=>choices.map(k=><option key={k} value={k}>{modelTitle(k)}</option>),[choices])
   const targets=other?[id,other]:[id]
-  const ready=targets.every(key=>{
+  const available=(key:string)=>{
     const m=resolveModel(key)
     return m && !m.picture && !m.unavailable && (m.provider==='studio'||access[m.provider])
-  })
+  }
+  const ready=targets.every(available)
+  const retryReady=retry && retryTargets(retry,targets,remaining,revealedThrough).every(available)
   const canSee=mode!=='Imagem' && !video || targets.every(supportsVision)
   const generated=!!original.expected || !!pattern
   const auto=generated && manual===undefined && task===original.text
@@ -153,7 +154,7 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
     }
     state(t('Preparando amostra…','Preparing sample…','Preparando muestra…'))
     try {
-      if(cases)checkSuite(cases,targets)
+      if(cases)checkSuite(cases,targets,resume)
       const first=resume?.taskIndex??0
       const rounds=cases?.length??(resume?1:count)
       const total=(rounds-first)*targets.length-(resume?.offset??0)
@@ -263,7 +264,7 @@ export default function Lab({initial,access,close,suffix}:{initial:string,access
           <small>#{retry.batch} · {exerciseLabel(retry.title)}{retry.sample.span && ' · '+retry.sample.span}<br/>
             {retry.taskIndex!==undefined?t('Continua a partir da falha. As respostas concluídas serão mantidas.','Continue from the failure and keep completed answers.','Continúa desde el fallo y conserva las respuestas completadas.'):
               t('Só os envios pendentes desta rodada, com a amostra original. Pode haver cobrança.','Only pending requests in this round, using the original sample. Charges may apply.','Solo los envíos pendientes de esta ronda, con la muestra original. Puede haber cargos.')}</small>
-          <button type="button" disabled={locked||!ready} onClick={()=>void (retry.taskIndex!==undefined?runSuite(retry):run(retry))}><RefreshCw size={15}/>
+          <button type="button" disabled={locked||!retryReady} onClick={()=>void (retry.taskIndex!==undefined?runSuite(retry):run(retry))}><RefreshCw size={15}/>
             {retry.taskIndex!==undefined?t('Retomar bateria','Resume suite','Retomar batería'):t('Tentar de novo','Retry','Reintentar')} · {sends(retry.order.length-retry.offset+remaining*targets.length)}</button>
         </div>}
         <pre ref={preview} hidden/>

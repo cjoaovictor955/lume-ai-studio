@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {IDBDatabase as MemoryDatabase,IDBFactory,IDBObjectStore as MemoryStore} from 'fake-indexeddb'
 import {getModel,withModel} from '../../shared/models.ts'
 import {conversation,newAnswer} from '../../src/chat/chat.ts'
+import {editAnswer} from '../../src/history/versions.ts'
 import {empty,openWorkspace,pointTo,WorkspaceConflict} from '../../src/history/workspace.ts'
 import {logic} from '../../src/platform/logic.ts'
 
@@ -281,6 +282,64 @@ for(const replace of [false,true])test('Após falhar uma gravação, digitar na 
   assert.equal(reopened?.text,typing.text)
   assert.deepEqual(reopened?.files,typing.files)
   assert.equal(reopened?.chat.name,typing.chat.name)
+})
+
+for(const abort of [false,true])test('A gravação '+(abort?'interrompida':'confirmada')+' de outro ramo preserva a tentativa original',async t=>{
+  const first=setup(t)
+  first.chat.turns.push({prompt:{role:'user',text:'Oi'},answer:newAnswer(defaults.model)})
+  first.files=[{name:'nota.txt',mime:'text/plain',data:'removido'}]
+  const branch=empty(editAnswer(first.chat,0,'Alternativa',false))
+  const db=await open()
+  await db.save(first)
+  await db.save(branch)
+  const changed={...first,files:[],chat:{...first.chat,name:'Novo título'}}
+  interruptNextWrite(t)
+  await assert.rejects(db.save(changed,first),/interrompida/)
+  if(abort)interruptNextWrite(t)
+  const alternative={...branch,text:'Outra versão'}
+  const other=db.save(alternative,branch)
+  if(abort)await assert.rejects(other,/interrompida/)
+  else await other
+  const typing={...changed,text:'Continuando'}
+  await db.save(typing,changed)
+  const read=await (await open()).read(first.chat.id)
+  assert.equal(read?.text,typing.text)
+  assert.deepEqual(read?.files,typing.files)
+  assert.equal(read?.chat.name,typing.chat.name)
+  db.keepDraft(alternative)
+  const backup=sessionStorage.getItem(key)
+  if(abort){
+    assert.ok(backup)
+    assert.equal(JSON.parse(backup).id,branch.chat.id)
+  }else assert.equal(backup,null)
+})
+
+test('Após a falha, recuperar usa as posições confirmadas sem reler a lista de anexos',()=>{
+  const state=empty(conversation(defaults))
+  const {id}=state.chat
+  const writes=new (logic().DraftWrites)(new Map([[id,'salvo']]))
+  const file={name:'nota.txt',mime:'text/plain',data:'conteúdo'}
+  const other={...file}
+  let reads=0
+  const files=new Proxy([file,other,file],{
+    get(list,key,receiver){reads++;return Reflect.get(list,key,receiver)}
+  })
+  const original={...state,files,citation:'Trecho'}
+  const changed={...original,files:[other,file,{...file}],text:'Novo'}
+  try{
+    const write=writes.begin(id,'falha',changed,original)
+    writes.interrupt(write)
+    writes.finish(write)
+    assert.equal(writes.reload_record(original).parts,undefined)
+    reads=0
+    const plan=(files:typeof changed.files)=>writes.reload_record({...changed,files}).parts[0]
+    assert.deepEqual(plan(changed.files),{count:3,keep:[0,1],quote:true,review:true})
+    const retry=writes.begin(id,'nova',changed,undefined)
+    writes.interrupt(retry)
+    writes.finish(retry)
+    assert.deepEqual(plan([file,file]),{count:3,keep:[0,2],quote:true,review:false})
+    assert.equal(reads,0)
+  }finally{writes.free()}
 })
 
 for(const middle of [false,true])test('Nova falha após salvar sem delta conserva só os anexos confirmados'+(middle?' na fila':''),async t=>{

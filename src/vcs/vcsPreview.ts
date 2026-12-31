@@ -4,7 +4,7 @@ import type { ChatRequest, Settings } from '../../shared/types.ts'
 import { applyEvent, estimate, newAnswer, reply, usageTable, type Answer, type Keys } from '../chat/chat.ts'
 import { conversationCost, costLabel, incomplete, overrides } from '../usage/pricing.ts'
 import { t } from '../ui/i18n.ts'
-import { outputReserve } from '../chat/context.ts'
+import { logic } from '../platform/logic.ts'
 
 export type GuideFields = Partial<Record<'role' | 'task' | 'context' | 'format', string>>
 export function guideLabels() {
@@ -16,65 +16,37 @@ export function guideLabels() {
   }
 }
 
-export function appendGuide(system: string, fields: GuideFields) {
-  const labels = guideLabels()
-  const parts = [system]
-  for (const key of Object.keys(labels) as (keyof GuideFields)[]) {
-    const value = fields[key]
-    if (value?.trim()) parts.push(labels[key] + '\n' + value)
-  }
-  return parts.filter(Boolean).join('\n\n')
+export function appendGuide(system: string, fields: GuideFields): string {
+  return logic().vcs_append_guide(system, fields, guideLabels())
 }
 
-export function previewPlan(s: Settings, access: Keys, text: string) {
+const catalog = { sampling, supportsPro, validPromptCache }
+type PreviewPlan = {input: number, error?: string, request?: ChatRequest}
+
+export function previewPlan(s: Settings, access: Keys, text: string): PreviewPlan {
   const model = resolveModel(s.model)
-  const input = estimate(s.system) + estimate(text) + (s.system ? 8 : 4)
-  if (!model || model.provider !== s.provider || model.unavailable || model.picture || s.picture)
-    return { input, error: t('Escolha um modelo de conversa disponível.', 'Choose an available chat model.', 'Elige un modelo de chat disponible.') }
-  if (model.provider !== 'studio' && !access[model.provider])
-    return { input, error: t('Configure a chave deste provedor para testar.', 'Set up this provider’s key to test.', 'Configura la clave del proveedor para probar.') }
-
-  const { effort, maxTokens, temperature, topP, repetition, promptCache } = s
-  const limits = sampling(model, effort)
-  if (!model.efforts.includes(effort) ||
-      (maxTokens !== undefined && (!Number.isSafeInteger(maxTokens) || maxTokens < 16 || maxTokens > model.maxOutput)) ||
-      (temperature !== undefined && (!limits.adjustable || !Number.isFinite(temperature) || temperature < 0 || temperature > 2)) ||
-      (topP !== undefined && (!limits.topP || !Number.isFinite(topP) || topP <= 0 || topP > 1)) ||
-      (promptCache !== undefined && (model.provider === 'gemini' || !validPromptCache(model,promptCache))) ||
-      (repetition !== undefined && (!limits.repetition || !Number.isFinite(repetition) || repetition <= 0 || repetition > 2)))
-    return { input, error: t('Confira os parâmetros na aba Modelo.', 'Check the settings in the Model tab.', 'Revisa los parámetros en la pestaña Modelo.') }
-  if (input + Math.max(1,outputReserve(s)) > model.context)
-    return { input, error: t('Reduza a entrada ou o limite de saída.', 'Reduce the input or the output limit.', 'Reduce la entrada o el límite de salida.') }
-  if (!text.trim()) return { input }
-
-  // Allow only the fields used by this one text request, even for imported VCS settings.
-  const request: ChatRequest = {
-    model: model.id, provider: model.provider, system: s.system,
-    effort, maxTokens, temperature, topP, repetition,
-    ...(promptCache && {promptCache}),
-    ...(s.pro===true && supportsPro(model) && {pro:true}),
-    web: false, image: false, code: false, messages: [{ role: 'user', text }],
-  }
-  return { input, request }
+  return logic().vcs_preview_plan(s, access, text, model, estimate(s.system) + estimate(text), catalog, {
+    model: t('Escolha um modelo de conversa disponível.', 'Choose an available chat model.', 'Elige un modelo de chat disponible.'),
+    key: t('Configure a chave deste provedor para testar.', 'Set up this provider’s key to test.', 'Configura la clave del proveedor para probar.'),
+    parameters: t('Confira os parâmetros na aba Modelo.', 'Check the settings in the Model tab.', 'Revisa los parámetros en la pestaña Modelo.'),
+    context: t('Reduza a entrada ou o limite de saída.', 'Reduce the input or the output limit.', 'Reduce la entrada o el límite de salida.'),
+  })
 }
 
 export interface PreviewResult extends Answer {
   warning?: string
 }
 
-// HTML textareas always expose LF line endings, even on Windows.
-export function firstDifference(text: string, expected: string) {
-  const actual = text.replace(/\r\n?/g,'\n')[Symbol.iterator]()
-  let line = 1, column = 1
-  for (const char of expected.replace(/\r\n?/g,'\n')) {
-    if (actual.next().value !== char) return {line, column}
-    if (char === '\n') { line++; column = 1 }
-    else column++
-  }
-  if (!actual.next().done) return {line, column}
+export function firstDifference(text: string, expected: string): {line: number, column: number} | undefined {
+  return logic().vcs_difference(text, expected, false)
 }
 
-export function previewStats(answer: Answer, suffix: string, read = (key: string) => localStorage.getItem(key)) {
+type PreviewStats = {
+  tokens: ReturnType<typeof usageTable>['total'], cost: string, partial: boolean,
+  unknownCache: boolean, ratesUnavailable: boolean
+}
+
+export function previewStats(answer: Answer, suffix: string, read = (key: string) => localStorage.getItem(key)): PreviewStats {
   let raw: string | null = null
   let unavailable = false
   try { raw = read('lume.rates.1' + suffix) }
@@ -82,10 +54,7 @@ export function previewStats(answer: Answer, suffix: string, read = (key: string
   const turns = [{prompt: {role:'user' as const, text:''}, answer}]
   const usage = usageTable(turns)
   const {total} = conversationCost(turns, overrides(raw))
-  return {
-    tokens: usage.total, cost: costLabel(total), partial: usage.partial || (!!total.priced && incomplete(total)),
-    unknownCache: total.unknownCache, ratesUnavailable: unavailable && total.reportedCount < total.requests,
-  }
+  return logic().vcs_preview_stats(usage, total, costLabel(total), incomplete(total), unavailable)
 }
 
 export async function testInstructions(settings: Settings, access: Keys, text: string, signal: AbortSignal,
@@ -97,16 +66,16 @@ export async function testInstructions(settings: Settings, access: Keys, text: s
   let result = newAnswer(request.model)
   for await (const event of send(request, signal)) {
     signal.throwIfAborted()
-    if (event.type === 'invoke' || event.type === 'image' || event.type === 'code')
-      throw Error(t('A prévia aceita apenas texto.', 'The preview accepts text only.', 'La vista previa solo admite texto.'))
+    const action = logic().vcs_preview_event(event.type,
+      t('A prévia aceita apenas texto.', 'The preview accepts text only.', 'La vista previa solo admite texto.'))
     result = applyEvent(result, event, performance.now() - start)
-    if (event.type === 'done') {
-      if (!result.text.trim()) throw Error(t('O modelo não retornou texto.', 'The model returned no text.', 'El modelo no devolvió texto.'))
-      return {...result, finishedAt: Date.now(), warning: result.warnings.join('\n') || undefined}
+    if (action === 'finish') {
+      return logic().vcs_finish_preview(result, Date.now(),
+        t('O modelo não retornou texto.', 'The model returned no text.', 'El modelo no devolvió texto.'))
     }
     if (typeof progress === 'function') {
-      if (event.type === 'text') progress(result.text)
-    } else if (event.type === 'text' || event.type === 'summary' || event.type === 'status') {
+      if (action === 'text') progress(result.text)
+    } else if (action === 'text' || action === 'update') {
       progress.update(result)
     }
   }

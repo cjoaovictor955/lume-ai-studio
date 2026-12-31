@@ -1,50 +1,22 @@
-import {mediaCost} from './mediaRates.ts'
 import type {Expense} from '../../shared/media.ts'
 import {resolveModel} from '../../shared/models.ts'
-import {generations,validUsage,type Generation,type Turn} from '../chat/chat.ts'
+import type {Turn} from '../chat/chat.ts'
 import {locale} from '../ui/i18n.ts'
 import {cost} from '../../native/modules.ts'
 import {lazyWasm} from '../platform/wasm.ts'
-import {nativeCost} from './nativeCost.ts'
+import {logic} from '../platform/logic.ts'
+import {nativeCost,localCost,type Cost} from './nativeCost.ts'
 
-// USD per million tokens, standard service, 2026-12-23. Sources in guides/recursos.md.
-// Keep providers separate, even if the API identifiers match.
+export type {Cost}
+
 export type Rates={input:number,cached:number,output:number,web:number}
 type Listed=Rates & {long?:boolean,peak?:boolean}
 export type Overrides=Record<string,Rates>
-const price=(input:number,cached:number,output:number,web=0,long=false):Listed=>({input,cached,output,web,long})
-const standard=new Map<string,Listed>([
-  ['gpt-6.2-astra',price(8,.4,40,.01,true)],
-  ['gpt-6-astra',price(10,1,50,.01,true)],
-  ['gpt-6.1-sol',price(2,.1,10,.01,true)],
-  ['gpt-6-sol',price(2,.2,10,.01,true)],
-  ['gpt-5.5-pro',price(30,30,180,.01,true)],
-  ['gpt-5.4-pro',price(30,30,180,.01,true)],
-  ['text-embedding-3-small',price(.02,.02,0)],
-  ['text-embedding-3-large',price(.13,.13,0)],
-  ['text-embedding-ada-002',price(.10,.10,0)],
-  ['gpt-5.4-mini',price(.75,.075,4.5,.01)],
-  ['gpt-5.4-nano',price(.2,.02,1.25,.01)],
-  ['gpt-5.4',price(2.5,.25,15,.01,true)],
-  ['gpt-5.5',price(5,.5,30,.01,true)],
-  ['gpt-5.6-sol',price(5,.5,30,.01,true)],
-  ['gpt-5.6-terra',price(2,.2,12,.01,true)],
-  ['gpt-5.6-luna',price(.2,.02,1.2,.01,true)],
-  ['gpt-6.3-astra',price(8,.4,40,.01,true)],
-  ['gpt-6.2-sol',price(2,.1,10,.01,true)],
-  ['gpt-6.1-terra',price(1,.05,5,.01,true)],
-  ['gpt-6-luna',price(.1,.01,.5,.01,true)],
-  ['claude-sonnet-5-6',price(2,.1,10,.01)],
-  ['claude-opus-5-6',price(4,.2,20,.01)],
-  ['gemini-4-neon',price(3,.15,15)],
-  ['gemini-helium',price(1.5,.075,7.5)],
-  ['openai/gpt-oss-20b',price(.17,.085,.36)],
-  ['openai/gpt-oss-120b',price(.33,.165,.71)],
-  ['qwen/qwen3.8-27b',price(.8,.8,4)],
-  ['@deepseek:deepseek-flash',{...price(.15,.003,.6),peak:true}],
-  ['@deepseek:deepseek-v4-pro',{...price(.66,.022,1.98),peak:true}],
-  ['@openrouter:openrouter/free',price(0,0,0)]
-])
+// Imports can run before prepareLogic(). Reuse the same records once ready.
+let listed:Map<string,Listed>|undefined
+function standard():Map<string,Listed> {
+  return listed??=logic().pricing_standard()
+}
 
 function rateId(id:string) {
   const model=resolveModel(id)
@@ -57,13 +29,31 @@ function rateId(id:string) {
   return model?.id??id
 }
 export function listedRates(model:string) {
-  return standard.get(rateId(model))
+  return standard().get(rateId(model))
+}
+function copyRates(rate:Rates):Rates {
+  return {input:rate.input,cached:rate.cached,output:rate.output,web:rate.web}
+}
+function unchanged(rate:Rates,saved:Rates) {
+  return Object.is(rate.input,saved.input) && Object.is(rate.cached,saved.cached) &&
+    Object.is(rate.output,saved.output) && Object.is(rate.web,saved.web)
+}
+// Only remember data properties. Never treat a getter result as permanent
+// validation, or retain an old override after an edit in the settings form.
+const validated=new WeakMap<object,Rates>()
+function remember(rate:Rates) {
+  for(const key of ['input','cached','output','web']){
+    if(Object.getOwnPropertyDescriptor(rate,key)?.writable===undefined)return
+  }
+  validated.set(rate,copyRates(rate))
 }
 export function validRates(value:unknown):value is Rates {
-  return !!value && typeof value==='object' && ['input','cached','output','web'].every(k=>{
-    const n=(value as Record<string,unknown>)[k]
-    return typeof n==='number' && Number.isFinite(n) && n>=0 && n<=1e6
-  })
+  if(!value || typeof value!=='object')return false
+  const saved=validated.get(value)
+  if(saved && unchanged(value as Rates,saved))return true
+  if(!logic().pricing_valid(value))return false
+  remember(value as Rates)
+  return true
 }
 export function overrides(raw:string|null):Overrides {
   try {
@@ -75,51 +65,73 @@ export function overrides(raw:string|null):Overrides {
 
 export const longThreshold=272_000
 function tariff(id:string,custom:Overrides):Listed|{fixed:Rates}|undefined {
-  if(Object.hasOwn(custom,id) && validRates(custom[id]))return {fixed:custom[id]}
-  const base=rateId(id)
-  if(base!==id && Object.hasOwn(custom,base) && validRates(custom[base]))return {fixed:custom[base]}
-  return standard.get(base)
+  // Resolve the live catalog each time. With no candidate override the
+  // Rust-built map already contains the exact answer, including misses.
+  const exact=Object.hasOwn(custom,id)
+  const key=exact?id:rateId(id)
+  if(!exact && (key===id || !Object.hasOwn(custom,key)))return standard().get(key)
+  // Inspect the cache only for data properties. A live getter must be read
+  // once by the tariff selector, never first as a speculative cache lookup.
+  const candidate:Rates|undefined=Object.getOwnPropertyDescriptor(custom,key)?.value
+  if(candidate){
+    const saved=validated.get(candidate)
+    if(saved && unchanged(candidate,saved))return {fixed:candidate}
+  }
+  const selected:Listed|{fixed:Rates}|undefined=logic().pricing_tariff(id,custom,rateId,standard())
+  if(selected && 'fixed' in selected)remember(selected.fixed)
+  return selected
 }
+let lastTime:number|undefined,lastPeak=false
 function peakHours(time?:number) {
-  const date=new Date(time??0),hour=date.getUTCHours()
-  return date.getUTCDay()>0 && date.getUTCDay()<6 &&
-    ((hour>=1 && hour<4) || (hour>=6 && hour<10))
+  if(typeof time!=='number')return logic().pricing_peak(time)
+  if(time!==lastTime){
+    lastPeak=logic().pricing_peak(time)
+    lastTime=time
+  }
+  return lastPeak
 }
-function adjusted(rate:Listed,long:boolean,peak:boolean) {
-  const factor=peak || long ? 2 : 1
-  return {input:rate.input*factor,cached:rate.cached*factor,output:rate.output*(long?1.5:factor),web:rate.web}
+// Only the finite set of listed records can acquire tier adjustments.
+const tiers=new WeakMap<Listed,{base:Rates,long:boolean,peak:boolean,result:Rates}>()
+function adjusted(rate:Listed,long:boolean,peak:boolean):Rates {
+  if(!long && !peak)return rate
+  const saved=tiers.get(rate)
+  if(saved && saved.long===long && saved.peak===peak && unchanged(rate,saved.base))return saved.result
+  const result:Rates=logic().pricing_adjusted(rate,long,peak)
+  tiers.set(rate,{base:copyRates(rate),long,peak,result})
+  return result
 }
-export function rateFor(id:string,input:number,custom:Overrides,time?:number) {
+function requestRate(id:string,input:number,custom:Overrides,time:number|undefined,copy:boolean) {
   const rate=tariff(id,custom)
   if(!rate)return
   if('fixed' in rate)return rate.fixed
   // Long-context prices apply to all tokens in the individual request.
-  return adjusted(rate,!!rate.long && input>longThreshold,!!rate.peak && peakHours(time))
+  const result=adjusted(rate,!!rate.long && input>longThreshold,!!rate.peak && peakHours(time))
+  return copy?copyRates(result):result
+}
+export function rateFor(id:string,input:number,custom:Overrides,time?:number) {
+  return requestRate(id,input,custom,time,true)
 }
 
-function emptyCost(){
-  return {audio:0,image:0,input:0,cached:0,output:0,web:0,reported:0,total:0,requests:0,priced:0,
-    saved:0,calls:0,missing:0,unknownCache:false,unpricedTools:false,byok:false,unknownRate:false,reportedCount:0}
-}
-export type Cost=ReturnType<typeof emptyCost>
 export function incomplete(row:Cost) {
   return row.missing>0 || row.unknownRate || row.unpricedTools || row.byok
+}
+
+// Resolve once per model per summary. Context and peak rates are selected
+// per request, including each round of an edited answer.
+function modelRates(id:string,custom:Overrides) {
+  const rate=tariff(id,custom)
+  if(!rate)return ()=>undefined
+  if('fixed' in rate)return ()=>rate.fixed
+  const long=rate.long && adjusted(rate,true,false)
+  const peak=rate.peak && adjusted(rate,false,true)
+  return (input:number,time?:number)=>long && input>longThreshold?long:peak && peakHours(time)?peak:rate
 }
 
 const loadCost=lazyWasm(cost)
 export function nativeConversationCost(turns:Turn[],custom:Overrides={},expenses:Expense[]=[]) {
   if(turns.length+(Array.isArray(expenses)?expenses.length:0)<32)return null
   const wasm=loadCost()
-  if(!wasm)return null
-  return nativeCost(wasm,turns,expenses,id=>{
-    // Only the input length and peak hours vary within a model in this snapshot.
-    const rate=tariff(id,custom)
-    if(!rate)return ()=>undefined
-    if('fixed' in rate)return ()=>rate.fixed
-    const long=rate.long && adjusted(rate,true,false)
-    const peak=rate.peak && adjusted(rate,false,true)
-    return (input:number,time?:number)=>long && input>longThreshold?long:peak && peakHours(time)?peak:rate
-  })
+  return wasm?nativeCost(wasm,turns,expenses,id=>modelRates(id,custom)):null
 }
 
 export function conversationCost(turns:Turn[],custom:Overrides={},expenses:Expense[]=[]) {
@@ -127,69 +139,9 @@ export function conversationCost(turns:Turn[],custom:Overrides={},expenses:Expen
 }
 
 export function conversationCostTypeScript(turns:Turn[],custom:Overrides={},expenses:Expense[]=[]) {
-  const models=new Map<string,Cost>()
-  const total=emptyCost(),last=emptyCost()
-  function add(a:Generation,recent:boolean){
-    if(!a || typeof a.model!=='string'){total.missing++;return}
-    const model=models.get(a.model)??emptyCost()
-    models.set(a.model,model)
-    const groups=recent?[model,total,last]:[model,total]
-    for(const g of groups){
-      if(a.partialUsage) g.missing++
-      if(a.unpricedTools) g.unpricedTools=true
-    }
-    for(const item of [...Array.isArray(a.priorUsage)?a.priorUsage:[],a.usage]){
-      if(!validUsage(item)){
-        for(const g of groups)g.missing++
-        continue
-      }
-      const rates=rateFor(a.model,item.input,custom,a.finishedAt)
-      const calls=Number.isSafeInteger(item.webCalls) && item.webCalls!>=0 ? item.webCalls! : 0
-      const hit=item.cached
-      const valid=hit!==undefined && Number.isSafeInteger(hit) && hit>=0 && hit<=item.input
-      const cached=valid?hit:0
-      for(const g of groups) {
-        g.requests++
-        g.calls+=calls
-        // OpenRouter reports the charge for this entire request. Do not add
-        // token or search fees again. A zero charge is still a reported amount.
-        if((a.model?.startsWith('@openrouter:') || a.model?.startsWith('@paint:openrouter:')) && typeof item.costUsd==='number' &&
-            Number.isFinite(item.costUsd) && item.costUsd>=0 && item.costUsd<=Number.MAX_SAFE_INTEGER){
-          g.reported+=item.costUsd
-          g.reportedCount++
-          if(item.byok)g.byok=true
-        } else if(item.media){
-          const value=mediaCost(a.model,item)
-          if(value===undefined || !Number.isFinite(value) || value<0){g.unknownRate=true;continue}
-          if(item.media.kind==='image')g.image+=value
-          else g.audio+=value
-          if(item.media.partial)g.missing++
-        } else if(rates){
-          if(item.input>0 && !valid && rates.input!==rates.cached)g.unknownCache=true
-          g.input+=(item.input-cached)*rates.input/1e6
-          g.cached+=cached*rates.cached/1e6
-          g.saved+=cached*(rates.input-rates.cached)/1e6
-          // Reasoning tokens already belong to output.
-          g.output+=item.output*rates.output/1e6
-          g.web+=calls*rates.web
-        } else {
-          g.unknownRate=true
-          continue
-        }
-        g.priced++
-        g.total=g.audio+g.image+g.input+g.cached+g.output+g.web+g.reported
-      }
-    }
-  }
-  for(const [i,turn] of turns.entries()){
-    for(const a of generations(turn)){
-      if(turn.voiceSession && a.model.startsWith('gpt-live-1.') && !a.usage)continue
-      add(a,i===turns.length-1)
-    }
-    if(Array.isArray(turn.answer.expenses))for(const a of turn.answer.expenses)add(a,i===turns.length-1)
-  }
-  if(Array.isArray(expenses))for(const a of expenses)add(a,false)
-  return {total,last,models}
+  // Unlike the batched accumulator, this public path reads overrides per
+  // request. Callers can supply live getters in addition to saved JSON.
+  return localCost(turns,expenses,id=>(input,time)=>requestRate(id,input,custom,time,false))
 }
 
 const currencies=new Map<string,Intl.NumberFormat>()

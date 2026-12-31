@@ -29,6 +29,22 @@ test('Voz mantém as instruções intactas, envia documentos como dados, preserv
   assert.equal(live.history.at(-2)?.text,'item 99')
   assert.throws(()=>voiceSeed(chat,10,false,'x'.repeat(1000)),/limite/)
 })
+test('Voz descarta apenas o arquivo da última fala e mantém o texto UTF-16 sem alterações',()=>{
+  const chat=make()
+  chat.settings.system=''
+  const text='\ud800🚀\udc00'
+  const latest=turn(text)
+  latest.prompt.files=[{name:'longo',mime:'text/plain',data:'東'.repeat(200)}]
+  chat.turns=[latest]
+  const seed=voiceSeed(chat,50,false,'')
+  assert.equal(seed.clipped,true)
+  assert.deepEqual(seed.history,[{role:'user',text},{role:'assistant',text:'Resposta'}])
+  latest.pinned=true
+  assert.throws(()=>voiceSeed(chat,50,false,''),/limite/)
+  latest.pinned=false
+  latest.prompt.text=' '
+  assert.throws(()=>voiceSeed(chat,50,false,''),/limite/)
+})
 test('Transcrição atrasada, resposta interrompida e evento repetido ficam no turno certo',()=>{
   const j=voiceJournal('gpt-realtime-2.1')
   const usage={input_tokens:175,output_tokens:65,input_token_details:{audio_tokens:65,cached_tokens:15,cached_tokens_details:{audio_tokens:5,text_tokens:10}},output_token_details:{audio_tokens:30}}
@@ -61,6 +77,39 @@ test('Live usa contagem acumulada uma vez e ordena falas sobrepostas',()=>{
   const {total}=conversationCost(snap.turns,{},snap.expenses)
   assert.equal(total.priced,1)
   assert.ok(Math.abs(total.total-.045)<1e-10)
+})
+test('Live mantém a medição acumulada quando a interface marca uma atualização parcial',()=>{
+  const j=voiceJournal('gpt-live-1.2')
+  assert.equal(j.snapshot(2).expenses[0].usage?.media?.partial,true)
+  assert.equal(j.ingest({type:'session.usage.updated',usage:{seconds:4}}),true)
+  const partial=j.snapshot()
+  partial.expenses[0].usage!.media!.partial=true
+  assert.equal(j.ingest({type:'session.closed',usage:{seconds:-1}}),false)
+  const final=j.snapshot(7)
+  assert.deepEqual(final.expenses[0].usage,measured('audio',{seconds:4}))
+  assert.equal(withVoice(withVoice(make(),partial),final).expenses?.length,1)
+})
+test('Voz registra os gastos de cada resposta sem texto antes e depois de uma ferramenta',()=>{
+  const j=voiceJournal('gpt-realtime-2.1')
+  const usage={input_tokens:2,output_tokens:1}
+  j.ingest({type:'response.done',response:{id:'a',status:'completed',output:[{type:'function_call'}],usage}})
+  const first=j.snapshot()
+  j.ingest({type:'response.done',response:{id:'b',usage}})
+  const last=j.snapshot()
+  assert.equal(first.expenses.length,1)
+  assert.equal(last.turns.length,0)
+  assert.deepEqual(last.expenses.map(e=>e.usage),[measured('audio',usage),measured('audio',usage)])
+})
+test('Encerrar o diário duas vezes preserva o último histórico e ignora eventos tardios',()=>{
+  const j=voiceJournal('gpt-realtime-2.1')
+  j.ingest({type:'response.output_audio_transcript.delta',response_id:'a',delta:'salvo'})
+  const last=j.snapshot()
+  j.dispose()
+  j.dispose()
+  j.record({type:'source',title:'atrasada',url:'https://example.org'})
+  assert.equal(j.ingest({type:'response.done',response:{id:'a'}}),false)
+  assert.throws(()=>j.snapshot(),/encerrada/)
+  assert.equal(last.turns[0].answer.text,'salvo')
 })
 test('GPT Live recebe histórico e Realtime habilita transcrição',async t=>{
   const history=[{role:'user' as const,text:'Dados'}]

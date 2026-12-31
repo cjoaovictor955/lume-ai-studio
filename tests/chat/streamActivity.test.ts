@@ -143,6 +143,26 @@ test('A renderização parcial agrupa mais texto em respostas longas, sem atraso
   assert.ok(markdownInterval(1_000_000)<=360)
 })
 
+test('Fontes mantêm a ordem de descoberta dentro de cada grupo e aceitam correções citadas',()=>{
+  const sources = [
+    {type:'source',url:'https://WWW.Example.org:443/x',title:' Primeira '},
+    {type:'source',url:'https://example.org/y',title:'Outra',cited:true},
+    {type:'source',url:'https://www.example.org/x',title:'example.org',cited:true},
+    {type:'source',url:'https://www.example.org/x',title:'www.example.org',cited:true},
+    {type:'source',url:'https://www.example.org/x',title:'Substituição ignorada'},
+    {type:'source',url:'https://example.org/y',title:'\ufeff Atualizada 🐈 ',cited:true},
+    {type:'source',url:'https://www.example.org/',title:'www.example.org'},
+    {type:'source',url:'https://example.org/',title:'example.org'},
+    {type:'source',url:'https://user@example.org/x',title:'Privada',cited:true},
+  ] as const
+  assert.deepEqual(researchLinks(sources),[
+    {url:'https://www.example.org/x',host:'example.org',title:'Primeira',cited:true},
+    {url:'https://example.org/y',host:'example.org',title:'Atualizada 🐈',cited:true},
+    {url:'https://www.example.org/',host:'example.org',title:'',cited:false},
+    {url:'https://example.org/',host:'example.org',title:'',cited:false},
+  ])
+})
+
 test('Fluxo reaproveita parágrafos completos e protege construções que cruzam blocos',()=>{
   const prefix='Um **parágrafo** com [link](https://example.org/).\n\n'.repeat(110)
   const start=markdownParts(prefix+'Resposta')
@@ -155,6 +175,17 @@ test('Fluxo reaproveita parágrafos completos e protege construções que cruzam
     '    bloco\n\n'+prefix,'<!--'+prefix+'-->',prefix+'[id]: https://example.org/',
     prefix+'[^1]: nota', '1. '+prefix
   ]) assert.deepEqual(markdownParts(input),[input])
+})
+
+test('O corte de prosa usa unidades UTF-16 e preserva separadores finais e blocos mistos',()=>{
+  const line='🌎'.repeat(900)
+  assert.deepEqual(markdownParts(line+'\n\n'),[line+'\n\n'])
+  assert.deepEqual(markdownParts(line+'\n\n\nfim'),[line,'\nfim'])
+  assert.deepEqual(markdownParts(line+'\n\n'+line+'\n\nfim'),[line,line,'fim'])
+  for(const marker of ['~~~','1) item','> citação','<div>','  texto','- item']){
+    const tail=marker+'\n'+line+'\n\nfim'
+    assert.deepEqual(markdownParts(line+'\n\n'+tail),[line,tail])
+  }
 })
 
 test('Uma cerca fechada não impede o reaproveitamento dos parágrafos seguintes',()=>{

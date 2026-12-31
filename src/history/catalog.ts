@@ -6,29 +6,17 @@ type Cached={version:string,entry:HistoryEntry,size:number}
 export type Catalog=Map<string,Cached>
 type Result={entries:HistoryEntry[],next:Catalog,versions:Map<string,string>}
 
-// Local I/O hint only. Never serialize a chat just to estimate its size,
-// or walk unbounded tool results and generated images during a save.
-export function smallChat(chat:Conversation){
-  if(!chat.settings || !Array.isArray(chat.turns) || chat.turns.length>64)return false
-  let remaining=128*1024
-  function fits(value:unknown,depth:number):boolean{
-    remaining-=32
-    if(typeof value==='string')remaining-=value.length
-    if(remaining<0 || depth>10)return false
-    if(!value || typeof value!=='object')return true
-    if(Array.isArray(value)){
-      if(value.length*32>remaining)return false
-      for(const item of value)if(!fits(item,depth+1))return false
-      return true
-    }
-    if(Object.getPrototypeOf(value)!==Object.prototype)return false
-    for(const key in value){
-      remaining-=key.length
-      if(!fits((value as Record<string,unknown>)[key],depth+1))return false
-    }
-    return true
-  }
-  return fits(chat,0)
+// Preserve JS enumeration order and the plain-object check. The reader
+// decides how many values fit without materializing the values up front.
+function fields(value:object,limit:number){
+  if(Object.getPrototypeOf(value)!==Object.prototype)return
+  const keys:string[]=[]
+  // Include the first key that exceeds the budget, so Rust rejects the object.
+  for(const key in value)if(keys.push(key)>limit)break
+  return keys
+}
+export function smallChat(chat:Conversation):boolean{
+  return logic().catalog_small(chat,fields)
 }
 
 // Used for both raw and cached turns. Read only listed fields, never file data,
@@ -42,10 +30,13 @@ function copyTurn({prompt,answer,favoritePrompt,favoriteAnswer}:HistoryEntry['tu
 export function projectTurns(source:HistoryEntry['turns']){
   let units=0,fileCount=0
   function measure({text,files}:ListedMessage){
-    if(typeof text==='string')units+=text.length
+    // A structured value here would evade the budget and alias the cached view.
+    if(typeof text!=='string')throw new TypeError('Texto de mensagem inválido.')
+    units+=text.length
     if(files)for(const {name} of files){
+      if(typeof name!=='string')throw new TypeError('Nome de arquivo inválido.')
       fileCount++
-      if(typeof name==='string')units+=name.length
+      units+=name.length
     }
   }
   const turns=source.map(turn=>{
@@ -60,36 +51,32 @@ export function copyEntry(entry:HistoryEntry):HistoryEntry{
   return {...entry,branch:entry.branch && {...entry.branch},turns:entry.turns.map(copyTurn)}
 }
 
-// Only the same set of unique IndexedDB primary keys can reuse the entire map.
-// Keep JS strings on the host. Rust receives six booleans per row in key order.
+// Compare JS identities locally. Pass one byte per key to Rust and clone the
+// editable view only if the complete batch is still current.
 function cachedList(rows:(Recent & {version?:string})[],keys:IDBValidKey[],previous:Catalog):Result|undefined{
   if(!previous.size || rows.length!==previous.size || keys.length!==rows.length)return
-  const hits:Cached[]=[]
-  const facts=new Uint8Array(rows.length*6)
-  for(let i=0,j=0;i<rows.length;i++){
-    const row=rows[i]
-    const hit=previous.get(row.id)
-    if(!hit)return
-    hits.push(hit)
-    facts[j++]=Number(row.id===keys[i])
-    facts[j++]=Number(!!row.version)
-    facts[j++]=Number(hit.version===row.version)
-    facts[j++]=Number(!!hit.entry.turns.length)
-    facts[j++]=Number(!!hit.entry.name)
-    facts[j++]=Number(!!row.label)
+  const entries=new Array<HistoryEntry>(rows.length)
+  const facts=new Uint8Array(rows.length)
+  for(let i=0;i<rows.length;i++){
+    const row=rows[i],hit=previous.get(row.id)
+    if(!hit || hit.entry?.id!==row.id)return
+    // Same recovery markers as CatalogReader. A caller may supply an older cache.
+    const version=row.version
+    const valid=typeof version==='string' && version && version!=='legacy' && version!=='removed'
+    const entry=entries[i]=hit.entry
+    facts[i]=(row.id===keys[i]?1:0)|(valid?2:0)|(hit.version===version?4:0)|
+      (entry.turns.length?8:0)|(entry.name?16:0)|(row.label?32:0)
   }
-  const {catalog_hits,CatalogLabel}=logic()
-  const labels=catalog_hits(facts)
+  const {catalog_hit_labels,CatalogLabel}=logic()
+  const labels=catalog_hit_labels(facts)
   if(!labels)return
   const versions=new Map<string,string>()
-  const entries=new Array<HistoryEntry>(rows.length)
   for(let i=0;i<rows.length;i++){
-    const row=rows[i]
-    const entry=copyEntry(hits[i].entry)
+    const row=rows[i],entry=copyEntry(entries[i])
+    versions.set(row.id,row.version!)
     if(labels[i]===CatalogLabel.Draft)entry.draftTitle=row.label
     else if(labels[i]===CatalogLabel.Auto)entry.autoTitle=row.label
     entry.updated=row.updated
-    versions.set(row.id,hits[i].version)
     entries[i]=entry
   }
   return {entries,next:previous,versions}
@@ -117,9 +104,9 @@ export function readCatalog(tx:IDBTransaction,previous:Catalog):()=>Result{
     }
   }
   keys.onsuccess=guarded(()=>{
-    const cached=cachedList(index.result,keys.result,previous)
-    if(cached){
-      finish=()=>cached
+    const reused=cachedList(index.result,keys.result,previous)
+    if(reused){
+      finish=()=>reused
       return
     }
     const reader=new (logic().CatalogReader)(index.result,keys.result,previous,copyEntry,projectTurns)
@@ -127,26 +114,15 @@ export function readCatalog(tx:IDBTransaction,previous:Catalog):()=>Result{
     tx.addEventListener('abort',discard,{once:true})
     finish=()=>reader.finish()
     const width=reader.parallelism()
-    // With an empty cache every key is a miss. Group only consecutive
-    // small bodies. An orphaned or legacy row must be read individually.
-    const rows=index.result
-    let pages:Uint8Array|undefined
-    if(!previous.size && typeof IDBKeyRange!=='undefined'){
-      const small=new Uint8Array(keys.result.length)
-      for(let i=0;i<small.length;i++)small[i]=Number(rows[i]?.smallChat===true && rows[i].id===keys.result[i])
-      pages=logic().catalog_pages(small)
-    }
+    const ranges=typeof IDBKeyRange!=='undefined'
     function read(){
-      const at=reader.request()
-      if(at<0)return
-      const count=pages?.[at]??1
+      const page=reader.request_page(ranges)
+      if(!page)return
+      const [at,count]=page
       if(count>1){
-        for(let i=1;i<count;i++)if(reader.request()!==at+i)throw Error('Histórico incompleto.')
         const request=chats.getAll(IDBKeyRange.lowerBound(keys.result[at]),count)
         request.onsuccess=guarded(()=>{
-          const batch=request.result
-          if(batch.length!==count)throw Error('Histórico incompleto.')
-          for(let i=0;i<count;i++)reader.receive(at+i,batch[i])
+          reader.receive_page(at,count,request.result)
           read()
         })
         return

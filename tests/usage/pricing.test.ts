@@ -2,6 +2,8 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {conversation,estimate,forApi,newAnswer,sessionUsage,textMeter,type Answer,type Turn} from '../../src/chat/chat.ts'
 import {conversationCost,costLabel,dollars,incomplete,listedRates,overrides,rateFor} from '../../src/usage/pricing.ts'
+import {mediaCost} from '../../src/usage/mediaRates.ts'
+import {timed} from '../../shared/media.ts'
 import {models,withModel} from '../../shared/models.ts'
 import {editAnswer} from '../../src/history/versions.ts'
 
@@ -64,6 +66,30 @@ test('Preço de pico usa UTC, ignora o fim de semana e respeita a tarifa fixa',(
   assert.deepEqual(rateFor(id,100,{[id]:free},peak),free)
 })
 
+test('Tarifas locais acompanham edição, substituição e remoção e respeitam a família',()=>{
+  const id='@openai:gpt-5.4-2026-01-01',family={...free,input:1},exact={...free,input:2}
+  const custom:Record<string,typeof free>={'gpt-5.4':family,[id]:exact}
+  const current=()=>rateFor(id,300000,custom)
+  assert.equal(current(),exact)
+  exact.cached=-1
+  assert.equal(current(),family)
+  family.web=Infinity
+  assert.equal(current()?.input,5)
+  custom[id]={...free,input:3}
+  assert.equal(current(),custom[id])
+  delete custom[id]
+  family.web=0
+  assert.equal(current(),family)
+})
+
+test('Editar a cotação devolvida não altera as próximas consultas, inclusive na faixa longa',()=>{
+  for(const input of [1,300000]){
+    const result=rateFor('gpt-5.4',input,{})!
+    result.input=999
+    assert.equal(rateFor('gpt-5.4',input,{})?.input,input===1?2.5:5)
+  }
+})
+
 test('Custo preserva a versão da OpenAI e aplica a faixa longa da família',()=>{
   const id='@openai:gpt-5.4-2026-01-01'
   const {total,models}=conversationCost([turn(id,{usage:{...usage,input:300000}})])
@@ -111,6 +137,28 @@ test('Tarifas locais filtram dados corrompidos e preservam um plano gratuito',()
   assert.equal(total.total,0)
   assert.equal(total.priced,1)
   assert.equal(incomplete(total),false)
+})
+
+test('A cobrança por caracteres precede a duração e as pausas não excedem a sessão',()=>{
+  const item=timed(30)
+  item.media!.characters=200
+  item.media!.paused=40
+  assert.equal(mediaCost('tts-1-hd-1106',item),.006)
+  assert.equal(mediaCost('gpt-live-1.2',item),30*.02/60)
+  assert.equal(mediaCost('gpt-live-1.1',timed(0)),0)
+  assert.equal(mediaCost('gpt-live-1.3',item),undefined)
+  item.media!.paused=NaN
+  assert.equal(mediaCost('tts-1-hd',item),undefined)
+})
+
+test('Custo de imagem separa cache de texto e imagem e rejeita cache inconsistente',()=>{
+  const id='@paint:openai:gpt-image-2.6-sunburst-2026-01-01'
+  const media={kind:'image' as const,audio:0,image:12,cachedAudio:0,cachedImage:4,outAudio:0,outImage:3}
+  const item={...usage,input:20,cached:6,output:3,media}
+  assert.equal(mediaCost(id,item),(6*5+2*1.25+8*8+4*2+3*30)/1e6)
+  assert.equal(mediaCost(id,{...item,cached:3}),undefined)
+  assert.equal(mediaCost('@paint:openrouter:gpt-image-2',item),undefined)
+  assert.equal(mediaCost('gpt-image-1.5',item),undefined)
 })
 
 test('Edição e regeneração preservam o custo sem transmitir uso ou texto antigo para o modelo',()=>{

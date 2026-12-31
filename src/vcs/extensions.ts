@@ -1,6 +1,7 @@
 import {address} from '../models/connections.ts'
 import {version} from '../platform/updates.ts'
-import {joinDraft,useTemplate} from '../chat/drafts.ts'
+import {logic} from '../platform/logic.ts'
+import {useTemplate} from '../chat/drafts.ts'
 export {passages} from './documentSearch.ts'
 
 export type Extension={id:string,name:string,text:string}
@@ -18,30 +19,11 @@ export function replace<T>(key:string,old:T[],items:T[]) {
   localStorage.setItem(key,JSON.stringify(items))
   window.dispatchEvent(new Event('lume-profile'))
 }
-export function tool(text:string,draft:string) {
-  const manifest=JSON.parse(text)
-  if(typeof manifest?.name!=='string' || !manifest.name.trim() || !Array.isArray(manifest.steps) || !manifest.steps.length)
-    throw Error('Informe name e steps no JSON.')
-  let output=draft
-  for(const step of manifest.steps) {
-    if(step==='trim') output=output.trim()
-    else if(step==='compact') output=output.split(/\r\n?|\n/).map(line=>line.trim()).filter(Boolean).join('\n')
-    else if(step==='number') output=output.split(/\r\n?|\n/).map((line,i)=>(i+1)+'. '+line).join('\n')
-    else if(step==='sort') output=output.split(/\r\n?|\n/).sort().join('\n')
-    else if(step==='unique') output=[...new Set(output.split(/\r\n?|\n/))].join('\n')
-    else if(step==='uppercase') output=output.toUpperCase()
-    else if(step==='lowercase') output=output.toLowerCase()
-    else if(typeof step?.template==='string' && step.template.split('{{rascunho}}').length<=2) output=useTemplate(step.template,output)
-    else throw Error('Etapa de plugin desconhecida.')
-  }
-  return {name:manifest.name as string,output}
+export function tool(text:string,draft:string):{name:string,output:string} {
+  return logic().vcs_tool(JSON.parse(text),draft,useTemplate)
 }
-export function artifacts(answers:string[]) {
-  return answers.flatMap((answer,i)=>[
-    {name:'Resposta '+(i+1),text:answer},
-    ...Array.from(answer.matchAll(/^```([^\n]*)\n([\s\S]*?)^```[ \t]*\r?$/gm),
-      ([,lang,text],j)=>({name:(lang.trim()||'Código')+' · '+(i+1)+'.'+(j+1),text}))
-  ]).reverse()
+export function artifacts(answers:string[]):{name:string,text:string}[] {
+  return logic().vcs_artifacts(answers)
 }
 
 // Store files separately from the profile. Drive sync transfers immutable parts.
@@ -86,30 +68,25 @@ export async function connectMcp(input:string,signal:AbortSignal) {
     try {
       while(true) {
         const {done,value}=await reader.read()
-        bytes+=value?.length??0
-        if(method==='tools/list'){
-          catalogBytes+=value?.length??0
-          if(catalogBytes>4194304) throw Error('Catálogo MCP acima de 4 MiB.')
-        }
-        if(bytes>4194304) throw Error('Resposta MCP acima de 4 MiB.')
+        const count=value?.length??0
+        bytes+=count
+        if(method==='tools/list')catalogBytes+=count
+        logic().vcs_mcp_budget(bytes,catalogBytes)
         buffer+=decoder.decode(value,{stream:!done})
         const events=sse?buffer.split(/\r?\n\r?\n/):[buffer]
         buffer=done?'':events.pop()!
         for(const event of events) {
           const text=sse?event.split(/\r?\n/).filter(l=>l.startsWith('data:')).map(l=>l.slice(5)).join('\n'):event
           if(!text.trim()) continue
-          const data=JSON.parse(text)
-          if(data?.id!==id || data.jsonrpc!=='2.0') continue
-          if(data.error || !data.result) throw Error('O servidor MCP rejeitou a solicitação.')
-          return data.result
+          const result=logic().vcs_mcp_response(JSON.parse(text),id)
+          if(result!==undefined)return result
         }
         if(done) throw Error('Sem resposta correspondente ao pedido MCP.')
       }
     } finally {await reader.cancel()}
   }
   const init=await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'Lume',version}})
-  if(!['2025-11-25','2025-06-18','2025-03-26'].includes(init.protocolVersion)) throw Error('Versão MCP incompatível.')
-  protocol=init.protocolVersion
+  protocol=logic().vcs_mcp_protocol(init)
   await rpc('notifications/initialized',{},true)
   const tools:McpTool[]=[]
   const names=new Set<string>(),cursors=new Set<string>()
@@ -117,28 +94,12 @@ export async function connectMcp(input:string,signal:AbortSignal) {
   let cursor:string|undefined
   while(true){
     const page=await rpc('tools/list',{cursor},false,deadline)
-    if(!Array.isArray(page.tools))throw Error('Lista MCP inválida.')
-    for(const entry of page.tools){
-      if(typeof entry?.name!=='string' || !entry.name.trim() || !entry.inputSchema ||
-        typeof entry.inputSchema!=='object' || Array.isArray(entry.inputSchema) ||
-        (entry.description!=null && typeof entry.description!=='string'))throw Error('Lista MCP inválida.')
-      if(names.has(entry.name))throw Error('Nome MCP duplicado.')
-      names.add(entry.name)
-      tools.push(entry)
-    }
-    const next=page.nextCursor
-    if(next==null)break
-    if(typeof next!=='string' || !next || cursors.has(next))throw Error('Cursor MCP inválido ou repetido.')
-    if(cursors.size>=31)throw Error('Catálogo MCP acima de 32 páginas.')
-    cursors.add(next)
-    cursor=next
+    cursor=logic().vcs_mcp_page(page,tools,names,cursors)
+    if(cursor===undefined)break
   }
   return {tools,call:async(name:string,args:string,operation?:AbortSignal)=>{
-    if(!names.has(name))throw Error('Ferramenta ausente no catálogo MCP.')
-    const input=JSON.parse(args)
-    if(!input || Array.isArray(input) || typeof input!=='object') throw Error('Use um objeto JSON.')
-    const result=await rpc('tools/call',{name,arguments:input},false,operation)
-    if(result.isError) throw Error('A ferramenta reportou erro.')
-    return joinDraft('',JSON.stringify(result.structuredContent??result.content??result,null,2))
+    const params=logic().vcs_mcp_call(names,name,args,JSON.parse)
+    const result=await rpc('tools/call',params,false,operation)
+    return JSON.stringify(logic().vcs_mcp_content(result),null,2)
   }}
 }

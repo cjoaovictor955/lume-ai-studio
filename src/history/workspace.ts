@@ -9,8 +9,8 @@ import { conversation, restoreSettings, storedSettings, opening, isPlaceholder, 
 
 export type Snapshot = { edit?:{id:string,text:string,partial?:string}, citation?:string, chat: Conversation, text: string, files: Attachment[], partial?: string, pending: boolean }
 export type Recent = { organizedAt?:number, named?:boolean, opening?:string, topicVersion?:number, starred?:boolean, id: string, updated: number, label: string, branch: boolean, parent?:string, thread?:string|null, automatic?:boolean, link?:Link|null, configuredOnly?:boolean, draftVisible?:boolean, draft: boolean, pending: boolean }
-export function showsDraft(row:Recent){
-  return row.draftVisible ?? (row.draft && !row.configuredOnly)
+export function showsDraft(row:Recent):boolean{
+  return logic().shows_draft(row)
 }
 export const empty = (chat: Conversation): Snapshot => ({ chat, text:'', files:[], pending:false })
 const host={
@@ -24,20 +24,15 @@ export function summarize(state:Snapshot):Recent|undefined{
   return bindings.summarize_snapshot(state,host)
 }
 export function sidebarRows(groups:ReturnType<typeof versionSnapshot<Recent>>,active?:string,
-  order=groups.native.sidebar_indices(active)):Recent[]{
-  const rows=new Array<Recent>(order.length/3)
-  for(let i=0,j=0;i<order.length;i+=3,j++){
-    const row=groups.snapshot[order[i]],meta=groups.snapshot[order[i+1]]
-    // A draft-only original has no opening. Never reuse its unsent text.
-    const base=!meta.organizedAt && row.named===false && row.automatic && row.thread && row.link
-      ? groups.base(row.id) : undefined
-    let label=meta.label??row.label
-    if(base?.opening && base.named===false && !base.thread && !isPlaceholder(base.label))label=base.label
-    // Starring a greeting shares its star, but a later edit can supply the topic.
-    if(meta.named===false && row.named===false && row.opening && isPlaceholder(label))label=row.label
-    const branch=!!order[i+2]
-    rows[j]=branch===row.branch && meta.starred===row.starred && label===row.label
-      ? row : {...row,label,starred:meta.starred,branch}
+  order?:Uint32Array):Recent[]{
+  const {snapshot}=groups
+  const plan=logic().sidebar_plan(groups.native,snapshot,active,isPlaceholder,order)
+  const rows=new Array<Recent>(plan.length/4)
+  for(let i=0,j=0;i<plan.length;i+=4,j++){
+    const row=snapshot[plan[i]],starred=snapshot[plan[i+1]].starred
+    const branch=!!plan[i+2],label=snapshot[plan[i+3]].label
+    rows[j]=branch===row.branch && starred===row.starred && label===row.label
+      ? row : {...row,label,starred,branch}
   }
   return rows
 }
@@ -46,26 +41,8 @@ const pointer = 'lume.active.1'
 const reloadDraft = 'lume.draft.reload.2'
 const previousReload = 'lume.draft.reload.1'
 type Parts=Pick<Snapshot,'files'|'citation'>
-type WriteQueue={last?:string, base?:Parts, entries:Map<string,Parts>, interrupted?:boolean}
-function draftParts({files,citation}:Parts):Parts { return {files,citation} }
 export type RestoredParts=Parts & {review:boolean}
 
-// Only compute a selection on page exit. Compare by object identity so that a
-// replacement with the same name (or even the same byte size) is never reused.
-function retainedParts(before:Parts|undefined, current:Parts) {
-  if(before && before.citation===current.citation && (before.files===current.files ||
-    (!before.files.length && !current.files.length)))return null
-  const files=before?.files??[]
-  const wanted=new Map<Attachment,number>()
-  for(const file of current.files)wanted.set(file,(wanted.get(file)??0)+1)
-  const keep:number[]=[]
-  for(let i=0;i<files.length;i++){
-    const left=wanted.get(files[i])??0
-    if(left){keep.push(i);wanted.set(files[i],left-1)}
-  }
-  const quote=!!current.citation && current.citation===before?.citation
-  return {count:files.length,keep,quote,review:keep.length!==current.files.length || (!!current.citation && !quote)}
-}
 export function activeId(suffix = '') {
   try { return sessionStorage.getItem(pointer+suffix) ?? localStorage.getItem(pointer+suffix) }
   catch { return null }
@@ -138,17 +115,15 @@ export class WorkspaceConflict extends Error {}
 // Older rows conflate recoverable data with an unsent message. Inspect just
 // those drafts once. Empty file lists have no key, so no attachment is loaded.
 async function backfillDrafts(db:IDBDatabase,rows:(Recent & {version?:string})[]){
-  const legacy=rows.filter(row=>(row.draft || row.pending) && row.draftVisible===undefined)
-  for(let start=0;start<legacy.length;start+=12){
+  for(const batch of logic().draft_batches(rows) as Recent[][]){
     await transaction(db,['recent','drafts'],'readwrite',tx=>{
       const index=tx.objectStore('recent')
       const drafts=tx.objectStore('drafts')
-      for(const row of legacy.slice(start,start+12)){
+      for(const row of batch){
         const request=index.get(row.id)
         request.onsuccess=()=>{
           const current=request.result
-          if(!current || current.version!==row.version)return
-          if(current.draftVisible!==undefined){row.draftVisible=current.draftVisible;return}
+          if(!logic().needs_draft_indicator(row,current))return
           const draft=drafts.get(row.id)
           const files=drafts.getAllKeys([row.id,'files'])
           files.onsuccess=()=>{
@@ -181,13 +156,7 @@ function cloudSnapshot(db:IDBDatabase) {
 
 export class Workspace {
   private versions = new Map<string,string>()
-  private saving = new Map<string,WriteQueue>()
-  // A failed editor retries without a delta. Keep only the attachment
-  // references for its last committed revision until the retry or navigation.
-  private retry?:{id:string,version?:string,queue:WriteQueue}
-  private interruptedQueue(id:string){
-    return this.retry?.id===id && this.retry.version===this.versions.get(id)?this.retry.queue:undefined
-  }
+  private writes?:bindings.DraftWrites
   // Inspecting the library must not authorize an older editor to overwrite a newer draft.
   private listedVersions = new Map<string,string>()
   private db: IDBDatabase
@@ -328,7 +297,7 @@ export class Workspace {
         },this.versions,host)
         cache?.remember(id,row.result,body)
         if(cache && state && body)this.visitBodies.set(state.chat,body)
-        if(this.retry?.id===id)this.retry=undefined
+        this.writes?.forget(id)
         return {state,version:state?this.versions.get(id):blank.result as string|undefined}
       }
     })
@@ -352,40 +321,27 @@ export class Workspace {
   // Only on page exit, never on each keypress. Do not copy attachments,
   // settings, the transcript or interrupted requests into session storage.
   keepDraft(state:Snapshot) {
-    const {chat,text}=state
-    const queue=this.saving.get(chat.id)??this.interruptedQueue(chat.id)
-    if(!queue || chat.temporary || state.pending || state.edit) return
-    const base=this.versions.get(chat.id)??null
-    const fresh=base===null && !chat.turns.length && !chat.branch
-    if(base===null && !fresh) return
-    const parts=[queue.base,...queue.entries.values()].map(before=>retainedParts(before,state))
+    const record=this.writes?.reload_record(state)
+    if(!record)return
     try {
-      sessionStorage.setItem(reloadDraft+this.suffix,JSON.stringify({
-        id:chat.id,text,versions:[base,...queue.entries.keys()],turns:chat.turns.length,fresh,
-        parts:parts.some(Boolean)?parts:undefined
-      }))
+      sessionStorage.setItem(reloadDraft+this.suffix,JSON.stringify(record))
     } catch { /* Storage blocked or full. The guarded IndexedDB writes still run. */ }
   }
-  private takeDraft(id:string|undefined,state:Snapshot|undefined,version:string|null) {
+  private takeDraft(id:string|undefined,state:Snapshot|undefined,version:string|null):
+    {restoredDraft:string,restoredParts:RestoredParts|undefined}|undefined {
     const key=reloadDraft+this.suffix
-    let record:unknown
+    let record:unknown,legacy:boolean
     try {
       const raw=sessionStorage.getItem(key)
       const older=sessionStorage.getItem(previousReload+this.suffix)
       if(older)sessionStorage.removeItem(previousReload+this.suffix)
-      if(raw){
-        sessionStorage.removeItem(key)
-        record=JSON.parse(raw)
-      } else if(older && state && version && !state.files.length && !state.citation){
-        // The first format had neither attachment decisions nor blank revisions.
-        record=JSON.parse(older)
-      } else return
+      if(raw)sessionStorage.removeItem(key)
+      const value=raw || older
+      if(!value)return
+      legacy=!raw
+      record=JSON.parse(value)
     } catch { return } // A broken or unavailable tab cache must not block history.
-    if(!id || version==='removed')return
-    const restoredDraft:string|undefined=logic().resume_draft(record,id,state,version)
-    if(restoredDraft===undefined)return
-    const restoredParts:RestoredParts|undefined=logic().resume_parts(record,state,version)
-    return {restoredDraft,restoredParts}
+    return logic().take_draft(record,legacy,id,state,version)
   }
   private write(id: string, source: 'editor' | 'library',
     run: (tx: IDBTransaction, row: IDBRequest<Recent | undefined>, mark:(version:string)=>void) => () => void) {
@@ -426,16 +382,8 @@ export class Workspace {
   save(state: Snapshot, previous?: Snapshot) {
     const id:string=logic().save_id(state.chat)
     const version=crypto.randomUUID()
-    const retry=this.interruptedQueue(id)
-    const queue:WriteQueue=this.saving.get(id)??{
-      base:retry?retry.base:previous && draftParts(previous),entries:new Map()
-    }
-    const expected=queue.last
-    queue.last=version
-    queue.interrupted=false
-    const parts=draftParts(state)
-    queue.entries.set(version,parts)
-    this.saving.set(id,queue)
+    const writes=this.writes??=new bindings.DraftWrites(this.versions)
+    const write=writes.begin(id,version,state,previous)
     return this.write(id,'editor',(tx,current,mark)=>{
       const drafts=tx.objectStore('drafts')
       const chats=tx.objectStore('chats')
@@ -444,11 +392,8 @@ export class Workspace {
         if(value===undefined)drafts.delete(key)
         else drafts.put(value,key)
       }
-      // A queued predecessor can abort before its failure callback runs.
-      // Only omit unchanged values if that exact write actually committed.
-      const confirmed=expected?this.versions.get(id)===expected:!retry
       let small=(current.result as (Recent & {smallChat?:boolean})|undefined)?.smallChat
-      logic().save_snapshot(state,confirmed?previous:undefined,version,host,{
+      logic().save_snapshot(state,writes.confirmed(write)?previous:undefined,version,host,{
         edit:(value:Snapshot['edit'])=>persist([id,'edit'],value),
         recover(parent:string){
           const key=[parent,'edit']
@@ -461,23 +406,11 @@ export class Workspace {
         draft:(value:unknown)=>persist(id,value),
         files:(value:Attachment[]|undefined)=>persist([id,'files'],value)
       })
-      return () => {
-        this.listedVersions.delete(id)
-        this.versions.set(id,version)
-        queue.base=parts
-        this.retry=undefined
-      }
+      return () => writes.commit(write,this.listedVersions)
     }).catch(error=>{
-      if(queue.last===version && !(error instanceof WorkspaceConflict))queue.interrupted=true
+      if(!(error instanceof WorkspaceConflict))writes.interrupt(write)
       throw error
-    }).finally(()=>{
-      queue.entries.delete(version)
-      if(!queue.entries.size){
-        this.saving.delete(id)
-        if(queue.interrupted)this.retry={id,version:this.versions.get(id),queue}
-        else if(this.retry?.id===id)this.retry=undefined
-      }
-    })
+    }).finally(()=>writes.finish(write))
   }
   card(id:string) {
     return transaction(this.db,['chats','recent'],'readonly',tx=>{
@@ -509,7 +442,7 @@ export class Workspace {
       const request = drafts.get(id)
       const original = drafts.get([id,'revision'])
       original.onsuccess = () => {
-        if(request.result?.blank && original.result===this.versions.get(id)){
+        if(logic().can_discard_blank(id,request.result,original.result,this.versions)){
           drafts.delete(id)
           drafts.put('removed',[id,'revision'])
         }
@@ -526,7 +459,7 @@ export class Workspace {
       return () => {
         this.versions.delete(id)
         this.listedVersions.delete(id)
-        if(this.retry?.id===id)this.retry=undefined
+        this.writes?.forget(id)
       }
     })
   }

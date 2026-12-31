@@ -1,4 +1,5 @@
 import {bestPassages} from './relevance.ts'
+import {bindings} from '../platform/logic.ts'
 
 export type DocumentJob={file:Blob,query:string,wholeOnly:boolean}
 export type DocumentResult={hits:string[]}|{error:string}|{unavailable:true}
@@ -29,34 +30,41 @@ export async function scanDocument({file,query,wholeOnly}:DocumentJob,signal:Abo
       const chunk=decoder.decode(value,{stream:!done})
       if(chunk.includes('\0'))throw Error('Use um arquivo de texto UTF-8.')
       if(!top.complete){
-        const source=rest+chunk
+        const split=rest.length,length=split+chunk.length
+        // Never flatten a large decoded chunk together with the prefix.
+        // Only a window crossing the seam needs a joined string.
+        const part=(from:number,to:number)=>from>=split?chunk.slice(from-split,to-split)
+          :to<=split?rest.slice(from,to):rest.slice(from)+chunk.slice(0,to-split)
         // A few ASCII substring checks are cheaper than projecting the bytes.
-        if(rankBytes && top.terms.length<=4 && source.length>2400 && value?.length===chunk.length &&
+        if(rankBytes && top.terms.length<=4 && length>2400 && value?.length===chunk.length &&
           !/[^\x00-\x7f]/.test(rest))rankBytes=undefined
         // Join only the prefix needed for a window crossing a stream boundary.
         // Subsequent windows read the original chunk, regardless of its size.
         if(rankBytes && value && pending)tail.set(value.subarray(0,windowBytes),pending)
         let offset=0
-        let at=0
-        while(source.length-at>2400 || (done && at<source.length)){
-          const width=/[\uD800-\uDBFF]/.test(source[at+2399])?2399:2400
+        // A partial chunk has no complete window yet. The byte cursor
+        // advances independently from the decoded UTF-16 positions.
+        const at=length<=2400 && !done?0:bindings.document_windows(rest,chunk,done,(start:number,end:number)=>{
           const hit=value && rankBytes?.(offset<pending
             ? tail.subarray(offset,Math.min(offset+windowBytes,pending+value.length))
             : value.subarray(offset-pending,offset-pending+windowBytes))
           if(hit)offset+=hit.advance
           else rankBytes=undefined
-          top.offer(source.slice(at,at+width),undefined,hit?.score)
-          if(top.complete || source.length-at<=2400){at=source.length;break}
-          at+=/[\uDC00-\uDFFF]/.test(source[at+2150])?2149:2150
-        }
-        rest=source.slice(at)
+          // Byte scoring requires nonempty terms. Neither zero nor a tie
+          // at the cutoff can enter the four text results.
+          if(!hit || hit.score>top.cutoff)top.offer(part(start,end),undefined,hit?.score)
+          return top.complete
+        })
+        rest=part(at,length)
         if(rankBytes && value && !top.complete){
           if(offset<pending)tail.copyWithin(0,offset,pending+value.length)
           else tail.set(value.subarray(offset-pending))
           pending+=value.length-offset
         }
       }
-      if(done || (!top.terms.length && top.complete))break
+      // A query without terms may fill the preview immediately. Keep
+      // decoding without scoring so malformed tails cannot be cached.
+      if(done)break
       // Allow input and cancellation when a host does not support workers.
       if(typeof document!=='undefined' && performance.now()-start>=12){
         await new Promise(resolve=>setTimeout(resolve,0))

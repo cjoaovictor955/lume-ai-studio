@@ -81,17 +81,11 @@ function buildSidebar(rows:Recent[]){
   const patch=(first:Recent,active?:string)=>index.native.sidebar_patch(first,active)
   function refresh(view:typeof ordinary,active:string,first:Recent){
     if(first===rows[0])return view
-    const position=patch(first,active)
-    if(position){
-      const [from,to,organized]=position
-      const metadata=(id:string)=>id===first.id?(organized?first:undefined):groups.metadata(id)
-      const current=organized || groups.metadata(first.id)?{...groups,metadata}:groups
-      return {groups:current,recent:replace(view.recent,from,to,first)}
-    }
-    // Metadata from a different revision takes precedence over a draft label.
-    const at=view.recent.indexOf(rows[0])
-    if(at<0 || groups.metadata(first.id))return view
-    return {groups,recent:replace(view.recent,at,at,first)}
+    const position=logic().sidebar_refresh(index.native,view.recent,rows[0],first,active)
+    if(!position)return view
+    const [from,to,organized,override]=position
+    const metadata=(id:string)=>id===first.id?(organized?first:undefined):groups.metadata(id)
+    return {groups:override?{...groups,metadata}:groups,recent:replace(view.recent,from,to,first)}
   }
   function prepare(first:Recent){
     let common:typeof ordinary|undefined

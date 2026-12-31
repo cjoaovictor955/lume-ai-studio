@@ -194,8 +194,10 @@ pub fn document_plan(text: &str) -> Option<Vec<u32>> {
     plan(text, true)
 }
 
-mod document;
+pub(crate) mod document;
 mod layout;
+#[path = "prose_stream.rs"]
+mod snapshots;
 mod stream;
 
 fn plan(text: &str, document: bool) -> Option<Vec<u32>> {

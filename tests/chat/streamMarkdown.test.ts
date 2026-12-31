@@ -2,12 +2,19 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {createElement} from 'react'
 import {renderToStaticMarkup} from 'react-dom/server'
+import Markdown from 'react-markdown'
+import gfm from 'remark-gfm'
 import {createServer} from 'vite'
 import {newAnswer} from '../../src/chat/chat.ts'
+import {ensureLogic} from '../../src/platform/logic.ts'
 import {markdownParts} from '../../src/chat/streamActivity.ts'
 import {compactFence,sampleMarkdown,sampleReply,streamBlocks} from '../../src/chat/streamMarkdown.ts'
 
 const dense='Linha 🚀 漢字\n\n'.repeat(800)
+
+// Only the separate dense scanner is optional and lazy. Initialize the
+// shared runtime before instrumenting its WebAssembly constructors.
+ensureLogic()
 
 test('Rust e TypeScript mantêm as mesmas fronteiras UTF-16 em linhas densas',t=>{
   const instances=t.mock.method(WebAssembly,'Instance')
@@ -154,6 +161,23 @@ test('Novos trechos, trocas de versão e referências tardias equivalem à leitu
   }
 })
 
+test('O BOM inicial não solta o corpo da cerca e um BOM interno continua literal após editar',()=>{
+  const line='🌎'.repeat(900)
+  const render=(text:string)=>renderToStaticMarkup(createElement(Markdown,{remarkPlugins:[gfm],children:text}))
+  const code='\ufeff~~~js\n'+line+'\n\n**literal**\n~~~'
+  const heading=line+'\n\n### título'
+  const literal=line+'\n\n\ufeff### título'
+  let frame=sampleReply('')
+  for(const text of [code,heading,literal,heading,code.slice(0,-3),code]){
+    frame=sampleReply(text,frame)
+    const html=frame.display.map(render).join('\n')
+    assert.equal(html.includes('<strong>'),false)
+    assert.equal(html.includes('<h3>'),text===heading)
+    assert.equal(html,render(text))
+    assert.deepEqual(frame.sample.blocks,markdownParts(text))
+  }
+})
+
 test('Código literal preserva texto, idioma, controles e escapes durante e após a resposta',async()=>{
   const vite=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,ws:false,watch:null},optimizeDeps:{noDiscovery:true}})
   try {
@@ -176,6 +200,20 @@ test('Código literal preserva texto, idioma, controles e escapes durante e apó
       }
     }
   } finally {await vite.close()}
+})
+
+test('A cerca compacta preserva unidades UTF-16, inclusive em delimitadores parciais',()=>{
+  const header='A'+'🐈'.repeat(256)+'\n\n~~~~js\n'
+  const code='x\ud800\n\n'.repeat(1100)+'~~~\n\udfff'
+  const fence=compactFence(header+code+'\n~~~~ \t\n')
+  assert.ok(fence)
+  assert.equal(fence.source,header)
+  const node={type:'code' as const,value:''}
+  fence.restore()({type:'root',children:[node]})
+  assert.equal(node.value,code)
+  assert.throws(()=>fence.restore()({type:'root',children:[]}),/Expected fenced code/)
+  assert.equal(compactFence('A'+header+code),undefined)
+  assert.equal(compactFence(header+code+'\n~~~~~'),undefined)
 })
 
 test('Seções validadas mantêm os mesmos cortes após cada trecho, edição e referência tardia',()=>{
@@ -223,4 +261,17 @@ test('Seções gigantes preservam limites, edições e referências entre janela
   for(const input of [loose,'~~~md\n'+text,'<div>\n'+text]){
     assert.deepEqual(streamBlocks([input]),[input])
   }
+})
+
+test('Retomar seções mantém o novo prefixo e limita os cortes ao trecho aberto',()=>{
+  const section='## Seção 🧭\n\n> '+'ação e **texto**. '.repeat(120).trim()+'\n\n'
+  const text=section.repeat(35)+'## Última\n\n> final'
+  const previous=sampleReply(text)
+  assert.ok(previous.display.length>25)
+  for(const next of [text,text+' 🌱',text+'\n\n'+section+'Fim',text.replace('ação','nova')]){
+    const current=sampleReply(next,previous)
+    assert.deepEqual(current,sampleReply(next))
+    assert.equal(current.display.join('\n\n'),next)
+  }
+  assert.equal(previous.display.join('\n\n'),text)
 })

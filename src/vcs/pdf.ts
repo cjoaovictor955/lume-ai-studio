@@ -1,7 +1,7 @@
 import {getDocument,GlobalWorkerOptions,PDFDataRangeTransport} from 'pdfjs-dist'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?worker&url'
 import type {Attachment} from '../../shared/types.ts'
-import {fold} from '../history/versions.ts'
+import {bindings} from '../platform/logic.ts'
 import {bestPassages} from './relevance.ts'
 import {scanPage} from './pdfText.ts'
 
@@ -26,17 +26,15 @@ export async function pdfPassages(file:File,query:string,signal:AbortSignal,visi
     const pdf=await task.promise
     const top=bestPassages(query,wholeOnly)
     const pages:number[]=[]
-    const specific=Number(fold(query).match(/\b(?:pagina|pag|page)\.?\s*(\d+)/)?.[1])
-    if(specific>pdf.numPages)throw Error('PDF com '+pdf.numPages+' páginas. Escolha outra página.')
-    const exact=specific>=1 && specific<=pdf.numPages
-    for(let n=exact?specific:1;n<=(exact?specific:pdf.numPages);n++) {
+    const specific=bindings.document_pdf_page(query,pdf.numPages)
+    for(let n=specific||1;n<=(specific||pdf.numPages);n++) {
       signal.throwIfAborted()
       const page=await pdf.getPage(n)
       try{
         const text=await scanPage(page.streamTextContent(),n,top,signal)
         if(!text && pages.length<3)pages.push(n)
       }finally{page.cleanup()}
-      if(top.complete || (!exact && pages.length===3 && !top.terms.length && !top.results().length))break
+      if(top.complete || (!specific && pages.length===3 && !top.terms.length && !top.hasHits))break
     }
     signal.throwIfAborted()
     const ranked=top.results()

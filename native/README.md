@@ -248,10 +248,13 @@ e 0 para argumentos inválidos.
   fornece trios Float64 (tokens, bytes, fixação), limites e a ordem de
   relevância em Uint32. `run(n, compacto)` retorna uma máscara cronológica
   e os totais de tokens, bytes e reserva para trechos. O histórico e o texto
-  ficam no aplicativo. Acima de 16.384 turnos, a compactação usa a mesma
-  rotina de `src/window.rs` via `logic/src/selection.rs`, com até 8 MiB
-  para métricas, ordem e máscara. Acima desse orçamento e para rolagem
-  extensa o seletor TypeScript evita a cópia. A prévia e o envio usam o mesmo planejador. A partir de
+  ficam no aplicativo. Acima de 16.384 turnos, a rolagem e a compactação
+  usam a mesma rotina de `src/window.rs` via `logic/src/selection.rs`.
+  A seleção paginada trabalha em blocos de 4.096 linhas. Em rolagem,
+  até 4.096 índices de fixados podem ser enviados em ordem para poupar
+  uma segunda varredura da tabela. O seletor TypeScript atende os casos
+  em que o módulo está indisponível ou em que a máscara e os buffers
+  excederiam 8 MiB. A prévia e o envio usam o mesmo planejador. A partir de
   1.024 turnos, Rust extrai os índices ativos da máscara em blocos de até
   16.384 posições. O histórico guarda os pesos por índice e até 32.768
   unidades UTF-16 de linhas da prévia anterior. A cada edição, os limites
@@ -290,9 +293,11 @@ e 0 para argumentos inválidos.
   assim que todos os termos possíveis forem encontrados como palavras
   inteiras e o filtro tiver descartado a frase completa.
 - `src/text.rs` mede até 16.384 unidades UTF-16 por bloco sem dividir pares
-  substitutos. `run(n)` escreve o peso em quartos de unidade e o orçamento em
-  bytes. Para o planejamento do contexto, `messageSize` usa a mesma leitura
-  do corpo para ambos. A estimativa de tokens mantém a regra anterior.
+  substitutos. `run(n, mais, calcularChave, chaveAnterior)` escreve o peso em
+  quartos de unidade, o orçamento em bytes, o número de unidades consumidas
+  e a chave de detecção de alterações das instruções, quando solicitada.
+  `src/chat/budget.ts` mede anexos e cabeçalhos em uma passagem e soma os
+  corpos de texto antes de arredondar. A estimativa de tokens mantém a regra anterior.
   `src/chat/textSize.ts` evita a cópia para textos curtos ou quando a amostra
   inicial indica que o caminho TypeScript é mais econômico.
 - `src/sync_codec.rs` converte blocos de até 48 KiB em 64 KiB de Base64 e
@@ -340,6 +345,48 @@ O módulo `logic/src/layout.rs` calcula também os limites dos campos, das janel
 - `logic/src/desk_codec.rs` valida os registros portáteis de Work e Code e preserva a ordem dos campos usados no cálculo de revisões. O catálogo em TypeScript verifica a compatibilidade do modelo. O formato externo continua na versão 1.
 - `logic/src/team.rs` agenda as etapas, limita chamadas, controla os repasses e compõe o relatório. Autorizações, conexões e cancelamentos continuam na aplicação.
 - `logic/src/experiment.rs` gera desafios e agrega as avaliações do Modo Teste. O navegador fornece os sorteios e apresenta resultados e custos.
+
+## Migração a partir da 1.36.0
+
+O site e as interfaces de Windows e Android carregam o mesmo núcleo Rust, compilado para WebAssembly. As entradas ficam em `native/logic/src/`. Esta etapa preserva os formatos de conversa, rascunho, exportação e sincronização.
+
+| Área | Módulos Rust | Responsabilidade da aplicação |
+| --- | --- | --- |
+| Resposta | `delivery.rs`, `stream_blocks.rs` | Enviar os pesos dos trechos e os tempos, desenhar os blocos e liberar o medidor ao encerrar o fluxo. O Rust calcula as velocidades e decide quais blocos podem ser reaproveitados. |
+| Contexto e exportação | `context_research.rs`, `chat_export.rs` | Resolver o provedor e aplicar o plano de campos às strings originais. O Rust prioriza as fontes, calcula os recortes e define a paginação. |
+| Histórico | `history_summary.rs`, `versions.rs` | Executar as transações no IndexedDB e informar se terminaram ou falharam. O Rust seleciona títulos e indicadores, acompanha revisões e decide quando uma gravação precisa ser integral. |
+| Voz e preços | `voice_history.rs`, `pricing.rs` | Projetar as mensagens, consultar o catálogo e formatar preços. O Rust aplica os limites da sessão, associa falas e respostas e calcula as tarifas. |
+| VCS | `vcs_preview.rs`, `vcs_automation.rs` | Ler documentos, validar permissões e executar ferramentas. O Rust compara textos, seleciona referências e controla os orçamentos das rodadas. |
+| Projetos e Modo Teste | `project_actions.rs`, `lab_reports.rs` | Manter a autorização no aplicativo, enviar requisições e controlar o cancelamento. O Rust valida propostas, organiza rodadas e prepara relatórios. |
+
+A contagem de velocidade separa o primeiro lote da duração medida. O medidor não retém o texto. Depois dos primeiros 3.601 intervalos, ele armazena apenas os segundos com entregas. As pausas continuam valendo zero na mediana e rajadas em segundos distintos têm picos independentes. A calibração pelo provedor depende de uma contagem válida de saída visível.
+
+Em históricos com pelo menos 1.024 turnos, a aplicação pode reutilizar a última máscara de seleção. Ela confere a ordem, os fixados e todos os limites de tokens e bytes. Uma mudança de permissão que altere a classificação invalida o resultado. O código que recebe índices externos de fixados valida a lista contra a coluna original.
+
+Cada conversa mantém sua própria tentativa de recuperar uma gravação interrompida. Referências fracas permitem identificar os anexos sem reter os arquivos. O catálogo só aceita páginas reservadas e completas. Para Work e Code, a união de cópias respeita o mesmo limite da leitura, com até 10.000 espaços por conta e 10.000 versões distintas por espaço. Acima disso a sincronização é interrompida antes do envio, sem truncar o histórico.
+
+O Modo Teste valida apenas os envios pendentes na retomada. Na comparação às cegas, a disponibilidade do botão considera os dois modelos até a revelação. Na avaliação JSON, números sujeitos a arredondamento também são comparados pelos dígitos e pelo expoente, preservando a equivalência entre formas como `1` e `1.0`.
+
+Na compactação, o Rust informa ao cursor quantas unidades cabem no pedido. O cursor percorre a ordem, a seleção e os pesos no navegador e envia apenas candidatos. Para uma linha ainda sem medida exata, o cache guarda um limite inferior. Ampliar a janela permite reavaliar a linha. Essa otimização depende da imutabilidade dos turnos e da lista que os contém. Cada pedido reavalia as permissões de pesquisa e mantém seu próprio conjunto de URLs já usadas.
+
+### Histórico, texto incremental e ferramentas
+
+- `versions.rs` e `history_view.rs` decidem quais revisões herdam o assunto, o nome, a pasta e o favorito em uma passagem pelo índice. A aplicação mantém os objetos originais e só copia os registros que precisam mudar. Um rascunho sem turnos não fornece assunto a outra versão.
+- `context_research.rs` extrai os termos e prepara uma busca literal para consultas curtas em históricos grandes. Em caso de dúvida sobre Unicode, arquivos ou pesquisa web, o adaptador usa a normalização completa e as permissões do pedido.
+- `prose_stream.rs` calcula os cortes em unidades UTF-16 e revalida o prefixo de tabelas e listas antes de reaproveitar elementos React. O caminho curto de parágrafos exclui contêineres, HTML e cercas de código. A exportação percorre os turnos selecionados sem recriar o histórico inteiro.
+- `document_ranking.rs`, `vcs_extensions.rs` e `vcs_automation.rs` classificam passagens, verificam referências e distribuem o orçamento de anexos. A edição de um VCS interrompe a limpeza se uma lista de documentos for inválida.
+- `desk_team.rs` valida os perfis da equipe antes da primeira execução. `voice_tools.rs` controla duplicatas e limites. O adaptador de voz verifica o cancelamento também após as notificações e antes de enviar o próximo evento.
+- `preferences.rs` prepara as opções de aparência. A apuração de custos usa o mesmo fluxo para o acumulador nativo e a alternativa portátil. O código TypeScript continua responsável pela interface, pelas permissões e pelo acesso ao armazenamento.
+
+Para comparar com outra versão local, passe a pasta de uma cópia confiável, com seu próprio `native/generated/logic.wasm`, a `node native/context-bench.mjs`, `node native/migration-bench.mjs` ou `node native/branches-bench.mjs`. Os testes usam conversas sintéticas.
+
+### Prévia de rascunhos, biblioteca e sessões
+
+- `logic/src/draft_measure.rs` confere o prefixo e mede só o trecho editável de rascunhos a partir de 4.096 unidades UTF-16. Nas edições internas a partir de 32.768 unidades, compara blocos das duas extremidades. Se a maior parte do texto mudou, refaz a medição. O estado pertence à caixa de mensagem ou ao seletor de modelos e é descartado ao trocar de conversa. O envio sempre mede o texto completo.
+- `catalog.rs` e `catalog/sizing.rs` verificam a revisão, os limites das projeções e as páginas de leitura. Um acerto completo usa um byte de sinalizadores por item. O adaptador mantém a transação e entrega ao React uma cópia editável. `desk_merge.rs` aplica a separação de contas e organiza os conflitos e as cópias de Work e Code antes da gravação.
+- `stream_blocks.rs` reúne referências por URL e preserva títulos informativos quando uma citação posterior traz só o nome do domínio. `document_ranking.rs` junta somente as janelas que atravessam blocos e seleciona páginas de PDF. `vcs_automation.rs` valida o lote antes de executar uma ação.
+- `chat_events.rs` distingue medições parciais, valores zero e campos ausentes. `voice_flow.rs` controla o encerramento e a sequência de eventos. No Live, o diário precisa aceitar a medição final para retirar o aviso de consumo parcial.
+- `experiment.rs` e `lab_reports.rs` compõem os desafios e preparam comparações do Modo Teste. A validação de ambos os modelos acontece antes da primeira chamada.
 
 ## Recompilar
 
@@ -396,6 +443,7 @@ Após editar cada fonte, inclua também o artefato regenerado no repositório.
 Para comparar com uma cópia local da versão anterior, use o mesmo ambiente e indique a pasta que contém `src` e `native`, com os módulos compilados correspondentes. As medições usam dados sintéticos e incluem verificações dos resultados.
 
 ```sh
+node native/migration-bench.mjs ../lume-anterior
 node native/folder-bench.mjs ../lume-anterior
 node native/sidebar-bench.mjs ../lume-anterior
 node native/stream-items-bench.mjs ../lume-anterior
@@ -403,6 +451,8 @@ node native/pdf-passage-bench.mjs ../lume-anterior
 node native/context-bench.mjs ../lume-anterior
 node native/media-bench.mjs
 ```
+
+Para reproduzir a comparação da migração, extraia o código da revisão `bd769ee` em uma pasta separada. Inclua `src`, `shared`, `server`, `native` e `package.json` da mesma revisão. Execute o primeiro comando na raiz atual com Node 24, substituindo o caminho pela pasta extraída. O script alterna as duas implementações, verifica a igualdade dos resultados e imprime p50 e p95 em milissegundos por cenário. São seis rodadas de aquecimento e 21 medições. Rede, renderização e carregamento inicial ficam fora dos tempos.
 
 Após `npm run build`, execute `node tests/browser/switch-bench.mjs dist 12,5000 24` com o Chrome instalado. Defina `LUME_MOBILE=1` para simular toques numa tela de 390 × 810. São quatro trocas de aquecimento antes de cada grupo de 24 medições. O teste confere a última mensagem, o chat selecionado e o editor. A coluna `dom` mede do clique à inserção do texto no documento e `second` inclui mais dois quadros de animação.
 

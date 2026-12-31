@@ -315,16 +315,18 @@ impl TeamPlan {
 
 // Validate before conversion to Wasm integers so a fractional or wrapped
 // budget can never become an authorized request.
+fn budget_value(value: f64) -> Option<u32> {
+    ((0.0..=u32::MAX as f64).contains(&value) && value.fract() == 0.).then_some(value as u32)
+}
+
+pub(super) fn budget(value: &JsValue) -> Option<u32> {
+    budget_value(value.as_f64()?)
+}
+
 #[wasm_bindgen]
 pub fn team_schedule(team: &JsValue, limits: &str, duplicate: &str) -> Result<TeamPlan, JsValue> {
     let members = arr(team, "members");
-    let field = |key| {
-        get(team, key)
-            .as_f64()
-            .filter(|n| (0.0..=u32::MAX as f64).contains(n) && n.fract() == 0.)
-            .map(|n| n as u32)
-            .ok_or_else(|| err(limits))
-    };
+    let field = |key| budget(&get(team, key)).ok_or_else(|| err(limits));
     if !(1..=4).contains(&field("parallel")?) {
         return Err(err(limits));
     }
@@ -381,8 +383,7 @@ pub fn team_fits(
 
 // A custom window can only narrow the model's limits. Use an independent
 // guard at dispatch as tool schemas and tool results are added after planning.
-#[wasm_bindgen]
-pub fn team_room(context: u32, window: u32, output: u32, limit: u32) -> u32 {
+pub(crate) fn team_room(context: u32, window: u32, output: u32, limit: u32) -> u32 {
     if window > context || !(16..=limit).contains(&output) {
         return 0;
     }
@@ -451,6 +452,14 @@ pub fn team_prompt(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_exact_budgets_cross_the_wasm_integer_boundary() {
+        for invalid in [-1., 0.5, 4_294_967_297., f64::INFINITY, f64::NAN] {
+            assert_eq!(budget_value(invalid), None);
+        }
+        assert_eq!(budget_value(0.), Some(0));
+        assert_eq!(budget_value(4096.), Some(4096));
+    }
     #[test]
     fn warnings_and_incomplete_streams_block_handoff() {
         let mut row = Step::default();

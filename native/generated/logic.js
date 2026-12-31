@@ -67,6 +67,17 @@ export class CatalogReader {
         }
     }
     /**
+     * @param {number} at
+     * @param {number} count
+     * @param {Array<any>} batch
+     */
+    receive_page(at, count, batch) {
+        const ret = wasm.catalogreader_receive_page(this.__wbg_ptr, at, count, batch);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * Consume all hits until a database read is needed. -1 ends this lane.
      * @returns {number}
      */
@@ -76,6 +87,24 @@ export class CatalogReader {
             throw takeFromExternrefTable0(ret[1]);
         }
         return ret[0];
+    }
+    /**
+     * Reserve a whole page before starting the next lane. Only cold reads
+     * can skip the per-key revision checks inside a consecutive run.
+     * @param {boolean} ranges
+     * @returns {Uint32Array | undefined}
+     */
+    request_page(ranges) {
+        const ret = wasm.catalogreader_request_page(this.__wbg_ptr, ranges);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        }
+        return v1;
     }
 }
 if (Symbol.dispose) CatalogReader.prototype[Symbol.dispose] = CatalogReader.prototype.free;
@@ -186,11 +215,13 @@ export class ContextPlan {
         return ret !== 0;
     }
     /**
-     * Round once on the combined prompt, including any text attachments.
-     * @param {number} extra
+     * Headers, PDF and image costs are fixed. Re-round only the combined
+     * weighted text, including the bodies of all attached text files.
+     * @param {number} chars
+     * @param {number} prefix
      */
-    prefix(extra) {
-        wasm.contextplan_prefix(this.__wbg_ptr, extra);
+    prefix_text(chars, prefix) {
+        wasm.contextplan_prefix_text(this.__wbg_ptr, chars, prefix);
     }
     /**
      * Reserve the partial-history notice before ranking. An empty message
@@ -314,6 +345,172 @@ export class ContextPlan {
 }
 if (Symbol.dispose) ContextPlan.prototype[Symbol.dispose] = ContextPlan.prototype.free;
 
+export class DeliveryMeter {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        DeliveryMeterFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_deliverymeter_free(ptr, 0);
+    }
+    /**
+     * @param {number} weight
+     * @param {number} ms
+     * @returns {number}
+     */
+    add(weight, ms) {
+        const ret = wasm.deliverymeter_add(this.__wbg_ptr, weight, ms);
+        return ret;
+    }
+    /**
+     * @param {number} now
+     * @returns {number | undefined}
+     */
+    average(now) {
+        const ret = wasm.deliverymeter_average(this.__wbg_ptr, now);
+        return ret[0] === 0 ? undefined : ret[1];
+    }
+    /**
+     * @returns {number | undefined}
+     */
+    get first_ms() {
+        const ret = wasm.deliverymeter_first_ms(this.__wbg_ptr);
+        return ret[0] === 0 ? undefined : ret[1];
+    }
+    constructor() {
+        const ret = wasm.deliverymeter_new();
+        this.__wbg_ptr = ret;
+        DeliveryMeterFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Return [duration, average, median, peak]. Sampling is repeatable, so a
+     * late usage event can calibrate the result without replaying any text.
+     * @param {number | null} [measured]
+     * @returns {Float64Array | undefined}
+     */
+    sample(measured) {
+        const ret = wasm.deliverymeter_sample(this.__wbg_ptr, !isLikeNone(measured), isLikeNone(measured) ? 0 : measured);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
+        }
+        return v1;
+    }
+    /**
+     * @returns {number}
+     */
+    tokens() {
+        const ret = wasm.deliverymeter_tokens(this.__wbg_ptr);
+        return ret;
+    }
+}
+if (Symbol.dispose) DeliveryMeter.prototype[Symbol.dispose] = DeliveryMeter.prototype.free;
+
+export class DraftWrite {
+    static __wrap(ptr) {
+        const obj = Object.create(DraftWrite.prototype);
+        obj.__wbg_ptr = ptr;
+        DraftWriteFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        DraftWriteFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_draftwrite_free(ptr, 0);
+    }
+}
+if (Symbol.dispose) DraftWrite.prototype[Symbol.dispose] = DraftWrite.prototype.free;
+
+export class DraftWrites {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        DraftWritesFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_draftwrites_free(ptr, 0);
+    }
+    /**
+     * @param {any} id
+     * @param {any} version
+     * @param {any} state
+     * @param {any} previous
+     * @returns {DraftWrite}
+     */
+    begin(id, version, state, previous) {
+        const ret = wasm.draftwrites_begin(this.__wbg_ptr, id, version, state, previous);
+        return DraftWrite.__wrap(ret);
+    }
+    /**
+     * @param {DraftWrite} write
+     * @param {Map<any, any>} listed
+     */
+    commit(write, listed) {
+        _assertClass(write, DraftWrite);
+        wasm.draftwrites_commit(this.__wbg_ptr, write.__wbg_ptr, listed);
+    }
+    /**
+     * @param {DraftWrite} write
+     * @returns {boolean}
+     */
+    confirmed(write) {
+        _assertClass(write, DraftWrite);
+        const ret = wasm.draftwrites_confirmed(this.__wbg_ptr, write.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @param {DraftWrite} write
+     */
+    finish(write) {
+        _assertClass(write, DraftWrite);
+        var ptr0 = write.__destroy_into_raw();
+        wasm.draftwrites_finish(this.__wbg_ptr, ptr0);
+    }
+    /**
+     * @param {any} id
+     */
+    forget(id) {
+        wasm.draftwrites_forget(this.__wbg_ptr, id);
+    }
+    /**
+     * @param {DraftWrite} write
+     */
+    interrupt(write) {
+        _assertClass(write, DraftWrite);
+        wasm.draftwrites_interrupt(this.__wbg_ptr, write.__wbg_ptr);
+    }
+    /**
+     * @param {Map<any, any>} versions
+     */
+    constructor(versions) {
+        const ret = wasm.draftwrites_new(versions);
+        this.__wbg_ptr = ret;
+        DraftWritesFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * @param {any} state
+     * @returns {any}
+     */
+    reload_record(state) {
+        const ret = wasm.draftwrites_reload_record(this.__wbg_ptr, state);
+        return ret;
+    }
+}
+if (Symbol.dispose) DraftWrites.prototype[Symbol.dispose] = DraftWrites.prototype.free;
+
 /**
  * Separate time policy from DOM events and timer handles. No JS callbacks
  * inside a mutable borrow, since a refresh can immediately queue another save.
@@ -426,6 +623,37 @@ export class FolderIndex {
     }
 }
 if (Symbol.dispose) FolderIndex.prototype[Symbol.dispose] = FolderIndex.prototype.free;
+
+/**
+ * @enum {16384 | 32768 | 65536 | 131072}
+ */
+export const HistoryFact = Object.freeze({
+    Named: 16384, "16384": "Named",
+    HasTurns: 32768, "32768": "HasTurns",
+    HasTitle: 65536, "65536": "HasTitle",
+    LegacyOrganization: 131072, "131072": "LegacyOrganization",
+});
+
+/**
+ * @enum {0 | 1 | 2}
+ */
+export const HistoryProjection = Object.freeze({
+    Topic: 0, "0": "Topic",
+    KeepTitle: 1, "1": "KeepTitle",
+    ShareTitle: 2, "2": "ShareTitle",
+});
+
+/**
+ * @enum {0 | 1 | 2 | 3 | 4 | 5}
+ */
+export const MarkdownWindow = Object.freeze({
+    Unbroken: 0, "0": "Unbroken",
+    Global: 1, "1": "Global",
+    Literal: 2, "2": "Literal",
+    Scan: 3, "3": "Scan",
+    Resume: 4, "4": "Resume",
+    Waiting: 5, "5": "Waiting",
+});
 
 export class OutlineIndex {
     __destroy_into_raw() {
@@ -835,6 +1063,266 @@ export class TeamPlan {
 }
 if (Symbol.dispose) TeamPlan.prototype[Symbol.dispose] = TeamPlan.prototype.free;
 
+export class VcsActionPlan {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        VcsActionPlanFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_vcsactionplan_free(ptr, 0);
+    }
+    /**
+     * @returns {boolean}
+     */
+    get measured() {
+        const ret = wasm.__wbg_get_vcsactionplan_measured(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @returns {boolean}
+     */
+    get partial() {
+        const ret = wasm.__wbg_get_vcsactionplan_partial(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get prior() {
+        const ret = wasm.__wbg_get_vcsactionplan_prior(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @returns {number}
+     */
+    get round() {
+        const ret = wasm.__wbg_get_vcsactionplan_round(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    get used() {
+        const ret = wasm.__wbg_get_vcsactionplan_used(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * Validate the entire batch before any action. Undefined means malformed
+     * JSON, null means a parsed value that is not an argument record.
+     * @returns {any}
+     */
+    begin_batch() {
+        const ret = wasm.vcsactionplan_begin_batch(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * @param {number | null} [live_limit]
+     * @returns {boolean}
+     */
+    can_act(live_limit) {
+        const ret = wasm.vcsactionplan_can_act(this.__wbg_ptr, isLikeNone(live_limit) ? Number.MAX_SAFE_INTEGER : (live_limit) >>> 0);
+        return ret !== 0;
+    }
+    /**
+     * @param {number} live_limit
+     * @returns {boolean}
+     */
+    can_offer_round(live_limit) {
+        const ret = wasm.vcsactionplan_can_offer_round(this.__wbg_ptr, live_limit);
+        return ret !== 0;
+    }
+    /**
+     * @param {number} total
+     * @returns {number | undefined}
+     */
+    dropped(total) {
+        const ret = wasm.vcsactionplan_dropped(this.__wbg_ptr, total);
+        return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
+    }
+    /**
+     * @param {boolean} partial
+     * @returns {VcsRound}
+     */
+    finish_round(partial) {
+        const ret = wasm.vcsactionplan_finish_round(this.__wbg_ptr, partial);
+        return ret;
+    }
+    /**
+     * @param {number} cost
+     * @param {number} bytes
+     * @returns {boolean}
+     */
+    fits(cost, bytes) {
+        const ret = wasm.vcsactionplan_fits(this.__wbg_ptr, cost, bytes);
+        return ret !== 0;
+    }
+    /**
+     * @param {any} call
+     * @returns {boolean}
+     */
+    invoke(call) {
+        const ret = wasm.vcsactionplan_invoke(this.__wbg_ptr, call);
+        return ret !== 0;
+    }
+    /**
+     * @param {number} cost
+     * @param {number} bytes
+     */
+    message(cost, bytes) {
+        wasm.vcsactionplan_message(this.__wbg_ptr, cost, bytes);
+    }
+    /**
+     * @param {number} cost
+     * @param {number} bytes
+     * @param {boolean} has_system
+     * @param {number} action_limit
+     * @param {number} round_limit
+     */
+    constructor(cost, bytes, has_system, action_limit, round_limit) {
+        const ret = wasm.vcsactionplan_new(cost, bytes, has_system, action_limit, round_limit);
+        this.__wbg_ptr = ret;
+        VcsActionPlanFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * A looping tool is retired only when the entire batch repeats earlier calls.
+     * @returns {string[]}
+     */
+    repeated() {
+        const ret = wasm.vcsactionplan_repeated(this.__wbg_ptr);
+        var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * Only a full window needs individual files, newest first. Binary and header
+     * costs add directly, but the retained text is rounded once for the whole suffix.
+     * @param {number} cost
+     * @param {number} bytes
+     * @param {number} chars
+     * @returns {boolean}
+     */
+    retain(cost, bytes, chars) {
+        const ret = wasm.vcsactionplan_retain(this.__wbg_ptr, cost, bytes, chars);
+        return ret !== 0;
+    }
+    /**
+     * @param {number} context
+     * @param {number} reserve
+     * @param {number} max_bytes
+     * @param {number} schema_cost
+     * @param {number} schema_bytes
+     * @param {boolean} has_results
+     */
+    start_round(context, reserve, max_bytes, schema_cost, schema_bytes, has_results) {
+        wasm.vcsactionplan_start_round(this.__wbg_ptr, context, reserve, max_bytes, schema_cost, schema_bytes, has_results);
+    }
+    /**
+     * Signatures use JS serialization so key order and escaping stay unchanged.
+     * @param {string} name
+     * @param {string} signature
+     * @returns {VcsExecution}
+     */
+    take(name, signature) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passStringToWasm0(signature, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.vcsactionplan_take(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        return ret;
+    }
+    /**
+     * @param {number} output
+     */
+    usage(output) {
+        wasm.vcsactionplan_usage(this.__wbg_ptr, output);
+    }
+    warning() {
+        wasm.vcsactionplan_warning(this.__wbg_ptr);
+    }
+}
+if (Symbol.dispose) VcsActionPlan.prototype[Symbol.dispose] = VcsActionPlan.prototype.free;
+
+/**
+ * @enum {0 | 1 | 2}
+ */
+export const VcsExecution = Object.freeze({
+    Skip: 0, "0": "Skip",
+    Once: 1, "1": "Once",
+    Repeatable: 2, "2": "Repeatable",
+});
+
+export class VcsReferencePlan {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        VcsReferencePlanFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_vcsreferenceplan_free(ptr, 0);
+    }
+    /**
+     * @returns {number}
+     */
+    count() {
+        const ret = wasm.vcsreferenceplan_count(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * A matching filename is sufficient even in a selective lookup.
+     * @param {number} rank
+     * @returns {boolean}
+     */
+    document(rank) {
+        const ret = wasm.vcsreferenceplan_document(this.__wbg_ptr, rank);
+        return ret !== 0;
+    }
+    /**
+     * @param {number} remaining
+     * @param {number} space
+     * @param {boolean} selective
+     */
+    constructor(remaining, space, selective) {
+        const ret = wasm.vcsreferenceplan_new(remaining, space, selective);
+        this.__wbg_ptr = ret;
+        VcsReferencePlanFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Return the insertion index only after both budgets permit the replacement.
+     * @param {number} rank
+     * @param {number} estimate
+     * @param {number} bytes
+     * @returns {number | undefined}
+     */
+    offer(rank, estimate, bytes) {
+        const ret = wasm.vcsreferenceplan_offer(this.__wbg_ptr, rank, estimate, bytes);
+        return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
+    }
+}
+if (Symbol.dispose) VcsReferencePlan.prototype[Symbol.dispose] = VcsReferencePlan.prototype.free;
+
+/**
+ * @enum {0 | 1 | 2}
+ */
+export const VcsRound = Object.freeze({
+    Interrupted: 0, "0": "Interrupted",
+    Done: 1, "1": "Done",
+    Actions: 2, "2": "Actions",
+});
+
 export class VersionGroups {
     static __wrap(ptr) {
         const obj = Object.create(VersionGroups.prototype);
@@ -1043,6 +1531,289 @@ export class VisitCache {
 }
 if (Symbol.dispose) VisitCache.prototype[Symbol.dispose] = VisitCache.prototype.free;
 
+export class VoiceFlow {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        VoiceFlowFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_voiceflow_free(ptr, 0);
+    }
+    /**
+     * @returns {boolean}
+     */
+    get dictation() {
+        const ret = wasm.__wbg_get_voiceflow_dictation(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @returns {boolean}
+     */
+    get finishing() {
+        const ret = wasm.__wbg_get_voiceflow_finishing(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @returns {boolean}
+     */
+    get live() {
+        const ret = wasm.__wbg_get_voiceflow_live(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @param {any} id
+     */
+    await_seed(id) {
+        wasm.voiceflow_await_seed(this.__wbg_ptr, id);
+    }
+    /**
+     * A missing checkpoint skips the write. A true value marks provisional usage.
+     * @param {boolean} dirty
+     * @param {boolean} aborted
+     * @param {boolean} started
+     * @returns {boolean | undefined}
+     */
+    checkpoint(dirty, aborted, started) {
+        const ret = wasm.voiceflow_checkpoint(this.__wbg_ptr, dirty, aborted, started);
+        return ret === 0xFFFFFF ? undefined : ret !== 0;
+    }
+    /**
+     * Only the journal validates measured usage. An empty or malformed
+     * session.closed payload must leave the last estimate provisional.
+     */
+    confirm_usage() {
+        wasm.voiceflow_confirm_usage(this.__wbg_ptr);
+    }
+    /**
+     * Wait for committed speech and the corresponding response independently.
+     * @returns {boolean}
+     */
+    drained() {
+        const ret = wasm.voiceflow_drained(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * @returns {number}
+     */
+    finish() {
+        const ret = wasm.voiceflow_finish(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * No queue means capture can start immediately. For Realtime, wait for
+     * the final item actually sent, even if channel backpressure delayed it.
+     * @param {any} history
+     * @returns {any}
+     */
+    history(history) {
+        const ret = wasm.voiceflow_history(this.__wbg_ptr, history);
+        return ret;
+    }
+    /**
+     * @param {string} model
+     */
+    constructor(model) {
+        const ret = wasm.voiceflow_new(model);
+        this.__wbg_ptr = ret;
+        VoiceFlowFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * @param {any} event
+     * @returns {any}
+     */
+    receive(event) {
+        const ret = wasm.voiceflow_receive(this.__wbg_ptr, event);
+        return ret;
+    }
+    /**
+     * @param {number} level
+     * @returns {boolean}
+     */
+    silence(level) {
+        const ret = wasm.voiceflow_silence(this.__wbg_ptr, level);
+        return ret !== 0;
+    }
+    /**
+     * @returns {boolean}
+     */
+    speaking() {
+        const ret = wasm.voiceflow_speaking(this.__wbg_ptr);
+        return ret !== 0;
+    }
+}
+if (Symbol.dispose) VoiceFlow.prototype[Symbol.dispose] = VoiceFlow.prototype.free;
+
+export class VoiceJournal {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        VoiceJournalFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_voicejournal_free(ptr, 0);
+    }
+    /**
+     * @param {any} event
+     * @returns {boolean}
+     */
+    ingest(event) {
+        const ret = wasm.voicejournal_ingest(this.__wbg_ptr, event);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] !== 0;
+    }
+    /**
+     * @param {string} model
+     * @param {any} id
+     * @param {any} api
+     */
+    constructor(model, id, api) {
+        const ret = wasm.voicejournal_new(model, id, api);
+        this.__wbg_ptr = ret;
+        VoiceJournalFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * @param {any} event
+     */
+    record(event) {
+        const ret = wasm.voicejournal_record(this.__wbg_ptr, event);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * @param {number | null} [fallback_seconds]
+     * @returns {any}
+     */
+    snapshot(fallback_seconds) {
+        const ret = wasm.voicejournal_snapshot(this.__wbg_ptr, !isLikeNone(fallback_seconds), isLikeNone(fallback_seconds) ? 0 : fallback_seconds);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+}
+if (Symbol.dispose) VoiceJournal.prototype[Symbol.dispose] = VoiceJournal.prototype.free;
+
+export class VoiceToolPlan {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        VoiceToolPlanFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_voicetoolplan_free(ptr, 0);
+    }
+    /**
+     * @param {any} name
+     * @param {string} raw
+     * @returns {any}
+     */
+    arguments_for(name, raw) {
+        const ret = wasm.voicetoolplan_arguments_for(this.__wbg_ptr, name, raw);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @param {number} rounds
+     * @returns {boolean}
+     */
+    begin(rounds) {
+        const ret = wasm.voicetoolplan_begin(this.__wbg_ptr, rounds);
+        return ret !== 0;
+    }
+    /**
+     * Release the delegated calls only after accounting for the response.
+     * @param {any} id
+     * @returns {Array<any>}
+     */
+    complete(id) {
+        const ret = wasm.voicetoolplan_complete(this.__wbg_ptr, id);
+        return ret;
+    }
+    /**
+     * @param {any} event
+     * @returns {any}
+     */
+    ingest(event) {
+        const ret = wasm.voicetoolplan_ingest(this.__wbg_ptr, event);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    /**
+     * @param {boolean} live
+     */
+    constructor(live) {
+        const ret = wasm.voicetoolplan_new(live);
+        this.__wbg_ptr = ret;
+        VoiceToolPlanFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * @param {boolean} exhausted
+     * @param {number} limit
+     * @param {number} rounds
+     * @returns {any}
+     */
+    next_response(exhausted, limit, rounds) {
+        const ret = wasm.voicetoolplan_next_response(this.__wbg_ptr, exhausted, limit, rounds);
+        return ret;
+    }
+    /**
+     * @param {any} id
+     * @param {string} text
+     * @param {string} image
+     * @param {number} max_bytes
+     * @returns {Array<any>}
+     */
+    output(id, text, image, max_bytes) {
+        const ret = wasm.voicetoolplan_output(this.__wbg_ptr, id, text, image, max_bytes);
+        return ret;
+    }
+    /**
+     * @param {boolean} exhausted
+     * @param {number} limit
+     * @param {number} rounds
+     * @param {number} length
+     * @returns {boolean}
+     */
+    reserve(exhausted, limit, rounds, length) {
+        const ret = wasm.voicetoolplan_reserve(this.__wbg_ptr, exhausted, limit, rounds, length);
+        return ret !== 0;
+    }
+    /**
+     * IDs are session-wide. Only the per-utterance budget and argument
+     * signatures restart after the host has aborted the previous operation.
+     */
+    reset() {
+        wasm.voicetoolplan_reset(this.__wbg_ptr);
+    }
+    /**
+     * @param {number} limit
+     * @param {number} rounds
+     * @returns {boolean}
+     */
+    within(limit, rounds) {
+        const ret = wasm.voicetoolplan_within(this.__wbg_ptr, limit, rounds);
+        return ret !== 0;
+    }
+}
+if (Symbol.dispose) VoiceToolPlan.prototype[Symbol.dispose] = VoiceToolPlan.prototype.free;
+
 /**
  * @param {any} chat
  * @returns {boolean}
@@ -1100,6 +1871,18 @@ export function branch_tree(list, slots, data, empty, lineage, expanded) {
 
 /**
  * @param {any} id
+ * @param {any} draft
+ * @param {any} original
+ * @param {Map<any, any>} versions
+ * @returns {boolean}
+ */
+export function can_discard_blank(id, draft, original, versions) {
+    const ret = wasm.can_discard_blank(id, draft, original, versions);
+    return ret !== 0;
+}
+
+/**
+ * @param {any} id
  * @param {any} version
  * @param {any} row
  * @param {any} chat
@@ -1111,15 +1894,15 @@ export function can_export(id, version, row, chat) {
 }
 
 /**
- * A complete hit keeps the same cache, so no new data can consume its budget.
- * Batch the JS identity comparisons instead of reading each field over Wasm.
+ * One byte per row, in IndexedDB key order. All three low bits (key,
+ * revision present, revision equal) must match before reusing the map.
  * @param {Uint8Array | number[]} facts
  * @returns {Uint8Array | undefined}
  */
-export function catalog_hits(facts) {
+export function catalog_hit_labels(facts) {
     const ptr0 = passArray8ToWasm0(facts, wasm.__wbindgen_malloc);
     const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.catalog_hits(ptr0, len0);
+    const ret = wasm.catalog_hit_labels(ptr0, len0);
     let v2;
     if (ret[0] !== 0) {
         v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
@@ -1129,16 +1912,37 @@ export function catalog_hits(facts) {
 }
 
 /**
- * @param {Uint8Array | number[]} small
- * @returns {Uint8Array}
+ * @param {any} chat
+ * @param {Function} fields
+ * @returns {boolean}
  */
-export function catalog_pages(small) {
-    const ptr0 = passArray8ToWasm0(small, wasm.__wbindgen_malloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.catalog_pages(ptr0, len0);
-    var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
-    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-    return v2;
+export function catalog_small(chat, fields) {
+    const ret = wasm.catalog_small(chat, fields);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] !== 0;
+}
+
+/**
+ * @param {string} id
+ * @param {boolean} markdown
+ * @returns {Array<any>}
+ */
+export function chat_export_file(id, markdown) {
+    const ret = wasm.chat_export_file(id, markdown);
+    return ret;
+}
+
+/**
+ * @param {any} options
+ * @param {boolean} markdown
+ * @param {any} labels
+ * @returns {any}
+ */
+export function chat_export_plan(options, markdown, labels) {
+    const ret = wasm.chat_export_plan(options, markdown, labels);
+    return ret;
 }
 
 /**
@@ -1150,6 +1954,21 @@ export function chat_topic(turns) {
     var v1 = getCachedStringFromWasm0(ret[0], ret[1]);
     if (ret[0] !== 0) { wasm.__wbindgen_free(ret[0], ret[1], 1); }
     return v1;
+}
+
+/**
+ * @param {number} input
+ * @param {number} output
+ * @param {number} cached
+ * @param {number} reasoning
+ * @param {boolean} partial
+ * @param {boolean} partial_cache
+ * @param {boolean} partial_reasoning
+ * @returns {number}
+ */
+export function chat_usage_marks(input, output, cached, reasoning, partial, partial_cache, partial_reasoning) {
+    const ret = wasm.chat_usage_marks(input, output, cached, reasoning, partial, partial_cache, partial_reasoning);
+    return ret;
 }
 
 /**
@@ -1237,6 +2056,21 @@ export function code_pages(text, size) {
 }
 
 /**
+ * Return the literal range. The host keeps the actual GFM node and renderer.
+ * @param {string} text
+ * @returns {Uint32Array | undefined}
+ */
+export function compact_fence(text) {
+    const ret = wasm.compact_fence(text);
+    let v1;
+    if (ret[0] !== 0) {
+        v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    }
+    return v1;
+}
+
+/**
  * @param {any} data
  * @param {any} io
  * @returns {Promise<any>}
@@ -1257,6 +2091,50 @@ export function connect_drive(host, account) {
 }
 
 /**
+ * @param {Array<any>} turns
+ * @param {any} history
+ * @param {any} cursor
+ * @param {number} limit
+ * @param {number} min_answer
+ * @param {Function} measure
+ * @returns {any}
+ */
+export function context_excerpts(turns, history, cursor, limit, min_answer, measure) {
+    const ret = wasm.context_excerpts(turns, history, cursor, limit, min_answer, measure);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {string} term
+ * @returns {RegExp | undefined}
+ */
+export function context_literal(term) {
+    const ptr0 = passStringToWasm0(term, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.context_literal(ptr0, len0);
+    return ret;
+}
+
+/**
+ * @param {Array<any>} queries
+ * @param {Array<any>} sources
+ * @param {Set<any>} seen
+ * @param {number} limit
+ * @param {Function} measure
+ * @returns {string}
+ */
+export function context_research(queries, sources, seen, limit, measure) {
+    const ret = wasm.context_research(queries, sources, seen, limit, measure);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * @param {number | null | undefined} requested
  * @param {boolean} anthropic
  * @param {number} max_output
@@ -1264,6 +2142,26 @@ export function connect_drive(host, account) {
  */
 export function context_reserve(requested, anthropic, max_output) {
     const ret = wasm.context_reserve(!isLikeNone(requested), isLikeNone(requested) ? 0 : requested, anthropic, max_output);
+    return ret;
+}
+
+/**
+ * @param {Array<any>} sources
+ * @returns {any[]}
+ */
+export function context_sources(sources) {
+    const ret = wasm.context_sources(sources);
+    var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]);
+    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v1;
+}
+
+/**
+ * @param {string} draft
+ * @returns {Array<any>}
+ */
+export function context_terms(draft) {
+    const ret = wasm.context_terms(draft);
     return ret;
 }
 
@@ -1291,12 +2189,42 @@ export function decode_desks(value, accepts) {
 }
 
 /**
+ * @param {any} request
+ * @param {string} raw
+ * @returns {any | undefined}
+ */
+export function decode_project_reply(request, raw) {
+    const ret = wasm.decode_project_reply(request, raw);
+    return ret;
+}
+
+/**
  * @param {any} data
  * @param {any} io
  * @returns {Promise<any>}
  */
 export function decompress_history(data, io) {
     const ret = wasm.decompress_history(data, io);
+    return ret;
+}
+
+/**
+ * @returns {Uint8Array}
+ */
+export function delivery_weights() {
+    const ret = wasm.delivery_weights();
+    var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v1;
+}
+
+/**
+ * @param {Array<any>} keys
+ * @param {any} suffix
+ * @returns {Array<any>}
+ */
+export function desk_keys(keys, suffix) {
+    const ret = wasm.desk_keys(keys, suffix);
     return ret;
 }
 
@@ -1310,18 +2238,67 @@ export function desk_project_id(value) {
 }
 
 /**
- * @param {string} text
- * @param {number} minimum
- * @returns {Uint32Array}
+ * @param {any} key
+ * @param {any} current
+ * @param {any} revision
+ * @param {any} expected
+ * @param {any} io
+ * @returns {Promise<any>}
  */
-export function document_boundaries(text, minimum) {
-    const val2 = +minimum;
-    const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.document_boundaries(ptr0, len0, val2);
-    var v3 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
-    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
-    return v3;
+export function desk_restore_plan(key, current, revision, expected, io) {
+    const ret = wasm.desk_restore_plan(key, current, revision, expected, io);
+    return ret;
+}
+
+/**
+ * @param {any} key
+ * @param {boolean} strict
+ * @returns {any | undefined}
+ */
+export function desk_suffix(key, strict) {
+    const ret = wasm.desk_suffix(key, strict);
+    return ret;
+}
+
+/**
+ * @param {any} suffix
+ * @param {Map<any, any>} local
+ * @param {Array<any>} decoded
+ * @param {boolean} import_local
+ * @param {any} io
+ * @returns {Promise<any>}
+ */
+export function desk_sync_plan(suffix, local, decoded, import_local, io) {
+    const ret = wasm.desk_sync_plan(suffix, local, decoded, import_local, io);
+    return ret;
+}
+
+/**
+ * Same return convention as passage.rs, using the host's Unicode tables.
+ * @param {string} key
+ * @param {Array<any>} terms
+ * @param {Array<any>} matches
+ * @param {Set<any>} common
+ * @returns {number}
+ */
+export function document_bonus(key, terms, matches, common) {
+    const ret = wasm.document_bonus(key, terms, matches, common);
+    return ret;
+}
+
+/**
+ * Unlike relevance terms, an explicit page can occur anywhere in the
+ * query. Zero means all pages, including when no page was specified.
+ * @param {string} query
+ * @param {number} count
+ * @returns {number}
+ */
+export function document_pdf_page(query, count) {
+    const ret = wasm.document_pdf_page(query, count);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] >>> 0;
 }
 
 /**
@@ -1338,6 +2315,72 @@ export function document_plan(text) {
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
     }
     return v2;
+}
+
+/**
+ * Only read scores. The host detaches the winning text after admission.
+ * @param {Array<any>} best
+ * @param {number} score
+ * @param {boolean} has_terms
+ * @param {boolean} whole_only
+ * @param {boolean} page
+ * @returns {number | undefined}
+ */
+export function document_slot(best, score, has_terms, whole_only, page) {
+    const ret = wasm.document_slot(best, score, has_terms, whole_only, page);
+    return ret === Number.MAX_SAFE_INTEGER ? undefined : ret;
+}
+
+/**
+ * Ignore common words unless they are the only search terms. The query
+ * limit applies before normalization, in UTF-16 units.
+ * @param {string} query
+ * @param {Set<any>} common
+ * @returns {Array<any>}
+ */
+export function document_terms(query, common) {
+    const ret = wasm.document_terms(query, common);
+    return ret;
+}
+
+/**
+ * Index the retained prefix and newly decoded chunk as a single UTF-16
+ * sequence. A decoder never splits a scalar between these two strings.
+ * @param {string} prefix
+ * @param {string} chunk
+ * @param {boolean} done
+ * @param {Function} offer
+ * @returns {number}
+ */
+export function document_windows(prefix, chunk, done, offer) {
+    const ret = wasm.document_windows(prefix, chunk, done, offer);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] >>> 0;
+}
+
+/**
+ * @param {Array<any>} rows
+ * @returns {Array<any>}
+ */
+export function draft_batches(rows) {
+    const ret = wasm.draft_batches(rows);
+    return ret;
+}
+
+/**
+ * @param {string} text
+ * @param {any} previous
+ * @param {Function} measure
+ * @returns {any}
+ */
+export function draft_measure(text, previous, measure) {
+    const ret = wasm.draft_measure(text, previous, measure);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
@@ -1408,6 +2451,22 @@ export function fork_chat(host, chat, at, kind, keep, manual) {
 }
 
 /**
+ * @param {Array<any>} list
+ * @param {number} slots
+ * @param {Float64Array | number[]} data
+ * @returns {Uint32Array}
+ */
+export function history_projection(list, slots, data) {
+    const val2 = +slots;
+    const ptr0 = passArrayF64ToWasm0(data, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.history_projection(list, val2, ptr0, len0);
+    var v3 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v3;
+}
+
+/**
  * @param {any} store
  * @param {string} suffix
  * @param {any} io
@@ -1427,6 +2486,26 @@ export function import_preferences(store, suffix, io) {
 export function indexable_query(term) {
     const ret = wasm.indexable_query(term);
     return ret !== 0;
+}
+
+/**
+ * Append the tail start and container type to the item scanner's trailer.
+ * Revalidate the sealed prefix even when switching response versions.
+ * @param {string} text
+ * @param {string} old
+ * @param {number} units
+ * @param {number} marker
+ * @param {number} words
+ * @returns {Uint32Array | undefined}
+ */
+export function item_snapshot(text, old, units, marker, words) {
+    const ret = wasm.item_snapshot(text, old, units, marker, words);
+    let v1;
+    if (ret[0] !== 0) {
+        v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    }
+    return v1;
 }
 
 /**
@@ -1469,6 +2548,19 @@ export function lab_challenge(title, level, lang, random) {
 }
 
 /**
+ * @param {Array<any>} cases
+ * @param {Array<any>} models
+ * @param {any} adapters
+ * @param {number} completed
+ */
+export function lab_check_suite(cases, models, adapters, completed) {
+    const ret = wasm.lab_check_suite(cases, models, adapters, completed);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
+}
+
+/**
  * @param {Array<any>} rows
  * @param {string} grading
  * @param {number} revealed
@@ -1480,6 +2572,60 @@ export function lab_comparisons(rows, grading, revealed) {
     const len0 = WASM_VECTOR_LEN;
     const ret = wasm.lab_comparisons(rows, ptr0, len0, val2);
     return ret;
+}
+
+/**
+ * @param {any} mode
+ * @param {any} title
+ * @param {number} level
+ * @param {string} lang
+ * @param {Function} random
+ * @returns {any}
+ */
+export function lab_draft(mode, title, level, lang, random) {
+    const val2 = +level;
+    const ptr0 = passStringToWasm0(lang, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.lab_draft(mode, title, val2, ptr0, len0, random);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} trial
+ * @param {any} event
+ * @param {Function} valid_usage
+ * @param {Function} elapsed
+ * @param {Function} progress
+ * @returns {boolean}
+ */
+export function lab_event(trial, event, valid_usage, elapsed, progress) {
+    const ret = wasm.lab_event(trial, event, valid_usage, elapsed, progress);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] !== 0;
+}
+
+/**
+ * @param {any} trial
+ * @param {boolean} done
+ * @param {Function} elapsed
+ * @param {Function} now
+ * @param {string} interrupted
+ * @returns {any}
+ */
+export function lab_finish(trial, done, elapsed, now, interrupted) {
+    const val2 = +done;
+    const ptr0 = passStringToWasm0(interrupted, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.lab_finish(trial, val2, elapsed, now, ptr0, len0);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
@@ -1495,12 +2641,188 @@ export function lab_grade_trial(row, grading) {
 }
 
 /**
+ * @param {string} title
+ * @param {string} lang
+ * @returns {string}
+ */
+export function lab_instruction(title, lang) {
+    let ptr0, len0, ptr1, len1;
+    try {
+        ptr0 = passStringToWasm0(title, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passStringToWasm0(lang, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len1 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.lab_instruction(ptr0, len0, ptr1, len1);
+    var v3 = getCachedStringFromWasm0(ret[0], ret[1]);
+    if (ret[0] !== 0) { wasm.__wbindgen_free(ret[0], ret[1], 1); }
+    return v3;
+}
+
+/**
+ * @param {number} level
+ * @param {string} lang
+ * @param {Function} random
+ * @returns {Array<any>}
+ */
+export function lab_quick_suite(level, lang, random) {
+    const val2 = +level;
+    const ptr0 = passStringToWasm0(lang, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.lab_quick_suite(val2, ptr0, len0, random);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {string} raw
+ * @param {Array<any>} titles
+ * @param {string} invalid
+ * @returns {Array<any>}
+ */
+export function lab_read_suite(raw, titles, invalid) {
+    const ptr0 = passStringToWasm0(invalid, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.lab_read_suite(raw, titles, ptr0, len0);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {Array<any>} rows
+ * @param {boolean} revealed
+ * @param {Function} cost
+ * @param {Function} incomplete
+ * @returns {Array<any>}
+ */
+export function lab_report(rows, revealed, cost, incomplete) {
+    const ret = wasm.lab_report(rows, revealed, cost, incomplete);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} id
+ * @param {any} sample
+ * @param {any} adapters
+ * @returns {any}
+ */
+export function lab_request(id, sample, adapters) {
+    const ret = wasm.lab_request(id, sample, adapters);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {Array<any>} models
+ * @param {any} sample
+ * @param {any} adapters
+ * @returns {Array<any>}
+ */
+export function lab_requests(models, sample, adapters) {
+    const ret = wasm.lab_requests(models, sample, adapters);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {Array<any>} rows
+ * @param {Set<any>} different
+ * @param {Set<any>} pending
+ * @param {string} view
+ * @returns {Array<any>}
+ */
+export function lab_result_list(rows, different, pending, view) {
+    const ptr0 = passStringToWasm0(view, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.lab_result_list(rows, different, pending, ptr0, len0);
+    return ret;
+}
+
+/**
  * @param {Array<any>} rows
  * @returns {Map<any, any>}
  */
 export function lab_results(rows) {
     const ret = wasm.lab_results(rows);
     return ret;
+}
+
+/**
+ * @param {number} batch
+ * @param {any} title
+ * @param {any} sample
+ * @param {Array<any>} targets
+ * @param {boolean} blind
+ * @param {Function} random
+ * @returns {any}
+ */
+export function lab_round(batch, title, sample, targets, blind, random) {
+    const ret = wasm.lab_round(batch, title, sample, targets, blind, random);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} result
+ * @param {number} batch
+ * @param {boolean} blind
+ * @param {number} index
+ * @returns {any}
+ */
+export function lab_round_result(result, batch, blind, index) {
+    const ret = wasm.lab_round_result(result, batch, blind, index);
+    return ret;
+}
+
+/**
+ * @param {any} round
+ * @param {number} index
+ * @param {any} model
+ * @param {boolean} blind
+ * @param {Function} start
+ */
+export function lab_start_round(round, index, model, blind, start) {
+    const ret = wasm.lab_start_round(round, index, model, blind, start);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
+}
+
+/**
+ * @param {Map<any, any>} last
+ * @param {Map<any, any>} saved
+ * @param {any} current
+ * @param {any} mode
+ * @param {any} title
+ * @param {string} lang
+ * @param {Function} random
+ * @returns {any}
+ */
+export function lab_switch_draft(last, saved, current, mode, title, lang, random) {
+    const ptr0 = passStringToWasm0(lang, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.lab_switch_draft(last, saved, current, mode, title, ptr0, len0, random);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
@@ -1513,6 +2835,44 @@ export function lab_results(rows) {
 export function lab_toggle_vote(rows, batch, alias, revealed) {
     const ret = wasm.lab_toggle_vote(rows, batch, alias, revealed);
     return ret;
+}
+
+/**
+ * @param {any} model
+ * @param {any} title
+ * @param {any} sample
+ * @returns {any}
+ */
+export function lab_trial(model, title, sample) {
+    const ret = wasm.lab_trial(model, title, sample);
+    return ret;
+}
+
+/**
+ * @param {Array<any>} rows
+ * @param {Function} new_answer
+ * @returns {Array<any>}
+ */
+export function lab_turns(rows, new_answer) {
+    const ret = wasm.lab_turns(rows, new_answer);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} id
+ * @param {any} model
+ * @param {Function} vision
+ * @returns {boolean}
+ */
+export function lab_vision(id, model, vision) {
+    const ret = wasm.lab_vision(id, model, vision);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] !== 0;
 }
 
 /**
@@ -1571,6 +2931,43 @@ export function literal_ids(texts, query, limit) {
 }
 
 /**
+ * @param {string} text
+ * @param {number} minimum
+ * @returns {Uint32Array}
+ */
+export function markdown_cuts(text, minimum) {
+    const ret = wasm.markdown_cuts(text, minimum);
+    var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v1;
+}
+
+/**
+ * @param {string} text
+ * @returns {boolean}
+ */
+export function markdown_needs_context(text) {
+    const ret = wasm.markdown_needs_context(text);
+    return ret !== 0;
+}
+
+/**
+ * Return the mode, start of the open block and dense scanner input size.
+ * Only reuse a cursor after comparing the whole prefix. An edit may
+ * preserve sealed blocks while invalidating the cursor in the open tail.
+ * @param {string} text
+ * @param {any} previous
+ * @param {number} minimum
+ * @returns {Uint32Array}
+ */
+export function markdown_window(text, previous, minimum) {
+    const ret = wasm.markdown_window(text, previous, minimum);
+    var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v1;
+}
+
+/**
  * @param {any} id
  * @param {boolean} library
  * @param {any} current
@@ -1581,35 +2978,6 @@ export function literal_ids(texts, query, limit) {
 export function may_write(id, library, current, editor, listed) {
     const ret = wasm.may_write(id, library, current, editor, listed);
     return ret !== 0;
-}
-
-/**
- * The first content digest is the working desk. The rest are recoverable
- * versions. Compare against the last successful sync, never device clocks.
- * @param {string} base
- * @param {string[]} local
- * @param {string[]} remote
- * @returns {string[]}
- */
-export function merge_desk(base, local, remote) {
-    let ptr0, len0, ptr1, len1, ptr2, len2;
-    try {
-        ptr0 = passStringToWasm0(base, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        len0 = WASM_VECTOR_LEN;
-        ptr1 = passArrayJsValueToWasm0(local, wasm.__wbindgen_malloc);
-        len1 = WASM_VECTOR_LEN;
-        ptr2 = passArrayJsValueToWasm0(remote, wasm.__wbindgen_malloc);
-        len2 = WASM_VECTOR_LEN;
-    } catch (e) {
-        if (ptr2) { wasm.__externref_drop_slice(ptr2, len2); wasm.__wbindgen_free(ptr2, len2 * 4, 4); }
-        if (ptr1) { wasm.__externref_drop_slice(ptr1, len1); wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
-        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
-        throw e;
-    }
-    const ret = wasm.merge_desk(ptr0, len0, ptr1, len1, ptr2, len2);
-    var v4 = getArrayJsValueFromWasm0(ret[0], ret[1]);
-    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
-    return v4;
 }
 
 /**
@@ -1626,12 +2994,32 @@ export function merge_history(local, remote, base, drafts, io) {
 }
 
 /**
+ * @param {any} raw
+ * @param {boolean} legacy
+ * @returns {MotionMode}
+ */
+export function motion_mode(raw, legacy) {
+    const ret = wasm.motion_mode(raw, legacy);
+    return __wbindgen_enum_MotionMode[ret];
+}
+
+/**
  * @param {any} row
  * @param {any} current
  * @returns {boolean}
  */
 export function need_backfill(row, current) {
     const ret = wasm.need_backfill(row, current);
+    return ret !== 0;
+}
+
+/**
+ * @param {any} row
+ * @param {any} current
+ * @returns {boolean}
+ */
+export function needs_draft_indicator(row, current) {
+    const ret = wasm.needs_draft_indicator(row, current);
     return ret !== 0;
 }
 
@@ -1661,22 +3049,6 @@ export function organize_chat(request, row, chat, version, host) {
 }
 
 /**
- * @param {Array<any>} list
- * @param {number} slots
- * @param {Float64Array | number[]} data
- * @returns {Uint32Array}
- */
-export function organized_history(list, slots, data) {
-    const val2 = +slots;
-    const ptr0 = passArrayF64ToWasm0(data, wasm.__wbindgen_malloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.organized_history(list, val2, ptr0, len0);
-    var v3 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
-    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
-    return v3;
-}
-
-/**
  * @param {string} text
  * @returns {Uint32Array | undefined}
  */
@@ -1690,6 +3062,39 @@ export function page_plan(text) {
         wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
     }
     return v2;
+}
+
+/**
+ * Stream the large JS columns without letting the Wasm heap grow with the
+ * entire metric table. The chronological mask alone needs one byte per turn.
+ * @param {Float64Array} costs
+ * @param {Uint32Array} order
+ * @param {Float64Array} params
+ * @param {Uint32Array | number[] | null} [pins]
+ * @returns {Uint8Array | undefined}
+ */
+export function paged_window(costs, order, params, pins) {
+    let ptr0, len0, ptr1, len1;
+    try {
+        ptr0 = passArrayF64ToWasm0(params, wasm.__wbindgen_malloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = isLikeNone(pins) ? 0 : passArray32ToWasm0(pins, wasm.__wbindgen_malloc);
+        len1 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 8, 8); }
+        throw e;
+    }
+    const ret = wasm.paged_window(costs, order, ptr0, len0, params, ptr1, len1);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    let v3;
+    if (ret[0] !== 0) {
+        v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v3;
 }
 
 /**
@@ -1821,6 +3226,107 @@ export function preview_turn(id, index, chat) {
 }
 
 /**
+ * @param {any} rate
+ * @param {boolean} long
+ * @param {boolean} peak
+ * @returns {any}
+ */
+export function pricing_adjusted(rate, long, peak) {
+    const ret = wasm.pricing_adjusted(rate, long, peak);
+    return ret;
+}
+
+/**
+ * @param {string} id
+ * @param {any} usage
+ * @param {any} per_minute
+ * @returns {number | undefined}
+ */
+export function pricing_media_cost(id, usage, per_minute) {
+    const ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.pricing_media_cost(ptr0, len0, usage, per_minute);
+    return ret[0] === 0 ? undefined : ret[1];
+}
+
+/**
+ * @param {any} time
+ * @returns {boolean}
+ */
+export function pricing_peak(time) {
+    const ret = wasm.pricing_peak(time);
+    return ret !== 0;
+}
+
+/**
+ * @param {string} id
+ * @param {boolean} openai
+ * @param {string} base
+ * @param {object} per_minute
+ * @returns {any}
+ */
+export function pricing_quote(id, openai, base, per_minute) {
+    const val3 = +openai;
+    let ptr0, len0, ptr1, len1;
+    try {
+        ptr0 = passStringToWasm0(id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passStringToWasm0(base, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        len1 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+        throw e;
+    }
+    const ret = wasm.pricing_quote(ptr0, len0, val3, ptr1, len1, per_minute);
+    return ret;
+}
+
+/**
+ * @param {number} input
+ * @param {number} cached
+ * @param {number} calls
+ * @param {number} reported
+ * @returns {number}
+ */
+export function pricing_request_fields(input, cached, calls, reported) {
+    const ret = wasm.pricing_request_fields(input, cached, calls, reported);
+    return ret;
+}
+
+/**
+ * @returns {Map<any, any>}
+ */
+export function pricing_standard() {
+    const ret = wasm.pricing_standard();
+    return ret;
+}
+
+/**
+ * @param {any} id
+ * @param {object} custom
+ * @param {Function} rate_id
+ * @param {Map<any, any>} standard
+ * @returns {any}
+ */
+export function pricing_tariff(id, custom, rate_id, standard) {
+    const ret = wasm.pricing_tariff(id, custom, rate_id, standard);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} value
+ * @returns {boolean}
+ */
+export function pricing_valid(value) {
+    const ret = wasm.pricing_valid(value);
+    return ret !== 0;
+}
+
+/**
  * @param {Array<any>} local
  * @param {any} plan
  * @param {any} rows
@@ -1849,18 +3355,13 @@ export function profile_plan(store, suffix, chats, remote, ids, io) {
 }
 
 /**
- * Element zero signals omitted content. The remaining pairs are UTF-16
- * ranges. Only exact, top-level proposal fences qualify, even in examples.
- * @param {string} text
- * @returns {Uint32Array}
+ * @param {Array<any>} rows
+ * @param {object} commands
+ * @returns {Array<any>}
  */
-export function proposal_ranges(text) {
-    const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.proposal_ranges(ptr0, len0);
-    var v2 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
-    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
-    return v2;
+export function project_proposals(rows, commands) {
+    const ret = wasm.project_proposals(rows, commands);
+    return ret;
 }
 
 /**
@@ -1954,6 +3455,35 @@ export function release_for(data, windows, current) {
  */
 export function remote_changed(host, account) {
     const ret = wasm.remote_changed(host, account);
+    return ret;
+}
+
+/**
+ * Use the same browser URL policy as inline links. Canonical URLs retain
+ * query strings and fragments, even for multiple links to the same page.
+ * @param {any} sources
+ * @param {Function} public_link
+ * @returns {Array<any>}
+ */
+export function research_links(sources, public_link) {
+    const ret = wasm.research_links(sources, public_link);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} raw
+ * @param {any} defaults
+ * @param {Array<any>} flags
+ * @param {Array<any>} limits
+ * @param {Array<any>} fonts
+ * @param {Array<any>} colors
+ * @returns {any}
+ */
+export function restore_appearance(raw, defaults, flags, limits, fonts, colors) {
+    const ret = wasm.restore_appearance(raw, defaults, flags, limits, fonts, colors);
     return ret;
 }
 
@@ -2166,6 +3696,55 @@ export function shared_history(chats) {
 }
 
 /**
+ * @param {any} row
+ * @returns {any}
+ */
+export function shows_draft(row) {
+    const ret = wasm.shows_draft(row);
+    return ret;
+}
+
+/**
+ * @param {VersionGroups} groups
+ * @param {Array<any>} snapshot
+ * @param {any} active
+ * @param {Function} placeholder
+ * @param {Uint32Array | number[] | null} [order]
+ * @returns {Uint32Array}
+ */
+export function sidebar_plan(groups, snapshot, active, placeholder, order) {
+    _assertClass(groups, VersionGroups);
+    var ptr0 = isLikeNone(order) ? 0 : passArray32ToWasm0(order, wasm.__wbindgen_malloc);
+    var len0 = WASM_VECTOR_LEN;
+    const ret = wasm.sidebar_plan(groups.__wbg_ptr, snapshot, active, placeholder, ptr0, len0);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v2 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v2;
+}
+
+/**
+ * @param {VersionGroups} groups
+ * @param {Array<any>} recent
+ * @param {any} original
+ * @param {any} first
+ * @param {any} active
+ * @returns {Uint32Array | undefined}
+ */
+export function sidebar_refresh(groups, recent, original, first, active) {
+    _assertClass(groups, VersionGroups);
+    const ret = wasm.sidebar_refresh(groups.__wbg_ptr, recent, original, first, active);
+    let v1;
+    if (ret[0] !== 0) {
+        v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    }
+    return v1;
+}
+
+/**
  * @param {any} latest
  * @param {string} current
  * @returns {boolean}
@@ -2229,21 +3808,20 @@ export function start_id(recent, pointer, groups) {
 }
 
 /**
+ * Validate sections after the ordinary scanner stops at a container.
+ * Return [number of reusable sections, open section offset, new cuts...].
+ * Each window reopens at the last safe boundary, never at the size cap.
  * @param {string} text
- * @param {number} previous
- * @returns {Uint32Array | undefined}
+ * @param {number} minimum
+ * @param {number} last
+ * @param {any} previous
+ * @returns {Uint32Array}
  */
-export function stream_items(text, previous) {
-    const val2 = +previous;
-    const ptr0 = passStringToWasm0(text, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.stream_items(ptr0, len0, val2);
-    let v3;
-    if (ret[0] !== 0) {
-        v3 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
-        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
-    }
-    return v3;
+export function stream_boundaries(text, minimum, last, previous) {
+    const ret = wasm.stream_boundaries(text, minimum, last, previous);
+    var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v1;
 }
 
 /**
@@ -2311,6 +3889,61 @@ export function sync_drive(host, db, account, store, receive) {
 }
 
 /**
+ * Row triples, new alignments, then [header end, tail start, reusable rows,
+ * total words, sealed words, alignment count]. Zero alignments reuses the
+ * caller's existing typed array.
+ * @param {string} text
+ * @param {string} old
+ * @param {Uint32Array | number[]} previous
+ * @param {number} rows
+ * @param {number} words
+ * @param {number} stable
+ * @returns {Uint32Array | undefined}
+ */
+export function table_snapshot(text, old, previous, rows, words, stable) {
+    const val2 = +rows;
+    const val3 = +words;
+    const val4 = +stable;
+    const ptr0 = passArray32ToWasm0(previous, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.table_snapshot(text, old, ptr0, len0, val2, val3, val4);
+    let v5;
+    if (ret[0] !== 0) {
+        v5 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    }
+    return v5;
+}
+
+/**
+ * @param {any} record
+ * @param {boolean} legacy
+ * @param {any} id
+ * @param {any} state
+ * @param {any} version
+ * @returns {any}
+ */
+export function take_draft(record, legacy, id, state, version) {
+    const ret = wasm.take_draft(record, legacy, id, state, version);
+    return ret;
+}
+
+/**
+ * @param {any} member
+ * @param {Array<any>} agents
+ * @param {any} registry
+ * @param {any} messages
+ * @returns {any}
+ */
+export function team_configured(member, agents, registry, messages) {
+    const ret = wasm.team_configured(member, agents, registry, messages);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * @param {any} request
  * @param {number} limit
  * @param {number} max_bytes
@@ -2323,6 +3956,52 @@ export function team_fits(request, limit, max_bytes, measure) {
         throw takeFromExternrefTable0(ret[1]);
     }
     return ret[0] !== 0;
+}
+
+/**
+ * @param {any} member
+ * @param {any} settings
+ * @param {any} registry
+ * @returns {number}
+ */
+export function team_input_limit(member, settings, registry) {
+    const ret = wasm.team_input_limit(member, settings, registry);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] >>> 0;
+}
+
+/**
+ * @param {any} id
+ * @param {any} name
+ * @param {any} settings
+ * @param {any} agent
+ * @param {any} registry
+ * @returns {any}
+ */
+export function team_member(id, name, settings, agent, registry) {
+    const ret = wasm.team_member(id, name, settings, agent, registry);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {Array<any>} members
+ * @param {any} task
+ * @param {any} registry
+ * @param {any} messages
+ * @param {any} adapters
+ * @returns {Array<any>}
+ */
+export function team_prepare(members, task, registry, messages, adapters) {
+    const ret = wasm.team_prepare(members, task, registry, messages, adapters);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
 }
 
 /**
@@ -2364,18 +4043,6 @@ export function team_prompt(task, mission, notes, sources, reviews, editor, lang
     var v8 = getCachedStringFromWasm0(ret[0], ret[1]);
     if (ret[0] !== 0) { wasm.__wbindgen_free(ret[0], ret[1], 1); }
     return v8;
-}
-
-/**
- * @param {number} context
- * @param {number} window
- * @param {number} output
- * @param {number} limit
- * @returns {number}
- */
-export function team_room(context, window, output, limit) {
-    const ret = wasm.team_room(context, window, output, limit);
-    return ret >>> 0;
 }
 
 /**
@@ -2462,12 +4129,309 @@ export function valid_base(current, expected) {
 }
 
 /**
+ * @param {any} value
+ * @param {object} commands
+ * @returns {boolean}
+ */
+export function valid_project_action(value, commands) {
+    const ret = wasm.valid_project_action(value, commands);
+    return ret !== 0;
+}
+
+/**
  * @param {any} data
  * @param {any} io
  * @returns {any}
  */
 export function validate_profile(data, io) {
     const ret = wasm.validate_profile(data, io);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} agent
+ * @param {any} restored
+ * @returns {any}
+ */
+export function vcs_agent_settings(agent, restored) {
+    const ret = wasm.vcs_agent_settings(agent, restored);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {string} system
+ * @param {any} fields
+ * @param {any} labels
+ * @returns {string}
+ */
+export function vcs_append_guide(system, fields, labels) {
+    const ret = wasm.vcs_append_guide(system, fields, labels);
+    return ret;
+}
+
+/**
+ * @param {Array<any>} answers
+ * @returns {Array<any>}
+ */
+export function vcs_artifacts(answers) {
+    const ret = wasm.vcs_artifacts(answers);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} agent
+ * @param {Array<any>} models
+ * @returns {any}
+ */
+export function vcs_blueprint(agent, models) {
+    const ret = wasm.vcs_blueprint(agent, models);
+    return ret;
+}
+
+/**
+ * @param {string} actual
+ * @param {string} expected
+ * @param {boolean} excerpts
+ * @returns {any}
+ */
+export function vcs_difference(actual, expected, excerpts) {
+    const ret = wasm.vcs_difference(actual, expected, excerpts);
+    return ret;
+}
+
+/**
+ * @param {any} source
+ * @param {any} restored
+ * @param {any} id
+ * @param {any} name
+ * @returns {any}
+ */
+export function vcs_duplicate_agent(source, restored, id, name) {
+    const ret = wasm.vcs_duplicate_agent(source, restored, id, name);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} value
+ * @param {Array<any>} models
+ * @returns {any}
+ */
+export function vcs_export_blueprint(value, models) {
+    const ret = wasm.vcs_export_blueprint(value, models);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} value
+ * @returns {any}
+ */
+export function vcs_fields(value) {
+    const ret = wasm.vcs_fields(value);
+    return ret;
+}
+
+/**
+ * @param {any} answer
+ * @param {number} finished_at
+ * @param {string} empty_error
+ * @returns {any}
+ */
+export function vcs_finish_preview(answer, finished_at, empty_error) {
+    const val2 = +finished_at;
+    const ptr0 = passStringToWasm0(empty_error, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.vcs_finish_preview(answer, val2, ptr0, len0);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {number} response
+ * @param {number} catalog
+ */
+export function vcs_mcp_budget(response, catalog) {
+    const ret = wasm.vcs_mcp_budget(response, catalog);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
+}
+
+/**
+ * @param {Set<any>} names
+ * @param {any} name
+ * @param {any} args
+ * @param {Function} parse
+ * @returns {any}
+ */
+export function vcs_mcp_call(names, name, args, parse) {
+    const ret = wasm.vcs_mcp_call(names, name, args, parse);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} result
+ * @returns {any}
+ */
+export function vcs_mcp_content(result) {
+    const ret = wasm.vcs_mcp_content(result);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} page
+ * @param {Array<any>} tools
+ * @param {Set<any>} names
+ * @param {Set<any>} cursors
+ * @returns {any}
+ */
+export function vcs_mcp_page(page, tools, names, cursors) {
+    const ret = wasm.vcs_mcp_page(page, tools, names, cursors);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} init
+ * @returns {any}
+ */
+export function vcs_mcp_protocol(init) {
+    const ret = wasm.vcs_mcp_protocol(init);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} data
+ * @param {any} id
+ * @returns {any}
+ */
+export function vcs_mcp_response(data, id) {
+    const ret = wasm.vcs_mcp_response(data, id);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {string} kind
+ * @param {any} text_only_error
+ * @returns {any}
+ */
+export function vcs_preview_event(kind, text_only_error) {
+    const ptr0 = passStringToWasm0(kind, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.vcs_preview_event(ptr0, len0, text_only_error);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} settings
+ * @param {any} access
+ * @param {string} text
+ * @param {any} model
+ * @param {number} tokens
+ * @param {any} catalog
+ * @param {any} errors
+ * @returns {any}
+ */
+export function vcs_preview_plan(settings, access, text, model, tokens, catalog, errors) {
+    const ret = wasm.vcs_preview_plan(settings, access, text, model, tokens, catalog, errors);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} usage
+ * @param {any} total
+ * @param {string} cost
+ * @param {boolean} incomplete
+ * @param {boolean} unavailable
+ * @returns {any}
+ */
+export function vcs_preview_stats(usage, total, cost, incomplete, unavailable) {
+    const ret = wasm.vcs_preview_stats(usage, total, cost, incomplete, unavailable);
+    return ret;
+}
+
+/**
+ * @param {any} stored
+ * @param {any} edit
+ * @param {number} archived
+ * @param {number} limit
+ * @returns {any}
+ */
+export function vcs_revisions(stored, edit, archived, limit) {
+    const ret = wasm.vcs_revisions(stored, edit, archived, limit);
+    return ret;
+}
+
+/**
+ * @param {any} manifest
+ * @param {string} draft
+ * @param {Function} apply_template
+ * @returns {any}
+ */
+export function vcs_tool(manifest, draft, apply_template) {
+    const ret = wasm.vcs_tool(manifest, draft, apply_template);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} previous
+ * @param {any} remaining
+ * @returns {Array<any>}
+ */
+export function vcs_unused_docs(previous, remaining) {
+    const ret = wasm.vcs_unused_docs(previous, remaining);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
+ * @param {any} value
+ * @param {Array<any>} models
+ * @returns {any}
+ */
+export function vcs_validate_blueprint(value, models) {
+    const ret = wasm.vcs_validate_blueprint(value, models);
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }
@@ -2563,6 +4527,54 @@ export function version_slot(at, origin, shown) {
 }
 
 /**
+ * @param {Array<any>} turns
+ * @param {number} page
+ * @param {number} size
+ * @returns {Array<any>}
+ */
+export function visible_turns(turns, page, size) {
+    const ret = wasm.visible_turns(turns, page, size);
+    return ret;
+}
+
+/**
+ * @param {any} event
+ * @returns {any}
+ */
+export function voice_caption(event) {
+    const ret = wasm.voice_caption(event);
+    return ret;
+}
+
+/**
+ * @param {string} text
+ * @param {Array<any>} files
+ * @returns {string}
+ */
+export function voice_content(text, files) {
+    const ret = wasm.voice_content(text, files);
+    return ret;
+}
+
+/**
+ * Null asks the caller to display the localized context limit error.
+ * @param {any} chat
+ * @param {number} limit
+ * @param {boolean} live
+ * @param {any} extra
+ * @param {Array<any>} refs
+ * @param {Function} estimate
+ * @returns {any}
+ */
+export function voice_seed(chat, limit, live, extra, refs, estimate) {
+    const ret = wasm.voice_seed(chat, limit, live, extra, refs, estimate);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * @param {boolean} detailed
  * @returns {Float32Array}
  */
@@ -2572,12 +4584,38 @@ export function wave_mesh(detailed) {
     wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
     return v1;
 }
+
+/**
+ * @param {any} chat
+ * @param {any} update
+ * @returns {any}
+ */
+export function with_voice(chat, update) {
+    const ret = wasm.with_voice(chat, update);
+    return ret;
+}
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
+        __wbg_BigInt_0c820d48d316d10f: function() { return handleError(function (arg0) {
+            const ret = BigInt(arg0);
+            return ret;
+        }, arguments); },
         __wbg_Error_562e9416b3d784fb: function(arg0, arg1) {
             var v0 = getCachedStringFromWasm0(arg0, arg1);
             const ret = Error(v0);
+            return ret;
+        },
+        __wbg_Number_de2ab425d9b8b3e8: function(arg0) {
+            const ret = Number(arg0);
+            return ret;
+        },
+        __wbg_String_d38fc803ac237514: function() { return handleError(function (arg0) {
+            const ret = String(arg0);
+            return ret;
+        }, arguments); },
+        __wbg___wbindgen_add_36b506c706c7cec1: function(arg0, arg1) {
+            const ret = arg0 + arg1;
             return ret;
         },
         __wbg___wbindgen_boolean_get_7ad5fa40acd34b97: function(arg0) {
@@ -2587,6 +4625,14 @@ function __wbg_get_imports() {
         },
         __wbg___wbindgen_copy_to_typed_array_f1ac5a4b5ff2361f: function(arg0, arg1, arg2) {
             new Uint8Array(arg2.buffer, arg2.byteOffset, arg2.byteLength).set(getArrayU8FromWasm0(arg0, arg1));
+        },
+        __wbg___wbindgen_ge_7e5b1e5eceec372c: function(arg0, arg1) {
+            const ret = arg0 >= arg1;
+            return ret;
+        },
+        __wbg___wbindgen_gt_a20c5ea0d88bc343: function(arg0, arg1) {
+            const ret = arg0 > arg1;
+            return ret;
         },
         __wbg___wbindgen_is_falsy_f8663756777943e1: function(arg0) {
             const ret = !arg0;
@@ -2615,6 +4661,10 @@ function __wbg_get_imports() {
         },
         __wbg___wbindgen_jsval_eq_a6eb8430514a3851: function(arg0, arg1) {
             const ret = arg0 === arg1;
+            return ret;
+        },
+        __wbg___wbindgen_le_c11a61da47bec92e: function(arg0, arg1) {
+            const ret = arg0 <= arg1;
             return ret;
         },
         __wbg___wbindgen_number_get_b43464d9a51bf96f: function(arg0, arg1) {
@@ -2650,6 +4700,10 @@ function __wbg_get_imports() {
             const ret = arg0.answer;
             return ret;
         },
+        __wbg_answer_b395aa09179bb81a: function(arg0) {
+            const ret = arg0.answer;
+            return ret;
+        },
         __wbg_apply_f09069e68215f397: function() { return handleError(function (arg0, arg1, arg2) {
             const ret = arg0.apply(arg1, arg2);
             return ret;
@@ -2660,6 +4714,10 @@ function __wbg_get_imports() {
         },
         __wbg_at_300a291b29bea3f0: function(arg0) {
             const ret = arg0.at;
+            return ret;
+        },
+        __wbg_audio_e5e3af95850b7db7: function(arg0) {
+            const ret = arg0.audio;
             return ret;
         },
         __wbg_auto_title_69da4578f21c3f35: function(arg0) {
@@ -2676,6 +4734,22 @@ function __wbg_get_imports() {
         },
         __wbg_buffer_9f1abb245400cc4c: function(arg0) {
             const ret = arg0.buffer;
+            return ret;
+        },
+        __wbg_bytes_1218d309342b456f: function(arg0) {
+            const ret = arg0.bytes;
+            return ret;
+        },
+        __wbg_bytes_664252b606ffc1c1: function(arg0) {
+            const ret = arg0.bytes;
+            return ret;
+        },
+        __wbg_cached_audio_f290ab5ee94d111e: function(arg0) {
+            const ret = arg0.cachedAudio;
+            return ret;
+        },
+        __wbg_cached_image_dbbff0b4b8b1f39b: function(arg0) {
+            const ret = arg0.cachedImage;
             return ret;
         },
         __wbg_call_1ed2cbd31c4fe009: function() { return handleError(function (arg0, arg1, arg2, arg3) {
@@ -2702,6 +4776,32 @@ function __wbg_get_imports() {
             const ret = arg0.charCodeAt(arg1 >>> 0);
             return ret;
         },
+        __wbg_characters_eb8a03022a4b6c11: function(arg0) {
+            const ret = arg0.characters;
+            return ret;
+        },
+        __wbg_chars_9d6d92c1c2783dab: function(arg0) {
+            const ret = arg0.chars;
+            return ret;
+        },
+        __wbg_chars_f49196d8a6c522c9: function(arg0) {
+            const ret = arg0.chars;
+            return ret;
+        },
+        __wbg_cited_89750ac9b9b764fc: function(arg0) {
+            const ret = arg0.cited;
+            return ret;
+        },
+        __wbg_clear_4ab9ca700fee905d: function(arg0) {
+            arg0.clear();
+        },
+        __wbg_clear_d1998ac5419733bb: function(arg0) {
+            arg0.clear();
+        },
+        __wbg_codePointAt_8ee440257f1321f6: function(arg0, arg1) {
+            const ret = arg0.codePointAt(arg1 >>> 0);
+            return ret;
+        },
         __wbg_code_25bb81077eebfdc4: function(arg0, arg1) {
             const ret = arg0.code(arg1 >>> 0);
             return ret;
@@ -2726,9 +4826,21 @@ function __wbg_get_imports() {
             const ret = arg0.delete(arg1);
             return ret;
         },
+        __wbg_delete_45aba8bce8224b74: function(arg0, arg1) {
+            const ret = arg0.delete(arg1);
+            return ret;
+        },
         __wbg_deref_a41634dea0bcef8d: function(arg0) {
             const ret = arg0.deref();
             return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+        },
+        __wbg_done_41e55af55bb94b06: function(arg0) {
+            const ret = arg0.done;
+            return ret;
+        },
+        __wbg_draft_80c497fac275b6f1: function(arg0) {
+            const ret = arg0.draft;
+            return ret;
         },
         __wbg_entries_a31dffc9f67b64e3: function(arg0) {
             const ret = Object.entries(arg0);
@@ -2783,6 +4895,14 @@ function __wbg_get_imports() {
             const ret = Array.from(arg0);
             return ret;
         },
+        __wbg_getUTCDay_53cb107b77f53bd1: function(arg0) {
+            const ret = arg0.getUTCDay();
+            return ret;
+        },
+        __wbg_getUTCHours_52b16281e5213f90: function(arg0) {
+            const ret = arg0.getUTCHours();
+            return ret;
+        },
         __wbg_get_0230fb53386ecfd4: function(arg0, arg1) {
             const ret = arg0.get(arg1);
             return ret;
@@ -2795,11 +4915,19 @@ function __wbg_get_imports() {
             const ret = arg0[arg1 >>> 0];
             return ret;
         },
+        __wbg_get_8f2171f01c9b2a3d: function() { return handleError(function (arg0, arg1) {
+            const ret = Reflect.get(arg0, arg1 >>> 0);
+            return ret;
+        }, arguments); },
         __wbg_get_f60da4b03334108f: function() { return handleError(function (arg0, arg1) {
             const ret = Reflect.get(arg0, arg1);
             return ret;
         }, arguments); },
         __wbg_get_index_0b2bbce5db6fe1b9: function(arg0, arg1) {
+            const ret = arg0[arg1 >>> 0];
+            return ret;
+        },
+        __wbg_get_index_1d73e02025e344b0: function(arg0, arg1) {
             const ret = arg0[arg1 >>> 0];
             return ret;
         },
@@ -2835,6 +4963,10 @@ function __wbg_get_imports() {
             const ret = arg0.id;
             return ret;
         },
+        __wbg_image_fa1cdc63610cb43f: function(arg0) {
+            const ret = arg0.image;
+            return ret;
+        },
         __wbg_includes_87f0807e411d0842: function(arg0, arg1) {
             const ret = arg0.includes(arg1);
             return ret;
@@ -2848,8 +4980,16 @@ function __wbg_get_imports() {
             const ret = arg0.includes(arg1, arg2);
             return ret;
         },
+        __wbg_indexOf_23373d779b30af91: function(arg0, arg1, arg2) {
+            const ret = arg0.indexOf(arg1, arg2 >>> 0);
+            return ret;
+        },
         __wbg_indexOf_670392c5a7dab82d: function(arg0, arg1, arg2) {
             const ret = arg0.indexOf(arg1, arg2);
+            return ret;
+        },
+        __wbg_indexOf_7d8f9226efc93e10: function(arg0, arg1, arg2) {
+            const ret = arg0.indexOf(arg1, arg2 >>> 0);
             return ret;
         },
         __wbg_indexOf_9db4fd7e480b87b0: function(arg0, arg1, arg2) {
@@ -2865,6 +5005,16 @@ function __wbg_get_imports() {
             let result;
             try {
                 result = arg0 instanceof ArrayBuffer;
+            } catch (_) {
+                result = false;
+            }
+            const ret = result;
+            return ret;
+        },
+        __wbg_instanceof_Error_25d376ecf63a1566: function(arg0) {
+            let result;
+            try {
+                result = arg0 instanceof Error;
             } catch (_) {
                 result = false;
             }
@@ -2910,7 +5060,16 @@ function __wbg_get_imports() {
             const ret = arg0.label;
             return ret;
         },
+        __wbg_lastIndexOf_f28f0d6ad6c6d48f: function(arg0, arg1, arg2, arg3) {
+            var v0 = getCachedStringFromWasm0(arg1, arg2);
+            const ret = arg0.lastIndexOf(v0, arg3);
+            return ret;
+        },
         __wbg_length_4bae023a3047fb60: function(arg0) {
+            const ret = arg0.length;
+            return ret;
+        },
+        __wbg_length_6aff8fe3b517f5ec: function(arg0) {
             const ret = arg0.length;
             return ret;
         },
@@ -2934,9 +5093,21 @@ function __wbg_get_imports() {
             const ret = arg0.manual;
             return ret;
         },
+        __wbg_matchAll_4cfa0057fc8e2c37: function(arg0, arg1) {
+            const ret = arg0.matchAll(arg1);
+            return ret;
+        },
         __wbg_match_ce7580ac2d9a00ca: function(arg0, arg1) {
             const ret = arg0.match(arg1);
             return isLikeNone(ret) ? 0 : addToExternrefTable0(ret);
+        },
+        __wbg_messages_564448524239a59c: function(arg0) {
+            const ret = arg0.messages;
+            return ret;
+        },
+        __wbg_min_0bc33881fb16225f: function(arg0, arg1) {
+            const ret = Math.min(arg0, arg1);
+            return ret;
         },
         __wbg_model_e5b371d550f3dac5: function(arg0) {
             const ret = arg0.model;
@@ -2982,6 +5153,15 @@ function __wbg_get_imports() {
             const ret = new Map();
             return ret;
         },
+        __wbg_new_cb000cdc2eebffcc: function(arg0) {
+            const ret = new Date(arg0);
+            return ret;
+        },
+        __wbg_new_d0f382634a67af82: function(arg0, arg1) {
+            var v0 = getCachedStringFromWasm0(arg0, arg1);
+            const ret = new TypeError(v0);
+            return ret;
+        },
         __wbg_new_db5c7c5f5e428ee2: function(arg0) {
             const ret = new WeakRef(arg0);
             return ret;
@@ -2998,6 +5178,10 @@ function __wbg_get_imports() {
             const ret = new WeakMap();
             return ret;
         },
+        __wbg_new_typed_cc94b7a0c8a5b627: function() {
+            const ret = new Set();
+            return ret;
+        },
         __wbg_new_typed_f67d2741c99cb848: function(arg0, arg1) {
             try {
                 var state0 = {a: arg0, b: arg1};
@@ -3005,7 +5189,7 @@ function __wbg_get_imports() {
                     const a = state0.a;
                     state0.a = 0;
                     try {
-                        return wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__192(a, state0.b, arg0, arg1);
+                        return wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__352(a, state0.b, arg0, arg1);
                     } finally {
                         state0.a = a;
                     }
@@ -3020,6 +5204,18 @@ function __wbg_get_imports() {
             const ret = new Array(arg0 >>> 0);
             return ret;
         },
+        __wbg_new_with_length_5291d22f077a937f: function(arg0) {
+            const ret = new Float64Array(arg0 >>> 0);
+            return ret;
+        },
+        __wbg_nextIndex_965fd678402ce283: function(arg0, arg1, arg2) {
+            const ret = arg0.nextIndex(arg1, arg2);
+            return ret;
+        },
+        __wbg_next_1cc2e4027cf9472d: function() { return handleError(function (arg0) {
+            const ret = arg0.next();
+            return ret;
+        }, arguments); },
         __wbg_normalize_4f176c1a6abd5ef6: function(arg0, arg1, arg2) {
             var v0 = getCachedStringFromWasm0(arg1, arg2);
             const ret = arg0.normalize(v0);
@@ -3033,8 +5229,29 @@ function __wbg_get_imports() {
             const ret = Array.of(arg0);
             return ret;
         },
+        __wbg_of_41ee8331c9d96c81: function(arg0, arg1) {
+            const ret = Array.of(arg0, arg1);
+            return ret;
+        },
+        __wbg_of_77988ea44a842e91: function(arg0, arg1, arg2) {
+            const ret = Array.of(arg0, arg1, arg2);
+            return ret;
+        },
         __wbg_organized_at_a10dd390574fcc77: function(arg0) {
             const ret = arg0.organizedAt;
+            return ret;
+        },
+        __wbg_out_audio_ff40275ea680b896: function(arg0) {
+            const ret = arg0.outAudio;
+            return ret;
+        },
+        __wbg_out_image_57a1630028a768a8: function(arg0) {
+            const ret = arg0.outImage;
+            return ret;
+        },
+        __wbg_padEnd_365744513fa58f56: function(arg0, arg1, arg2, arg3) {
+            var v0 = getCachedStringFromWasm0(arg2, arg3);
+            const ret = arg0.padEnd(arg1 >>> 0, v0);
             return ret;
         },
         __wbg_parent_56e9066e7bb1fb3e: function(arg0) {
@@ -3049,14 +5266,56 @@ function __wbg_get_imports() {
             const ret = JSON.parse(arg0);
             return ret;
         }, arguments); },
+        __wbg_parse_ba15b3ed1debb6f8: function() { return handleError(function (arg0) {
+            const ret = JSON.parse(arg0);
+            return ret;
+        }, arguments); },
         __wbg_parse_bec202ef049d30e3: function() { return handleError(function (arg0, arg1) {
             var v0 = getCachedStringFromWasm0(arg0, arg1);
             const ret = JSON.parse(v0);
             return ret;
         }, arguments); },
+        __wbg_parse_ca627d7c9787e8ed: function() { return handleError(function (arg0) {
+            const ret = JSON.parse(arg0);
+            return ret;
+        }, arguments); },
+        __wbg_parse_f19512133d1d7e16: function() { return handleError(function (arg0) {
+            const ret = JSON.parse(arg0);
+            return ret;
+        }, arguments); },
+        __wbg_paused_3a4fb1a6112c3526: function(arg0) {
+            const ret = arg0.paused;
+            return ret;
+        },
+        __wbg_pending_6effa4bbb26063a9: function(arg0) {
+            const ret = arg0.pending;
+            return ret;
+        },
+        __wbg_prefixBytes_36ee3a3f6ef3a953: function(arg0) {
+            const ret = arg0.prefixBytes;
+            return ret;
+        },
+        __wbg_prefixChars_d1047e42870f999a: function(arg0) {
+            const ret = arg0.prefixChars;
+            return ret;
+        },
+        __wbg_project_dcfee1e65ef66fd5: function() { return handleError(function (arg0, arg1) {
+            const ret = arg0.project(arg1);
+            return ret;
+        }, arguments); },
+        __wbg_prompt_2452f5ce3a170beb: function(arg0) {
+            const ret = arg0.prompt;
+            return ret;
+        },
         __wbg_prompt_fb5879ad367eced3: function(arg0) {
             const ret = arg0.prompt;
             return ret;
+        },
+        __wbg_prototypesetcall_252d83ed817b27c3: function(arg0, arg1, arg2) {
+            Float64Array.prototype.set.call(getArrayF64FromWasm0(arg0, arg1), arg2);
+        },
+        __wbg_prototypesetcall_533889d34305bee5: function(arg0, arg1, arg2) {
+            Uint32Array.prototype.set.call(getArrayU32FromWasm0(arg0, arg1), arg2);
         },
         __wbg_provider_8ace3ec357241259: function(arg0) {
             const ret = arg0.provider;
@@ -3073,6 +5332,16 @@ function __wbg_get_imports() {
             const ret = arg0.queueMicrotask;
             return ret;
         },
+        __wbg_read_f5c39e2e64626e09: function(arg0) {
+            const ret = arg0.read;
+            return ret;
+        },
+        __wbg_replaceAll_f40907b1d4b89561: function(arg0, arg1, arg2, arg3, arg4) {
+            var v0 = getCachedStringFromWasm0(arg1, arg2);
+            var v1 = getCachedStringFromWasm0(arg3, arg4);
+            const ret = arg0.replaceAll(v0, v1);
+            return ret;
+        },
         __wbg_replace_1d9658b5b01fb756: function(arg0, arg1, arg2, arg3) {
             var v0 = getCachedStringFromWasm0(arg2, arg3);
             const ret = arg0.replace(arg1, v0);
@@ -3082,12 +5351,24 @@ function __wbg_get_imports() {
             const ret = Promise.resolve(arg0);
             return ret;
         },
+        __wbg_reverse_f2570df7018c1386: function(arg0) {
+            const ret = arg0.reverse();
+            return ret;
+        },
         __wbg_role_5ee67e789f4b6c30: function(arg0) {
             const ret = arg0.role;
             return ret;
         },
+        __wbg_score_72bb07c690a68d0a: function(arg0) {
+            const ret = arg0.score;
+            return ret;
+        },
         __wbg_search_1f7b043aed1e3d62: function(arg0, arg1) {
             const ret = arg0.search(arg1);
+            return ret;
+        },
+        __wbg_seconds_77c852f3d89f3cd3: function(arg0) {
+            const ret = arg0.seconds;
             return ret;
         },
         __wbg_set_0070b962dc36f994: function(arg0, arg1, arg2) {
@@ -3119,6 +5400,9 @@ function __wbg_get_imports() {
         },
         __wbg_set_id_9cc66e98644d2353: function(arg0, arg1) {
             arg0.id = arg1;
+        },
+        __wbg_set_index_2e451cdf8319d35c: function(arg0, arg1, arg2) {
+            arg0[arg1 >>> 0] = arg2;
         },
         __wbg_set_length_c7a5a1fc745bc801: function(arg0, arg1) {
             arg0.length = arg1 >>> 0;
@@ -3179,8 +5463,35 @@ function __wbg_get_imports() {
             const ret = arg0.slice(arg1 >>> 0, arg2 >>> 0);
             return ret;
         },
+        __wbg_small_chat_0556594e1f58e41a: function(arg0) {
+            const ret = arg0.smallChat;
+            return ret;
+        },
+        __wbg_sort_383b9c55f84c28c7: function(arg0, arg1, arg2) {
+            try {
+                var state0 = {a: arg1, b: arg2};
+                var cb0 = (arg0, arg1) => {
+                    const a = state0.a;
+                    state0.a = 0;
+                    try {
+                        return wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__wasm_bindgen_208752ae8f23e9b4___JsValue__i32__true_(a, state0.b, arg0, arg1);
+                    } finally {
+                        state0.a = a;
+                    }
+                };
+                const ret = arg0.sort(cb0);
+                return ret;
+            } finally {
+                state0.a = 0;
+            }
+        },
         __wbg_sort_9148cfa486bb2c10: function(arg0) {
             const ret = arg0.sort();
+            return ret;
+        },
+        __wbg_split_34b164008b9cc657: function(arg0, arg1, arg2, arg3) {
+            var v0 = getCachedStringFromWasm0(arg1, arg2);
+            const ret = arg0.split(v0, arg3 >>> 0);
             return ret;
         },
         __wbg_split_37d9b2cbc6f95a2d: function(arg0, arg1, arg2) {
@@ -3198,6 +5509,11 @@ function __wbg_get_imports() {
         },
         __wbg_startsWith_a1a1c8bd1beb4eb3: function(arg0, arg1) {
             const ret = arg0.startsWith(arg1);
+            return ret;
+        },
+        __wbg_startsWith_f8f9548a16edfd0d: function(arg0, arg1, arg2, arg3) {
+            var v0 = getCachedStringFromWasm0(arg1, arg2);
+            const ret = arg0.startsWith(v0, arg3 >>> 0);
             return ret;
         },
         __wbg_static_accessor_GLOBAL_5b59c807dad946c8: function() {
@@ -3220,7 +5536,15 @@ function __wbg_get_imports() {
             const ret = JSON.stringify(arg0);
             return ret;
         }, arguments); },
+        __wbg_subarray_4cca20fe861373dc: function(arg0, arg1, arg2) {
+            const ret = arg0.subarray(arg1 >>> 0, arg2 >>> 0);
+            return ret;
+        },
         __wbg_subarray_86403787b8830092: function(arg0, arg1, arg2) {
+            const ret = arg0.subarray(arg1 >>> 0, arg2 >>> 0);
+            return ret;
+        },
+        __wbg_subarray_ca3b60f721e498d3: function(arg0, arg1, arg2) {
             const ret = arg0.subarray(arg1 >>> 0, arg2 >>> 0);
             return ret;
         },
@@ -3236,7 +5560,19 @@ function __wbg_get_imports() {
             const ret = arg0.temporary;
             return ret;
         },
+        __wbg_text_0297d167ece0f49f: function(arg0) {
+            const ret = arg0.text;
+            return ret;
+        },
+        __wbg_text_ae20b9dc6767de87: function(arg0) {
+            const ret = arg0.text;
+            return ret;
+        },
         __wbg_text_c7aeb5a59c6931c8: function(arg0) {
+            const ret = arg0.text;
+            return ret;
+        },
+        __wbg_text_c83fff08386ac075: function(arg0) {
             const ret = arg0.text;
             return ret;
         },
@@ -3248,8 +5584,32 @@ function __wbg_get_imports() {
             const ret = arg0.then(arg1);
             return ret;
         },
+        __wbg_title_bfbf5bacab0ae0e0: function(arg0) {
+            const ret = arg0.title;
+            return ret;
+        },
         __wbg_toLowerCase_5f230b88cf47772a: function(arg0) {
             const ret = arg0.toLowerCase();
+            return ret;
+        },
+        __wbg_toString_0a1b8f3475a7f0e4: function() { return handleError(function (arg0, arg1) {
+            const ret = arg0.toString(arg1);
+            return ret;
+        }, arguments); },
+        __wbg_toString_a6bfdb798378e12c: function() { return handleError(function (arg0, arg1) {
+            const ret = arg0.toString(arg1);
+            return ret;
+        }, arguments); },
+        __wbg_toUpperCase_648b28b0fd5f23db: function(arg0) {
+            const ret = arg0.toUpperCase();
+            return ret;
+        },
+        __wbg_trimEnd_6250908274f3561f: function(arg0) {
+            const ret = arg0.trimEnd();
+            return ret;
+        },
+        __wbg_trimStart_c8d5805dcbb27f6b: function(arg0) {
+            const ret = arg0.trimStart();
             return ret;
         },
         __wbg_trim_99c607acfa3ae556: function(arg0) {
@@ -3284,12 +5644,32 @@ function __wbg_get_imports() {
             const ret = arg0.updated;
             return ret;
         },
+        __wbg_url_580d2959d7b4994d: function(arg0) {
+            const ret = arg0.url;
+            return ret;
+        },
+        __wbg_value_0cfd08ada53ba480: function(arg0) {
+            const ret = arg0.value;
+            return ret;
+        },
         __wbg_values_43a777e284638ce4: function(arg0) {
             const ret = arg0.values();
             return ret;
         },
+        __wbg_values_9c3731cbe213b837: function(arg0) {
+            const ret = Object.values(arg0);
+            return ret;
+        },
         __wbg_version_ef5616a5998518f9: function(arg0) {
             const ret = arg0.version;
+            return ret;
+        },
+        __wbg_visible_5ae8deca853472ce: function(arg0) {
+            const ret = arg0.draftVisible;
+            return ret;
+        },
+        __wbg_weight_e7b94011a4e742a6: function(arg0) {
+            const ret = arg0.weight;
             return ret;
         },
         __wbindgen_generic_0000000000000001: function(arg0) {
@@ -3298,7 +5678,7 @@ function __wbg_get_imports() {
             return ret;
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
-            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 173, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
+            // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 201, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
             const ret = makeMutClosure(arg0, arg1, wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__core_6a51abefd5362b2___result__Result_____wasm_bindgen_208752ae8f23e9b4___JsError___true_);
             return ret;
         },
@@ -3307,13 +5687,18 @@ function __wbg_get_imports() {
             const ret = arg0;
             return ret;
         },
-        __wbindgen_generic_0000000000000004: function(arg0, arg1) {
+        __wbindgen_generic_0000000000000004: function(arg0) {
+            // Cast intrinsic for `I64 -> Externref`.
+            const ret = arg0;
+            return ret;
+        },
+        __wbindgen_generic_0000000000000005: function(arg0, arg1) {
             var v0 = getCachedStringFromWasm0(arg0, arg1);
             // Cast intrinsic for `Ref(CachedString) -> Externref`.
             const ret = v0;
             return ret;
         },
-        __wbindgen_generic_0000000000000005: function(arg0) {
+        __wbindgen_generic_0000000000000006: function(arg0) {
             // Cast intrinsic for `U32 -> Externref`.
             const ret = arg0 >>> 0;
             return ret;
@@ -3344,16 +5729,32 @@ function wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6
     wasm.wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true_(arg0, arg1, arg2, arg3);
 }
 
-function wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__192(arg0, arg1, arg2, arg3) {
-    wasm.wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__192(arg0, arg1, arg2, arg3);
+function wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__352(arg0, arg1, arg2, arg3) {
+    wasm.wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined___js_sys_6fb4f95572a47947___Function_fn_wasm_bindgen_208752ae8f23e9b4___JsValue_____wasm_bindgen_208752ae8f23e9b4___sys__Undefined_______true__352(arg0, arg1, arg2, arg3);
 }
 
+function wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__wasm_bindgen_208752ae8f23e9b4___JsValue__i32__true_(arg0, arg1, arg2, arg3) {
+    const ret = wasm.wasm_bindgen_208752ae8f23e9b4___convert__closures_____invoke___wasm_bindgen_208752ae8f23e9b4___JsValue__wasm_bindgen_208752ae8f23e9b4___JsValue__i32__true_(arg0, arg1, arg2, arg3);
+    return ret;
+}
+
+
+const __wbindgen_enum_MotionMode = ["system", "on", "off"];
 const CatalogReaderFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_catalogreader_free(ptr, 1));
 const ContextPlanFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_contextplan_free(ptr, 1));
+const DeliveryMeterFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_deliverymeter_free(ptr, 1));
+const DraftWriteFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_draftwrite_free(ptr, 1));
+const DraftWritesFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_draftwrites_free(ptr, 1));
 const DriveClockFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_driveclock_free(ptr, 1));
@@ -3369,6 +5770,12 @@ const ProjectIndexFinalization = (typeof FinalizationRegistry === 'undefined')
 const TeamPlanFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_teamplan_free(ptr, 1));
+const VcsActionPlanFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_vcsactionplan_free(ptr, 1));
+const VcsReferencePlanFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_vcsreferenceplan_free(ptr, 1));
 const VersionGroupsFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_versiongroups_free(ptr, 1));
@@ -3378,6 +5785,15 @@ const VersionIndexFinalization = (typeof FinalizationRegistry === 'undefined')
 const VisitCacheFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_visitcache_free(ptr, 1));
+const VoiceFlowFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_voiceflow_free(ptr, 1));
+const VoiceJournalFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_voicejournal_free(ptr, 1));
+const VoiceToolPlanFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_voicetoolplan_free(ptr, 1));
 
 function addToExternrefTable0(obj) {
     const idx = wasm.__externref_table_alloc();
@@ -3398,6 +5814,11 @@ const CLOSURE_DTORS = (typeof FinalizationRegistry === 'undefined')
 function getArrayF32FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getFloat32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
+}
+
+function getArrayF64FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getFloat64ArrayMemory0().subarray(ptr / 8, ptr / 8 + len);
 }
 
 function getArrayJsValueFromWasm0(ptr, len) {
@@ -3552,16 +5973,6 @@ function passArrayF64ToWasm0(arg, malloc) {
     const ptr = malloc(arg.length * 8, 8) >>> 0;
     getFloat64ArrayMemory0().set(arg, ptr / 8);
     WASM_VECTOR_LEN = arg.length;
-    return ptr;
-}
-
-function passArrayJsValueToWasm0(array, malloc) {
-    const ptr = malloc(array.length * 4, 4) >>> 0;
-    for (let i = 0; i < array.length; i++) {
-        const add = addToExternrefTable0(array[i]);
-        getDataViewMemory0().setUint32(ptr + 4 * i, add, true);
-    }
-    WASM_VECTOR_LEN = array.length;
     return ptr;
 }
 

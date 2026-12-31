@@ -1,5 +1,6 @@
 import type {Settings} from '../../shared/types.ts'
 import type {Doc} from './extensions.ts'
+import {logic} from '../platform/logic.ts'
 import {restoreSettings} from '../chat/chat.ts'
 
 export type Agent={
@@ -11,25 +12,14 @@ export type Revision={archived:number,system:string}
 export const historyLimit=10
 
 export function agentSettings(a:Agent):Settings {
-  return {...restoreSettings(a.settings),vcs:{id:a.id,name:a.name,locked:a.locked,automatic:a.automatic===true,retrieve:!!a.retrieve && !!a.docs.length}}
+  return logic().vcs_agent_settings(a,restoreSettings(a.settings))
 }
 
 export function duplicateAgent(source:Agent,name:string):Agent {
-  const settings=restoreSettings(source.settings)
-  // A copy may point to the same immutable documents, never to the source's grants.
-  delete settings.vcs
-  delete settings.reuseCode
-  return {
-    id:crypto.randomUUID(),name,description:source.description,locked:source.locked,
-    settings:{...settings,web:false,code:false,image:false},
-    actionLimit:source.actionLimit,roundLimit:source.roundLimit,
-    retrieve:source.retrieve,matchesOnly:source.matchesOnly,automatic:false,automate:false,deep:false,
-    starters:source.starters?.slice(),docs:source.docs.map(({id,name,size})=>({id,name,size}))
-  }
+  return logic().vcs_duplicate_agent(source,restoreSettings(source.settings),crypto.randomUUID(),name)
 }
-export function unusedDocs(previous:Doc[],remaining:Agent[]) {
-  const keep=new Set(remaining.flatMap(a=>a.docs.map(d=>d.id)))
-  return previous.filter(d=>!keep.has(d.id))
+export function unusedDocs(previous:Doc[],remaining:Agent[]):Doc[] {
+  return logic().vcs_unused_docs(previous,remaining)
 }
 
 // Use a separate IndexedDB store so local revisions neither sync nor compete
@@ -51,15 +41,10 @@ async function history(suffix:string,id:string,edit?:{previous:string,current:st
       if(edit===null){store.delete(id);return}
       const read=store.get(id)
       read.onsuccess=()=>{
-        entries=read.result??[]
-        if(!Array.isArray(entries) || !entries.every(r=>typeof r?.system==='string' && Number.isSafeInteger(r.archived))){
-          tx.abort()
-          return
-        }
-        if(!edit || edit.previous===edit.current)return
-        entries=entries.filter(r=>r.system!==edit.previous && r.system!==edit.current)
-        entries.unshift({archived:Date.now(),system:edit.previous})
-        store.put(entries.slice(0,historyLimit),id)
+        const revisions:Revision[]|undefined=logic().vcs_revisions(read.result,edit,edit?Date.now():0,historyLimit)
+        if(!revisions){tx.abort();return}
+        entries=revisions
+        if(edit)store.put(entries,id)
       }
     })
   } finally {db.close()}

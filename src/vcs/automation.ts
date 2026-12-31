@@ -1,6 +1,7 @@
 import {t} from '../ui/i18n.ts'
+import {logic,type bindings} from '../platform/logic.ts'
 import type {Attachment,Capability,ChatEvent,ChatRequest,Settings} from '../../shared/types.ts'
-import {estimate,readFile,reply,validUsage} from '../chat/chat.ts'
+import {estimate,readFile,reply,textFileSize,validUsage} from '../chat/chat.ts'
 import {maxBytes,messageBytes,messageSize,outputReserve} from '../chat/context.ts'
 import {fold} from '../history/versions.ts'
 import {passageRanker} from './relevance.ts'
@@ -22,7 +23,10 @@ function bound(agent:Agent|undefined,k:keyof typeof actionBounds) {
   if(!Number.isInteger(n)||n<0||n>rule.max)throw Error(t('Revise os limites de ações na Oficina.','Check action limits in the Workshop.','Revisa los límites de acciones en el Taller.'))
   return n
 }
-type Call=Extract<ChatEvent,{type:'invoke'}>
+function actionLimits(agent:Agent|undefined) {
+  return {limit:bound(agent,'actionLimit'),rounds:bound(agent,'roundLimit')}
+}
+type ValidatedCall={name:string,args:Record<string,unknown>}
 export const readOnly=(t:McpTool)=>t.annotations?.readOnlyHint===true &&
   (t.annotations.destructiveHint===undefined || t.annotations.destructiveHint===false)
 export const permissionKey=(serverKey:string)=>serverKey+'.allowed'
@@ -32,8 +36,12 @@ export function permission(url:string,t:McpTool) {
 function agentFor(suffix:string,id:string) {
   return list<Agent>('lume.vcs.1'+suffix).find(a=>a.id===id)
 }
+function selectedExtension(agent:Agent|undefined,kind:'skills'|'plugins',id:string) {
+  const ids=agent?.[kind]
+  return agent?.automate===true && Array.isArray(ids) && ids.includes(id)
+}
 function checkAutomaticAccess(current:Agent|undefined,opened:Agent|undefined,deep:boolean) {
-  if(!opened || !current?.retrieve || !current.automatic || (deep && !current.deep) || current.matchesOnly!==opened.matchesOnly ||
+  if(!opened || current?.retrieve!==true || current.automatic!==true || (deep && current.deep!==true) || current.matchesOnly!==opened.matchesOnly ||
      current.docs.length!==opened.docs.length || current.docs.some((doc,i)=>doc.id!==opened.docs[i].id || doc.name!==opened.docs[i].name)) {
     throw Error(t('A consulta do VCS mudou. Reaplique o VCS na Oficina antes de enviar.',
       'VCS lookup changed. Reapply the VCS in the Workshop before sending.',
@@ -69,80 +77,69 @@ export async function references(suffix:string,s:Settings,query:string,signal:Ab
   const selective=only===undefined && target.matchesOnly===true
   const {rank}=passageRanker(query,selective)
   const notes:string[]=[]
-  const candidates:{file:Attachment,score:number,cost:number,bytes:number}[]=[]
-  // Keep the highest-ranked passages across files, independent of library size.
-  const budget=Math.max(0,Math.floor(remaining*.4))
-  let used=0,totalBytes=0
-  function offer(file:Attachment,score:number) {
-    const cost=estimate(file.name,[file])+8
+  const files:Attachment[]=[]
+  const plan=new (logic().VcsReferencePlan)(remaining,space,selective)
+  function offer(file:Attachment,rank:number) {
+    const cost=estimate(file.name,[file])
     const bytes=messageBytes({role:'user',text:'',files:[file]})
     const skip=(name:string)=>notes.push(name+t(' · fora da seleção de contexto',' · outside selected context',' · fuera del contexto seleccionado'))
-    // Only evict lower-ranked excerpts once we know the new one will fit.
-    if(cost>budget || bytes>space){skip(file.name);return}
-    let count=candidates.length, nextCost=used+cost, nextBytes=totalBytes+bytes
-    while(nextCost>budget || nextBytes>space){
-      const last=candidates[count-1]
-      if(!last || last.score>=score){skip(file.name);return}
-      nextCost-=last.cost
-      nextBytes-=last.bytes
-      count--
-    }
-    for(const removed of candidates.splice(count))skip(removed.file.name)
-    while(count>0 && candidates[count-1].score<score)count--
-    candidates.splice(count,0,{file,score,cost,bytes})
-    used=nextCost
-    totalBytes=nextBytes
+    const index=plan.offer(rank,cost,bytes)
+    if(index===undefined){skip(file.name);return}
+    // The plan already counts the incoming file. Keep only the surviving prefix.
+    for(const removed of files.splice(plan.count()-1))skip(removed.name)
+    files.splice(index,0,file)
   }
-  for(const [index,doc] of target.docs.entries()) {
-    signal.throwIfAborted()
-    if(only!==undefined && index!==only)continue
-    const file=await documentFile(suffix,doc.id)
-    if(!file) {notes.push(doc.name+t(' · sincronização pendente',' · sync pending',' · sincronización pendiente'));continue}
-    try {
-      const isPDF=file.type==='application/pdf'||/\.pdf$/i.test(doc.name)
-      const isImage=file.type.startsWith('image/')||/\.(png|jpe?g|webp)$/i.test(doc.name)
-      const score=rank(doc.name)*5
-      const needMatch=selective && !score
-      if(isImage) {
-        if(needMatch)continue
-        if(!images)notes.push(doc.name+t(' · requer modelo com visão',' · requires a vision model',' · requiere un modelo con visión'))
-        else offer(await imageReference(file,doc.name),score+1)
-        continue
-      }
-      if(!isPDF && block!==undefined){
-        const start=(block-1)*8192
-        // Keep UTF-8 code points crossing the boundary in the preceding block.
-        const raw=new Uint8Array(await file.slice(start,start+8195).arrayBuffer())
-        let left=0,right=Math.min(raw.length,8192)
-        while((raw[left]&192)===128)left++
-        while((raw[right]&192)===128)right++
-        const data=new TextDecoder('utf-8',{fatal:true}).decode(raw.subarray(left,right))
-        if(data)offer({mime:'text/plain',name:doc.name+' · bloco '+block,data},score)
-        else notes.push(doc.name+t(' · fim do arquivo',' · end of file',' · fin del archivo'))
-        continue
-      }
-      const found=isPDF?await (await import('./pdf.ts')).pdfPassages(file,query,signal,images,needMatch):await passages(file,query,signal,needMatch)
-      if(!found.length){
-        if(needMatch)continue
-        notes.push(doc.name+t(' · sem trechos correspondentes',' · no matching passages',' · sin fragmentos coincidentes'))
-        if(!isPDF && only===undefined){
-          const preview=await file.slice(0,2400).text()
-          if(preview)offer({mime:'text/plain',name:doc.name+' · início',data:preview},score)
-        }
-        continue
-      }
-      for(const part of found) {
-        if(typeof part==='string') offer({mime:'text/plain',name:doc.name,data:part},score+rank(part))
-        else offer(part,score+1)
-      }
-    } catch(e) {
+  try {
+    for(const [index,doc] of target.docs.entries()) {
       signal.throwIfAborted()
-      notes.push(doc.name+' · '+(e instanceof Error && e.message.startsWith('PDF ')?e.message:t('não foi possível ler o arquivo','could not read file','no se pudo leer el archivo')))
+      if(only!==undefined && index!==only)continue
+      const file=await documentFile(suffix,doc.id)
+      if(!file) {notes.push(doc.name+t(' · sincronização pendente',' · sync pending',' · sincronización pendiente'));continue}
+      try {
+        const isPDF=file.type==='application/pdf'||/\.pdf$/i.test(doc.name)
+        const isImage=file.type.startsWith('image/')||/\.(png|jpe?g|webp)$/i.test(doc.name)
+        const needMatch=plan.document(rank(doc.name))
+        if(isImage) {
+          if(needMatch)continue
+          if(!images)notes.push(doc.name+t(' · requer modelo com visão',' · requires a vision model',' · requiere un modelo con visión'))
+          else offer(await imageReference(file,doc.name),1)
+          continue
+        }
+        if(!isPDF && block!==undefined){
+          const start=(block-1)*8192
+          // Keep UTF-8 code points crossing the boundary in the preceding block.
+          const raw=new Uint8Array(await file.slice(start,start+8195).arrayBuffer())
+          let left=0,right=Math.min(raw.length,8192)
+          while((raw[left]&192)===128)left++
+          while((raw[right]&192)===128)right++
+          const data=new TextDecoder('utf-8',{fatal:true}).decode(raw.subarray(left,right))
+          if(data)offer({mime:'text/plain',name:doc.name+' · bloco '+block,data},0)
+          else notes.push(doc.name+t(' · fim do arquivo',' · end of file',' · fin del archivo'))
+          continue
+        }
+        const found=isPDF?await (await import('./pdf.ts')).pdfPassages(file,query,signal,images,needMatch):await passages(file,query,signal,needMatch)
+        if(!found.length){
+          if(needMatch)continue
+          notes.push(doc.name+t(' · sem trechos correspondentes',' · no matching passages',' · sin fragmentos coincidentes'))
+          if(!isPDF && only===undefined){
+            const preview=await file.slice(0,2400).text()
+            if(preview.trim())offer({mime:'text/plain',name:doc.name+' · início',data:preview},0)
+          }
+          continue
+        }
+        for(const part of found) {
+          if(typeof part==='string') offer({mime:'text/plain',name:doc.name,data:part},rank(part))
+          else offer(part,1)
+        }
+      } catch(e) {
+        signal.throwIfAborted()
+        notes.push(doc.name+' · '+(e instanceof Error && e.message.startsWith('PDF ')?e.message:t('não foi possível ler o arquivo','could not read file','no se pudo leer el archivo')))
+      }
     }
-  }
-  signal.throwIfAborted()
-  if(automatic)checkAutomaticAccess(agentFor(suffix,target.id),target,only!==undefined)
-  return {files:candidates.map(c=>c.file),notes:[...new Set(notes)]}
+    signal.throwIfAborted()
+    if(automatic)checkAutomaticAccess(agentFor(suffix,target.id),target,only!==undefined)
+    return {files,notes:[...new Set(notes)]}
+  } finally {plan.free()}
 }
 async function actions(suffix:string,input:Settings,signal:AbortSignal,agent?:Agent) {
   const id=input.vcs!.id
@@ -156,10 +153,10 @@ async function actions(suffix:string,input:Settings,signal:AbortSignal,agent?:Ag
   if(agent.automate===true) for(const kind of ['skills','plugins'] as const) {
     const library='lume.'+kind+'.1'+suffix
     for(const item of list<Extension>(library)) {
-      if(!agent[kind]?.includes(item.id))continue
+      if(!selectedExtension(agent,kind,item.id))continue
       function authorizedText(access:Access={agent:agentFor(suffix,id)}) {
         const current=access.agent
-        if(!current?.automate || !current[kind]?.includes(item.id) ||
+        if(!selectedExtension(current,kind,item.id) ||
            !(access[kind]??=list<Extension>(library)).some(x=>x.id===item.id && x.name===item.name && x.text===item.text))
           throw Error(t('Permissão revogada ou item alterado. Confira a Oficina.','Permission revoked or item changed. Check the Workshop.','Permiso revocado o elemento modificado. Revisa el Taller.'))
         return item.text
@@ -174,7 +171,7 @@ async function actions(suffix:string,input:Settings,signal:AbortSignal,agent?:Ag
         },authorizedText)
     }
   }
-  if(agent.deep===true && agent.retrieve && agent.automatic && input.vcs?.automatic && input.vcs.retrieve && agent.docs.length) {
+  if(agent.deep===true && agent.retrieve===true && agent.automatic===true && input.vcs?.automatic && input.vcs.retrieve && agent.docs.length) {
     const check=(access:Access={agent:agentFor(suffix,id)})=>checkAutomaticAccess(access.agent,agent,true)
     const invalidQuery=()=>Error(t('Consulta inválida na biblioteca do VCS.','Invalid VCS library query.','Consulta no válida en la biblioteca del VCS.'))
     const validIndex=(value:unknown):value is number=>typeof value==='number' && Number.isSafeInteger(value) && value>=1
@@ -205,9 +202,12 @@ async function actions(suffix:string,input:Settings,signal:AbortSignal,agent?:Ag
   const allowed=()=>list<string>(permissionKey(key))
   const initial=new Set(url?allowed():[])
   if(url && [...initial].some(value=>{
+    // Discovery requires the same serialized contract used by the grant lookup.
+    if(typeof value!=='string')return false
     try {
       const grant=JSON.parse(value)
-      return Array.isArray(grant) && grant.length===5 && grant[0]===url && typeof grant[1]==='string' && grant[1].trim() &&
+      return Array.isArray(grant) && grant.length===5 && grant[0]===url && JSON.stringify(grant)===value &&
+        typeof grant[1]==='string' && grant[1].trim() &&
         (grant[2]===null || typeof grant[2]==='string') && grant[3]?.type==='object' &&
         readOnly({name:grant[1],inputSchema:grant[3],annotations:grant[4]})
     } catch {return false}
@@ -238,7 +238,7 @@ async function actions(suffix:string,input:Settings,signal:AbortSignal,agent?:Ag
 export async function voiceActions(suffix:string,settings:Settings,signal:AbortSignal){
   const id=settings.vcs?.id
   const agent=id?agentFor(suffix,id):undefined
-  const limit=bound(agent,'actionLimit'),rounds=bound(agent,'roundLimit')
+  const {limit,rounds}=actionLimits(agent)
   const enabled=agent && limit && rounds?await actions(suffix,settings,signal,agent):new Map<string,Action>()
   const limits=()=>{
     const current=id?agentFor(suffix,id):undefined
@@ -248,133 +248,125 @@ export async function voiceActions(suffix:string,settings:Settings,signal:AbortS
   return {enabled,limits}
 }
 
+// Check the combined message first. Under pressure stop at the first excluded file.
+function compactResults(plan:bindings.VcsActionPlan,files:Attachment[]) {
+  if(!files.length)return plan.fits(0,0)?0:undefined
+  const all=messageSize({text:'',files})
+  if(plan.fits(all.cost,all.bytes))return 0
+  if(files.length===1)return undefined
+  for(let i=files.length-1;i>=0;i--){
+    const file=files[i]
+    const size=messageSize({text:'',files:[file]})
+    if(!plan.retain(size.cost,size.bytes,file.mime==='text/plain'?textFileSize(file).chars:0))break
+  }
+  return plan.dropped(files.length)
+}
+
 // A tool may run only after a complete, validated turn. Results are ephemeral
 // user attachments. No system edits, private provider state or automatic retries.
 export async function* runVcs(input:ChatRequest,suffix:string,signal:AbortSignal,send=reply):AsyncGenerator<ChatEvent> {
   const vcs=input.vcs
   if(!vcs || input.picture){yield* send(input,signal);return}
   const agent=agentFor(suffix,vcs.id)
-  const limit=bound(agent,'actionLimit')
-  const rounds=bound(agent,'roundLimit')
+  const {limit,rounds}=actionLimits(agent)
   const enabled=limit && rounds?await actions(suffix,input,signal,agent):new Map<string,Action>()
   const results:Attachment[]=[]
   const checks=new WeakMap<Attachment,Action['check']>()
-  const extra={role:'user' as const,text:'',files:results}
   const system=messageSize({text:input.system})
-  let originalTokens=system.cost+(input.system?4:0)
-  let originalBytes=system.bytes
-  for(const message of input.messages){
-    const size=messageSize(message)
-    originalTokens+=size.cost+4
-    originalBytes+=size.bytes
-  }
-  const seen=new Set<string>()
-  let used=0,prior=0,measured=0
-  let partial=false
-  const checkLimits=(round:number,current=agentFor(suffix,vcs.id))=>{
-    if(!current || used>bound(current,'actionLimit') || round>bound(current,'roundLimit'))
-      throw Error(t('Os limites de ações do VCS mudaram. Repita a pergunta.',
-        'VCS action limits changed. Ask again.','Los límites de acciones del VCS cambiaron. Repite la pregunta.'))
-  }
-  for(let round=0;round<=rounds;round++) {
-    signal.throwIfAborted()
-    let current=agentFor(suffix,vcs.id)
-    const canOffer=()=>current && round<Math.min(rounds,bound(current,'roundLimit')) && used<Math.min(limit,bound(current,'actionLimit'))
-    const available=canOffer()?[...enabled.values()].map(t=>t.spec):[]
-    if(available.length && input.provider==='gemini' && input.code)
-      throw Error(t('Desative Código no Gemini para usar as ações do VCS.','Disable Code in Gemini to use VCS actions.','Desactiva Código en Gemini para usar las acciones del VCS.'))
-    const last=input.messages.at(-1)!
-    const schema=messageSize({text:available.length ? JSON.stringify(available) : ''})
-    const room=getModel(input.model).context-outputReserve(input)-originalTokens-schema.cost
-    const bytes=maxBytes-originalBytes-schema.bytes
-    // Roll over tool results only. The original prompt and history are immutable.
-    const excess=()=>{
-      const size=messageSize(extra)
-      return size.cost>room || size.bytes>bytes
+  const {VcsActionPlan,VcsExecution,VcsRound}=logic()
+  const plan=new VcsActionPlan(system.cost,system.bytes,!!input.system,limit,rounds)
+  try {
+    for(const message of input.messages){
+      const size=messageSize(message)
+      plan.message(size.cost,size.bytes)
     }
-    let dropped=0
-    while(results.length>1 && excess()){results.shift();dropped++}
-    if((available.length || results.length) && excess())throw Error(t('Limite de contexto das ferramentas. Reduza os anexos.','Tool context limit reached. Reduce attachments.','Se alcanzó el límite de contexto de las herramientas. Reduce los adjuntos.'))
-    if(dropped){
-      yield {type:'activity',label:t('Resultados anteriores fora do contexto · ','Earlier results outside context · ','Resultados anteriores fuera del contexto · ')+dropped}
-      signal.throwIfAborted()
-      current=agentFor(suffix,vcs.id)
-      if(!canOffer())available.length=0
+    const checkLimits=(current=agentFor(suffix,vcs.id))=>{
+      if(!current || plan.used>bound(current,'actionLimit') || plan.round>bound(current,'roundLimit'))
+        throw Error(t('Os limites de ações do VCS mudaram. Repita a pergunta.',
+          'VCS action limits changed. Ask again.','Los límites de acciones del VCS cambiaron. Repite la pregunta.'))
     }
-    const messages=results.length?[...input.messages.slice(0,-1),{...last,files:[...last.files??[],...results]}]:input.messages
-    const calls:Call[]=[]
-    let finished=false,warning=false,reported=false
-    // Discovery or another action can outlive permission to share files, descriptions or results.
-    const access:Access={agent:current}
-    if(vcs.automatic && vcs.retrieve)checkAutomaticAccess(access.agent,agent,false)
-    if(used)checkLimits(round,access.agent)
-    const pending=new Set(results.map(file=>checks.get(file)))
-    for(const spec of available)pending.add(enabled.get(spec.name)?.check)
-    for(const check of pending)check?.(access)
-    for await(const event of send({...input,messages,capabilities:available.length?available:undefined},signal)) {
+    while(plan.round<=rounds) {
       signal.throwIfAborted()
-      if(event.type==='invoke') {
-        if(!enabled.has(event.name) || !available.length || typeof event.args!=='string' || event.args.length>65536 || calls.length>=8)
-          throw Error(t('Chamada não autorizada ou extensa demais.','Unauthorized or oversized call.','Llamada no autorizada o demasiado extensa.'))
-        calls.push(event)
-      } else if(event.type==='done') {finished=true;partial ||= !!event.partialUsage;break}
-      else if(event.type==='error') throw Error(event.message)
-      else {
-        if(event.type==='warning')warning=true
-        if(event.type==='usage' && validUsage(event)){
-          reported=true
-          prior+=event.output
-        }
-        yield event
+      let current=agentFor(suffix,vcs.id)
+      const canOffer=()=>current && plan.can_offer_round(bound(current,'roundLimit')) && plan.can_act(bound(current,'actionLimit'))
+      const available=canOffer()?[...enabled.values()].map(t=>t.spec):[]
+      if(available.length && input.provider==='gemini' && input.code)
+        throw Error(t('Desative Código no Gemini para usar as ações do VCS.','Disable Code in Gemini to use VCS actions.','Desactiva Código en Gemini para usar las acciones del VCS.'))
+      const last=input.messages.at(-1)!
+      const schema=messageSize({text:available.length ? JSON.stringify(available) : ''})
+      // Roll over tool results only. The original prompt and history are immutable.
+      plan.start_round(getModel(input.model).context,outputReserve(input),maxBytes,
+        schema.cost,schema.bytes,!!results.length)
+      const dropped=compactResults(plan,results)
+      if(dropped===undefined)throw Error(t('Limite de contexto das ferramentas. Reduza os anexos.','Tool context limit reached. Reduce attachments.','Se alcanzó el límite de contexto de las herramientas. Reduce los adjuntos.'))
+      if(dropped){
+        results.splice(0,dropped)
+        yield {type:'activity',label:t('Resultados anteriores fora do contexto · ','Earlier results outside context · ','Resultados anteriores fuera del contexto · ')+dropped}
+        signal.throwIfAborted()
+        current=agentFor(suffix,vcs.id)
+        if(!canOffer())available.length=0
       }
-    }
-    if(!finished || (warning && calls.length))throw Error(t('A transmissão da ferramenta foi interrompida.','Tool stream interrupted.','Se interrumpió la transmisión de la herramienta.'))
-    if(reported)measured++
-    const incomplete=partial || measured<round+1
-    if(!calls.length){
-      yield partial || (measured && incomplete)?{type:'done',partialUsage:true}:{type:'done'}
-      return
-    }
-    const validated=calls.map(call=>{
-      let args
-      try {args=JSON.parse(call.args)} catch {throw Error(t('Argumentos incompletos da ferramenta.','Incomplete tool arguments.','Argumentos de herramienta incompletos.'))}
-      if(!args || Array.isArray(args) || typeof args!=='object')throw Error(t('Argumentos inválidos da ferramenta.','Invalid tool arguments.','Argumentos de herramienta no válidos.'))
-      return {name:call.name,action:enabled.get(call.name)!,args}
-    })
-    // Suppress a looping tool only when the entire batch repeats earlier arguments.
-    const repeated=new Set(validated.map(call=>call.name))
-    for(const {name,action,args} of validated) {
-      if(used>=limit)break
-      if(!enabled.has(name))continue
-      const signature=JSON.stringify([name,args])
-      if(seen.has(signature))continue
-      seen.add(signature)
-      repeated.delete(name)
-      if(!/^lume_(catalog|document|mcp)_/.test(name))enabled.delete(name)
-      signal.throwIfAborted()
-      used++
-      yield {type:'activity',label:t('Consulta · ','Query · ','Consulta · ')+action.label}
-      signal.throwIfAborted()
-      checkLimits(round+1)
-      const value=await action.run(args)
-      signal.throwIfAborted()
-      checkLimits(round+1)
-      if(typeof value!=='string'){
-        results.push(...value)
-        for(const f of value){
-          checks.set(f,action.check)
-          yield {type:'activity',label:t('Referência · ','Reference · ','Referencia · ')+f.name}
+      const messages=results.length?[...input.messages.slice(0,-1),{...last,files:[...last.files??[],...results]}]:input.messages
+      let next:bindings.VcsRound=VcsRound.Interrupted
+      // Discovery or another action can outlive permission to share files, descriptions or results.
+      const access:Access={agent:current}
+      if(vcs.automatic && vcs.retrieve)checkAutomaticAccess(access.agent,agent,false)
+      if(plan.used)checkLimits(access.agent)
+      const pending=new Set(results.map(file=>checks.get(file)))
+      for(const spec of available)pending.add(enabled.get(spec.name)?.check)
+      for(const check of pending)check?.(access)
+      for await(const event of send({...input,messages,capabilities:available.length?available:undefined},signal)) {
+        signal.throwIfAborted()
+        if(event.type==='invoke') {
+          if(!enabled.has(event.name) || !available.length || !plan.invoke(event))
+            throw Error(t('Chamada não autorizada ou extensa demais.','Unauthorized or oversized call.','Llamada no autorizada o demasiado extensa.'))
+        } else if(event.type==='done') {next=plan.finish_round(!!event.partialUsage);break}
+        else if(event.type==='error') throw Error(event.message)
+        else {
+          if(event.type==='warning')plan.warning()
+          if(event.type==='usage' && validUsage(event))plan.usage(event.output)
+          yield event
         }
-        continue
       }
-      if(value.length>32000)throw Error(t('Resultado extenso demais. Use uma consulta menor.','Result too large. Use a shorter query.','Resultado demasiado extenso. Usa una consulta más corta.'))
-      const file:Attachment={mime:'text/plain',name:action.label+'.txt',data:value||'(vazio)'}
-      checks.set(file,action.check)
-      results.push(file)
+      if(next===VcsRound.Interrupted)throw Error(t('A transmissão da ferramenta foi interrompida.','Tool stream interrupted.','Se interrumpió la transmisión de la herramienta.'))
+      if(next===VcsRound.Done){
+        yield plan.partial?{type:'done',partialUsage:true}:{type:'done'}
+        return
+      }
+      const validated:ValidatedCall[]|null|undefined=plan.begin_batch()
+      if(validated===undefined)throw Error(t('Argumentos incompletos da ferramenta.','Incomplete tool arguments.','Argumentos de herramienta incompletos.'))
+      if(validated===null)throw Error(t('Argumentos inválidos da ferramenta.','Invalid tool arguments.','Argumentos de herramienta no válidos.'))
+      for(const {name,args} of validated) {
+        if(!plan.can_act())break
+        const action=enabled.get(name)
+        if(!action)continue
+        const execution=plan.take(name,JSON.stringify([name,args]))
+        if(execution===VcsExecution.Skip)continue
+        if(execution===VcsExecution.Once)enabled.delete(name)
+        signal.throwIfAborted()
+        yield {type:'activity',label:t('Consulta · ','Query · ','Consulta · ')+action.label}
+        signal.throwIfAborted()
+        checkLimits()
+        const value=await action.run(args)
+        signal.throwIfAborted()
+        checkLimits()
+        if(typeof value!=='string'){
+          results.push(...value)
+          for(const f of value){
+            checks.set(f,action.check)
+            yield {type:'activity',label:t('Referência · ','Reference · ','Referencia · ')+f.name}
+          }
+          continue
+        }
+        if(value.length>32000)throw Error(t('Resultado extenso demais. Use uma consulta menor.','Result too large. Use a shorter query.','Resultado demasiado extenso. Usa una consulta más corta.'))
+        const file:Attachment={mime:'text/plain',name:action.label+'.txt',data:value||'(vazio)'}
+        checks.set(file,action.check)
+        results.push(file)
+      }
+      for(const name of plan.repeated())enabled.delete(name)
+      if(!results.length)throw Error(t('A ferramenta não retornou conteúdo.','The tool returned no content.','La herramienta no devolvió contenido.'))
+      const count=plan.measured?' · '+plan.prior+(plan.partial?'*':'')+t(' tokens de saída acumulados',' output tokens so far',' tokens de salida acumulados'):''
+      yield {type:'activity',label:t('Rodada ','Round ','Ronda ')+plan.round+count}
     }
-    for(const name of repeated)enabled.delete(name)
-    if(!results.length)throw Error(t('A ferramenta não retornou conteúdo.','The tool returned no content.','La herramienta no devolvió contenido.'))
-    const count=measured?' · '+prior+(incomplete?'*':'')+t(' tokens de saída acumulados',' output tokens so far',' tokens de salida acumulados'):''
-    yield {type:'activity',label:t('Rodada ','Round ','Ronda ')+(round+1)+count}
-  }
+  } finally {plan.free()}
 }

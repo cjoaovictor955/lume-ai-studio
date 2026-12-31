@@ -107,6 +107,66 @@ test('Autorizações inválidas ou conflitantes não iniciam uma conexão MCP',a
   assert.equal(fetch.mock.callCount(),0)
 })
 
+test('MCP não inicia descoberta com autorização aninhada ou diferente do contrato gravado',async t=>{
+  const data=device()
+  const fetch=t.mock.method(globalThis,'fetch',server(()=>({tools:[search]})))
+  const grant=permission(url,search)
+  for(const value of [[grant],' '+grant]){
+    data.set(permissionKey('lume.mcp.1.a'),JSON.stringify([value]))
+    await collect(async function*(input){
+      assert.equal(input.capabilities,undefined)
+      yield {type:'done'}
+    })
+  }
+  assert.equal(fetch.mock.callCount(),0)
+})
+
+test('Seleção automática exige uma lista de IDs e não aceita um trecho de texto',async()=>{
+  const data=device()
+  data.delete('lume.mcp.1.a')
+  for(const kind of ['skills','plugins']){
+    data.set('lume.vcs.1',JSON.stringify([{id:'a',docs:[],automate:true,[kind]:'outro-id'}]))
+    data.set('lume.'+kind+'.1',JSON.stringify([{id:'id',name:'Restrita',text:'description: reservada'}]))
+    await collect(async function*(input){
+      assert.equal(input.capabilities,undefined)
+      yield {type:'done'}
+    })
+  }
+})
+
+test('Permissão de Skill alterada para texto durante a rodada não autoriza o resultado',async()=>{
+  const data=device()
+  data.delete('lume.mcp.1.a')
+  const agent={id:'a',docs:[],automate:true,skills:['s']}
+  data.set('lume.skills.1',JSON.stringify([{id:'s',name:'Revisão',text:'instruções'}]))
+  for(const change of [{automate:'false'},{skills:'outra-s'}]){
+    data.set('lume.vcs.1',JSON.stringify([agent]))
+    let sends=0
+    await assert.rejects(collect(async function*(){
+      if(++sends===1){
+        yield {type:'invoke',name:'lume_skill_0',args:'{}'}
+        data.set('lume.vcs.1',JSON.stringify([{...agent,...change}]))
+      }
+      yield {type:'done'}
+    }),/revogada/)
+    assert.equal(sends,1)
+  }
+})
+
+test('Consulta automática exige permissões booleanas para enviar documentos e aprofundar',async t=>{
+  const data=device()
+  data.delete('lume.mcp.1.a')
+  Object.defineProperty(globalThis,'indexedDB',{value:new IDBFactory(),configurable:true})
+  t.after(()=>{Reflect.deleteProperty(globalThis,'indexedDB')})
+  await documentFile('','doc',new File(['teste'],'restrito.txt'))
+  const vcs={...request.vcs!,automatic:true,retrieve:true}
+  const agent={...vcs,docs:[{id:'doc',name:'restrito.txt'}],deep:true}
+  for(const flag of ['automatic','retrieve','deep']){
+    data.set('lume.vcs.1',JSON.stringify([{...agent,[flag]:'false'}]))
+    await assert.rejects(references('',{...request,vcs},'teste',signal,1000,1000,0),/Reaplique/)
+  }
+})
+
 test('Plugin remove linhas repetidas e ordena com quebras Windows e Mac',()=>{
   const json='{"name":"Lista","steps":["unique","sort"]}'
   assert.equal(tool(json,'z\r\na\ra\nz').output,'a\nz')

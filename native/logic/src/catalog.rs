@@ -2,6 +2,8 @@
 //! strings may be shared across a cache hit and the mutable library view.
 use super::*;
 use js_sys::Map;
+use std::collections::BTreeMap;
+mod sizing;
 const MAX_SIZE: u64 = 4 * 1024 * 1024;
 const MAX_ENTRIES: u32 = 4096;
 
@@ -10,17 +12,19 @@ const MAX_ENTRIES: u32 = 4096;
 // Zero denotes a continuation, never a request for an unbounded page.
 const PAGE_LIMIT: usize = 8;
 
-#[wasm_bindgen]
-pub fn catalog_pages(small: &[u8]) -> Vec<u8> {
+fn page_width(available: usize, small: impl Fn(usize) -> bool) -> usize {
+    (0..available.min(PAGE_LIMIT))
+        .take_while(|&offset| small(offset))
+        .count()
+        .max(1)
+}
+
+#[cfg(test)]
+fn catalog_pages(small: &[u8]) -> Vec<u8> {
     let mut pages = vec![0; small.len()];
     let mut start = 0;
     while start < small.len() {
-        let count = small[start..]
-            .iter()
-            .take(PAGE_LIMIT)
-            .take_while(|&&flag| flag == 1)
-            .count()
-            .max(1);
+        let count = page_width(small.len() - start, |offset| small[start + offset] == 1);
         pages[start] = count as u8;
         start += count;
     }
@@ -66,6 +70,8 @@ macro_rules! fields {
             fn units(this:&Record)->f64;
             #[wasm_bindgen(method, getter = fileCount)]
             fn file_count(this:&Record)->f64;
+            #[wasm_bindgen(method, getter = smallChat)]
+            fn small_chat(this:&Record)->JsValue;
         }
     };
 }
@@ -145,22 +151,42 @@ fn label_for(has_turns: bool, named: bool, labeled: bool) -> CatalogLabel {
     }
 }
 
-/// A complete hit keeps the same cache, so no new data can consume its budget.
-/// Batch the JS identity comparisons instead of reading each field over Wasm.
+/// One byte per row, in IndexedDB key order. All three low bits (key,
+/// revision present, revision equal) must match before reusing the map.
 #[wasm_bindgen]
-pub fn catalog_hits(facts: &[u8]) -> Option<Vec<u8>> {
-    let (rows, rest) = facts.as_chunks::<6>();
-    if !rest.is_empty() || rows.len() > MAX_ENTRIES as usize {
+pub fn catalog_hit_labels(mut facts: Vec<u8>) -> Option<Vec<u8>> {
+    if facts.len() > MAX_ENTRIES as usize {
         return None;
     }
-    let mut labels = Vec::with_capacity(rows.len());
-    for &[same_key, versioned, same_version, turns, name, label] in rows {
-        if same_key == 0 || versioned == 0 || same_version == 0 {
+    for row in &mut facts {
+        let bits = *row;
+        if bits & 7 != 7 {
             return None;
         }
-        labels.push(label_for(turns != 0, name != 0, label != 0) as u8);
+        *row = label_for(bits & 8 != 0, bits & 16 != 0, bits & 32 != 0) as u8;
     }
-    Some(labels)
+    Some(facts)
+}
+
+#[test]
+fn full_cache_requires_aligned_keys_and_revisions_before_labeling() {
+    for missing in [1, 2, 4] {
+        assert_eq!(catalog_hit_labels(vec![7, 7 ^ missing]), None);
+    }
+    assert_eq!(
+        catalog_hit_labels(vec![7, 15, 47, 63]),
+        Some(vec![
+            CatalogLabel::Draft as u8,
+            CatalogLabel::Keep as u8,
+            CatalogLabel::Auto as u8,
+            CatalogLabel::Keep as u8,
+        ])
+    );
+}
+
+// A missing or removed row can share its marker with unrelated revisions.
+fn cacheable_revision(version: &JsValue) -> bool {
+    version.is_string() && version.is_truthy() && version != "legacy" && version != "removed"
 }
 
 /// One reader per readonly transaction. A JS handle owns the requests, while
@@ -174,6 +200,7 @@ pub struct CatalogReader {
     previous: Map,
     keys: Array,
     cursor: u32,
+    pending: BTreeMap<u32, u32>,
     next: Map,
     versions: Map,
     entries: Array,
@@ -200,6 +227,7 @@ impl CatalogReader {
             previous,
             keys,
             cursor: 0,
+            pending: BTreeMap::new(),
             next: Map::new(),
             versions: Map::new(),
             entries,
@@ -210,8 +238,85 @@ impl CatalogReader {
     pub fn parallelism(&self) -> u32 {
         4
     }
+    /// Reserve a whole page before starting the next lane. Only cold reads
+    /// can skip the per-key revision checks inside a consecutive run.
+    pub fn request_page(&mut self, ranges: bool) -> Result<Option<Vec<u32>>, JsValue> {
+        let Some(at) = self.next_miss()? else {
+            return Ok(None);
+        };
+        let count = if ranges && self.previous.size() == 0 {
+            page_width((self.keys.length() - at) as usize, |offset| {
+                let i = at + offset as u32;
+                let row = self.rows.get(i);
+                !nullish(&row) && {
+                    let row = row.unchecked_ref::<Record>();
+                    row.small_chat().as_bool() == Some(true) && row.id() == self.keys.get(i)
+                }
+            }) as u32
+        } else {
+            1
+        };
+        self.cursor = at + count;
+        self.pending.insert(at, count);
+        Ok(Some(vec![at, count]))
+    }
+
+    pub fn receive_page(&mut self, at: u32, count: u32, batch: &Array) -> Result<(), JsValue> {
+        if let Some(error) = &self.failure {
+            return Err(error.clone());
+        }
+        if count == 0
+            || count > PAGE_LIMIT as u32
+            || batch.length() != count
+            || self.pending.remove(&at) != Some(count)
+        {
+            return Err(self.incomplete());
+        }
+        for (offset, chat) in batch.iter().enumerate() {
+            self.project_at(at + offset as u32, chat)?;
+        }
+        Ok(())
+    }
     /// Consume all hits until a database read is needed. -1 ends this lane.
     pub fn request(&mut self) -> Result<i32, JsValue> {
+        let Some(at) = self.next_miss()? else {
+            return Ok(-1);
+        };
+        self.pending.insert(at, 1);
+        Ok(at as i32)
+    }
+    pub fn receive(&mut self, at: u32, chat: JsValue) -> Result<(), JsValue> {
+        if let Some(error) = &self.failure {
+            return Err(error.clone());
+        }
+        if self.pending.remove(&at) != Some(1) {
+            return Err(self.incomplete());
+        }
+        self.project_at(at, chat)
+    }
+    pub fn finish(self) -> Result<JsValue, JsValue> {
+        // A failed callback may have interrupted one lane after others
+        // completed. Never expose a partial cache, even to a direct caller.
+        if let Some(error) = self.failure {
+            return Err(error);
+        }
+        if self.cursor != self.keys.length() || !self.pending.is_empty() {
+            return Err(err("Histórico incompleto."));
+        }
+        Ok(obj(&[
+            ("entries", self.entries.into()),
+            ("next", self.next.into()),
+            ("versions", self.versions.into()),
+        ]))
+    }
+}
+impl CatalogReader {
+    fn incomplete(&mut self) -> JsValue {
+        let error = err("Histórico incompleto.");
+        self.failure = Some(error.clone());
+        error
+    }
+    fn next_miss(&mut self) -> Result<Option<u32>, JsValue> {
         if let Some(error) = &self.failure {
             return Err(error.clone());
         }
@@ -219,32 +324,35 @@ impl CatalogReader {
             let at = self.cursor;
             self.cursor += 1;
             if self.previous.size() == 0 {
-                return Ok(at as i32);
+                return Ok(Some(at));
             }
             let id = self.keys.get(at);
             let row = self.row(at, &id);
             if nullish(&row) {
-                return Ok(at as i32);
+                return Ok(Some(at));
             }
             let row = row.unchecked_ref::<Record>();
             let version = row.version();
             let hit = self.previous.get(&id);
-            if !version.is_truthy() || nullish(&hit) {
-                return Ok(at as i32);
+            if !cacheable_revision(&version) || nullish(&hit) {
+                return Ok(Some(at));
             }
             let cached = hit.unchecked_ref::<Record>();
             if cached.version() != version {
-                return Ok(at as i32);
+                return Ok(Some(at));
             }
             let entry = cached.entry().unchecked_into::<Record>();
+            if !entry.is_object() || entry.id() != id {
+                return Ok(Some(at));
+            }
             let size = cached.size().as_f64().unwrap_or(f64::INFINITY) as u64;
             self.accept(at, row, version, entry, size, Some(hit))?;
         }
-        Ok(-1)
+        Ok(None)
     }
-    pub fn receive(&mut self, at: u32, chat: JsValue) -> Result<(), JsValue> {
-        if let Some(error) = &self.failure {
-            return Err(error.clone());
+    fn project_at(&mut self, at: u32, chat: JsValue) -> Result<(), JsValue> {
+        if !chat.is_object() || chat.unchecked_ref::<Record>().id() != self.keys.get(at) {
+            return Err(self.incomplete());
         }
         let (entry, size) = project(chat.unchecked_ref(), &self.project_turns)
             .inspect_err(|error| self.failure = Some(error.clone()))?;
@@ -256,20 +364,6 @@ impl CatalogReader {
         let row = row.unchecked_ref::<Record>();
         self.accept(at, row, row.version(), entry, size, None)
     }
-    pub fn finish(self) -> Result<JsValue, JsValue> {
-        // A failed callback may have interrupted one lane after others
-        // completed. Never expose a partial cache, even to a direct caller.
-        if let Some(error) = self.failure {
-            return Err(error);
-        }
-        Ok(obj(&[
-            ("entries", self.entries.into()),
-            ("next", self.next.into()),
-            ("versions", self.versions.into()),
-        ]))
-    }
-}
-impl CatalogReader {
     // Both stores have primary key "id" and both requests use key order.
     // Missing rows and orphaned index entries can offset even equal-size lists.
     fn row(&mut self, at: u32, id: &JsValue) -> JsValue {
@@ -307,7 +401,9 @@ impl CatalogReader {
                 version.clone()
             },
         );
-        let keep = version.is_truthy() && self.next.size() < MAX_ENTRIES && size <= self.remaining;
+        let keep = cacheable_revision(&version)
+            && self.next.size() < MAX_ENTRIES
+            && size <= self.remaining;
         let isolate = keep || cached.is_some();
         if keep {
             let record = cached.unwrap_or_else(|| {

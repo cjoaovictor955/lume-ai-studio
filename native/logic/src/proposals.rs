@@ -1,6 +1,5 @@
 //! Scan fenced suggestions without duplicating the whole report into lines.
 //! Return offsets into the original JS string, never an executable command.
-use wasm_bindgen::prelude::*;
 
 struct Fence {
     marker: u8,
@@ -12,8 +11,7 @@ struct Fence {
 
 /// Element zero signals omitted content. The remaining pairs are UTF-16
 /// ranges. Only exact, top-level proposal fences qualify, even in examples.
-#[wasm_bindgen]
-pub fn proposal_ranges(text: &str) -> Vec<u32> {
+pub(crate) fn proposal_ranges(text: &str) -> Vec<u32> {
     let mut out = vec![0];
     if text.len() > 3 * 256 * 1024 {
         return vec![1];

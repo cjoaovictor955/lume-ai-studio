@@ -40,33 +40,65 @@ function slots(list:readonly RecordRow[]){
   return {ids,intern}
 }
 
+function branchFlag(manual?:boolean){
+  return manual==null?1:manual?2:4
+}
+
+// A listing reads only the owner, thread, inheritance facts and timestamp.
+// Keep this four-cell path independent of tree navigation and turn lookup.
+function organizationColumns(list:readonly HistoryEntry[]){
+  const {HistoryFact:f}=logic()
+  const {ids,intern}=slots(list)
+  const data=new Float64Array(4*list.length)
+  for(let i=0;i<list.length;i++){
+    const row=list[i],b=row.branch,at=row.organizedAt,offset=4*i
+    data[offset]=intern(row.id)
+    let flags=row.name?f.Named:row.turns?.length?f.HasTurns:0
+    if(b){
+      if(typeof b.thread==='string' && b.thread)data[offset+1]=intern(b.thread)
+      flags|=branchFlag(b.manual)
+    }
+    // Imported timestamps can be textual. Keep their truth value separate
+    // from the numeric value used to select an owner in the index.
+    if(at && !(at<0)){
+      if(typeof at!=='number')flags|=f.LegacyOrganization
+      if(row.autoTitle!=null && !isPlaceholder(row.autoTitle))flags|=f.HasTitle
+    }
+    data[offset+2]=flags
+    data[offset+3]=at??0
+  }
+  return {ids,data}
+}
+
 // See versions.rs for the layout. Only read the two possible turn positions,
 // never serialize their contents or retain the input array in a reusable cache.
-function columns(list:readonly RecordRow[],mode:'groups'|'tree'|'metadata',key=list){
-  const metadata=mode==='metadata'
+function columns(list:readonly RecordRow[],mode:'groups'|'tree'|'edges',key=list){
   const {ids,intern}=slots(key)
-  const width=metadata?4:8
+  const width=mode==='edges'?4:8
   const data=new Float64Array(width*list.length)
   for(let i=0;i<list.length;i++){
     const row=list[i],b=row.branch,offset=width*i
     data[offset]=intern(row.id)
     data[offset+3]=row.organizedAt??0
-    if(!metadata)data[offset+4]=row.updated
+    if(mode==='edges'){
+      if(b && typeof b!=='boolean'){
+        data[offset+1]=intern(b.parent)
+        if(b.root!=null)data[offset+2]=intern(b.root)
+      }
+      continue
+    }
+    data[offset+4]=row.updated
     if('turns' in row){
       if(!b || typeof b==='boolean')continue
       if(typeof b.thread==='string' && b.thread)data[offset+1]=intern(b.thread)
-      let flags=b.manual==null?1:b.manual?2:4
-      if(!metadata){
-        if(typeof b.parent==='string')data[offset+5]=intern(b.parent)
-        if(mode==='tree' && b.root!=null)data[offset+6]=intern(b.root)
-        data[offset+7]=typeof b.at==='number'?b.at:NaN
-        flags|=(b.change==='prompt'?8:b.change==='answer'?16:0) | (b.fresh?32:0) |
-          (row.turns?.[0]?64:0) | (typeof b.at==='number' && row.turns?.[b.at]?128:0)
-      }
-      data[offset+2]=flags
+      if(typeof b.parent==='string')data[offset+5]=intern(b.parent)
+      if(mode==='tree' && b.root!=null)data[offset+6]=intern(b.root)
+      data[offset+7]=typeof b.at==='number'?b.at:NaN
+      data[offset+2]=branchFlag(b.manual) | (b.change==='prompt'?8:b.change==='answer'?16:0) |
+        (b.fresh?32:0) | (row.turns?.[0]?64:0) | (typeof b.at==='number' && row.turns?.[b.at]?128:0)
     }else{
       if(typeof row.thread==='string' && row.thread)data[offset+1]=intern(row.thread)
-      if(!metadata && row.thread && row.link)data[offset+5]=intern(row.link.parent)
+      if(row.thread && row.link)data[offset+5]=intern(row.link.parent)
       data[offset+2]=256 | (row.automatic?512:0) | (row.link?1024:0) | (row.draft?2048:0) | (b?4096:0) | (row.starred?8192:0)
     }
   }
@@ -97,41 +129,28 @@ export function versionGroups<T extends RecordRow>(list:readonly T[],active?:str
 }
 
 export function organizedHistory(list:HistoryEntry[]):HistoryEntry[]{
-  const {ids,data}=columns(list,'metadata')
-  const sources=logic().organized_history(list,ids.size,data)
+  const {ids,data}=organizationColumns(list)
+  const {history_projection,HistoryProjection}=logic()
+  const plan=history_projection(list,ids.size,data)
   const out=list.slice()
-  for(let i=0;i<sources.length;i+=2){
-    const row=list[sources[i]],source=list[sources[i+1]]
-    // Original topics are display-only. Only explicit organization shares
-    // user metadata (name, folder and star) between snapshots.
-    if(!source.organizedAt || source.organizedAt<0){
-      if(!row.name && !source.name && row.turns.length && source.turns.length){
-        const autoTitle=automaticTitle(source)
-        if(autoTitle && row.autoTitle!==autoTitle)out[sources[i]]={...row,autoTitle}
+  if(!plan.length)return out
+  // Several revisions can inherit the same topic. Resolve it once per view.
+  const topics=new Map<number,string>()
+  for(let i=0;i<plan.length;i+=3){
+    const at=plan[i],from=plan[i+1],action=plan[i+2],row=list[at],source=list[from]
+    if(action===HistoryProjection.Topic){
+      let autoTitle=topics.get(from)
+      if(autoTitle===undefined){
+        autoTitle=automaticTitle(source)??''
+        topics.set(from,autoTitle)
       }
-      continue
+      if(autoTitle && row.autoTitle!==autoTitle)out[at]={...row,autoTitle}
+    }else if(row!==source){
+      const autoTitle=action===HistoryProjection.ShareTitle?source.autoTitle:row.autoTitle
+      out[at]={...row,name:source.name,autoTitle,starred:source.starred,folder:source.folder,organizedAt:source.organizedAt}
     }
-    const autoTitle=isPlaceholder(source.autoTitle)?row.autoTitle:source.autoTitle??row.autoTitle
-    if(row!==source)out[sources[i]]={...row,name:source.name,autoTitle,
-      starred:source.starred,folder:source.folder,organizedAt:source.organizedAt}
   }
   return out
-}
-
-// Expanded trees and lineage need only the raw edges, without version data.
-function edges(entries:HistoryEntry[],key:HistoryEntry[]){
-  const {ids,intern}=slots(key)
-  const data=new Float64Array(4*entries.length)
-  for(let i=0;i<entries.length;i++){
-    const row=entries[i],branch=row.branch
-    data[4*i]=intern(row.id)
-    if(branch){
-      data[4*i+1]=intern(branch.parent)
-      if(branch.root!=null)data[4*i+2]=intern(branch.root)
-    }
-    data[4*i+3]=row.organizedAt??0
-  }
-  return {ids,data}
 }
 
 function treeRows(active:Conversation,list:HistoryEntry[],lineage:false,expanded:boolean):Array<TreeRow & {branch:HistoryEntry['branch']}>
@@ -139,7 +158,7 @@ function treeRows(active:Conversation,list:HistoryEntry[],lineage:true,expanded:
 function treeRows(active:Conversation,list:HistoryEntry[],lineage:boolean,expanded:boolean){
   const entries=list.slice()
   entries.push(active)
-  const {ids,data}=expanded?edges(entries,list):columns(entries,'tree',list)
+  const {ids,data}=columns(entries,expanded?'edges':'tree',list)
   const order=logic().branch_tree(entries,ids.size,data,ids.get('')??0,lineage,expanded)
   // Rust returns the selected metadata index followed by row, level, rails
   // and (only for a collapsed tree) the base and projected parent indices.

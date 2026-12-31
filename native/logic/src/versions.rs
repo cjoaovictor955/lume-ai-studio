@@ -251,6 +251,46 @@ impl Rows<'_> {
     }
 }
 
+struct Ownership {
+    owners: Vec<usize>,
+    by_id: Vec<usize>,
+    duplicates: bool,
+}
+
+impl Rows<'_> {
+    fn ownership(&self, order: impl Iterator<Item = usize>) -> Ownership {
+        // Ownership is neither ancestry nor transitive. The last row
+        // determines the owner even for a duplicated legacy ID.
+        let n = self.slots + 1;
+        let mut owners: Vec<_> = (0..n).collect();
+        let mut by_id = vec![NONE; n];
+        let mut duplicates = false;
+        for i in order {
+            let id = self.slot(i, ID);
+            let thread = self.slot(i, THREAD);
+            owners[id] = if thread != 0 && self.automatic(i) {
+                thread
+            } else {
+                id
+            };
+            duplicates |= by_id[id] != NONE;
+            by_id[id] = i;
+        }
+        Ownership {
+            owners,
+            by_id,
+            duplicates,
+        }
+    }
+
+    fn prefer_metadata(&self, at: usize, source: &mut usize) {
+        let date = self.cell(at, ORGANIZED);
+        if date > 0. && (*source == NONE || date > self.cell(*source, ORGANIZED)) {
+            *source = at;
+        }
+    }
+}
+
 struct Group {
     head: usize,
     metadata: usize,
@@ -269,29 +309,13 @@ impl Groups {
     fn group(&self, id: usize) -> &Group {
         &self.groups[self.owners[id]]
     }
-    fn build(
-        rows: &Rows,
-        order: impl Iterator<Item = usize> + Clone,
-        active: usize,
-        metadata_only: bool,
-    ) -> Self {
-        // Ownership is neither ancestry nor transitive. The last row
-        // determines the owner even for a duplicated legacy ID.
-        let n = rows.slots + 1;
-        let mut owners: Vec<_> = (0..n).collect();
-        let mut by_id = vec![NONE; n];
-        let mut duplicates = false;
-        for i in order.clone() {
-            let id = rows.slot(i, ID);
-            let thread = rows.slot(i, THREAD);
-            owners[id] = if thread != 0 && rows.automatic(i) {
-                thread
-            } else {
-                id
-            };
-            duplicates |= by_id[id] != NONE;
-            by_id[id] = i;
-        }
+    fn build(rows: &Rows, order: impl Iterator<Item = usize> + Clone, active: usize) -> Self {
+        let Ownership {
+            owners,
+            by_id,
+            duplicates,
+        } = rows.ownership(order.clone());
+        let n = owners.len();
         let mut groups: Vec<_> = (0..n)
             .map(|_| Group {
                 head: NONE,
@@ -303,15 +327,7 @@ impl Groups {
         for i in order.clone() {
             let id = rows.slot(i, ID);
             let group = &mut groups[owners[id]];
-            let organized = rows.cell(i, ORGANIZED);
-            if organized > 0.
-                && (group.metadata == NONE || organized > rows.cell(group.metadata, ORGANIZED))
-            {
-                group.metadata = i;
-            }
-            if metadata_only {
-                continue;
-            }
+            rows.prefer_metadata(i, &mut group.metadata);
             group.draft |= rows.slot(i, FLAGS) & DRAFT != 0;
             let old = group.head;
             if old != NONE {
@@ -335,17 +351,15 @@ impl Groups {
             group.head = i;
         }
         let mut visible = Vec::new();
-        if !metadata_only {
-            for i in order {
-                let id = rows.slot(i, ID);
-                let head = groups[owners[id]].head;
-                if i == head
-                    || (duplicates
-                        && id == rows.slot(head, ID)
-                        && rows.list.get(i as u32) == rows.list.get(head as u32))
-                {
-                    visible.push(i as u32);
-                }
+        for i in order {
+            let id = rows.slot(i, ID);
+            let head = groups[owners[id]].head;
+            if i == head
+                || (duplicates
+                    && id == rows.slot(head, ID)
+                    && rows.list.get(i as u32) == rows.list.get(head as u32))
+            {
+                visible.push(i as u32);
             }
         }
         Self {
@@ -392,6 +406,17 @@ impl VersionGroups {
     }
     fn group(&self, id: &JsValue) -> &Group {
         self.graph.group(self.find(id))
+    }
+    // Reuse the immutable snapshot's flags and ID slots. Ordinary rows
+    // never need a JS lookup to rule out inheriting an original's title.
+    pub(crate) fn sidebar_original(&self, index: u32) -> Option<u32> {
+        let &(slot, flags) = self.summaries.get(index as usize)?;
+        let required = AUTO_SUMMARY | LINK;
+        if flags as usize & required != required {
+            return None;
+        }
+        let base = self.graph.by_id[self.graph.owners[slot as usize]];
+        (base != NONE).then_some(base as u32)
     }
     fn sidebar_row(&self, i: usize) -> ([u32; 3], bool) {
         let owner = self.graph.owners[self.summaries[i].0 as usize];
@@ -578,7 +603,7 @@ pub fn version_groups(list: Array, slots: Map, data: &[f64], active: &JsValue) -
         slots: slots.size() as usize,
     };
     let selected = slots.get(active).as_f64().unwrap_or_default() as usize;
-    let graph = Groups::build(&rows, 0..list.length() as usize, selected, false);
+    let graph = Groups::build(&rows, 0..list.length() as usize, selected);
     let mut components = navigation::Components::default();
     let summaries = (0..list.length() as usize)
         .map(|i| {
@@ -602,7 +627,7 @@ pub fn version_groups(list: Array, slots: Map, data: &[f64], active: &JsValue) -
 }
 
 #[wasm_bindgen]
-pub fn organized_history(list: &Array, slots: usize, data: &[f64]) -> Vec<u32> {
+pub fn history_projection(list: &Array, slots: usize, data: &[f64]) -> Vec<u32> {
     let rows = Rows {
         list,
         data,
@@ -616,18 +641,35 @@ pub fn organized_history(list: &Array, slots: usize, data: &[f64]) -> Vec<u32> {
     {
         return Vec::new();
     }
-    let graph = Groups::build(&rows, range.clone(), 0, true);
+    // The listing needs one source index per owner, not a full navigation
+    // group. Resolve duplicate IDs before choosing the newest metadata.
+    let graph = rows.ownership(range.clone());
+    let mut selected = vec![NONE; slots + 1];
+    for i in range.clone() {
+        if rows.cell(i, ORGANIZED) > 0. {
+            let owner = graph.owners[rows.slot(i, ID)];
+            rows.prefer_metadata(i, &mut selected[owner]);
+        }
+    }
     let mut sources = Vec::new();
     for i in range {
         let owner = graph.owners[rows.slot(i, ID)];
-        let mut meta = graph.groups[owner].metadata;
+        let mut meta = selected[owner];
         // Unorganized revisions may have been saved with independent titles.
         // Only the original within this thread can supply a fallback topic.
         if meta == NONE && !graph.duplicates && graph.owners[owner] == owner {
             meta = graph.by_id[owner];
         }
         if meta != NONE && meta != i {
-            sources.extend([i as u32, meta as u32]);
+            // Decide inheritance while both records are hot. Do not allocate
+            // an intermediate list of all candidate pairs for the sidebar.
+            if let Some(action) = crate::history_view::projection(
+                rows.cell(i, FLAGS) as u32,
+                rows.cell(meta, FLAGS) as u32,
+                rows.cell(meta, ORGANIZED),
+            ) {
+                sources.extend([i as u32, meta as u32, action as u32]);
+            }
         }
     }
     sources

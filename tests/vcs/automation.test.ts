@@ -5,6 +5,7 @@ import {getModel,withModel} from '../../shared/models.ts'
 import type {ChatEvent,ChatRequest} from '../../shared/types.ts'
 import {permission,permissionKey,runVcs,references} from '../../src/vcs/automation.ts'
 import {applyEvent,newAnswer,usageTable} from '../../src/chat/chat.ts'
+import {messageSize} from '../../src/chat/context.ts'
 import {documentFile} from '../../src/vcs/extensions.ts'
 import {syncDocuments} from '../../src/account/sync.ts'
 import {groq} from '../../server/providers/groq.ts'
@@ -81,6 +82,19 @@ test('VCS separa trechos do texto, arquivos ausentes e cancelamento',async()=>{
   assert.match(result.notes[0],/b.pdf.*pendente/)
   await assert.rejects(references('',request,'azul',AbortSignal.abort()),/aborted/i)
 })
+test('A prévia inicial ignora espaços isolados e conserva literalmente os trechos úteis',async()=>{
+  const store=device()
+  const docs=[{id:'1',name:'branco.txt'},{id:'2',name:'notas.txt'}]
+  store.setItem('lume.vcs.1',JSON.stringify([{id:'a',docs}]))
+  const text='  Notas\n\t'
+  await documentFile('','1',new File([' \t\n'.repeat(4000)],'branco.txt'))
+  await documentFile('','2',new File([text],'notas.txt'))
+  for(const query of ['','ausente']){
+    const {files}=await references('',request,query,new AbortController().signal)
+    assert.equal(files.length,1)
+    assert.equal(files[0].data,text)
+  }
+})
 test('Uma referência grande demais não descarta trechos menores que já cabiam',async()=>{
   const store=device()
   const docs=[{id:'1',name:'curto.txt'},{id:'2',name:'azul.txt'}]
@@ -142,6 +156,55 @@ test('VCS inclui nomes de arquivos e ferramentas na margem antes de enviar a amo
   })
   await assert.rejects(stream.next(),/contexto das ferramentas/)
   assert.equal(sent,false)
+})
+test('VCS compacta só resultados e arredonda o texto dos anexos restantes uma vez',async()=>{
+  const store=device()
+  const skills=['A','B','C'].map(name=>({id:name,name,text:name.repeat(2101)}))
+  store.setItem('lume.vcs.1',JSON.stringify([{id:'a',docs:[],automate:true,skills:skills.map(s=>s.id)}]))
+  store.setItem('lume.skills.1',JSON.stringify(skills))
+  const files=skills.slice(1).map(s=>({name:'Skill · '+s.name+'.txt',mime:'text/plain' as const,data:s.text}))
+  const promptCost=messageSize({text:request.system}).cost+messageSize(request.messages[0]).cost+8
+  const pairCost=messageSize({text:'',files}).cost
+  assert.equal(pairCost+1,files.reduce((n,file)=>n+messageSize({text:'',files:[file]}).cost,0))
+  for(const shortage of [0,1]){
+    const input={...request,maxTokens:getModel(request.model).context-promptCost-pairCost+shortage}
+    const sent:ChatRequest[]=[]
+    const stream=runVcs(input,'',new AbortController().signal,async function*(turn){
+      sent.push(turn)
+      if(sent.length===1)for(const tool of turn.capabilities??[])yield {type:'invoke',name:tool.name,args:'{}'}
+      yield {type:'done'}
+    })
+    const output:ChatEvent[]=[]
+    for await(const event of stream)output.push(event)
+    assert.equal(output.at(-1)?.type,'done')
+    assert.equal(sent.length,2)
+    assert.deepEqual(sent[1].messages,[{...input.messages[0],files:files.slice(shortage)}])
+    assert.equal(input.messages[0].files,undefined)
+  }
+})
+test('VCS valida a rodada inteira antes da primeira ação e mede argumentos em UTF-16',async()=>{
+  const store=device()
+  store.setItem('lume.vcs.1',JSON.stringify([{id:'a',docs:[],automate:true,skills:['s'],actionLimit:1}]))
+  store.setItem('lume.skills.1',JSON.stringify([{id:'s',name:'Revisão',text:'Revise.'}]))
+  const call={type:'invoke' as const,name:'lume_skill_0',args:'{}'}
+  const max='{"x":"'+'😀'.repeat(32764)+'"}'
+  assert.equal(max.length,65536)
+  const send=(batch:ChatEvent[])=>async function*(input:ChatRequest):AsyncGenerator<ChatEvent>{
+    if(input.capabilities)yield* batch
+    yield {type:'done'}
+  }
+  const accepted=await events(send([...Array(7).fill(call),{...call,args:max}]))
+  assert.equal(accepted.filter(e=>e.type==='activity' && e.label.startsWith('Consulta')).length,1)
+  for(const [batch,error] of [
+    [[call,{...call,args:'['}],/incompletos/],
+    [[call,{...call,args:'null'}],/inválidos/],
+    [[call,{...call,args:'[]'}],/inválidos/],
+    [[call,{...call,args:max+' '}],/autorizada/],
+    [Array(9).fill(call),/autorizada/]
+  ] as const){
+    const stream=runVcs(request,'',new AbortController().signal,send([...batch]))
+    await assert.rejects(stream.next(),error)
+  }
 })
 test('VCS interrompe o relógio de raciocínio durante a consulta e a espera pela rodada seguinte',async()=>{
   const store=device()

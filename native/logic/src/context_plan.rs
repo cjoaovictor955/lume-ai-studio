@@ -52,7 +52,7 @@ pub struct ContextPlan {
 }
 
 fn text_limit(tokens: f64, bytes: f64) -> f64 {
-    (tokens * 3.5).min(bytes / 2.).floor()
+    (tokens * crate::CHARS_PER_TOKEN).min(bytes / 2.).floor()
 }
 
 #[wasm_bindgen]
@@ -151,8 +151,13 @@ impl ContextPlan {
         false
     }
 
-    /// Round once on the combined prompt, including any text attachments.
-    pub fn prefix(&mut self, extra: f64) {
+    /// Headers, PDF and image costs are fixed. Re-round only the combined
+    /// weighted text, including the bodies of all attached text files.
+    pub fn prefix_text(&mut self, chars: f64, prefix: f64) {
+        self.prefix(crate::estimate_tokens(chars + prefix) - crate::estimate_tokens(chars));
+    }
+
+    fn prefix(&mut self, extra: f64) {
         self.tokens += extra;
         self.bytes += self.prefix_bytes;
     }
@@ -243,6 +248,15 @@ mod tests {
         assert_eq!(p.tokens, 129.);
         assert_eq!(p.input_room(), 0.);
         assert!(!p.too_large());
+    }
+
+    #[test]
+    fn text_prefix_shares_the_partial_token_of_an_attachment() {
+        let mut p = ContextPlan::default();
+        p.prefix_text(3.25, 0.25);
+        assert_eq!(p.tokens, 0.);
+        p.prefix_text(3.25, 0.5);
+        assert_eq!(p.tokens, 1.);
     }
 
     #[test]

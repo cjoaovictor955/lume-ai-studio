@@ -96,6 +96,7 @@ pub extern "C" fn run(count: usize, compact: u32) -> bool {
         |i| read(&INPUT[i]),
         &OUTPUT[..count],
         order,
+        None,
         core::array::from_fn(|i| read(&PARAMS[i])),
     ) else {
         return false;

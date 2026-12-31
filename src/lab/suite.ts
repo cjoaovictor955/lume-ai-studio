@@ -1,40 +1,34 @@
-import {challenge,exercises,requestFor,type Sample} from './experiments.ts'
-import {t} from '../ui/i18n.ts'
+import {exercises,validateSuiteRequests,type Sample} from './experiments.ts'
+import {locale,t} from '../ui/i18n.ts'
+import {logic} from '../platform/logic.ts'
+import type {Round} from './session.ts'
 
 export type TestCase=Pick<Sample,'text'|'expected'> & {title:string}
+export type Retry=Round & {taskIndex?:number}
+
+// A disabled button must not disclose which model was assigned to A or B.
+// Further tasks in the suite still need both models, even after revelation.
+export function retryTargets(retry:Retry,targets:string[],remaining:number,revealedThrough:number){
+  if(remaining>0 || (retry.blind && retry.batch>revealedThrough))return targets
+  return retry.order.slice(retry.offset)
+}
 
 export function quickSuite(level:number):TestCase[]{
-  return ['Conta encadeada','Ordenação','Cruzar tabelas','Extrair pedido'].map(title=>{
-    const {text,expected}=challenge(title,level)
-    return {title,text,expected}
-  })
+  return logic().lab_quick_suite(level,locale(),Math.random)
 }
 
 export function readSuite(raw:string):TestCase[]{
-  const invalid=()=>new Error(t('Bateria inválida. Use uma lista JSON com text e, opcionalmente, title e expected.',
+  return logic().lab_read_suite(raw,exercises.Texto,t('Bateria inválida. Use uma lista JSON com text e, opcionalmente, title e expected.',
     'Invalid suite. Use a JSON array with text and optional title and expected.',
     'Batería no válida. Usa una lista JSON con text y, opcionalmente, title y expected.'))
-  let data:unknown
-  try{data=JSON.parse(raw)}catch{throw invalid()}
-  if(!Array.isArray(data) || !data.length)throw invalid()
-  return data.map(item=>{
-    if(typeof item?.text!=='string'|| !item.text.trim() ||
-        item.expected!==undefined && typeof item.expected!=='string' ||
-        item.title!==undefined && typeof item.title!=='string' ||
-        Object.keys(item).some(k=>!['title','text','expected'].includes(k)))throw invalid()
-    const title=exercises.Texto.includes(item.title)?item.title:'Personalizado'
-    return {title,text:item.text.trim(),expected:item.expected?.trim()||undefined}
-  })
 }
 
 // Check the entire queue before the first paid request. Imported cases never set
 // a provider, system prompt, model, tool or attachment.
-export function checkSuite(cases:TestCase[],models:string[]){
-  cases.forEach((entry,index)=>{
-    try{for(const model of models)requestFor(model,{text:entry.text})}
-    catch(error){
-      if(error instanceof Error)throw new Error('#'+(index+1)+' · '+error.message)
-      throw error
-    }
-  })
+export function checkSuite(cases:TestCase[],models:string[],resume?:Retry){
+  if(resume?.taskIndex===undefined)return validateSuiteRequests(cases,models)
+  // Match runRound's saved sample and shuffled order for the unfinished task.
+  validateSuiteRequests([resume.sample],resume.order.slice(resume.offset),resume.taskIndex)
+  const next=resume.taskIndex+1
+  if(next<cases.length)validateSuiteRequests(cases.slice(next),models,next)
 }

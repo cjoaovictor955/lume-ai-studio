@@ -22,42 +22,30 @@ export type RecordStep={
 }
 export type Assignment={task:string,notes:string,context:string}
 export type Report={task:string,created:number,rows:RecordStep[]}
-export function member(name:string,settings:Settings,agent?:Agent):Member{
-  const source=agent?.settings??settings
-  const found=resolveModel(source.model)
-  if(!found || found.picture || found.unavailable || found.provider!==source.provider){
-    return {id:crypto.randomUUID(),name,mission:'',vcs:agent?.id,skills:[],window:0,settings:{...source}}
+
+const registry={resolveModel,getModel,withModel,outputLimit,agentSettings,storedSettings,restoreSettings}
+function messages(){
+  return {
+    vcs:t('VCS indisponível','Missing VCS','VCS no disponible'),
+    model:t('Modelo indisponível','Missing model','Modelo no disponible'),
+    vcsModel:t('Modelo do VCS indisponível','Missing VCS model','Modelo del VCS no disponible'),
+    checkModel:t('Confira o modelo do agente','Check agent model','Revisa el modelo del agente'),
+    task:t('Descreva uma tarefa.','Describe a task.','Describe una tarea.'),
+    parameters:t('Revise o nome e os parâmetros dos agentes.','Check agent names and parameters.','Revisa los nombres y parámetros de los agentes.'),
+    window:t('Revise a janela e a saída.','Check window and output.','Revisa ventana y salida.')
   }
-  const initial=agent?agentSettings(agent):settings
-  const model=getModel(initial.model)
-  const value=withModel(model,agent?initial:{...initial,vcs:undefined,system:''})
-  if(value.promptCache?.provider==='gemini')delete value.promptCache
-  return {id:crypto.randomUUID(),name,mission:'',vcs:agent?.id,skills:[],window:model.context,
-    settings:storedSettings({...value,image:false,maxTokens:value.maxTokens??Math.min(4096,outputLimit(model),Math.floor(model.context/2))})}
 }
 
-export function configured(m:Member,vcs:Agent[]){
-  const agent=m.vcs?vcs.find(a=>a.id===m.vcs):undefined
-  if(m.vcs && !agent)throw Error(t('VCS indisponível','Missing VCS','VCS no disponible'))
-  if(resolveModel(m.settings.model)?.provider!==m.settings.provider || (agent&&resolveModel(agent.settings.model)?.provider!==agent.settings.provider))throw Error(t('Modelo indisponível','Missing model','Modelo no disponible'))
-  const current=restoreSettings(m.settings)
-  const preset=agent && agentSettings(agent)
-  if(preset&&(getModel(preset.model).unavailable||getModel(preset.model).picture))throw Error(t('Modelo do VCS indisponível','Missing VCS model','Modelo del VCS no disponible'))
-  const base=preset?.vcs?.locked?preset:current
-  const model=getModel(base.model)
-  if(model.unavailable||model.picture||model.id!==m.settings.model)throw Error(t('Confira o modelo do agente','Check agent model','Revisa el modelo del agente'))
-  const settings=withModel(model,{...current,effort:base.effort,pro:base.pro,
-    web:current.web&&(!preset||preset.web),code:current.code&&(!preset||preset.code),
-    system:preset?.system??current.system,vcs:preset?.vcs,image:false})
-  return settings
+export function member(name:string,settings:Settings,agent?:Agent):Member{
+  return logic().team_member(crypto.randomUUID(),name,settings,agent,registry)
 }
 
-const integer=(x:number,min:number,max:number)=>Number.isSafeInteger(x)&&x>=min&&x<=max
+export function configured(m:Member,vcs:Agent[]):Settings{
+  return logic().team_configured(m,vcs,registry,messages())
+}
+
 export function room(m:Member,s:Settings){
-  const model=getModel(s.model)
-  const output=s.maxTokens??0
-  if(!integer(m.window,1,model.context)||!integer(output,16,outputLimit(model)))return 0
-  return logic().team_room(model.context,m.window,output,outputLimit(model))
+  return logic().team_input_limit(m,s,registry)
 }
 
 export function schedule(team:Team){
@@ -71,22 +59,18 @@ function fits(request:ChatRequest,limit:number){
     throw Error(t('O contexto não cabe. Reduza as referências ou aumente a janela.','Context too large. Reduce references or increase the window.','El contexto no cabe. Reduce las referencias o aumenta la ventana.'))
 }
 
+type Prepared={s:Settings,limit:number,mission:string,name:string,agent:Agent|undefined,skills:ReturnType<typeof selectedSkills>}
 export function prepareTeam(team:Team,assignment:Assignment,suffix:string){
-  if(!assignment.task.trim())throw Error(t('Descreva uma tarefa.','Describe a task.','Describe una tarea.'))
-  const agents=list<Agent>('lume.vcs.1'+suffix)
-  const participants=team.members.map(m=>{
-    const s=configured(m,agents)
-    if(!m.name.trim() || (s.temperature!==undefined && !(s.temperature>=0&&s.temperature<=2)) ||
-      (s.topP!==undefined && !(s.topP>0&&s.topP<=1)) || (s.repetition!==undefined && !(s.repetition>0&&s.repetition<=2)))
-      throw Error(t('Revise o nome e os parâmetros dos agentes.','Check agent names and parameters.','Revisa los nombres y parámetros de los agentes.'))
-    const limit=room(m,s)
-    if(!limit || m.settings.maxTokens!==s.maxTokens)throw Error(m.name+' · '+t('Revise a janela e a saída.','Check window and output.','Revisa ventana y salida.'))
-    const skills=selectedSkills(suffix,m.skills)
-    const mission=[m.mission,...skills.map(k=>k.name+'\n'+k.text)].filter(Boolean).join('\n\n')
+  function participant({s,limit,mission,name,agent,skills}:Prepared){
     const prompt=(reviews:string,editor:boolean):Message=>({role:'user',
       text:logic().team_prompt(assignment.task,mission,assignment.notes,assignment.context,reviews,editor,locale())})
     fits({...s,messages:[prompt('',false)]},limit)
-    return {s,limit,prompt,name:m.name,agent:agents.find(a=>a.id===m.vcs),skills}
+    return {s,limit,prompt,name,agent,skills}
+  }
+  const participants:ReturnType<typeof participant>[]=logic().team_prepare(team.members,assignment.task,registry,messages(),{
+    agents:()=>list<Agent>('lume.vcs.1'+suffix),
+    skills:(ids:string[])=>selectedSkills(suffix,ids),
+    participant
   })
   return participants
 }

@@ -19,8 +19,7 @@ fn restart(next: &[u8], minimum: usize) -> Option<usize> {
     None
 }
 
-#[wasm_bindgen]
-pub fn document_boundaries(text: &str, minimum: u32) -> Vec<u32> {
+pub(crate) fn document_boundaries(text: &str, minimum: u32) -> Vec<u32> {
     let mut cuts = Vec::new();
     if text.len() > 524_288 {
         return cuts;

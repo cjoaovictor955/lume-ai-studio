@@ -3,6 +3,7 @@ import {useLayoutEffect,useRef,useState,type CSSProperties} from 'react'
 import {RotateCcw} from 'lucide-react'
 import {Dialog,IconButton,Switch} from './common.tsx'
 import {contrast,normalizeHex,readableText} from './palette.ts'
+import {logic} from '../platform/logic.ts'
 const fonts=['Inter Variable','system-ui','Georgia','Consolas','Arial']
 const colors={
   accent:()=>t('Destaque', 'Accent', 'Acento'),
@@ -38,30 +39,22 @@ const ranges={
 export const original={title:'Como posso ajudar?',placeholder:'Mensagem…',font:fonts[0],size:16,width:690,fluid:true,radius:22,leading:1.65,gap:28,
   wave:true,motion:true,swipes:true,handles:true,quick:true,stats:true,bubbles:true,tools:false,dense:false,palette:{} as Record<string,string>}
 export type Look=typeof original
-export function appearance(raw:string|null) {
-  const result={...original,palette:{} as Record<string,string>}
-  try {
-    const data=JSON.parse(raw??'{}')
-    for(const k of Object.keys(flags) as (keyof typeof flags)[]) if(typeof data[k]==='boolean') result[k]=data[k]
-    for(const k of Object.keys(ranges) as (keyof typeof ranges)[]) {
-      const [,min,max]=ranges[k]
-      if(Number.isFinite(data[k]) && data[k]>=min && data[k]<=max)result[k]=data[k]
-    }
-    if(typeof data.motion==='boolean')result.motion=data.motion
-    result.fluid=typeof data.fluid==='boolean'?data.fluid:result.width===original.width
-    for(const k of ['title','placeholder'] as const) if(typeof data[k]==='string')result[k]=data[k]
-    if(fonts.includes(data.font))result.font=data.font
-    for(const k of Object.keys(colors))if(/^#[0-9a-f]{6}$/i.test(data.palette?.[k]))result.palette[k]=data.palette[k]
-  }catch{ /* A broken theme must never prevent opening the reset control. */ }
-  return result
+const flagKeys=Object.keys(flags) as (keyof typeof flags)[]
+const storedFlags=[...flagKeys,'motion']
+const colorKeys=Object.keys(colors)
+const rangeKeys=Object.keys(ranges) as (keyof typeof ranges)[]
+const limits=rangeKeys.map(key=>[key,ranges[key][1],ranges[key][2]] as const)
+
+export function appearance(raw:string|null):Look {
+  return logic().restore_appearance(raw,original,storedFlags,limits,fonts,colorKeys)
 }
 export function themeStyle(v:Look) {
   return {fontFamily:v.font+', system-ui, sans-serif','--width':v.fluid?'92%':v.width+'px','--reading':v.size+'px','--curve':v.radius+'px',
     '--leading':v.leading,'--gap':v.gap+'px',...Object.fromEntries(Object.entries(v.palette).map(([k,val])=>['--'+k,val]))} as CSSProperties
 }
-export type MotionMode='system'|'on'|'off'
-export function motionMode(raw:string|null,legacy:boolean):MotionMode {
-  return raw==='on'||raw==='off'||raw==='system'?raw:legacy?'system':'off'
+export type MotionMode=ReturnType<typeof motionMode>
+export function motionMode(raw:string|null,legacy:boolean) {
+  return logic().motion_mode(raw,legacy)
 }
 export function Personal({value,preview,apply,close,mode,setMode,reduced}:{mode:MotionMode,setMode:(mode:MotionMode)=>void,reduced:boolean,value:Look,preview:(v:Look)=>void,apply:(v:Look,reset:boolean)=>void,close:()=>void}) {
   const [reset,setReset]=useState(false)
@@ -73,7 +66,7 @@ export function Personal({value,preview,apply,close,mode,setMode,reduced}:{mode:
     const root=sample.current?.closest('.app')
     if(!root)return
     const style=getComputedStyle(root)
-    setResolved(Object.fromEntries(Object.keys(colors).map(k=>[k,normalizeHex(style.getPropertyValue('--'+k))])))
+    setResolved(Object.fromEntries(colorKeys.map(k=>[k,normalizeHex(style.getPropertyValue('--'+k))])))
   },[value.palette])
   const dim=resolved.base && contrast(resolved.base,resolved.body)<4.5
   const cancel=()=>{preview(start);close()}
@@ -110,7 +103,7 @@ export function Personal({value,preview,apply,close,mode,setMode,reduced}:{mode:
         on={value.fluid} change={fluid=>patch({fluid})}/>
       <div className="duo"><label className="field">{t('Fonte', 'Font', 'Fuente')}<select value={value.font} onChange={e=>patch({font:e.target.value})}>
         {fonts.map(f=><option key={f}>{f}</option>)}</select></label>
-        {(Object.keys(ranges) as (keyof typeof ranges)[]).map(k=>{
+        {rangeKeys.map(k=>{
           if(k==='width' && value.fluid)return null
           const [label,min,max,step]=ranges[k]
           return <label key={k} className="field">{label()} · {value[k]}<input type="range" min={min} max={max} step={step}
@@ -129,7 +122,7 @@ export function Personal({value,preview,apply,close,mode,setMode,reduced}:{mode:
       <button onClick={()=>patch({palette:{}})}>{t('Usar cores do tema', 'Use theme colors', 'Usar colores del tema')}</button>
     </details>
     <details><summary>{t('Elementos e movimento', 'Elements and motion', 'Elementos y movimiento')}</summary>
-      {(Object.keys(flags) as (keyof typeof flags)[]).map(k=><Switch title={flags[k]()} key={k} on={value[k]} change={v=>patch({[k]:v})}/>)}
+      {flagKeys.map(k=><Switch title={flags[k]()} key={k} on={value[k]} change={v=>patch({[k]:v})}/>)}
       <label className="row"><input type="checkbox" checked={reset} onChange={e=>setReset(e.target.checked)}/>
         {t('Restaurar tamanhos neste dispositivo ao salvar','Reset sizes on this device when saving','Restablecer tamaños en este dispositivo al guardar')}
       </label>

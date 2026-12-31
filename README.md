@@ -24,14 +24,21 @@ Português (Brasil) · English · Español
 
 [Notas da versão](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest) · [Verificar SHA-256](https://github.com/cjoaovictor955/lume-ai-studio/releases/latest/download/SHA256SUMS.txt) · [Instalação e atualizações](app/README.md)
 
-## Novidades da 1.36.0
+## Novidades da 1.37.0
+
+- **Histórico** preserva a recuperação de rascunhos por conversa e verifica as páginas do catálogo antes de mostrá-las.
+- **Contexto** reaproveita a seleção em conversas longas quando os termos, limites e fixados continuam válidos.
+- **Voz e VCS** preservam medições em eventos repetidos e evitam trechos duplicados no fim de páginas de PDF.
+- **Modo Teste** retoma os envios pendentes e distingue números grandes em gabaritos JSON.
+
+### Desde a 1.36.0
 
 - **Work** reúne tarefas, fontes e entregas. Inclua as pendências em um pedido, cole referências ou use uma resposta concluída como fonte da próxima entrega.
 - **Code** abre nos arquivos. Arraste arquivos de texto, escolha as linhas e comece por uma correção, revisão ou criação de testes.
 - **Controles** ganharam alças de pontos, um botão para exibi-las e menus que acompanham o tema em navegadores compatíveis.
 - **Rust e WebAssembly** cuidam de mais etapas do cálculo de contexto, da validação de projetos, do processamento de arquivos, das equipes e do Modo Teste.
 
-[Comparar site, Windows e Android](guides/plataformas.md) · [Guia de Work, Code e cache](guides/work-code.md) · [Atualizar o aplicativo](app/README.md#atualizar-para-a-1360) · [Medições e testes](native/README.md#medir)
+[Comparar site, Windows e Android](guides/plataformas.md) · [Guia de Work, Code e cache](guides/work-code.md) · [Atualizar o aplicativo](app/README.md#atualizar-para-a-1370) · [Medições e testes](native/README.md#medir)
 
 ## Primeiros passos
 
@@ -80,17 +87,17 @@ Esta contagem local usa os bytes dos arquivos de código no índice Git, agrupad
 <!-- languages:start -->
 | Linguagem | Bytes | Participação |
 | --- | ---: | ---: |
-| TypeScript | 1.872.283 | 64,79% |
-| Rust | 514.234 | 17,80% |
-| JavaScript | 220.168 | 7,62% |
-| CSS | 186.788 | 6,46% |
-| C++ | 58.197 | 2,01% |
-| Java | 31.857 | 1,10% |
-| PowerShell | 4.435 | 0,15% |
+| TypeScript | 1.923.616 | 60,19% |
+| Rust | 765.342 | 23,95% |
+| JavaScript | 223.885 | 7,01% |
+| CSS | 186.788 | 5,84% |
+| C++ | 58.197 | 1,82% |
+| Java | 31.857 | 1,00% |
+| PowerShell | 4.435 | 0,14% |
 | Batch | 871 | 0,03% |
 | HTML | 613 | 0,02% |
 | C | 230 | 0,01% |
-| **Total** | **2.889.676** | **100%** |
+| **Total** | **3.195.834** | **100%** |
 <!-- languages:end -->
 
 Na raiz do projeto, crie a pasta `.cache` se necessário e compile o contador com `rustc --edition 2021 scripts/languages.rs --out-dir .cache`. Após preparar o código para o commit, use `./.cache/languages --write` para atualizar a tabela ou `./.cache/languages --check` para conferi-la. O comando `./.cache/languages --compare HEAD` compara a última revisão com o índice Git. Para comparar duas revisões, use `./.cache/languages --compare HEAD~1 HEAD`.

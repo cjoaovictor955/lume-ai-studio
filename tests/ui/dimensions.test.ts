@@ -81,3 +81,26 @@ test('Alças aparecem por padrão e respeitam preferência explícita por oculta
     assert.equal(appearance(JSON.stringify(look)).handles,true)
   } finally {await vite.close()}
 })
+
+test('O visual restaura perfis antigos e mantém o padrão só nos campos inválidos',async()=>{
+  const vite=await createServer({configFile:false,server:{middlewareMode:true,hmr:false,ws:false,watch:null},optimizeDeps:{noDiscovery:true}})
+  try {
+    const {appearance,original,motionMode}=await vite.ssrLoadModule('/src/ui/Personal.tsx')
+    for(const raw of [null,'null','{','[]','{"width":1281,"size":"24","handles":0}']){
+      assert.deepEqual(appearance(raw),original)
+    }
+    const look=appearance(JSON.stringify({
+      title:'',placeholder:'🌙',font:'Georgia',width:480,size:24,radius:0,leading:2.2,gap:65,
+      motion:false,tools:true,palette:{accent:'#Aa00FF',rail:'#000',unknown:'#ffffff'}
+    }))
+    assert.deepEqual(look,{...original,title:'',placeholder:'🌙',font:'Georgia',width:480,fluid:false,
+      size:24,radius:0,leading:2.2,motion:false,tools:true,palette:{accent:'#Aa00FF'}})
+    assert.equal(appearance('{"width":1280,"fluid":true}').fluid,true)
+    assert.equal(appearance('{"width":690,"fluid":false}').fluid,false)
+    assert.equal(motionMode(null,look.motion),'off')
+    assert.equal(motionMode('invalid',true),'system')
+    for(const mode of ['on','off','system'])assert.equal(motionMode(mode,false),mode)
+    assert.deepEqual(appearance(JSON.stringify(look)),look)
+    assert.notEqual(appearance(null).palette,original.palette)
+  } finally {await vite.close()}
+})

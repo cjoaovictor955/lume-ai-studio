@@ -8,9 +8,12 @@ type Limits={
 type Selection={selected:Uint8Array,tokens:number,bytes:number,reserve:number}
 
 const load=lazyWasm(context)
-// Wasm pages remain allocated after a large call. Limit temporary numeric
-// copies to 8 MiB. Larger histories are processed in full by the JS path.
+// Wasm pages remain allocated after a large call. Limit numeric copies to
+// 8 MiB, including the chronological mask and any temporary page buffers.
 const dynamicBytes=8*1024*1024
+export const pinIndexLimit=4096
+const fixedCapacity=16384
+const noOrder=new Uint32Array()
 
 // One column per 32 filter bits. Only the two columns touched by the
 // current term cross the bridge, independent of the total filter width.
@@ -110,12 +113,54 @@ export function scoreTerms(count:number,masks:Uint8Array[],allowWeb?:(i:number)=
   return scores
 }
 
+// Cached message costs outlive changes to pin state. Build both representations
+// in one pass and use them synchronously so a stale index can never escape.
+export function selectTurnWindow(costs:Float64Array,limits:Limits,order:Uint32Array|undefined,
+  turns:readonly {pinned?:boolean}[]):Selection {
+  const count=turns.length
+  if(costs.length!==count*3 || (order && order.length!==count))
+    throw new RangeError('Invalid context metrics')
+  let sparse:number[]|undefined
+  if(order || count<=fixedCapacity || count>dynamicBytes){
+    for(let i=0;i<count;i++)costs[i*3+2]=turns[i].pinned?1:0
+  }else{
+    sparse=[]
+    for(let i=0;i<count;i++){
+      const pinned=turns[i].pinned
+      costs[i*3+2]=pinned?1:0
+      if(pinned && sparse){
+        if(sparse.length<pinIndexLimit)sparse.push(i)
+        else sparse=undefined
+      }
+    }
+  }
+  return selectPrepared(costs,limits,order,sparse)
+}
+
+// External hints must match every pin in chronological order, including ties
+// in the floating-point sums. Fall back to the canonical column on disagreement.
+function checkedPins(costs:Float64Array,pins:Uint32Array,ranked:boolean){
+  if(pins.length>pinIndexLimit)return
+  const count=costs.length/3
+  for(const index of pins)if(index>=count)throw new RangeError('Invalid context order')
+  if(ranked)return
+  let next=0
+  for(let i=0;i<count;i++)if(costs[i*3+2] && pins[next++]!==i)return
+  if(next===pins.length)return pins
+}
+
 // Costs contain (tokens, bytes, pinned) per exchange. An order is supplied
 // only in compact mode. Never return a view into the reusable Wasm memory.
-export function selectWindow(costs:Float64Array,limits:Limits,order?:Uint32Array):Selection {
+export function selectWindow(costs:Float64Array,limits:Limits,order?:Uint32Array,pins?:Uint32Array):Selection {
   const count=costs.length/3
   if(!Number.isInteger(count) || (order && order.length!==count))
     throw new RangeError('Invalid context metrics')
+  const sparse=pins && count>fixedCapacity && count<=dynamicBytes?checkedPins(costs,pins,!!order):undefined
+  return selectPrepared(costs,limits,order,sparse)
+}
+
+function selectPrepared(costs:Float64Array,limits:Limits,order?:Uint32Array,sparse?:Uint32Array|number[]):Selection {
+  const count=costs.length/3
   const wasm=load()
   if(!wasm)return selectTypeScript(costs,limits,order)
   const {memory,capacity,run,INPUT,OUTPUT,ORDER,PARAMS,TOTALS}=wasm
@@ -123,21 +168,31 @@ export function selectWindow(costs:Float64Array,limits:Limits,order?:Uint32Array
     !(INPUT instanceof WebAssembly.Global) || !(OUTPUT instanceof WebAssembly.Global) ||
     !(ORDER instanceof WebAssembly.Global) || !(PARAMS instanceof WebAssembly.Global) ||
     !(TOTALS instanceof WebAssembly.Global)) throw new TypeError('Invalid Lume context module')
+  const values=[limits.tokens,limits.bytes,limits.budget,limits.available,limits.byteLimit,limits.full]
   if(count>capacity()){
-    // A reverse scan typically stops after a few turns. Copying the whole
-    // history into the dynamic module pays off only for a ranked selection.
-    if(!order || costs.byteLength+order.byteLength+count>dynamicBytes)
+    if(count>dynamicBytes)return selectTypeScript(costs,limits,order)
+    const params=new Float64Array(values)
+    const contiguous=order && costs.byteLength+order.byteLength+count+params.byteLength<=dynamicBytes
+    // The small scanner may already be loaded when the larger module is
+    // blocked. Recover from initialization only, never from selector errors.
+    let api:ReturnType<typeof logic>
+    try{api=logic()}catch(error){
+      if(error instanceof WebAssembly.CompileError || error instanceof WebAssembly.LinkError ||
+         error instanceof RangeError)return selectTypeScript(costs,limits,order)
+      throw error
+    }
+    const selected=contiguous?api.large_window(costs,order,params)
+      :api.paged_window(costs,order??noOrder,params,sparse)
+    if(!selected){
+      if(contiguous)throw new RangeError('Invalid context order')
       return selectTypeScript(costs,limits,order)
-    const params=Float64Array.of(limits.tokens,limits.bytes,limits.budget,limits.available,limits.byteLimit,limits.full)
-    const selected=logic().large_window(costs,order,params)
-    if(!selected)throw new RangeError('Invalid context order')
+    }
     return {selected,tokens:params[0],bytes:params[1],reserve:params[2]}
   }
   const {buffer}=memory
   new Float64Array(buffer,Number(INPUT.value),costs.length).set(costs)
   if(order)new Uint32Array(buffer,Number(ORDER.value),count).set(order)
-  new Float64Array(buffer,Number(PARAMS.value),6).set([limits.tokens,limits.bytes,limits.budget,
-    limits.available,limits.byteLimit,limits.full])
+  new Float64Array(buffer,Number(PARAMS.value),6).set(values)
   if(run(count,order?1:0)!==1)throw new RangeError('Invalid context order')
   const [tokens,bytes,reserve]=new Float64Array(buffer,Number(TOTALS.value),3)
   return {tokens,bytes,reserve,selected:new Uint8Array(buffer,Number(OUTPUT.value),count).slice()}

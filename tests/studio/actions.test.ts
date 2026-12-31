@@ -75,6 +75,19 @@ test('limita propostas por resposta e por execução e evita processar respostas
   assert.deepEqual(read('x'.repeat(262144)+'\n'+block(run))?.actions,[])
 })
 
+test('conta unidades UTF-16 e linhas dos dois trechos e recusa substitutos isolados do texto original',()=>{
+  const edit={op:'replace',path:'🦀'.repeat(110),before:'🦀'.repeat(899),after:'🦀'}
+  const lines={...edit,before:'\n'.repeat(26),after:'x'}
+  for(const action of [edit,lines])assert.deepEqual(read(block(action))?.actions,[action])
+  for(const action of [{...edit,path:edit.path+'x'},{...edit,after:'🦀x'},{...lines,after:'x\n'}]){
+    assert.equal(read(block(action))?.omitted,true)
+  }
+  const raw=block('{"op":"create","path":"src/a.ts","after":"\ud800"}')
+  const parsed=read(['🦀',raw,block(run)].join('\r\n'))
+  assert.deepEqual(parsed?.actions,[run])
+  assert.equal(parsed?.omitted,true)
+})
+
 function mock(){
   const listeners=new Set<(event:MessageEvent)=>void>()
   const sent:string[]=[]
@@ -131,5 +144,24 @@ test('cancelamento, resposta malformada, ponte desconectada e timeout não repet
   assert.equal(sent.length,before+1)
   host.chrome.webview.postMessage=()=>{throw Error('disconnected')}
   assert.equal((await projectRequest('clear',host)).error,'unavailable')
+  assert.equal(listeners.size,0)
+})
+
+test('a ponte valida a proposta antes do envio e preserva campos opcionais da resposta',async()=>{
+  const {host,sent,receive,listeners,prefix}=mock()
+  for(const path of ['src/Com²  .ts','secrets/a.js','x/'.repeat(32)+'a','a\udfff']){
+    assert.deepEqual(await projectRequest({op:'create',path,after:'ok'},host),{ok:false,error:'invalid'})
+  }
+  assert.equal(sent.length,0)
+  const pick=projectRequest('pick',host)
+  receive(prefix()+'{"ok":true,"folder":"a\ud800"}')
+  assert.deepEqual(await pick,{ok:false,error:'invalid'})
+  const pending=projectRequest(run,host)
+  receive(prefix()+'{"ok":true,"message":"ok","exitCode":9007199254740991}')
+  assert.deepEqual(await pending,{ok:true,message:'ok',exitCode:Number.MAX_SAFE_INTEGER,
+    output:undefined,backup:undefined,truncated:undefined})
+  const unsafe=projectRequest(run,host)
+  receive(prefix()+'{"ok":true,"message":"ok","exitCode":9007199254740992}')
+  assert.deepEqual(await unsafe,{ok:false,error:'invalid'})
   assert.equal(listeners.size,0)
 })

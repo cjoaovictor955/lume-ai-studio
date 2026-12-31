@@ -51,8 +51,7 @@ pub fn stream_table_rows(text: &str, alignments: &[u32]) -> Option<Vec<u32>> {
 // One tight list or a series of single-line blockquotes. Only the caller
 // knows whether a previous, sealed prefix still matches the current text.
 // The trailer contains the marker, reusable UTF-16 units and reusable words.
-#[wasm_bindgen]
-pub fn stream_items(text: &str, previous: u8) -> Option<Vec<u32>> {
+pub(crate) fn stream_items(text: &str, previous: u8) -> Option<Vec<u32>> {
     if text.len() > 524_288 || text.contains(['\t', '\r', '\0', '\u{feff}']) {
         return None;
     }

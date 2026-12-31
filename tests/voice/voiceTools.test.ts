@@ -180,6 +180,85 @@ test('Interrupção cancela ferramenta e descarta resposta tardia',async()=>{
   assert.ok(signal?.aborted)
   assert.equal(f.output.length,0)
 })
+test('Live separa delegações, descarta falhas e cobra cada conclusão uma vez',async()=>{
+  const f=await fixture({...settings,vcs:undefined,web:true},true)
+  const seen:string[]=[]
+  f.tools.enabled.get('lume_web_0')!.run=async({query})=>{seen.push(String(query));return 'ok'}
+  const emit=(id:string,event:object)=>f.ingest({type:'response.event',delegation_id:id,event})
+  const usage={input_tokens:12,output_tokens:4,input_tokens_details:{cached_tokens:3}}
+  const complete=(id:string)=>emit(id,{type:'response.completed',response:{id,usage}})
+  for(const id of ['a','b'])await emit(id,{type:'response.output_item.done',item:call('lume_web_0',id,{query:id})})
+  await emit('a',{type:'response.failed'})
+  await complete('b')
+  await complete('b')
+  await complete('a')
+  assert.deepEqual(seen,['b'])
+  assert.equal(f.expenses.length,2)
+  assert.deepEqual(f.expenses[0].usage,{type:'usage',input:12,output:4,cached:3})
+})
+test('Voz conta argumentos repetidos no limite, mas mantém IDs processados entre falas',async()=>{
+  const name='lume_web_0'
+  const seen:unknown[]=[]
+  const controller=new AbortController()
+  const tools:VoiceTools={limits:()=>({limit:2,rounds:3}),enabled:new Map([[name,{
+    label:'Consulta',spec:{name,description:'',parameters:{}},
+    run:async({query}:Record<string,unknown>)=>{seen.push(query);return 'ok'}
+  }]])}
+  const session=toolSession(tools,{live:false,signal:controller.signal,send:()=>{},maxBytes:()=>65536,
+    status:()=>{},record:()=>{},charge:()=>{}})
+  try{
+    const first=call(name,'a',{query:'\ud800'})
+    await session.ingest(done(first,call(name,'b',{query:'\ud800'}),call(name,'c',{query:'extra'})))
+    assert.deepEqual(seen,['\ud800'])
+    await session.ingest({type:'input_audio_buffer.committed'})
+    await session.ingest(done(first,call(name,'d',{query:'\ud800'}),call(name,'e',{query:'\ud801'})))
+    assert.deepEqual(seen,['\ud800','\ud800','\ud801'])
+  }finally{controller.abort()}
+})
+test('Encerrar a sessão durante uma chamada bloqueia resultados e eventos tardios',async()=>{
+  const controller=new AbortController()
+  const name='lume_web_0'
+  const sent:object[]=[]
+  let release!:(text:string)=>void
+  const wait=new Promise<string>(resolve=>{release=resolve})
+  const tools:VoiceTools={limits:()=>({limit:2,rounds:2}),enabled:new Map([[name,{
+    label:'Consulta',spec:{name,description:'',parameters:{}},run:async()=>wait
+  }]])}
+  const session=toolSession(tools,{live:false,signal:controller.signal,send:e=>sent.push(e),
+    maxBytes:()=>65536,status:()=>{},record:()=>{},charge:()=>{}})
+  const running=session.ingest(done(call(name,'a')))
+  controller.abort()
+  await Promise.resolve()
+  release('tarde')
+  await running
+  await session.ingest(done(call(name,'b')))
+  assert.deepEqual(sent,[])
+})
+test('Cancelar dentro de um callback impede novas ferramentas, imagens e respostas',async()=>{
+  for(const stop of ['status','record','check','send']){
+    const controller=new AbortController()
+    const log:string[]=[]
+    const hook=(name:string)=>{
+      log.push(name)
+      if(name===stop)controller.abort()
+    }
+    const name='lume_web_0'
+    const tools:VoiceTools={limits:()=>({limit:4,rounds:4}),enabled:new Map([[name,{
+      label:'Consulta',spec:{name,description:'',parameters:{}},check:()=>hook('check'),
+      async run(){
+        hook('run')
+        return [{name:'teste',mime:'image/png',data:'AA=='}]
+      }
+    }]])}
+    const session=toolSession(tools,{live:false,signal:controller.signal,send:()=>hook('send'),
+      maxBytes:()=>64000,status:()=>hook('status'),record:()=>hook('record'),charge:()=>{}})
+    await session.ingest(done(call(name,'first'),call(name,'next')))
+    await session.ingest(done(call(name,'late')))
+    assert.ok(log.includes(stop))
+    assert.equal(log.indexOf(stop),log.length-1)
+    assert.equal(log.includes('run'),stop==='send')
+  }
+})
 test('Várias respostas de uma consulta viram um turno com uso anterior e fontes',()=>{
   const j=voiceJournal('gpt-realtime-2.1')
   const usage={input_tokens:10,output_tokens:5}

@@ -5,6 +5,15 @@ import {catalogModel,getModel,models} from '../../shared/models.ts'
 import {priceFormatter} from '../../src/usage/modelPrice.ts'
 import {rateFor,listedRates} from '../../src/usage/pricing.ts'
 
+test('A cotação usa uma única leitura da tarifa dinâmica para entrada e saída',()=>{
+  for(const model of [getModel('gpt-5.4-mini'),{...catalogModel('openrouter','demo/m'),catalogPrice:{input:5,output:10}}]){
+    let n=0
+    const price=priceFormatter({get [model.id](){return {input:++n,output:10*n,cached:0,web:0}}})
+    assert.equal(price(model),'$1/$10')
+    assert.equal(price(model),'$2/$20')
+  }
+})
+
 test('Seletor e custo usam a mesma tarifa de pico da DeepSeek em UTC',()=>{
   const flash=getModel('@deepseek:deepseek-flash')
   const peak=Date.parse('2026-12-23T06:00:00Z')
@@ -43,6 +52,20 @@ test('O seletor mostra entrada/saída, aceita valores locais e distingue gratuit
   assert.equal(price(getModel('@openrouter:openrouter/free')),'$0/$0')
   assert.equal(priceFormatter({'gpt-5.4-mini':{input:25,output:50,cached:1,web:0}})(getModel('gpt-5.4-mini')),'$25/$50')
   assert.deepEqual(models.filter(m=>price(m)==='—').map(m=>m.id),['llama-3.1-8b-instant','llama-3.3-70b-versatile'])
+})
+
+test('A cotação complementar acompanha o modelo e dá prioridade à tarifa local válida',()=>{
+  const model={...catalogModel('openai','gpt-4o')}
+  const local={input:2,cached:0,output:5,web:-1}
+  const format=priceFormatter({[model.id]:local})
+  assert.equal(format(model),'$2,5/$10')
+  local.web=0
+  assert.equal(format(model),'$2/$5')
+  local.output=NaN
+  model.apiId='gpt-live-1.2'
+  assert.equal(format(model),'$0,05/min')
+  model.provider='groq'
+  assert.equal(format(model),'—')
 })
 
 test('OpenRouter converte a tarifa por token sem confundir preço inválido com zero',async()=>{

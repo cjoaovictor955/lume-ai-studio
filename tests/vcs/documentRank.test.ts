@@ -77,3 +77,19 @@ test('A leitura preserva sobreposição, empates e o recuo Unicode em blocos UTF
     }
   }
 })
+
+test('Uma janela com prefixo retido preserva os dois pares UTF-16 mesmo entre leituras',async()=>{
+  const prefix='a'.repeat(2149)+'🦋'+'z'.repeat(248)+'🦋'
+  const text=prefix+' procura única '+'b'.repeat(68000)
+  const data=encoder.encode(text)
+  for(const seam of [1,2149,2150,2152,2153,2401,2402,2404,2405]){
+    const file=new Blob()
+    file.stream=()=>new ReadableStream({start(c){
+      c.enqueue(data.subarray(0,seam))
+      c.enqueue(data.subarray(seam))
+      c.close()
+    }})
+    const hits=await scanDocument({file,query:'procura única',wholeOnly:true},signal)
+    assert.deepEqual(hits,[text.slice(2149,4549)])
+  }
+})
